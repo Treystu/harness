@@ -11,7 +11,7 @@ import re
 import time
 from difflib import SequenceMatcher
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from driver_core import osal, transport
@@ -611,6 +611,34 @@ def composer_empty_reading(reading):
     return False, text, None
 
 
+def boot_marker(now=None):
+    """The current boot's identity, to the second, or None when unknown (G8).
+
+    Windows exposes milliseconds since boot (GetTickCount64); POSIX exposes
+    /proc/uptime. Boot instant = now - uptime, which is stable within one boot
+    and changes on every restart - so a tick can tell a fresh boot from a long
+    session without anyone guessing whether a reboot happened (plan #295
+    c.7231390117, G8). An unreadable uptime returns None: unknown is never
+    reported as a boot.
+    """
+    now = now or datetime.now(timezone.utc)
+    uptime = None
+    if os.name == "nt":
+        try:
+            uptime = ctypes.windll.kernel32.GetTickCount64() / 1000.0
+        except (AttributeError, OSError):
+            uptime = None
+    if uptime is None:
+        try:
+            with open("/proc/uptime", encoding="utf-8") as handle:
+                uptime = float(handle.read().split()[0])
+        except (OSError, ValueError, IndexError):
+            uptime = None
+    if uptime is None:
+        return None
+    return (now - timedelta(seconds=uptime)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 # A4: a restart never lands a lane on the free tier. The session's own model
 # chip is the primary source; the free pool rate-limits (2026-09-21 probe: a
 # 429 on the free gemma rung) and the model policy of record is the cheap PAID
@@ -860,6 +888,10 @@ class Dispatch:
                      f"Restart the existing {self.label} FreeBuff session ({thread}) once in place.")
         self.composer_renderer = None
         self.search_renderer = None
+        # The boot each handle was bound under (G8): a handle from before a
+        # reboot cannot be the renderer of the session that now exists.
+        self.composer_boot = None
+        self.search_boot = None
         # The verified point each handle was bound to, so a stale handle can be
         # re-acquired from the same geometry instead of guessing again (G3).
         self.composer_point = None
@@ -1017,10 +1049,12 @@ class Dispatch:
             time.sleep(0.05)
         if params["control"] == f"{self.label} composer":
             self.composer_renderer = hit
+            self.composer_boot = boot_marker()
             self.composer_point = tuple(params["point"])
             self.composer_size = tuple(params["size"])
         if params["control"] == "Search chats field":
             self.search_renderer = hit
+            self.search_boot = boot_marker()
             self.search_point = tuple(params["point"])
             self.search_size = tuple(params["size"])
 
@@ -1048,13 +1082,32 @@ class Dispatch:
                 f"renderer-reacquire-exhausted: the {role} renderer could not be "
                 f"re-acquired ({error})") from error
         setattr(self, f"{role}_renderer", hit)
+        setattr(self, f"{role}_boot", boot_marker())
         self.audit.append("renderer-reacquired", step_id=f"{role}-renderer",
                           point=list(point), size=list(size))
         return hit
 
+    def renderer_boot_changed(self, role):
+        """Was this role's renderer bound under a different boot? (G8)
+
+        Unknown either side is not evidence: only two known, different markers
+        prove the reboot, and only that proof refuses the old handle.
+        """
+        bound = getattr(self, f"{role}_boot", None)
+        current = boot_marker()
+        return bool(bound and current and bound != current)
+
     def with_renderer(self, role, handle, operation):
         """Run ``operation(handle)``; one re-acquire and retry when it goes stale."""
         handle = handle or (self.composer_renderer if role == "composer" else self.search_renderer)
+        if self.renderer_boot_changed(role):
+            # The handle predates a reboot: refuse it by name and re-bind from
+            # the recorded point instead of spending the stale-retry budget on
+            # a renderer that cannot come back.
+            self.audit.append("renderer-stale-boot", step_id=f"{role}-renderer",
+                              bound=getattr(self, f"{role}_boot", None),
+                              boot=boot_marker())
+            return operation(self.reacquire_renderer(role))
         try:
             return operation(handle)
         except RuntimeError as error:

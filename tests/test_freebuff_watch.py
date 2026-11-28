@@ -387,6 +387,7 @@ class FreebuffWatchTests(unittest.TestCase):
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.dict("os.environ", {"HARNESS_VISION_HEAD": "pushed-head"}), \
              patch.object(watch, "checkpoints", lambda: known), \
+             patch.object(watch, "boot_self_check", Mock()), \
              patch.object(watch, "read_checkpoint", lambda name: {"state": "adapter-unavailable"}), \
              patch.object(watch, "pause_requested", lambda: None), \
              patch.object(watch, "validate_receipts", lambda: receipts), \
@@ -405,6 +406,7 @@ class FreebuffWatchTests(unittest.TestCase):
         with patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.object(watch, "checkpoints", lambda: {"armed.json"}), \
+             patch.object(watch, "boot_self_check", Mock()), \
              patch.object(watch, "pause_requested", lambda: 123), \
              patch.object(watch, "issue_comment", Mock()), \
              patch.object(watch, "checkpoint", write), \
@@ -2968,3 +2970,100 @@ class SupersessionSweepTests(unittest.TestCase):
         self.assertIn("#7129310215", sweeps[0])
         self.assertFalse(any(str(call.args[0]).startswith("Vision watch #7129310215 /")
                              for call in comment.call_args_list if call.args))
+
+
+class BootResidencyTests(unittest.TestCase):
+    """G8: the post-boot self-check names residency, and only a changed boot
+    marker files the resume heartbeat. The reboot is the owner's act; these
+    tests simulate the one thing it produces - a new boot identity."""
+
+    NOW = datetime(2026, 11, 29, 0, 5, tzinfo=timezone.utc)
+    OLD_BOOT = "2026-11-28T08:00:00Z"
+    NEW_BOOT = "2026-11-29T00:02:00Z"
+
+    def _run(self, store, *, marker, registration="present", known=None):
+        known = set(store) if known is None else known
+        writes, comments = [], []
+
+        def write(name, event):
+            writes.append(name)
+            store[name] = dict(event)
+
+        def read(name):
+            if name not in store:
+                raise RuntimeError(f"checkpoint {name} is not readable")
+            return store[name]
+
+        with patch.object(watch, "registration_state", lambda: registration), \
+                patch.object(watch, "checkpoint", write), \
+                patch.object(watch, "read_checkpoint", read), \
+                patch.object(watch, "issue_comment", comments.append):
+            state = watch.record_boot_residency(known, now=self.NOW, marker=marker)
+        return state, writes, comments
+
+    def test_a_first_boot_is_recorded_and_named(self):
+        store = {}
+        state, writes, comments = self._run(store, marker=self.OLD_BOOT)
+        self.assertEqual(state, "boot-first-seen")
+        self.assertEqual(writes, ["boot.json"])
+        self.assertEqual(store["boot.json"]["boot"], self.OLD_BOOT)
+        self.assertEqual(len(comments), 1)
+        self.assertIn(self.OLD_BOOT, comments[0])
+
+    def test_a_simulated_reboot_files_the_resume_heartbeat_with_both_boots(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
+        state, writes, comments = self._run(store, marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-resumed")
+        self.assertEqual(writes, ["boot.json"])
+        self.assertEqual(store["boot.json"]["boot"], self.NEW_BOOT)
+        self.assertEqual(store["boot.json"]["previous"], self.OLD_BOOT)
+        self.assertEqual(len(comments), 1)
+        self.assertIn("resumed unattended", comments[0])
+        self.assertIn(self.NEW_BOOT, comments[0])
+        self.assertIn(self.OLD_BOOT, comments[0])
+
+    def test_the_same_boot_is_already_resident_and_files_nothing(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.NEW_BOOT}}
+        state, writes, comments = self._run(store, marker=self.NEW_BOOT)
+        self.assertEqual(state, "already-resident")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
+
+    def test_a_missing_scheduled_task_is_registration_lost_and_claims_no_residency(self):
+        store = {}
+        state, writes, comments = self._run(store, marker=self.NEW_BOOT,
+                                            registration="missing")
+        self.assertEqual(state, "registration-lost")
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0].startswith("boot-registration-lost-"))
+        self.assertNotIn("boot.json", store)
+        self.assertIn(watch.BOOT_TASK_NAME, comments[0])
+        self.assertIn("will not resume", comments[0])
+
+    def test_an_unknown_boot_marker_is_named_and_files_nothing(self):
+        store = {}
+        state, writes, comments = self._run(store, marker=None)
+        self.assertEqual(state, "boot-unknown")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
+
+    def test_a_ledger_read_failure_does_not_break_the_tick(self):
+        with patch.object(watch, "record_boot_residency",
+                          Mock(side_effect=RuntimeError("api down"))):
+            self.assertEqual(watch.boot_self_check(set()), "boot-unknown")
+
+    def test_an_unreadable_ledger_is_unknown_not_a_first_boot(self):
+        """A transport failure must not be read as "no record exists": that
+        would file a first boot nobody observed (CI has no ledger access)."""
+        store = {}
+        writes, comments = [], []
+        with patch.object(watch, "registration_state", lambda: "present"), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: writes.append(name)), \
+                patch.object(watch, "read_checkpoint",
+                             Mock(side_effect=OSError("no route to host"))), \
+                patch.object(watch, "issue_comment", comments.append):
+            state = watch.record_boot_residency(store, now=self.NOW, marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-unknown")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
