@@ -3055,7 +3055,7 @@ class BootResidencyTests(unittest.TestCase):
     def test_an_unreadable_ledger_is_unknown_not_a_first_boot(self):
         """A transport failure must not be read as "no record exists": that
         would file a first boot nobody observed (CI has no ledger access)."""
-        store = {}
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
         writes, comments = [], []
         with patch.object(watch, "registration_state", lambda: "present"), \
                 patch.object(watch, "checkpoint",
@@ -3063,7 +3063,39 @@ class BootResidencyTests(unittest.TestCase):
                 patch.object(watch, "read_checkpoint",
                              Mock(side_effect=OSError("no route to host"))), \
                 patch.object(watch, "issue_comment", comments.append):
-            state = watch.record_boot_residency(store, now=self.NOW, marker=self.NEW_BOOT)
+            state = watch.record_boot_residency(set(store), now=self.NOW, marker=self.NEW_BOOT)
         self.assertEqual(state, "boot-unknown")
         self.assertEqual(writes, [])
         self.assertEqual(comments, [])
+
+    def test_absence_is_answered_by_the_listing_not_by_a_read(self):
+        """Measured 2026-11-28: three live ticks at dadfa608 wrote no boot.json
+        and filed nothing, because a missing record answers the contents API
+        with "GitHub GET failed ... Not Found (HTTP 404)" and that was read as
+        unreadable. The tick's own listing already knows the file is absent."""
+        with patch.object(watch, "registration_state", lambda: "present"), \
+                patch.object(watch, "checkpoint") as checkpoint_mock, \
+                patch.object(watch, "read_checkpoint") as read_mock, \
+                patch.object(watch, "issue_comment") as comment_mock:
+            state = watch.record_boot_residency(set(), now=self.NOW, marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-first-seen")
+        read_mock.assert_not_called()
+        checkpoint_mock.assert_called_once()
+        self.assertEqual(checkpoint_mock.call_args.args[0], "boot.json")
+        comment_mock.assert_called_once()
+
+    def test_a_404_on_a_listed_record_is_absence_not_unknown(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
+        with patch.object(watch, "registration_state", lambda: "present"), \
+                patch.object(watch, "checkpoint") as checkpoint_mock, \
+                patch.object(watch, "read_checkpoint") as read_mock, \
+                patch.object(watch, "issue_comment") as comment_mock:
+            read_mock.side_effect = RuntimeError(
+                "GitHub GET failed for repos/Treystu/slow-lane-ledger/contents/"
+                "dispatch/laptop-driver/watch/7093801996/boot.json?ref=lane: "
+                "gh: Not Found (HTTP 404)")
+            state = watch.record_boot_residency(set(store), now=self.NOW,
+                                                marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-first-seen")
+        checkpoint_mock.assert_called_once()
+        comment_mock.assert_called_once()
