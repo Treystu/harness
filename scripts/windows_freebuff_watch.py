@@ -315,20 +315,47 @@ def pause_requested():
 
 
 def checkpoints():
+    """Every checkpoint name on the ledger branch, across every page.
+
+    The contents API answers at most 1000 entries for one request and gives no
+    hint that more exist, so the ledger outgrowing that quietly hid the tail of
+    the list. Measured 2026-11-28: the listing held exactly 1000 names and
+    ``parked-dyn-7233867741-315608d2-no-prompt-registered.json`` was not among
+    them, so every tick re-parked that dispatch as unknown work and returned
+    before reaching the newer Lane 2 dispatch behind it. Nothing was claimed for
+    twelve minutes while every tick still reported success.
+    """
     if not _monitor_enabled():
         _POLL_STATS["requests"] += 1
-        return {entry["name"] for entry in api(f"{ROOT}?ref={BRANCH}")}
+        return set(_ledger_names())
     state = _load_monitor_state()
-    etag = state.get("checkpoints_etag")
     cached = state.get("known_checkpoints")
-    data, new_etag = api_conditional(f"{ROOT}?ref={BRANCH}", etag=etag)
-    if data is _NOT_MODIFIED and isinstance(cached, list):
+    names = _ledger_names()
+    if isinstance(cached, list) and names == cached:
         return set(cached)
-    names = [entry["name"] for entry in data]
     state["known_checkpoints"] = names
-    state["checkpoints_etag"] = new_etag
+    state["checkpoints_etag"] = None
     _save_monitor_state(state)
     return set(names)
+
+
+def _ledger_names():
+    """Every blob in the ledger directory, read from the git tree.
+
+    The contents API silently stops at 1000 entries for a directory and ignores
+    ``page`` (measured 2026-11-28: page 1 and page 2 both answered 1000), so a
+    ledger past that size hid its tail. The git tree of the same directory has no
+    such cut, which is what this reads: parent listing for the tree sha, then the
+    tree itself.
+    """
+    repo = "/".join(ROOT.split("/")[:3])
+    dir_path = ROOT.split("/contents/", 1)[1]
+    parent, leaf = dir_path.rsplit("/", 1)
+    for entry in api(f"{repo}/contents/{parent}?ref={BRANCH}"):
+        if entry.get("name") == leaf and entry.get("type") == "dir":
+            tree = api(f"{repo}/git/trees/{entry['sha']}")
+            return [item["path"] for item in tree.get("tree", ()) if item.get("type") == "blob"]
+    return []
 
 
 def checkpoint(name, event):

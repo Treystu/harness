@@ -2382,6 +2382,51 @@ class CheckpointIdempotenceTests(unittest.TestCase):
                 watch.checkpoint("skip-dyn-2-lane.json", {"dispatch": 2})
 
 
+class CheckpointListingPaginationTests(unittest.TestCase):
+    """Measured 2026-11-28: a truncated listing re-parked a settled dispatch."""
+
+    def test_the_whole_ledger_is_read_from_the_tree_not_the_capped_listing(self):
+        names = [f"f-{n}.json" for n in range(1500)]
+        names.append("parked-dyn-7233867741-315608d2-no-prompt-registered.json")
+        calls = []
+
+        def fake_api(path, method=None, body=None):
+            calls.append(path)
+            if "/contents/" in path:
+                leaf = watch.ROOT.rsplit("/", 1)[-1]
+                return [{"name": "other", "type": "dir", "sha": "x"},
+                        {"name": leaf, "type": "dir", "sha": "tree1"}]
+            return {"tree": [{"path": name, "type": "blob"} for name in names]
+                            + [{"path": "nested", "type": "tree"}]}
+
+        with patch.object(watch, "api", Mock(side_effect=fake_api)), \
+                patch.object(watch, "_monitor_enabled", Mock(return_value=False)):
+            got = watch.checkpoints()
+        self.assertEqual(len(got), 1501)
+        self.assertIn("f-1499.json", got)
+        self.assertIn("parked-dyn-7233867741-315608d2-no-prompt-registered.json", got)
+        self.assertNotIn("nested", got)
+        self.assertTrue(any("/git/trees/tree1" in call for call in calls))
+
+    def test_the_monitor_path_keeps_every_tree_entry(self):
+        state = {}
+        names = [f"f-{n}.json" for n in range(1200)]
+
+        def fake_api(path, method=None, body=None):
+            if "/contents/" in path:
+                leaf = watch.ROOT.rsplit("/", 1)[-1]
+                return [{"name": leaf, "type": "dir", "sha": "tree1"}]
+            return {"tree": [{"path": name, "type": "blob"} for name in names]}
+
+        with patch.object(watch, "api", Mock(side_effect=fake_api)), \
+                patch.object(watch, "_monitor_enabled", Mock(return_value=True)), \
+                patch.object(watch, "_load_monitor_state", Mock(return_value=state)), \
+                patch.object(watch, "_save_monitor_state", Mock()):
+            got = watch.checkpoints()
+        self.assertEqual(len(got), 1200)
+        self.assertEqual(len(state["known_checkpoints"]), 1200)
+
+
 class PinnedRuntimeHomeTests(unittest.TestCase):
     """G4: the watch executes a pinned home, so dev-tree dirtiness is not input.
 
