@@ -48,7 +48,7 @@ class OneQueueIdTests(_StateDir, unittest.TestCase):
         self.record(910, history=[684])
         self.assertEqual(queue.queue_id(), 910)
         self.assertEqual(runner.queue_endpoints()[0], queue.comments_endpoint(910))
-        self.assertEqual(watch.queue_endpoints()[0], queue.comments_endpoint(910))
+        self.assertEqual(watch.freebuff_queue.claim_endpoints()[0], queue.comments_endpoint(910))
         self.assertEqual(ctl.dispatch_issue({}), "910")
 
     def test_the_default_is_the_queue_the_history_is_on(self):
@@ -153,11 +153,12 @@ class OutstandingWorkTests(_StateDir, unittest.TestCase):
         self.assertIn(684, queue.queue_ids())
         self.assertTrue(queue.comment_belongs_to_queue(LEGACY_DISPATCH))
 
-    def test_reads_cover_the_live_queue_then_its_history(self):
+    def test_the_runner_resolves_history_and_the_watch_claims_only_the_live_queue(self):
+        """One file, two jobs: resolution may read history, a claim may not."""
         queue.record_rotation(908, 684, CAP_ERROR)
-        self.assertEqual(watch.queue_endpoints(),
+        self.assertEqual(runner.queue_endpoints(),
                          [queue.comments_endpoint(908), queue.comments_endpoint(684)])
-        self.assertEqual(runner.queue_endpoints(), watch.queue_endpoints())
+        self.assertEqual(watch.freebuff_queue.claim_endpoints(), [queue.comments_endpoint(908)])
 
     def test_a_comment_on_a_queue_this_driver_never_used_is_refused(self):
         queue.record_rotation(908, 684, CAP_ERROR)
@@ -227,3 +228,23 @@ class StateFileTests(_StateDir, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaimSourceTests(unittest.TestCase):
+    """The live queue is the claim source; history is resolution, never claims."""
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_claims_read_the_live_queue_alone(self):
+        path = Path(self._tmp.name) / "queue.json"
+        queue.save({"current": 844, "history": [843, 684], "reason": "retarget"}, path)
+        self.assertEqual(queue.claim_ids(path), [844])
+        self.assertEqual(queue.claim_endpoints(path), [queue.comments_endpoint(844)])
+        self.assertIn(684, queue.queue_ids(path))
+
+    def test_a_missing_state_file_claims_from_the_legacy_queue_and_says_so(self):
+        path = Path(self._tmp.name) / "absent.json"
+        self.assertEqual(queue.claim_ids(path), [queue.DEFAULT_QUEUE])

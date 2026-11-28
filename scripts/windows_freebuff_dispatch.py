@@ -49,7 +49,7 @@ SCROLL = Action("scroll_freebuff", MUTATING, "scroll_freebuff", ("point", "size"
 CLEAR = Action("clear_freebuff_composer", MUTATING, "clear_freebuff_composer",
                ("control",),
                "Dismiss composer text that is not the owner's draft, after that "
-               "text is relayed verbatim on #684.", "gui")
+               "text is relayed verbatim on the live dispatch queue.", "gui")
 VOCABULARY = Vocabulary("windows-freebuff-dispatch", "1.3.0",
                         [FOCUS, CLICK, TYPE, SEND, QUERY, SCROLL, CLEAR])
 THREAD = "315608d2"
@@ -3811,7 +3811,7 @@ class Dispatch:
     _CLEAR_BACKSPACES = 320
 
     def relay_composer_text(self, written, frame):
-        """File unrecognizable composer text VERBATIM on #684 before any clear.
+        """File unrecognizable composer text VERBATIM on the live queue before any clear.
 
         Relay-before-clear (#684 c.7125400686, bounded by the 2026-11-26 ruling):
         if the classification is ever wrong the text is fully recoverable from

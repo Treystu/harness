@@ -12,10 +12,12 @@ The rule, stated here once and only here:
   default ``~/.harness/driver-watch/queue.json``). ``windows_freebuff_runner``,
   ``windows_freebuff_watch`` and ``harness/laptop_driver_ctl`` all resolve the
   queue through this module, so there is one number, not three literals.
-* ``history`` records every queue this driver has used. Reads cover the live
-  queue AND the history (plus the original #684, never dropped), so a dispatch
-  filed on an older queue and any receipt for it keep resolving until they
-  drain.
+* ``history`` records every queue this driver has used. **Claims read the live
+  queue and only the live queue** (``claim_ids``); history (plus the original
+  #684, never dropped) is read for *resolution* -- a receipt filed on an older
+  queue keeps resolving -- and never as a claim source. Measured 2026-11-28: a
+  heartbeat posted on #844 still folded #684's 2,391-comment page into its
+  census and reported "0 claimable" against an issue nothing is written to.
 * A POST the comment cap rejects rolls the queue over instead of failing: the
   newest open ``Freebuff lane dispatch queue`` issue is reused, or one is
   created, the mapping is recorded, and the post is retried on the new queue.
@@ -112,6 +114,23 @@ def queue_ids(path=None):
 
 def comments_endpoint(issue):
     return f"repos/{REPO}/issues/{int(issue)}/comments"
+
+
+def claim_ids(path=None):
+    """The queue a tick may take work from: the live one, and only the live one.
+
+    History stays readable through ``queue_ids`` so an old dispatch or receipt
+    can be resolved, but a retired queue is never a claim source: a dispatch
+    filed there is superseded by the roll-over itself. Scan source and post
+    target are the same number by construction, which is the invariant a
+    heartbeat needs in order to be evidence of what it reports on.
+    """
+    return [queue_id(path)]
+
+
+def claim_endpoints(path=None):
+    """The comment endpoints a claim scan may read: the live queue, alone."""
+    return [comments_endpoint(issue) for issue in claim_ids(path)]
 
 
 def endpoints(path=None):

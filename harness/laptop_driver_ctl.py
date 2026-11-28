@@ -256,7 +256,10 @@ def _dispatch_issue(control: dict) -> str:
         current = 0
     if current > 0:
         return str(current)
-    return str(control.get("dispatch_issue") or 684)
+    # No state file and no explicit id: there is no live queue to alert on, and
+    # an alert aimed at a retired queue is a comment nobody can post. The caller
+    # skips the alert and logs that it could not name a queue.
+    return str(control.get("dispatch_issue") or "")
 
 
 def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures: int) -> bool:
@@ -266,6 +269,9 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
         return False
     repo = str(control.get("repo") or "Treystu/harness")
     issue = _dispatch_issue(control)
+    if not issue:
+        _append_log("failure alert skipped: no live dispatch queue is known")
+        return False
     msg = (
         f"Vision watch service failure alert (self-heal monitor): "
         f"exit_code={exit_code}, consecutive_failures={failures}, "
@@ -514,7 +520,8 @@ def dispatch_issue(control: dict) -> str:
         current = 0
     if current:
         return str(current)
-    return str(control.get("dispatch_issue") or LEGACY_DISPATCH_ISSUE)
+    from scripts import freebuff_queue
+    return str(control.get("dispatch_issue") or freebuff_queue.DEFAULT_QUEUE)
 
 
 def watch_dir() -> Path:

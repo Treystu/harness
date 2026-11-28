@@ -28,7 +28,7 @@ from .windows_freebuff_runner import (
     BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
     _hidden_subprocess_kwargs as _runner_hidden_kwargs,
     api as _DEFAULT_RUNNER_API,
-    approved, execute, post_queue_comment, queue_endpoints,
+    approved, execute, post_queue_comment,
 )
 api = _DEFAULT_RUNNER_API
 
@@ -223,10 +223,27 @@ def _parse_iso(ts):
     return datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
 
 
+def _comment_issue(comment):
+    """The issue a comment sits on, or None when the body carries no queue.
+
+    A claim census that cannot say which issue a row came from is how a
+    heartbeat posted on #844 spent a day reporting on #684.
+    """
+    issue = (comment or {}).get("queue_issue")
+    if issue is not None:
+        try:
+            return int(issue)
+        except (TypeError, ValueError):
+            return None
+    match = re.search(r"/issues/(\d+)$", str((comment or {}).get("issue_url") or ""))
+    return int(match.group(1)) if match else None
+
+
 def _compact_comment(comment):
     user = comment.get("user") or {}
     return {
         "id": comment.get("id"),
+        "issue": _comment_issue(comment),
         "user": {"id": user.get("id")},
         "created_at": comment.get("created_at"),
         "updated_at": comment.get("updated_at") or comment.get("created_at"),
@@ -235,36 +252,49 @@ def _compact_comment(comment):
 
 
 def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
-    """Fetch #684 comments incrementally with ?since=<watermark> + ETag 304 caching."""
+    """Read the live queue's comments incrementally, with ?since= and ETag caching.
+
+    The claim source is the queue this watch posts on: ``freebuff_queue.claim_ids``.
+    Measured 2026-11-28, this read the live queue *and* its whole history, so a
+    heartbeat posted on #844 folded #684's 2,391-comment page into the same census
+    and reported "0 claimable" against an issue nothing is written to. History
+    stays readable for receipts and already-filed dispatches (``queue_endpoints``);
+    it is never a claim source, and a queue roll-over drops the cached rows that
+    belong to the retired queue instead of carrying them forward.
+    """
+    live_issue = freebuff_queue.queue_id()
+    live = freebuff_queue.comments_endpoint(live_issue)
     if not _monitor_enabled():
         comments = []
-        for endpoint in queue_endpoints():
-            page = 1
-            while True:
-                _POLL_STATS["requests"] += 1
-                batch = api(f"{endpoint}?since={since_floor}&per_page=100&page={page}")
-                comments.extend(batch)
-                if len(batch) < 100:
-                    break
-                page += 1
+        page = 1
+        while True:
+            _POLL_STATS["requests"] += 1
+            batch = api(f"{live}?since={since_floor}&per_page=100&page={page}")
+            comments.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
         return comments
 
     state = _load_monitor_state()
     cache = state.get("comments_by_id") if isinstance(state.get("comments_by_id"), dict) else {}
+    if state.get("comments_scope") != live_issue:
+        # The live queue moved, or this cache predates the scope field: its rows
+        # belong to a queue that can no longer be claimed from. Drop them and read
+        # the live queue from the floor once, so no retired page survives in a
+        # census or in an at-most-once decision.
+        cache = {}
+        state["comments_watermark"] = min(SINCE, DYNAMIC_SINCE)
+        state["comments_etag"] = None
+        state["comments_scope"] = live_issue
     watermark = state.get("comments_watermark") or min(SINCE, DYNAMIC_SINCE)
     etag = state.get("comments_etag") if cache else None
-    live, *historical = queue_endpoints()
 
     first, first_etag = api_conditional(f"{live}?since={watermark}&per_page=100&page=1", etag=etag)
     if first is _NOT_MODIFIED:
-        # A queue that rolled over after the last tick still has to be read, or
-        # the first dispatch filed on it stays invisible until the live queue
-        # happens to change too (#684 went read-only at GitHub's comment cap).
-        for endpoint in historical:
-            for item in api(f"{endpoint}?since={watermark}&per_page=100&page=1"):
-                if item.get("id") is not None:
-                    cache[str(item["id"])] = _compact_comment(item)
         state["comments_by_id"] = cache
+        state["comments_scope"] = live_issue
+        _save_monitor_state(state)
         floor_dt = _parse_iso(since_floor)
         return [
             item for item in cache.values()
@@ -277,10 +307,6 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         page += 1
         more, _ = api_conditional(f"{live}?since={watermark}&per_page=100&page={page}")
         batches.append(more)
-    for endpoint in historical:
-        for item in api(f"{endpoint}?since={watermark}&per_page=100&page=1"):
-            if item.get("id") is not None:
-                cache[str(item["id"])] = _compact_comment(item)
 
     new_watermark = watermark
     changed_watermark = False
@@ -290,6 +316,10 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
             if cid is None:
                 continue
             compact = _compact_comment(item)
+            if compact.get("issue") not in (None, live_issue):
+                # A comment on a retired queue: resolvable, never claimable, and
+                # never part of the census this heartbeat reports.
+                continue
             cache[str(cid)] = compact
             ts = compact.get("updated_at") or compact.get("created_at") or ""
             if ts and ts > new_watermark:
@@ -297,6 +327,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
                 changed_watermark = True
 
     state["comments_by_id"] = cache
+    state["comments_scope"] = live_issue
     state["comments_watermark"] = new_watermark
     state["comments_etag"] = None if (changed_watermark or len(batches) > 1) else first_etag
     _save_monitor_state(state)
@@ -305,7 +336,6 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         item for item in cache.values()
         if not item.get("created_at") or _parse_iso(item["created_at"]) >= floor_dt
     ]
-
 
 def pause_requested():
     for comment in sorted(_sync_issue_comments(since_floor=SINCE), key=lambda item: item.get("id", 0)):
@@ -708,7 +738,8 @@ def describe_scan(evidence):
     """
     if not evidence:
         return ""
-    text = (f"scan saw {evidence.get('owner', 0)} owner comment(s) through "
+    text = (f"scan=#{evidence.get('scan_issue', 0)} post=#{evidence.get('post_issue', 0)}; "
+            f"scan saw {evidence.get('owner', 0)} owner comment(s) through "
             f"#{evidence.get('scanned_through', 0)}; "
             f"{evidence.get('dispatches', 0)} dispatch-shaped and parseable; "
             f"{evidence.get('claimable', 0)} claimable")
@@ -733,7 +764,15 @@ def heartbeat(known, state, evidence=None):
         message = f"Vision watch {CUTOVER} heartbeat. {state}."
         if detail:
             message += f" {detail}."
-        issue_comment(message)
+        response = issue_comment(message)
+        posted = (response or {}).get("queue_issue")
+        scanned = (evidence or {}).get("scan_issue")
+        if posted is not None and scanned is not None and int(posted) != int(scanned):
+            # The heartbeat is only evidence if it reports on the issue it
+            # landed on; a mismatch is named in the same tick, not smoothed over.
+            issue_comment(
+                f"Vision watch {CUTOVER} POST TARGET MISMATCH: scan read #{scanned} "
+                f"but the heartbeat landed on #{posted}.")
 
 
 #: G8 (#295 c.7231390117): the watch's own scheduled task, registered at logon by
@@ -886,7 +925,7 @@ def canary(evidence):
 
 
 def report_claim_fault(known, error):
-    """Alert #684 once per hour per distinct claim-loop failure signature (Mode (c)/R20)."""
+    """Alert the live queue once per hour per claim-loop failure signature (Mode (c)/R20)."""
     now = datetime.now(timezone.utc)
     detail = f"{type(error).__name__}: {error}"
     digest = hashlib.sha256(detail.encode("utf-8")).hexdigest()[:8]
@@ -909,7 +948,7 @@ def report_claim_fault(known, error):
 
 
 def report_foreground_blocked(known, cid, thread, blocker):
-    """Alert #684 once per hour per blocked dispatch/holder while keeping claim unspent."""
+    """Alert the live queue once per hour per blocked dispatch/holder, claim unspent."""
     hwnd, pid, title = blocker
     now = datetime.now(timezone.utc)
     sig = f"{cid}:{pid}:{title}"
@@ -930,7 +969,7 @@ def report_foreground_blocked(known, cid, thread, blocker):
 
 
 def report_stale_pickup(known, cid, thread, age_seconds, reason):
-    """Alert #684 at most once per 15m bucket when an unclaimed dispatch exceeds 300s."""
+    """Alert the live queue at most once per 15m bucket when a dispatch exceeds 300s."""
     now = datetime.now(timezone.utc)
     bucket = now.strftime("%Y%m%d-%H") + f"-{now.minute // 15}"
     digest = hashlib.sha256(f"{cid}:{reason}".encode("utf-8")).hexdigest()[:8]
@@ -1514,6 +1553,9 @@ def scan_dispatch_comments(now=None, known=()):
             continue
         unparsed[comment.get("id")] = refusal_reason(comment, now=now)
     evidence = {
+        "scan_issue": freebuff_queue.queue_id(),
+        "post_issue": freebuff_queue.queue_id(),
+        "history_issues": list(freebuff_queue.load().get("history") or ()),
         "scanned": len(comments),
         "owner": sum(1 for comment in comments if owner(comment)),
         "scanned_through": max((comment.get("id", 0) for comment in comments), default=0),
@@ -1774,7 +1816,7 @@ def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
 
 
 def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
-    """Poll #684 for new owner-approved dispatches and execute at most one unclaimed item.
+    """Poll the live queue for new owner-approved dispatches; execute at most one.
 
     ``unclaimed`` is an optional sink: a dispatch-shaped owner comment that the
     parser refuses is recorded in it as ``{id: reason}``. The watch reported "no
