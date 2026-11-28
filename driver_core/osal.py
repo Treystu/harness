@@ -46,6 +46,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import errno
 import threading
 import time
 import urllib.error
@@ -128,27 +129,30 @@ AUDIT_LOCK_POLL_MAX_SECONDS = 0.05
 _AUDIT_LOCK_CONTENTION = frozenset({13, 36})
 
 
-def _lock_windows(handle, lock_path, timeout):
-    """Take the byte lock, polling to ``timeout``; name the wait when it fails.
+#: What POSIX ``flock`` reports when another process holds the lock.
+_POSIX_LOCK_CONTENTION = frozenset(
+    {errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)})
 
-    ``LK_NBLCK`` returns at once and we poll, so the wait can be long without
-    the ten-second ceiling ``LK_LOCK`` imposes, and so a wait that really does
-    outlast the deadline fails with the lock, the timeout and the last OS error
-    in the message instead of a bare ``Errno 36``. The clock is ``perf_counter``
-    on purpose: tests mock ``time.monotonic`` to pin product budgets, and the
-    lock wait must not consume their scripted readings.
+
+def _wait_for_lock(acquire, lock_path, timeout, contention):
+    """Call ``acquire`` until it succeeds, ``contention`` or the deadline says so.
+
+    Polling rather than blocking is what makes the wait long on Windows (where
+    ``LK_LOCK`` stops after ten one-second attempts) and bounded on POSIX (where
+    a blocking ``flock`` would wait forever). A wait that really does outlast
+    the deadline fails with the lock, the timeout and the last OS error in the
+    message instead of a bare ``Errno 36``. The clock is ``perf_counter`` on
+    purpose: tests mock ``time.monotonic`` to pin product budgets, and the lock
+    wait must not consume their scripted readings.
     """
-    import msvcrt
-
     deadline = time.perf_counter() + timeout
     delay = AUDIT_LOCK_POLL_SECONDS
     while True:
         try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            acquire()
             return
         except OSError as exc:
-            if exc.errno not in _AUDIT_LOCK_CONTENTION:
+            if exc.errno not in contention:
                 raise
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
@@ -160,12 +164,32 @@ def _lock_windows(handle, lock_path, timeout):
             delay = min(delay * 2, AUDIT_LOCK_POLL_MAX_SECONDS)
 
 
+def _lock_windows(handle, lock_path, timeout):
+    """Take the Windows byte lock, waiting rather than sampling ten times."""
+    import msvcrt
+
+    def acquire():
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    _wait_for_lock(acquire, lock_path, timeout, _AUDIT_LOCK_CONTENTION)
+
+
+def _lock_posix(handle, lock_path, timeout):
+    """Take the POSIX advisory lock with the same bounded wait."""
+    import fcntl
+    _wait_for_lock(
+        lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB),
+        lock_path, timeout, _POSIX_LOCK_CONTENTION)
+
+
 @contextmanager
 def audit_path_lock(path, timeout=None):
     """Lock one audit path across threads and processes.
 
-    ``timeout`` bounds only the Windows byte-lock wait; the POSIX ``flock``
-    branch blocks and is left to the OS.
+    ``timeout`` bounds the lock wait on every platform, so a held sidecar is a
+    named failure rather than a silent one on Windows or an unbounded stall on
+    POSIX.
 
     All reads that establish an audit snapshot and writes based on that
     snapshot use the same persistent sidecar lock. The sidecar is not removed
@@ -208,7 +232,8 @@ def audit_path_lock(path, timeout=None):
             elif platform in ("linux", "darwin"):
                 import fcntl
 
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _lock_posix(handle, lock_path,
+                            AUDIT_LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
                 try:
                     yield
                 finally:
