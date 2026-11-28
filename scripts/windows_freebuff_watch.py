@@ -1413,13 +1413,22 @@ def _utc_stamp(moment):
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+#: G5 (spec #295 c.7231390117): supersession is computed in one sweep per tick
+#: and filed as ONE comment. The measured window carried 214 individual
+#: "superseded" filings, which is the churn this bounds.
+SUPERSESSION_BATCH = []
+#: Rows named in one sweep filing; past this the comment is labelled truncated.
+SUPERSESSION_ROW_CAP = 40
+
+
 def skipped_verdict(known, parsed, reason):
-    """File the verdict for a dispatch the watch deliberately did not run.
+    """Record the verdict for a dispatch the watch deliberately did not run.
 
     Measured 2026-11-25: the scan silently ``continue``d on superseded,
     cancelled and closed-episode rows, so on #684 "superseded" and "lost" read
     identically and the audit named exactly those dispatches as unaccounted for.
-    One durable verdict per dispatch, never repeated.
+    One durable checkpoint per dispatch, never repeated; the filings themselves
+    are batched by ``file_supersession_batch`` at the end of the sweep.
     """
     cid = parsed["comment_id"]
     lane = parsed.get("thread") or "unknown"
@@ -1437,8 +1446,38 @@ def skipped_verdict(known, parsed, reason):
         "filed_at": filed_at or None,
         "skipped_at": skipped_at,
     })
-    timing = f" (filed {filed_at}, dispositioned {skipped_at})" if filed_at else ""
-    issue_comment(f"Vision watch #{cid} / `{lane}`: superseded, no input sent. {reason}.{timing}")
+    SUPERSESSION_BATCH.append({"dispatch": cid, "lane": lane, "reason": reason,
+                               "filed_at": filed_at, "skipped_at": skipped_at})
+    return True
+
+
+def file_supersession_batch(batch=None):
+    """File one sweep comment for every dispatch dispositioned this tick (G5).
+
+    Returns the body it filed, or "" for an empty sweep. Past the row cap the
+    comment is labelled ``supersession-batch-truncated`` with the full count:
+    the filing stays bounded without hiding a row, because every disposition
+    already has its own durable ``skip-...json`` checkpoint.
+    """
+    rows = list(SUPERSESSION_BATCH if batch is None else batch)
+    if not rows:
+        return ""
+    if batch is None:
+        del SUPERSESSION_BATCH[:]
+    shown = rows[:SUPERSESSION_ROW_CAP]
+    lines = [
+        f"- #{row['dispatch']} / `{row['lane']}`: {row['reason']} "
+        f"(filed {row['filed_at'] or 'unknown'}, dispositioned {row['skipped_at']})"
+        for row in shown
+    ]
+    body = (f"Vision watch supersession sweep: {len(rows)} dispatch(es) dispositioned "
+            "without input; no execution cycle was consumed.\n" + "\n".join(lines))
+    if len(rows) > len(shown):
+        body += (f"\n- supersession-batch-truncated: {len(rows) - len(shown)} further "
+                 "disposition(s) carry their own skip-...json checkpoint and are not "
+                 "listed here.")
+    issue_comment(body)
+    return body
     return True
 
 
@@ -1591,6 +1630,14 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
 
 
 def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
+    """One sweep per tick; supersession filings are batched on the way out (G5)."""
+    try:
+        return _poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed, cancelled=cancelled)
+    finally:
+        file_supersession_batch()
+
+
+def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
     """Poll #684 for new owner-approved dispatches and execute at most one unclaimed item.
 
     ``unclaimed`` is an optional sink: a dispatch-shaped owner comment that the

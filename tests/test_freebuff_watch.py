@@ -2873,3 +2873,98 @@ class LaunchClaimTests(unittest.TestCase):
         self.assertEqual(mission["launch"]["thread_uuid"], self.UUID)
         self.assertEqual(mission["launch"]["model"], "Muse Spark 1.3 High")
         self.assertEqual(mission["prompt_sha256"], "deadbeef")
+
+
+class SupersessionSweepTests(unittest.TestCase):
+    """G5: the sweep dispositions in one filing per tick, not one per dispatch.
+
+    Measured on #844 at 2026-11-28T11:16Z: the drain of a superseded backlog
+    filed one "superseded, no input sent" comment per dispatch, twenty of them
+    inside one minute; the plan counted 214 in its window. The dispositions
+    were right and unreadable.
+    """
+
+    def setUp(self):
+        watch.SUPERSESSION_BATCH.clear()
+        self.addCleanup(watch.SUPERSESSION_BATCH.clear)
+
+    @staticmethod
+    def _parsed(cid, lane="315608d2"):
+        return {"comment_id": cid, "thread": lane, "kind": "restart",
+                "filed_at": "2026-11-24T10:50:17Z"}
+
+    def test_a_sweep_files_one_comment_naming_every_superseded_dispatch(self):
+        reason = "a newer restart for this lane supersedes this episode"
+        with patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment") as comment:
+            for cid in range(7240000001, 7240000021):
+                self.assertTrue(watch.skipped_verdict(known=set(), parsed=self._parsed(cid),
+                                                      reason=reason))
+            body = watch.file_supersession_batch()
+        comment.assert_called_once()
+        self.assertIn("20 dispatch(es) dispositioned without input", body)
+        for cid in range(7240000001, 7240000021):
+            self.assertIn(f"#{cid}", body)
+        self.assertNotIn("supersession-batch-truncated", body)
+        self.assertEqual(watch.SUPERSESSION_BATCH, [])
+
+    def test_an_empty_sweep_files_nothing(self):
+        with patch.object(watch, "issue_comment") as comment:
+            self.assertEqual(watch.file_supersession_batch(), "")
+        comment.assert_not_called()
+
+    def test_a_second_tick_does_not_refile_the_same_disposition(self):
+        reason = "the oversight cancelled this episode by name"
+        known = set()
+        with patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment") as comment:
+            self.assertTrue(watch.skipped_verdict(known, self._parsed(7240000001), reason))
+            self.assertFalse(watch.skipped_verdict(known, self._parsed(7240000001), reason))
+            body = watch.file_supersession_batch()
+        comment.assert_called_once()
+        self.assertIn("1 dispatch(es)", body)
+        self.assertEqual(body.count("#7240000001"), 1)
+
+    def test_a_sweep_past_the_cap_is_labelled_and_counts_the_remainder(self):
+        rows = [{"dispatch": cid, "lane": "315608d2", "reason": "superseded",
+                 "filed_at": "2026-11-24T10:50:17Z",
+                 "skipped_at": "2026-11-28T13:30:00Z"}
+                for cid in range(7240000001, 7240000046)]
+        with patch.object(watch, "issue_comment") as comment:
+            body = watch.file_supersession_batch(rows)
+        comment.assert_called_once()
+        self.assertIn("45 dispatch(es)", body)
+        self.assertIn("supersession-batch-truncated: 5 further", body)
+        self.assertEqual(body.count("- #"), watch.SUPERSESSION_ROW_CAP)
+
+    def test_one_poll_with_a_superseded_row_files_the_sweep_not_a_row(self):
+        now = datetime(2026, 11, 24, 23, 0, tzinfo=timezone.utc)
+        older = {
+            "id": 7129310215, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T10:50:17Z",
+            "body": ("RESTART DISPATCH — Lane 1, episode L1-STOP-974\n"
+                     'Action for the runner: restart with "continue in full".\n'),
+        }
+        newer = dict(older, id=7145072019, created_at="2026-11-24T21:32:47Z",
+                     body=("RESTART DISPATCH — Lane 1, episode L1-STOP-1014\n"
+                           'Runner action requested: restart with "continue in full".\n'))
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, watch.SESSIONS[watch.THREAD][0])
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                 patch.object(watch, "api", return_value=[older, newer]), \
+                 patch.object(watch, "guard_approval", Mock()), \
+                 patch.object(watch, "desktop_idle", lambda: True), \
+                 patch.object(watch, "foreground_blocker", return_value=None), \
+                 patch.object(watch, "checkpoint", Mock()), \
+                 patch.object(watch, "issue_comment") as comment, \
+                 patch.object(watch, "advance_cursor", Mock()), \
+                 runtime_present(), \
+                 patch.object(watch, "execute", Mock(return_value=0)):
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+        sweeps = [call.args[0] for call in comment.call_args_list
+                  if call.args and str(call.args[0]).startswith("Vision watch supersession sweep")]
+        self.assertEqual(len(sweeps), 1)
+        self.assertIn("#7129310215", sweeps[0])
+        self.assertFalse(any(str(call.args[0]).startswith("Vision watch #7129310215 /")
+                             for call in comment.call_args_list if call.args))
