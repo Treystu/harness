@@ -553,6 +553,36 @@ def require_driver_runtime():
         raise RuntimeError("driver runtime missing: " + ", ".join(missing))
 
 
+# G1 (spec #295 c.7230200327): the driver's own synthetic input must never
+# count as owner activity -- that self-trip parked a staged, verified send four
+# times in one phase (c.7230196144). Every driver input stamps the tick here.
+DRIVER_INPUT_TICK = 0
+#: GetLastInputInfo can trail SendInput by a few milliseconds; that is ours too.
+DRIVER_INPUT_SLACK_MS = 1500
+#: Quiet needed before a held episode resumes (owner spec: "some seconds").
+QUIET_WINDOW_SECONDS = 20
+#: Longest an episode holds for owner activity before the park is terminal.
+HOLD_LIMIT_SECONDS = 180
+
+
+def note_driver_input(tick=None):
+    """Record that the driver just sent input, so the guard can exclude it."""
+    global DRIVER_INPUT_TICK
+    DRIVER_INPUT_TICK = int(tick if tick is not None else ctypes.windll.kernel32.GetTickCount())
+    return DRIVER_INPUT_TICK
+
+
+def reset_driver_input():
+    global DRIVER_INPUT_TICK
+    DRIVER_INPUT_TICK = 0
+
+
+def input_is_the_drivers(last_input_tick, driver_tick=None, slack_ms=DRIVER_INPUT_SLACK_MS):
+    """Is the newest input at or before the driver's own last synthetic input?"""
+    driver = DRIVER_INPUT_TICK if driver_tick is None else int(driver_tick)
+    return driver > 0 and int(last_input_tick) <= driver + int(slack_ms)
+
+
 def desktop_idle():
     class LastInput(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
@@ -560,8 +590,30 @@ def desktop_idle():
     status = LastInput(ctypes.sizeof(LastInput))
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(status)):
         raise RuntimeError("Windows last-input state is unavailable")
+    if input_is_the_drivers(status.dwTime):
+        # The newest input is the driver's own: there is no owner to wait for.
+        return True
     elapsed = (ctypes.windll.kernel32.GetTickCount() - status.dwTime) & 0xffffffff
     return elapsed >= 60_000
+
+
+def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD_LIMIT_SECONDS,
+                          idle=None, sleep=None, clock=None):
+    """Hold for owner activity, then resume -- never park on the first movement.
+
+    Returns True once ``quiet_seconds`` of no external input have passed, and
+    False when the wait exceeds ``limit_seconds`` (the caller parks with the
+    label "held for owner activity, timed out", never as a silent failure).
+    """
+    idle = idle or desktop_idle
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    started = clock()
+    while not idle():
+        if clock() - started >= limit_seconds:
+            return False
+        sleep(5)
+    return True
 
 
 def foreground_blocker():

@@ -2549,3 +2549,68 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertIsInstance(result["pickup_seconds"], int)
         self.assertGreaterEqual(result["pickup_seconds"], 0)
         self.assertEqual(result["execution_seconds"], 0)
+
+
+class ActivityGuardAttributionTests(unittest.TestCase):
+    """G1: the driver's own input is not owner activity, and hold is not park."""
+
+    def setUp(self):
+        watch.reset_driver_input()
+        self.addCleanup(watch.reset_driver_input)
+
+    def test_the_drivers_own_input_is_never_owner_activity(self):
+        watch.note_driver_input(1_000)
+        self.assertTrue(watch.input_is_the_drivers(1_000))
+        # SendInput can land a few ms after the stamp the driver took.
+        self.assertTrue(watch.input_is_the_drivers(1_900))
+        # A genuinely later owner event is not ours.
+        self.assertFalse(watch.input_is_the_drivers(4_000))
+
+    def test_without_any_driver_input_nothing_is_attributed(self):
+        self.assertFalse(watch.input_is_the_drivers(1_000))
+
+    def test_a_held_episode_resumes_after_the_quiet_window(self):
+        states = iter([False, False, True])
+        sleeps, now = [], [0.0]
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        self.assertTrue(watch.wait_for_quiet_window(
+            idle=lambda: next(states), sleep=sleep, clock=lambda: now[0]))
+        self.assertEqual(len(sleeps), 2)
+
+    def test_a_wait_past_the_limit_parks_with_the_named_label(self):
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        self.assertFalse(watch.wait_for_quiet_window(
+            limit_seconds=11, idle=lambda: False, sleep=sleep, clock=lambda: now[0]))
+
+    def _owner(self):
+        class _Audit:
+            def __init__(self):
+                self.records = []
+
+            def append(self, kind, **fields):
+                self.records.append(dict(kind=kind, **fields))
+
+        return type("Owner", (), {"audit": _Audit()})()
+
+    def test_the_dispatch_holds_before_input_instead_of_parking_at_once(self):
+        owner = self._owner()
+        with patch.object(watch, "wait_for_quiet_window", return_value=True) as hold:
+            Dispatch.hold_for_owner(owner, "send", "before input")
+        hold.assert_called_once_with()
+        self.assertEqual(owner.audit.records[0]["kind"], "hold")
+        self.assertEqual(owner.audit.records[0]["step_id"], "send")
+
+    def test_a_timed_out_hold_parks_naming_the_reason(self):
+        owner = self._owner()
+        with patch.object(watch, "wait_for_quiet_window", return_value=False):
+            with self.assertRaises(RuntimeError) as raised:
+                Dispatch.hold_for_owner(owner, "send", "before input")
+        self.assertIn("held for owner activity, timed out", str(raised.exception))

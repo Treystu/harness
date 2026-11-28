@@ -875,6 +875,21 @@ class Dispatch:
         current = self.window.api.foreground()
         raise RuntimeError(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
 
+    def hold_for_owner(self, step, where):
+        """G1: genuine owner input HOLDS the episode; it does not park it.
+
+        The guard stays (the driver never fights the owner), but the first
+        mouse move no longer terminates a staged, verified send: the episode
+        waits for a quiet window and then resumes unattended. Only a wait past
+        the hold limit parks, and that park names itself.
+        """
+        from .windows_freebuff_watch import wait_for_quiet_window
+
+        self.audit.append("hold", step_id=step,
+                          reason=f"owner activity {where}; waiting for a quiet window")
+        if not wait_for_quiet_window():
+            raise RuntimeError(f"held for owner activity, timed out {where}")
+
     def focus(self, action, params):
         hwnd = self.window.require_window()
         if params["title"] not in (TITLE, self.window.title):
@@ -883,7 +898,7 @@ class Dispatch:
             from .windows_freebuff_watch import desktop_idle
 
             if not desktop_idle():
-                raise RuntimeError("desktop activity resumed before taking FreeBuff focus")
+                self.hold_for_owner("focus", "before taking FreeBuff focus")
         if not activate_exact(hwnd, self.window.api.foreground):
             raise RuntimeError("Windows did not grant exact FreeBuff foreground")
         self.require_foreground()
@@ -992,13 +1007,15 @@ class Dispatch:
 
     def act(self, step, action, params):
         if self.standing:
-            from .windows_freebuff_watch import desktop_idle, guard_approval
+            from .windows_freebuff_watch import desktop_idle, guard_approval, note_driver_input
 
             guard_approval()
             if not desktop_idle():
-                raise RuntimeError("owner desktop activity resumed before input")
+                self.hold_for_owner(step, "before input")
         grant = Consent(True, action.name, params, by=f"operator:freebuff-{self.thread}")
         result = self.driver.executor.execute(action.name, params, consent=grant, step_id=step)
+        # Our own input must not read back as owner activity on the next guard.
+        note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
 
