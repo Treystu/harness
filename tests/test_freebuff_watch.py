@@ -3048,5 +3048,22 @@ class BootResidencyTests(unittest.TestCase):
         self.assertEqual(comments, [])
 
     def test_a_ledger_read_failure_does_not_break_the_tick(self):
-        with patch.object(watch, "checkpoints", Mock(side_effect=RuntimeError("api down"))):
+        with patch.object(watch, "record_boot_residency",
+                          Mock(side_effect=RuntimeError("api down"))):
             self.assertEqual(watch.boot_self_check(set()), "boot-unknown")
+
+    def test_an_unreadable_ledger_is_unknown_not_a_first_boot(self):
+        """A transport failure must not be read as "no record exists": that
+        would file a first boot nobody observed (CI has no ledger access)."""
+        store = {}
+        writes, comments = [], []
+        with patch.object(watch, "registration_state", lambda: "present"), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: writes.append(name)), \
+                patch.object(watch, "read_checkpoint",
+                             Mock(side_effect=OSError("no route to host"))), \
+                patch.object(watch, "issue_comment", comments.append):
+            state = watch.record_boot_residency(store, now=self.NOW, marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-unknown")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])

@@ -799,8 +799,12 @@ def record_boot_residency(known, *, now=None, marker=_UNSET_BOOT, registration=N
         prior = read_checkpoint(BOOT_RECORD)
     except RuntimeError as error:
         if "is not readable" not in str(error):
-            raise
+            # A ledger that cannot be read is not a ledger without a record:
+            # filing a boot here would claim a resume nobody observed.
+            return "boot-unknown"
         prior = None
+    except Exception:  # noqa: BLE001 - any transport failure is "unknown"
+        return "boot-unknown"
     if not isinstance(prior, dict):
         checkpoint(BOOT_RECORD, {"state": "boot-first-seen", "boot": marker})
         issue_comment(f"Vision watch {CUTOVER} boot check: first boot recorded ({marker}).")
@@ -823,7 +827,7 @@ def boot_self_check(known):
     """
     try:
         return record_boot_residency(known)
-    except RuntimeError:
+    except Exception:  # noqa: BLE001 - a self-check never fails a tick
         return "boot-unknown"
 
 
