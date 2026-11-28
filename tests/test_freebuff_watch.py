@@ -3136,3 +3136,89 @@ class BootResidencyTests(unittest.TestCase):
         self.assertEqual(state, "boot-first-seen")
         checkpoint_mock.assert_called_once()
         comment_mock.assert_called_once()
+
+
+class ClaimSourceIsPostTargetTests(unittest.TestCase):
+    """Measured 2026-11-28: heartbeats posted on #844 while the census read #684.
+
+    A heartbeat that watches a different issue than it reports on cannot be
+    evidence of anything, so the invariant pinned here is not the number: the
+    claim scan reads the queue the heartbeat posts on, and says so.
+    """
+
+    def _queue(self, tmp, current=844, history=(843, 684)):
+        path = Path(tmp) / "queue.json"
+        path.write_text(json.dumps({"current": current, "history": list(history)}),
+                        encoding="utf-8")
+        return path
+
+    def test_the_claim_scan_reads_the_live_queue_and_never_a_retired_one(self):
+        live = {
+            "id": 7300000001,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-28T21:00:00Z",
+            "body": "oversight note on the live queue",
+            "issue_url": "https://api.github.com/repos/Treystu/harness/issues/844",
+        }
+        retired = {
+            "id": 7300000002,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-28T21:00:01Z",
+            "body": "a dispatch nobody may claim from a retired queue",
+            "issue_url": "https://api.github.com/repos/Treystu/harness/issues/684",
+        }
+        endpoints = []
+
+        def fake_conditional(endpoint, etag=None):
+            endpoints.append(endpoint)
+            return [live, retired], None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            queue_path = self._queue(tmp)
+            with patch.dict("os.environ", {
+                    "HARNESS_DRIVER_MONITOR_STATE": str(Path(tmp) / "monitor.json"),
+                    "HARNESS_FREEBUFF_QUEUE_STATE": str(queue_path)}), \
+                    patch.object(watch, "api_conditional", side_effect=fake_conditional), \
+                    patch.object(watch, "api", return_value=[]):
+                comments = watch._sync_issue_comments(since_floor="2026-11-24T00:20:00Z")
+        self.assertTrue(endpoints)
+        self.assertEqual({item["id"] for item in comments}, {live["id"]})
+        self.assertTrue(all("/issues/844/" in endpoint for endpoint in endpoints),
+                        f"a retired queue was read: {endpoints}")
+
+    def test_the_census_names_the_issue_it_scanned_and_the_one_it_posts_on(self):
+        live = [{
+            "id": 7300000003,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-28T21:01:00Z",
+            "body": "oversight note",
+            "issue_url": "https://api.github.com/repos/Treystu/harness/issues/844",
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            queue_path = self._queue(tmp)
+            with patch.dict("os.environ", {
+                    "HARNESS_DRIVER_MONITOR_STATE": str(Path(tmp) / "monitor.json"),
+                    "HARNESS_FREEBUFF_QUEUE_STATE": str(queue_path)}), \
+                    patch.object(watch, "_sync_issue_comments", return_value=live), \
+                    patch.object(watch, "advance_cursor", side_effect=lambda evidence, known=(): evidence):
+                _comments, evidence = watch.scan_dispatch_comments(now=datetime(2026, 11, 28, 21, 5, tzinfo=timezone.utc))
+                self.assertEqual(evidence["scan_issue"], 844)
+                self.assertEqual(evidence["post_issue"], evidence["scan_issue"])
+                self.assertIn(843, evidence["history_issues"])
+                rendered = watch.describe_scan(evidence)
+                self.assertIn("scan=#844 post=#844", rendered)
+                with patch.object(watch, "checkpoint"), \
+                        patch.object(watch, "issue_comment",
+                                     return_value={"queue_issue": 844}) as posted:
+                    watch.heartbeat(set(), "dynamic oversight dispatch active", evidence)
+                self.assertIn("scan=#844 post=#844", posted.call_args[0][0])
+
+    def test_a_heartbeat_that_lands_elsewhere_names_the_mismatch(self):
+        with patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment",
+                             side_effect=[{"queue_issue": 843}, {"queue_issue": 843}]) as posted:
+            watch.heartbeat({"heartbeat-mismatch"}, "dynamic oversight dispatch active",
+                            {"scan_issue": 844, "post_issue": 844, "owner": 1,
+                             "scanned_through": 7300000003, "dispatches": 0, "claimable": 0})
+        self.assertEqual(posted.call_count, 2)
+        self.assertIn("POST TARGET MISMATCH", posted.call_args[0][0])
