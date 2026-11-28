@@ -509,6 +509,28 @@ class ClippedGlyphRivalTests(unittest.TestCase):
             "SCMessenger Audit Lar", "SCMessenger Fresh Re", "SCMessenger"))
         self.assertFalse(Dispatch.same_clipped_row("Lane 1", "Lane 12", "Lane 1"))
 
+    def test_a_foreign_draft_in_the_pinned_session_parks_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "send"
+            out.mkdir()
+            (Path(tmp) / "foreign-staged-send-only.json").write_text(json.dumps({
+                "thread": "9ecc3453",
+                "excerpt": "onetooneregressionbetweenpublishednumericrangesandthecontrols",
+            }), encoding="utf-8")
+            d = object.__new__(Dispatch)
+            d.phase = "send"
+            d.thread = "9ecc3453"
+            d.output = out
+            d.text = "continue in full"
+            d.audit = Mock()
+            d.frame = Mock(return_value=object())
+            d.saw_text = Mock(return_value=True)
+            d.require_foreground = Mock(return_value=1)
+            with self.assertRaises(RuntimeError) as ctx:
+                d.identity_by_continuation()
+        self.assertIn("foreign staged draft", str(ctx.exception))
+        self.assertIn("nothing was sent", str(ctx.exception))
+
     def test_a_sole_clipped_row_under_the_lane_project_is_picked_on_sight(self):
         dispatch = object.__new__(Dispatch)
         dispatch.label = "Lane 2"

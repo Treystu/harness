@@ -3490,11 +3490,17 @@ class Dispatch:
                 if self.saw_text("send-identity-foreign", self.frame("send-identity"),
                                  COMPOSER_TEXT, excerpt):
                     self.require_foreground()
-                    self.audit.append("verification", step_id="active-session-id",
-                                      route_fallback="foreign-staged-draft",
-                                      thread=self.thread, project=self.project,
-                                      pinned_uuid=pinned)
-                    return True
+                    self.audit.append("escalation", step_id="send-identity-foreign-present",
+                                      thread=self.thread, excerpt=excerpt[:80])
+                    # A foreign draft in this session's composer is not this lane's
+                    # continuation. Sending the continuation on top of it, or
+                    # treating the draft as the lane's identity, is how a send can
+                    # carry someone else's text: the honest end here is a named
+                    # refusal that leaves the draft untouched.
+                    raise RuntimeError(
+                        "the pinned session's composer holds a foreign staged draft "
+                        f"({excerpt[:60]!r}), not this lane's approved continuation; "
+                        "the draft is preserved and nothing was sent")
         if not self.text:
             return False
         if not self.saw_text("send-identity-draft", self.frame("send-identity"),
@@ -4298,7 +4304,11 @@ def main():
         except (OSError, UnicodeDecodeError, ValueError) as error:
             parser.error(f"the standing prompt file could not be read: {error}")
         dispatch.text = prompt_text
-    dispatch.allow_navigation = args.phase in {"prepare", "send", "vision-resume"}
+    # Send must not navigate: re-walking the sidebar after select has already
+    # proved this lane is how the send drifted into another conversation
+    # (measured 2026-11-28, dyn-7238668752: send-identity read a foreign draft
+    # after the highlight walk crossed Harness, SCMessenger and Agensi rows).
+    dispatch.allow_navigation = args.phase in {"prepare", "vision-resume"}
     dispatch.phase = args.phase
     try:
         if args.phase == "open":

@@ -745,6 +745,12 @@ def install_laptop_watch(
         ctl["driver_root"] = driver_root
         ctl["updated_at"] = _utc_now()
         ctl["updated_by"] = "install"
+    # A control.json written before the queue rolled over keeps its old
+    # dispatch_issue forever, because the defaults above only seed a new file.
+    # Measured 2026-11-28: the live queue was #844 while control.json still said
+    # 684, the capped issue, so any consumer that reads the field instead of the
+    # queue file targets a queue that cannot accept a comment.
+    ctl["dispatch_issue"] = int(dispatch_issue(ctl))
     _atomic_write_json(control_path(), ctl)
     task_registered = _register_watch_task(vbs)
     return {
