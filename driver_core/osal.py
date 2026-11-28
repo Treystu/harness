@@ -211,11 +211,14 @@ def audit_path_lock(path, timeout=None):
         os.makedirs(directory, exist_ok=True)
 
     with thread_lock:
+        # The sidecar is never seeded and never removed. Seeding it was a race:
+        # two appenders could both find it empty and write byte 0, and the
+        # loser's write landed on the byte the winner had just locked - measured
+        # 2026-11-28 as `handle.flush()` raising `PermissionError: [Errno 13]` in
+        # a spawned appender that exited 1. The byte bought nothing:
+        # ``msvcrt.locking`` locks byte 0 of an empty file perfectly well, and
+        # POSIX ``flock`` needs no byte at all.
         with open(lock_path, "a+b") as handle:
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"\0")
-                handle.flush()
             handle.seek(0)
 
             platform = platform_name()

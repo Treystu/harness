@@ -35,6 +35,18 @@ def _append_audit_record_in_process(path, start, results, kind):
         raise
 
 
+def _hold_raw_byte_lock(sidecar, ready):
+    """Hold byte 0 of an already-known sidecar without seeding it."""
+    import msvcrt
+
+    with open(sidecar, "a+b") as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        ready.set()
+        time.sleep(1.5)
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def _hold_audit_lock_in_process(path, seconds, ready):
     with audit_path_lock(path):
         ready.set()
@@ -703,6 +715,29 @@ class AuditLockWaitTests(unittest.TestCase):
                            "the old one-shot LK_LOCK budget was not exercised")
         self.assertEqual(record["seq"], 0)
         self.assertEqual(len(AuditLog(self.path).read_all()), 1)
+
+    @unittest.skipUnless(os.name == "nt", "byte-range locks are a Windows concern")
+    def test_seeding_the_sidecar_is_not_a_race(self):
+        """Measured 2026-11-28: a spawned appender died with
+        `PermissionError: [Errno 13]` at `handle.flush()` while seeding the
+        sidecar, because another child already held the byte it was writing.
+        An empty sidecar can still be locked, so a failed seed is not an error."""
+        sidecar = os.path.normcase(
+            os.path.realpath(os.path.abspath(self.path))) + ".lock"
+        open(sidecar, "wb").close()  # empty: the seeding path runs
+        context = multiprocessing.get_context("spawn")
+        ready = context.Event()
+        holder = context.Process(target=_hold_raw_byte_lock, args=(sidecar, ready))
+        holder.start()
+        self.addCleanup(lambda: (holder.terminate(), holder.join(timeout=10)))
+        self.assertTrue(ready.wait(timeout=30), "the raw lock holder never started")
+        started = time.monotonic()
+        with audit_path_lock(self.path):
+            held_for = time.monotonic() - started
+        holder.join(timeout=30)
+        self.assertEqual(holder.exitcode, 0)
+        self.assertGreaterEqual(held_for, 0.5,
+                                "the lock was taken while another process held it")
 
     def test_a_wait_past_the_deadline_is_named_not_silent(self):
         self._start_holder(3.0)
