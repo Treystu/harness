@@ -2771,3 +2771,105 @@ class RendererReacquisitionTests(unittest.TestCase):
         self.assertEqual(owner.search_renderer, 222)
         self.assertEqual([post[2] for post in user.posts],
                          [ord("L"), ord("a"), ord("n"), ord("e")])
+
+
+class LaunchDispatchTests(unittest.TestCase):
+    """G7: a launch dispatch declares project, title, thread UUID, model and lane."""
+
+    NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+    UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
+
+    def _comment(self, body, created="2026-11-28T11:30:00Z", cid=991000):
+        return {"id": cid, "user": {"id": watch.OWNER_ID}, "created_at": created, "body": body}
+
+    def _body(self, **overrides):
+        fields = {"Project": "lane-seven", "Title": "Lane Seven", "Thread": self.UUID,
+                  "Model": "Muse Spark 1.3 High", "Lane": "Lane 7"}
+        fields.update(overrides)
+        lines = [f"{key}: {value}" for key, value in fields.items() if value is not None]
+        return "## LAUNCH DISPATCH - Lane 7\n\n" + "\n".join(lines) + "\n"
+
+    def test_a_complete_launch_carries_every_declared_field(self):
+        parsed = watch.parse_dynamic_dispatch(self._comment(self._body()), now=self.NOW)
+        self.assertEqual(parsed["kind"], "launch")
+        self.assertEqual(parsed["thread"], self.UUID)
+        self.assertEqual(parsed["project"], "lane-seven")
+        self.assertEqual(parsed["missing"], [])
+
+    def test_a_partial_launch_names_what_it_is_missing(self):
+        parsed = watch.parse_dynamic_dispatch(
+            self._comment(self._body(Thread=None)), now=self.NOW)
+        self.assertEqual(parsed["kind"], "launch")
+        self.assertEqual(parsed["missing"], ["Thread"])
+
+    def test_a_non_owner_launch_is_never_claimed(self):
+        comment = self._comment(self._body())
+        comment["user"] = {"id": 1}
+        self.assertIsNone(watch.parse_dynamic_dispatch(comment, now=self.NOW))
+
+    def test_a_launch_past_its_claim_window_is_not_claimable(self):
+        comment = self._comment(self._body(), created="2026-11-26T11:30:00Z")
+        self.assertIsNone(watch.parse_dynamic_dispatch(comment, now=self.NOW))
+
+
+class LaunchClaimTests(unittest.TestCase):
+    """The claim path resolves the registered prompt, or parks by name."""
+
+    UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
+
+    def setUp(self):
+        self.state_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.state_dir, ignore_errors=True))
+
+    def _parsed(self, **overrides):
+        parsed = {"kind": "launch", "comment_id": 991001, "filed_at": "2026-11-28T11:30:00Z",
+                  "digest": "digest", "project": "lane-seven", "title": "Lane Seven",
+                  "thread": self.UUID, "model": "Muse Spark 1.3 High", "lane": "Lane 7",
+                  "missing": []}
+        parsed.update(overrides)
+        return parsed
+
+    def test_an_unregistered_lane_parks_named_and_sends_nothing(self):
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve",
+                             side_effect=watch.standing_prompts.PromptMissing(
+                                 "Lane 7", "no-prompt-registered", "no lane-7.md")), \
+                patch.object(watch, "checkpoint") as checkpoint, \
+                patch.object(watch, "issue_comment") as comment, \
+                patch.object(watch, "execute") as execute:
+            ran = watch._claim_launch(self._parsed(), set(), self.state_dir)
+        self.assertTrue(ran)
+        execute.assert_not_called()
+        self.assertIn("no-prompt-registered", checkpoint.call_args.args[0])
+        self.assertIn("no-prompt-registered", comment.call_args.args[0])
+
+    def test_a_partial_launch_parks_under_the_shape_label(self):
+        with patch.object(watch, "checkpoint") as checkpoint, \
+                patch.object(watch, "issue_comment") as comment, \
+                patch.object(watch, "execute") as execute:
+            ran = watch._claim_launch(self._parsed(missing=["Thread"]), set(), self.state_dir)
+        self.assertTrue(ran)
+        execute.assert_not_called()
+        self.assertIn("launch-shape-refused", checkpoint.call_args.args[0])
+        self.assertIn("Thread", comment.call_args.args[0])
+
+    def test_a_complete_launch_claims_and_delivers_the_registered_prompt(self):
+        prompt = {"lane": "Lane 7", "slug": "lane-7", "file": "lane-7.md",
+                  "text": "continue in full", "sha256": "deadbeef"}
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve", return_value=prompt), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment"), \
+                patch.object(watch, "execute", return_value=False) as execute:
+            ran = watch._claim_launch(self._parsed(), set(), self.state_dir)
+        self.assertTrue(ran)
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["thread"], "lane-seven")
+        self.assertEqual(mission["phases"], ("launch",))
+        self.assertEqual(mission["text"], "continue in full")
+        self.assertEqual(mission["launch"]["thread_uuid"], self.UUID)
+        self.assertEqual(mission["launch"]["model"], "Muse Spark 1.3 High")
+        self.assertEqual(mission["prompt_sha256"], "deadbeef")

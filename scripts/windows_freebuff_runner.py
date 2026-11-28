@@ -305,7 +305,11 @@ def _platform_state_lines(stdout):
     return [line.strip() for line in (stdout or "").splitlines() if line.strip().startswith("Platform state:")]
 
 
-def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None):
+def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None,
+               env=None):
+    """Run each phase in its own trusted child, forwarding ``env`` to it (G7 uses
+    this to hand the declared launch identity to the launch phase)."""
+    child_env = {**os.environ, **(env or {})} if env else None
     for phase in phases:
         budget = _phase_deadline(phase, timeout)
         audit.append("verification", step_id=f"phase-budget-{phase}", seconds=budget)
@@ -315,7 +319,7 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                    "-Evidence", str(output / phase), *(["-Standing"] if standing else []),
                    *(["-TextFile", str(text_file)] if text_file else [])]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   **_hidden_subprocess_kwargs())
+                                   env=child_env, **_hidden_subprocess_kwargs())
         try:
             stdout, stderr = process.communicate(timeout=budget)
         except subprocess.TimeoutExpired as cause:
@@ -480,8 +484,15 @@ def execute(output, number, mission, digest, bystanders):
             # Never a gate: this dispatch does not touch that lane, and the
             # before/after pixel comparison still records whether it moved.
             t5_before = observe_bystander(output, audit, "before")
+        launch = mission.get("launch") or {}
+        launch_env = ({"HARNESS_LAUNCH_PROJECT": str(launch.get("project") or ""),
+                       "HARNESS_LAUNCH_TITLE": str(launch.get("title") or ""),
+                       "HARNESS_LAUNCH_THREAD": str(launch.get("thread_uuid") or ""),
+                       "HARNESS_LAUNCH_MODEL": str(launch.get("model") or "")}
+                      if launch else None)
         if not run_phases(output, mission["thread"], audit, phases, standing=mission.get("standing", False),
-                          timeout=mission.get("phase_timeout"), text_file=text_file):
+                          timeout=mission.get("phase_timeout"), text_file=text_file,
+                          env=launch_env):
             fallback = mission.get("fallback")
             if not fallback:
                 # The child proved the session's identity and then found its turn
@@ -541,11 +552,13 @@ def execute(output, number, mission, digest, bystanders):
             note = f" Evidence upload failed: {error}"
         completed_at = _utc_iso_now()
         latency_note = _pickup_latency_note(filed_at, claimed_at, completed_at)
-        prefix = (
-            f"Vision standing restart log (Rule 7183684276) / `{mission['thread']}`: {state}."
-            if mission.get("skip_pre_ack")
-            else f"Vision restart result #{dispatch_id} / `{mission['thread']}`: {state}."
-        )
+        label = (mission.get("launch") or {}).get("project") or mission["thread"]
+        if mission.get("launch"):
+            prefix = f"Vision launch result #{dispatch_id} / `{label}`: {state}."
+        elif mission.get("skip_pre_ack"):
+            prefix = f"Vision standing restart log (Rule 7183684276) / `{label}`: {state}."
+        else:
+            prefix = f"Vision restart result #{dispatch_id} / `{label}`: {state}."
         post_queue_comment(
             f"{prefix} Evidence: "
             + " ".join(f"[{index}]({url})" for index, url in enumerate(links, start=1)) + note + latency_note)

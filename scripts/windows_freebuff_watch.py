@@ -1085,6 +1085,125 @@ def filed_on_issue(comments, dispatch_id):
     return any(pattern.search(comment.get("body") or "") for comment in comments)
 
 
+# G7: a launch is a first-class dispatch, not a restart with a project name.
+# Its identity -- project, title, full thread UUID, model -- is declared before
+# any input, and its first input is the lane's registered standing prompt.
+LAUNCH_BANNER = re.compile(
+    "^" + _MD_PREFIX + r"(?:VISION\s+)?LAUNCH\s+DISPATCH\b", re.I | re.M)
+LAUNCH_FIELDS = (("project", "Project"), ("title", "Title"), ("thread", "Thread"),
+                 ("model", "Model"), ("lane", "Lane"))
+
+
+def launch_dispatch(comment, now=None):
+    """Read an owner-filed LAUNCH DISPATCH as declared identity plus its lane.
+
+    A partial dispatch is returned with ``missing`` naming the fields oversight
+    still owes, so the tick parks it by name instead of reporting an empty
+    queue; only a complete one reaches the claim path.
+    """
+    if not owner(comment):
+        return None
+    body = _comment_body(comment).strip()
+    if not body or not LAUNCH_BANNER.search(body):
+        return None
+    now = now or datetime.now(timezone.utc)
+    created = comment.get("created_at")
+    if created:
+        created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        if now - created_at > timedelta(hours=24):
+            return None
+    fields = {}
+    for key, label in LAUNCH_FIELDS:
+        match = re.search("^" + _MD_PREFIX + label + r"\s*:\s*(.+)$", body, re.I | re.M)
+        fields[key] = match.group(1).strip().strip("`") if match else ""
+    return {
+        "kind": "launch",
+        "comment_id": comment.get("id"),
+        "filed_at": comment.get("created_at") or "",
+        "digest": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        **fields,
+        "missing": [label for key, label in LAUNCH_FIELDS if not fields[key]],
+    }
+
+
+def _claim_launch(parsed, known, state_dir):
+    """Claim one launch dispatch, or park it by name; returns True when it ran."""
+    cid = parsed["comment_id"]
+    project = parsed.get("project") or "unstated"
+    if parsed.get("missing"):
+        name = f"parked-launch-{cid}-launch-shape-refused.json"
+        if name in known:
+            return False
+        checkpoint(name, {"dispatch": cid, "project": project,
+                          "state": "parked: launch-shape-refused",
+                          "missing": parsed["missing"]})
+        if isinstance(known, set):
+            known.add(name)
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` parked: launch-shape-refused - the "
+            f"dispatch is missing {', '.join(parsed['missing'])}. No input was sent.")
+        return True
+    try:
+        prompt = standing_prompts.resolve(runtime_root(), parsed["lane"])
+        slug = prompt["slug"]
+    except standing_prompts.PromptMissing as error:
+        slug = "lane"
+        name = f"parked-launch-{cid}-{error.reason}.json"
+        if name in known:
+            return False
+        checkpoint(name, {"dispatch": cid, "project": project, "lane": error.lane,
+                          "state": f"parked: {error.reason}", "detail": error.detail})
+        if isinstance(known, set):
+            known.add(name)
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` parked: {error.reason} - "
+            f"{error.detail}. No input was sent.")
+        return True
+    item = f"dyn-{cid}-{slug}"
+    if claim_settled(known, item):
+        return False
+    require_driver_runtime()
+    if not desktop_idle():
+        heartbeat(known, "waiting for owner desktop idle before launching a lane", current_evidence())
+        return False
+    guard_approval()
+    checkpoint(f"claim-{item}.json",
+               {"dispatch": cid, "project": project, "sha256": parsed["digest"]})
+    if isinstance(known, set):
+        known.add(f"claim-{item}.json")
+    issue_comment(
+        f"Vision watch ack #{cid} / launch `{project}`: identity declared "
+        f"({parsed['title']} / {parsed['thread']}); delivering the registered prompt "
+        f"`{slug}` verbatim.")
+    mission = {
+        "thread": project,
+        "dispatch": cid,
+        "standing": False,
+        "skip_pre_ack": True,
+        "phases": ("launch",),
+        "phase_timeout": 900,
+        "text": prompt["text"],
+        "prompt_file": prompt["file"],
+        "prompt_sha256": prompt["sha256"],
+        "launch": {"project": project, "title": parsed["title"],
+                   "thread_uuid": parsed["thread"], "model": parsed["model"],
+                   "lane": parsed["lane"]},
+    }
+    out = state_dir / item
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        state = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
+    except UncertainDriverExit as error:
+        checkpoint(f"interlock-{item}.json", {"dispatch": cid, "state": str(error)})
+        issue_comment(f"Vision watch desktop interlock #{cid} / launch `{project}`. {error}")
+        state = "parked with desktop interlock"
+    except (OSError, RuntimeError) as error:
+        state = f"parked after claim: {error}"
+        issue_comment(f"Vision watch #{cid} / launch `{project}` {state}.")
+    checkpoint(f"result-{item}.json", {"dispatch": cid, "project": project, "state": state})
+    return True
+
+
 def parse_dynamic_dispatch(comment, now=None):
     """Validate an owner-filed VISION-DISPATCH or RESTART DISPATCH comment under cutover bounds."""
     if not owner(comment):
@@ -1111,6 +1230,9 @@ def parse_dynamic_dispatch(comment, now=None):
             "filed_at": filed_at,
             "digest": digest,
         }
+    launch = launch_dispatch(comment, now=now)
+    if launch is not None:
+        return launch
     # The oversight files the instruction line as "Action for the runner:"
     # (early dispatches), "Action requested (runner alone, ...)" (the L1-STOP
     # episode), or "Runner action requested:" (episode L1-STOP-1014 and the
@@ -1522,6 +1644,10 @@ def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # control.json carried cancelled_lanes=["315608d2"] while the watch
             # still treated Lane 1 restarts as claimable.
             skipped_verdict(known, parsed, "the operator cancelled this lane at the control surface")
+            continue
+        if parsed["kind"] == "launch":
+            if _claim_launch(parsed, known, state_dir):
+                return True
             continue
         thread = parsed["thread"]
         item = f"dyn-{cid}-{thread}"

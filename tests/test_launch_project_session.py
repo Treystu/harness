@@ -153,3 +153,92 @@ class LaunchProjectSessionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaunchIdentityTests(unittest.TestCase):
+    """G7: a launch carries project, title, full thread UUID and model first."""
+
+    UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
+
+    def test_a_complete_identity_is_accepted_verbatim(self):
+        record = dispatch.launch_identity("lane-seven", "Lane Seven", self.UUID,
+                                          "Muse Spark 1.3 High")
+        self.assertEqual(record["thread_uuid"], self.UUID)
+        self.assertEqual(record["project"], "lane-seven")
+
+    def test_a_missing_field_names_itself(self):
+        with self.assertRaises(dispatch.LaunchRefused) as raised:
+            dispatch.launch_identity("lane-seven", "Lane Seven", "", "Muse Spark")
+        self.assertIn("identity-incomplete (thread)", str(raised.exception))
+
+    def test_a_malformed_thread_uuid_is_refused(self):
+        with self.assertRaises(dispatch.LaunchRefused) as raised:
+            dispatch.launch_identity("lane-seven", "Lane Seven", "0319b9f6", "Muse Spark")
+        self.assertIn("thread-uuid-malformed", str(raised.exception))
+
+    def test_a_uuid_that_contradicts_the_pinned_one_is_refused(self):
+        with self.assertRaises(dispatch.LaunchRefused) as raised:
+            dispatch.launch_identity("lane-seven", "Lane Seven",
+                                     "315608d2-0000-0000-0000-000000000000", "Muse Spark")
+        self.assertIn("thread-uuid-mismatch", str(raised.exception))
+
+    def test_a_project_that_is_not_a_slug_is_refused(self):
+        with self.assertRaises(dispatch.LaunchRefused) as raised:
+            dispatch.launch_identity("Lane Seven!", "Lane Seven", self.UUID, "Muse Spark")
+        self.assertIn("project-malformed", str(raised.exception))
+
+
+class LaunchLaneTests(unittest.TestCase):
+    """The identity is verified before input and again on the chip after it."""
+
+    UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
+
+    def _surface(self, model_line="Muse Spark 1.3 High"):
+        surface = Mock()
+        surface.audit = Mock()
+        surface.frame.return_value = object()
+        surface.read_lines.return_value = [model_line]
+        surface._norm = lambda text: "".join(str(text).casefold().split())
+        return surface
+
+    def _launch(self, surface, model="Muse Spark 1.3 High"):
+        with patch.object(dispatch, "launch_project_session", return_value=2) as launch, \
+                patch.object(dispatch, "model_chip_region", return_value=(0, 0, 10, 10)), \
+                patch.object(dispatch, "tier_verdict", return_value="paid"):
+            record = dispatch.launch_lane(
+                surface, project="lane-seven", title="Lane Seven", thread_uuid=self.UUID,
+                model=model, mission="continue in full", carrier="continue in full")
+        return record, launch
+
+    def test_a_launch_records_the_identity_it_verified(self):
+        surface = self._surface()
+        record, launch = self._launch(surface)
+        launch.assert_called_once()
+        self.assertEqual(record["attempt"], 2)
+        self.assertEqual(record["thread_uuid"], self.UUID)
+        self.assertEqual(record["project"], "lane-seven")
+        surface.audit.append.assert_called()
+
+    def test_a_model_that_does_not_match_the_chip_is_refused(self):
+        surface = self._surface(model_line="Gemma 4 31B")
+        with self.assertRaises(dispatch.LaunchRefused) as raised:
+            self._launch(surface, model="Muse Spark 1.3 High")
+        self.assertIn("model-mismatch", str(raised.exception))
+
+    def test_an_uncalibrated_chip_is_refused_under_its_own_label(self):
+        surface = self._surface()
+        with patch.object(dispatch, "launch_project_session", return_value=1), \
+                patch.object(dispatch, "model_chip_region", return_value=None):
+            with self.assertRaises(dispatch.LaunchRefused) as raised:
+                dispatch.launch_lane(surface, project="lane-seven", title="Lane Seven",
+                                     thread_uuid=self.UUID, model="Muse Spark 1.3 High",
+                                     mission="continue", carrier="continue")
+        self.assertIn("model-unverified", str(raised.exception))
+
+    def test_a_launch_with_no_identity_never_reaches_the_desktop(self):
+        surface = self._surface()
+        with patch.object(dispatch, "launch_project_session") as launch:
+            with self.assertRaises(dispatch.LaunchRefused):
+                dispatch.launch_lane(surface, project="lane-seven", title="", thread_uuid=self.UUID,
+                                     model="Muse", mission="continue", carrier="continue")
+        launch.assert_not_called()

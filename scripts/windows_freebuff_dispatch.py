@@ -814,7 +814,11 @@ class Dispatch:
         self.thread = thread
         self.scoped_input = scoped_input
         self.standing = standing
-        self.label, self.text = SESSIONS[thread]
+        # G7: a launch names a project that has no session yet, so the thread is
+        # the project slug and the lane table has no row for it. Everything
+        # downstream (control labels, the send's thread comparison) then speaks
+        # about that project instead of borrowing another lane's identity.
+        self.label, self.text = SESSIONS[thread] if thread in SESSIONS else (thread, "")
         self.project = PROJECT_OF.get(thread, self.label)
         self.goal = (GOAL if thread == THREAD else
                      f"Restart the existing {self.label} FreeBuff session ({thread}) once in place.")
@@ -4276,19 +4280,102 @@ def read_prompt_file(path):
     return text
 
 
+# G7 (driver fix plan #295 c.7231390117): a fresh-lane launch is allowed only
+# under the same identity discipline a restart has -- project, title, full
+# thread UUID and model are declared before any input, and the model is read
+# back off the chip after the send. Every refusal carries `launch-refused:` and
+# its own cause, so a launch park is never read as a prepare failure.
+LAUNCH_UUID = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+LAUNCH_PROJECT = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
+
+
+class LaunchRefused(RuntimeError):
+    """A launch refused, with its cause in the label."""
+
+
+def launch_identity(project, title, thread_uuid, model):
+    """The declared identity a launch must carry, checked before any input."""
+    fields = (("project", project), ("title", title), ("thread", thread_uuid), ("model", model))
+    missing = [name for name, value in fields if not str(value or "").strip()]
+    if missing:
+        raise LaunchRefused("launch-refused: identity-incomplete (" + ", ".join(missing) + ")")
+    declared = str(thread_uuid).strip().lower()
+    if not LAUNCH_UUID.match(declared):
+        raise LaunchRefused(f"launch-refused: thread-uuid-malformed ({thread_uuid!r})")
+    slug = str(project).strip().lower()
+    if not LAUNCH_PROJECT.match(slug):
+        raise LaunchRefused(f"launch-refused: project-malformed ({project!r})")
+    short = declared[:8]
+    known = str(PINNED_UUIDS.get(short) or "").lower()
+    if known and known != declared:
+        raise LaunchRefused(
+            f"launch-refused: thread-uuid-mismatch (declared {declared}, pinned {known})")
+    local = str(lookup_local_session_uuid(short) or "").lower()
+    if local and local != declared:
+        raise LaunchRefused(
+            f"launch-refused: thread-uuid-mismatch (declared {declared}, local store {local})")
+    return {"project": slug, "title": str(title).strip(),
+            "thread_uuid": declared, "model": str(model).strip()}
+
+
+def verify_launch_model(surface, frame, model):
+    """Read the model chip after the launch and require the declared model."""
+    region = model_chip_region()
+    if region is None:
+        raise LaunchRefused(
+            "launch-refused: model-unverified (no model chip region is calibrated)")
+    try:
+        reading = " ".join(surface.read_lines("launch-tier-chip", frame, region))
+    except RuntimeError as error:
+        raise LaunchRefused(f"launch-refused: model-unverified ({error})") from error
+    verdict = tier_verdict(reading)
+    if verdict != "paid":
+        raise LaunchRefused(
+            f"launch-refused: model-unverified (chip reads {verdict}: {reading[:80]!r})")
+    if surface._norm(model) not in surface._norm(reading):
+        raise LaunchRefused(
+            f"launch-refused: model-mismatch (declared {model!r}, chip reads {reading[:80]!r})")
+    return reading
+
+
+def launch_lane(surface, *, project, title, thread_uuid, model, mission, carrier, observation=25):
+    """Launch one fresh lane under the identity discipline, or refuse by label.
+
+    The identity is checked first, so an incomplete or contradictory dispatch
+    never reaches the desktop. The carrier the launch types is the registered
+    standing prompt, byte for byte; the composer must read that line back before
+    the single send, and the model chip must read the declared model after it.
+    """
+    identity = launch_identity(project, title, thread_uuid, model)
+    try:
+        attempt = launch_project_session(surface, identity["project"], mission, carrier,
+                                         observation=observation)
+    except RuntimeError as error:
+        raise LaunchRefused(f"launch-refused: {error}") from error
+    reading = verify_launch_model(surface, surface.frame("launch-identity"), identity["model"])
+    surface.audit.append("verification", step_id="launch-identity",
+                         project=identity["project"], title=identity["title"],
+                         thread_uuid=identity["thread_uuid"], model=reading[:80],
+                         attempt=attempt)
+    return dict(identity, attempt=attempt, model_reading=reading[:120])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
                                            "send", "steer-prepare", "steer-send", "observe-running", "vision-resume",
-                                           "vision-start-staged", "vision-start-focus-cure"),
+                                           "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
-    parser.add_argument("--thread", choices=tuple(SESSIONS), default=THREAD)
+    parser.add_argument("--thread", default=THREAD)
     parser.add_argument("--scoped-input", action="store_true")
     parser.add_argument("--standing", action="store_true")
     parser.add_argument("--text-file", default=None,
                         help="UTF-8 file carrying the lane's registered standing prompt (G13)")
     args = parser.parse_args()
+    if args.phase != "launch" and args.thread not in SESSIONS:
+        parser.error(f"unknown lane {args.thread!r}; choose from {list(SESSIONS)}")
     key = os.environ.pop("TYPESAFE_API_KEY", "")
     if not key:
         parser.error("the trusted child needs the existing TypeSafe key")
@@ -4311,7 +4398,21 @@ def main():
     dispatch.allow_navigation = args.phase in {"prepare", "vision-resume"}
     dispatch.phase = args.phase
     try:
-        if args.phase == "open":
+        if args.phase == "launch":
+            if not args.text_file:
+                raise RuntimeError(
+                    "launch requires --text-file carrying the lane's registered standing prompt")
+            carrier = next((line.strip() for line in dispatch.text.splitlines() if line.strip()), "")
+            record = launch_lane(
+                dispatch,
+                project=os.environ.get("HARNESS_LAUNCH_PROJECT", ""),
+                title=os.environ.get("HARNESS_LAUNCH_TITLE", ""),
+                thread_uuid=os.environ.get("HARNESS_LAUNCH_THREAD", ""),
+                model=os.environ.get("HARNESS_LAUNCH_MODEL", ""),
+                mission=dispatch.text, carrier=carrier)
+            print(f"Platform state: launched {record['project']} as "
+                  f"{record['thread_uuid']} on {record['model_reading'][:40]}")
+        elif args.phase == "open":
             if args.thread != THREAD:
                 raise RuntimeError("use verified search for this session")
             dispatch.open_lane()
