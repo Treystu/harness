@@ -771,14 +771,36 @@ def registration_state(task=BOOT_TASK_NAME):
 
 _UNSET_BOOT = object()
 
+#: A reboot moves the derived boot instant forward by the uptime the machine had
+#: at the restart; a clock wobble does not. Measured 2026-11-28: on one boot the
+#: Windows marker flipped 22:22:51 -> 22:22:50 -> 22:22:51 across four ticks,
+#: because the wall clock and GetTickCount64 beat against each other and the
+#: marker is truncated to the second. The comparison treated each flip as a
+#: resume and filed two false "resumed unattended on a new boot" heartbeats
+#: (queue comments 7243071455 and 7243122580) on a machine that never rebooted.
+#: Only a forward shift of at least this much is a boot; anything else is the
+#: same boot and files nothing.
+BOOT_MIN_SHIFT = timedelta(seconds=120)
+
+
+def boot_shift(previous, marker):
+    """How far ``marker`` moved from ``previous``, or None when unreadable."""
+    try:
+        prior = datetime.strptime(str(previous), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        current = datetime.strptime(str(marker), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return current - prior
+
 
 def record_boot_residency(known, *, now=None, marker=_UNSET_BOOT, registration=None):
     """The post-boot self-check: name residency, never assume it (G8).
 
     Returns one of ``registration-lost``, ``boot-unknown``, ``boot-first-seen``,
-    ``boot-resumed`` or ``already-resident``. Only a changed boot marker files
-    the resume heartbeat, and the same boot files nothing - so the record says
-    the watch came back on its own after a restart, and never says it twice.
+    ``boot-resumed`` or ``already-resident``. Only a boot that moved forward by
+    ``BOOT_MIN_SHIFT`` files the resume heartbeat; the same boot, a sub-minute
+    wobble and a backward step all file nothing - so the record says the watch
+    came back on its own after a restart, and never says it twice.
     """
     registration = registration_state() if registration is None else registration
     if registration == "missing":
@@ -819,6 +841,15 @@ def record_boot_residency(known, *, now=None, marker=_UNSET_BOOT, registration=N
         issue_comment(f"Vision watch {CUTOVER} boot check: first boot recorded ({marker}).")
         return "boot-first-seen"
     if prior.get("boot") == marker:
+        return "already-resident"
+    shift = boot_shift(prior.get("boot"), marker)
+    if shift is None:
+        # A record this boot cannot be compared to proves nothing about the
+        # current boot, so it neither files a resume nor rewrites the record.
+        return "boot-unknown"
+    if shift < BOOT_MIN_SHIFT:
+        # A one-second wobble, or a marker that stepped backwards, is the same
+        # boot: the derived instant is noisy to the second, not a new machine.
         return "already-resident"
     checkpoint(BOOT_RECORD, {"state": "boot-resumed", "boot": marker,
                              "previous": prior.get("boot")})

@@ -3068,6 +3068,43 @@ class BootResidencyTests(unittest.TestCase):
         self.assertEqual(writes, [])
         self.assertEqual(comments, [])
 
+    def test_a_one_second_marker_wobble_is_the_same_boot(self):
+        """Measured 2026-11-28: one boot's Windows marker flipped
+        22:22:51 -> 22:22:50 -> 22:22:51 across four ticks and each flip filed a
+        false resume (queue comments 7243071455, 7243122580). The boot instant
+        is now - uptime truncated to the second, so the two clocks beating
+        against each other move it by a second; that is not a reboot."""
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
+        state, writes, comments = self._run(
+            store, marker="2026-11-28T08:00:01Z")
+        self.assertEqual(state, "already-resident")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
+
+    def test_a_backward_marker_step_is_not_a_new_boot(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
+        state, writes, comments = self._run(
+            store, marker="2026-11-28T07:59:59Z")
+        self.assertEqual(state, "already-resident")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
+
+    def test_a_boot_that_moved_forward_past_the_shift_files_the_resume(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": self.OLD_BOOT}}
+        state, writes, comments = self._run(
+            store, marker="2026-11-28T08:02:00Z")
+        self.assertEqual(state, "boot-resumed")
+        self.assertEqual(writes, ["boot.json"])
+        self.assertEqual(len(comments), 1)
+        self.assertIn("resumed unattended", comments[0])
+
+    def test_an_unparseable_record_is_unknown_not_a_resume(self):
+        store = {"boot.json": {"state": "boot-first-seen", "boot": "not-a-clock"}}
+        state, writes, comments = self._run(store, marker=self.NEW_BOOT)
+        self.assertEqual(state, "boot-unknown")
+        self.assertEqual(writes, [])
+        self.assertEqual(comments, [])
+
     def test_absence_is_answered_by_the_listing_not_by_a_read(self):
         """Measured 2026-11-28: three live ticks at dadfa608 wrote no boot.json
         and filed nothing, because a missing record answers the contents API
