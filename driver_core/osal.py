@@ -46,7 +46,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import errno
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,9 +109,87 @@ def platform_name():
     return f"unknown:{sys.platform}"
 
 
+#: How long one audit-sidecar lock may be waited for before the wait is named
+#: as a failure, in seconds. The critical sections holding it are a whole-chain
+#: read, a verify and an fsync'd append; on a loaded machine that is seconds.
+#: ``msvcrt.LK_LOCK`` waits only ten (10 x 1 s) and then raises
+#: ``OSError: [Errno 36] Resource deadlock avoided`` - measured 2026-11-28: a
+#: held lock made an append die after 9.1 s while three spawned appenders
+#: raced one audit file, so one child exited 1 and the concurrent-append test
+#: read ``[0, 1, 0]``. A single LK_LOCK is not a lock wait under load.
+AUDIT_LOCK_TIMEOUT_SECONDS = 120.0
+
+#: First poll interval for the byte lock, doubled per miss up to a cap. Short
+#: enough that an uncontended append pays almost nothing for the retry shape.
+AUDIT_LOCK_POLL_SECONDS = 0.005
+AUDIT_LOCK_POLL_MAX_SECONDS = 0.05
+
+#: What Windows reports while another process holds the byte lock: EACCES when
+#: the range is locked, EDEADLK when the OS decides the wait would not progress.
+_AUDIT_LOCK_CONTENTION = frozenset({13, 36})
+
+
+#: What POSIX ``flock`` reports when another process holds the lock.
+_POSIX_LOCK_CONTENTION = frozenset(
+    {errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)})
+
+
+def _wait_for_lock(acquire, lock_path, timeout, contention):
+    """Call ``acquire`` until it succeeds, ``contention`` or the deadline says so.
+
+    Polling rather than blocking is what makes the wait long on Windows (where
+    ``LK_LOCK`` stops after ten one-second attempts) and bounded on POSIX (where
+    a blocking ``flock`` would wait forever). A wait that really does outlast
+    the deadline fails with the lock, the timeout and the last OS error in the
+    message instead of a bare ``Errno 36``. The clock is ``perf_counter`` on
+    purpose: tests mock ``time.monotonic`` to pin product budgets, and the lock
+    wait must not consume their scripted readings.
+    """
+    deadline = time.perf_counter() + timeout
+    delay = AUDIT_LOCK_POLL_SECONDS
+    while True:
+        try:
+            acquire()
+            return
+        except OSError as exc:
+            if exc.errno not in contention:
+                raise
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise OsalError(
+                    f"audit lock {lock_path} stayed held for {timeout:.1f}s; "
+                    f"refusing to append without the lock (last error: {exc})"
+                ) from exc
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, AUDIT_LOCK_POLL_MAX_SECONDS)
+
+
+def _lock_windows(handle, lock_path, timeout):
+    """Take the Windows byte lock, waiting rather than sampling ten times."""
+    import msvcrt
+
+    def acquire():
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    _wait_for_lock(acquire, lock_path, timeout, _AUDIT_LOCK_CONTENTION)
+
+
+def _lock_posix(handle, lock_path, timeout):
+    """Take the POSIX advisory lock with the same bounded wait."""
+    import fcntl
+    _wait_for_lock(
+        lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB),
+        lock_path, timeout, _POSIX_LOCK_CONTENTION)
+
+
 @contextmanager
-def audit_path_lock(path):
+def audit_path_lock(path, timeout=None):
     """Lock one audit path across threads and processes.
+
+    ``timeout`` bounds the lock wait on every platform, so a held sidecar is a
+    named failure rather than a silent one on Windows or an unbounded stall on
+    POSIX.
 
     All reads that establish an audit snapshot and writes based on that
     snapshot use the same persistent sidecar lock. The sidecar is not removed
@@ -142,7 +222,8 @@ def audit_path_lock(path):
             if platform == "windows":
                 import msvcrt
 
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                _lock_windows(handle, lock_path,
+                              AUDIT_LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
                 try:
                     yield
                 finally:
@@ -151,7 +232,8 @@ def audit_path_lock(path):
             elif platform in ("linux", "darwin"):
                 import fcntl
 
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _lock_posix(handle, lock_path,
+                            AUDIT_LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
                 try:
                     yield
                 finally:
