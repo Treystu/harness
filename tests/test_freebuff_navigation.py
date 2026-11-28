@@ -1614,3 +1614,109 @@ class TierPrecheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComposerEmptyReadingTests(unittest.TestCase):
+    """G6: emptiness is answered against the placeholder, not the text class."""
+
+    def test_a_blank_reading_is_empty(self):
+        self.assertEqual(dispatch_module.composer_empty_reading([])[0], True)
+        self.assertEqual(dispatch_module.composer_empty_reading("   ")[0], True)
+
+    def test_the_measured_placeholder_is_an_empty_composer(self):
+        # dyn-7228544294 read this label back after the clear and the run
+        # refused with "the machine text survived the clear".
+        empty, _, matched = dispatch_module.composer_empty_reading(
+            ["typeamessagesentbeforethequeue"])
+        self.assertTrue(empty)
+        self.assertEqual(matched, "Type a message — sent before the queue")
+
+    def test_a_partial_placeholder_reading_is_still_empty(self):
+        empty, _, matched = dispatch_module.composer_empty_reading(
+            ["Ask Freebuff... Use / for"])
+        self.assertTrue(empty)
+        self.assertIsNotNone(matched)
+
+    def test_a_draft_is_not_empty(self):
+        empty, reading, matched = dispatch_module.composer_empty_reading(
+            ["continue in full after the merge"])
+        self.assertFalse(empty)
+        self.assertIsNone(matched)
+        self.assertEqual(reading, "continue in full after the merge")
+
+
+class ComposerClearReadbackTests(unittest.TestCase):
+    """G6: a clear is reported only after its own read-back shows empty.
+
+    Plan #295 c.7231390117, G6: "clear = focus, select-all, delete, then
+    READ-BACK verify; on a non-empty read-back, one stronger pass (keyboard
+    select-all + delete + re-read); if still non-empty, park NAMED with the
+    read-back attached - 'cleared' is never reported unverified."
+    """
+
+    def _dispatch(self, readings, *, post=True):
+        dispatch = object.__new__(Dispatch)
+        dispatch.label = "Lane 1"
+        dispatch.composer_renderer = "h"
+        dispatch.audit = Mock()
+        dispatch.user = Mock()
+        dispatch.user.PostMessageW.return_value = post
+        dispatch.renderer_alive = Mock(return_value=True)
+        dispatch.reacquire_renderer = Mock(return_value="h")
+        dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        queue = [list(row) for row in readings]
+        dispatch.read_lines = Mock(
+            side_effect=lambda step, frame, region: queue.pop(0) if queue else [])
+        return dispatch
+
+    @staticmethod
+    def _params():
+        return {"control": "Lane 1 composer"}
+
+    def test_a_clear_that_did_not_take_gets_one_stronger_pass_then_reports_cleared(self):
+        dispatch = self._dispatch([["storingagentrequeststate"], []])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            dispatch.clear_composer(None, self._params())
+        keys = [call.args[2] for call in dispatch.user.PostMessageW.call_args_list]
+        # Ctrl (0x11), A (0x41) and Delete (0x2E) are the stronger pass.
+        self.assertIn(0x11, keys)
+        self.assertIn(0x2E, keys)
+        cleared = [call.kwargs for call in dispatch.audit.append.call_args_list
+                   if call.kwargs.get("step_id") == "composer-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertTrue(cleared[0]["verified"])
+        self.assertEqual(cleared[0]["readback"], "")
+
+    def test_a_single_pass_that_clears_posts_no_select_all(self):
+        dispatch = self._dispatch([[]])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            dispatch.clear_composer(None, self._params())
+        keys = [call.args[2] for call in dispatch.user.PostMessageW.call_args_list]
+        self.assertNotIn(0x11, keys)
+        self.assertNotIn(0x2E, keys)
+
+    def test_an_empty_composer_showing_its_placeholder_reads_cleared(self):
+        dispatch = self._dispatch([["Type a message — sent before the queue"]])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            dispatch.clear_composer(None, self._params())
+        cleared = [call.kwargs for call in dispatch.audit.append.call_args_list
+                   if call.kwargs.get("step_id") == "composer-cleared"]
+        self.assertTrue(cleared[0]["verified"])
+        self.assertIsNotNone(cleared[0]["matched_placeholder"])
+
+    def test_a_composer_that_survives_both_passes_refuses_by_name_with_the_reading(self):
+        dispatch = self._dispatch([["stodingagentrequeststate"],
+                                   ["stodingagentrequeststate"]])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaisesRegex(RuntimeError, r"composer-clear-refused.*stodingagent"):
+                dispatch.clear_composer(None, self._params())
+        steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertNotIn("composer-cleared", steps)
+
+    def test_a_refused_dismiss_key_is_named(self):
+        dispatch = self._dispatch([[]], post=False)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaisesRegex(RuntimeError, "refused the dismiss key"):
+                dispatch.clear_composer(None, self._params())
+        steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertNotIn("composer-cleared", steps)

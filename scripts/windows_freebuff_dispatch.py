@@ -575,6 +575,42 @@ def composer_text_verdict(reading):
     return "machine" if machine else "draft"
 
 
+def composer_empty_reading(reading):
+    """Is this composer reading an EMPTY composer, placeholder included? (G6)
+
+    The clear's own read-back cannot ask ``composer_text_verdict``: that
+    function answers what the text *is* (machine label vs draft), and the
+    placeholder of an empty composer is itself a machine label - which is how
+    "the machine text survived the clear" fired on a composer that had in fact
+    cleared (measured 2026-11-27, dyn-7228544294). Emptiness is a different
+    question, answered from the placeholder list and a blank reading.
+
+    Returns ``(empty, normalized, matched_placeholder_or_None)``.
+    """
+    if isinstance(reading, (list, tuple)):
+        reading = " ".join(str(part) for part in reading)
+    text = " ".join(str(reading or "").split())
+    if not text:
+        return True, "", "blank"
+
+    def squash(value):
+        return "".join(character for character in value.casefold()
+                       if character.isalnum())
+
+    squashed = squash(text)
+    if not squashed:
+        return True, text, "blank"
+    for placeholder in COMPOSER_PLACEHOLDERS:
+        key = squash(placeholder)
+        # A partial reading is still the placeholder: OCR drops words and the
+        # caret hides the tail. A short fragment is not evidence either way.
+        if len(squashed) >= 6 and key.startswith(squashed):
+            return True, text, placeholder
+        if len(squashed) >= 12 and squashed in key:
+            return True, text, placeholder
+    return False, text, None
+
+
 # A4: a restart never lands a lane on the free tier. The session's own model
 # chip is the primary source; the free pool rate-limits (2026-09-21 probe: a
 # 429 on the free gemma rung) and the model policy of record is the cheap PAID
@@ -3750,13 +3786,20 @@ class Dispatch:
         return excerpt
 
     def clear_composer(self, action, params):
-        """Dismiss composer text that is not the owner's draft (A1 ruling).
+        """Clear the composer and prove it empty before reporting it (G6).
 
-        The dismiss uses the same channel the standing type path uses - WM_CHAR
-        backspaces posted to the verified composer renderer - so no global key
-        event can land outside FreeBuff. It is bounded, and the caller re-reads
-        the composer afterwards: a clear that does not take is a named refusal,
-        never a silent continue.
+        Plan #295 c.7231390117, G6: "clear = focus, select-all, delete, then
+        READ-BACK verify; on a non-empty read-back, one stronger pass (keyboard
+        select-all + delete + re-read); if still non-empty, park NAMED with the
+        read-back attached - 'cleared' is never reported unverified."
+
+        Pass 1 uses the channel the type path already proved on this renderer:
+        WM_CHAR backspaces, which Chrome consumes as deletions. Pass 2 is the
+        stronger pass - Ctrl+A then Delete as key messages. Every pass is
+        followed by a read of the composer's own text band, so the audit's
+        ``composer-cleared`` row carries the reading that earned it. A composer
+        still holding text after both passes refuses by name with that reading
+        attached, and no ``composer-cleared`` row is written.
         """
         if params.get("control") != f"{self.label} composer":
             raise RuntimeError("the clear request names another control")
@@ -3784,9 +3827,42 @@ class Dispatch:
             if attempt % 16 == 0:
                 time.sleep(0.05)
         time.sleep(0.3)
-        self.audit.append("verification", step_id="composer-cleared",
+        empty, reading, matched = self._clear_readback("composer-clear-readback-1")
+        if not empty:
+            # One stronger pass: keyboard select-all, then delete, on the same
+            # verified renderer, then read again.
+            self._dismiss_with_keys(hit)
+            time.sleep(0.3)
+            empty, reading, matched = self._clear_readback("composer-clear-readback-2")
+        if not empty:
+            raise RuntimeError(
+                "composer-clear-refused: the composer still holds text after select-all "
+                f"and delete ({reading[:120]!r})")
+        self.audit.append("verification", step_id="composer-cleared", verified=True,
+                          readback=reading[:120], matched_placeholder=matched,
                           characters=self._CLEAR_BACKSPACES,
-                          source="WM_CHAR backspace on the verified renderer")
+                          source="backspaces then read-back; select-all+delete if needed")
+
+    def _clear_readback(self, step):
+        """Read the composer's own text band and classify it as empty or not."""
+        frame = self.frame(step)
+        lines = self.read_lines(f"{step}-text", frame, COMPOSER_TEXT)
+        empty, reading, matched = composer_empty_reading(lines)
+        self.audit.append("extraction", step_id=step, empty=empty,
+                          readback=reading[:120], matched_placeholder=matched)
+        return empty, reading, matched
+
+    def _dismiss_with_keys(self, hwnd):
+        """Ctrl+A then Delete as key messages to the verified renderer."""
+        # Ctrl down / A / Ctrl up, then Delete; sent as explicit edges so the
+        # sequence is auditable and bounded rather than a repeated storm.
+        sequence = (("down", 0x11), ("down", 0x41), ("up", 0x41), ("up", 0x11),
+                    ("down", 0x2E), ("up", 0x2E))
+        for edge, key in sequence:
+            message = 0x0100 if edge == "down" else 0x0101
+            lparam = 0xC0000001 if edge == "up" else 1
+            if not self.user.PostMessageW(hwnd, message, key, lparam):
+                raise RuntimeError("the verified FreeBuff composer refused the select-all key")
 
     def send_draft(self):
         pointer = self.text == DISK_POINTER
@@ -4084,10 +4160,14 @@ class Dispatch:
                     frame = self.frame("lane1-composer-cleared")
                     leftover = self.read_lines("composer-cleared-readback", frame,
                                                COMPOSER_TEXT)
-                    if composer_text_verdict(" ".join(leftover)) == "machine":
+                    # Emptiness, not text class: an empty composer shows its own
+                    # placeholder, which the machine-text rule also labels
+                    # - that is how a cleared composer was read as "survived".
+                    empty, leftover_text, _ = composer_empty_reading(leftover)
+                    if not empty:
                         raise RuntimeError(
-                            "composer-route: the machine text survived the clear "
-                            f"({self._norm(' '.join(leftover))[:120]!r})") from None
+                            "composer-clear-refused: the machine text survived the clear "
+                            f"({leftover_text[:120]!r})") from None
                     self.audit.append(
                         "verification", step_id="composer-machine-text-replaced",
                         relayed=self._norm(" ".join(written))[:120],
