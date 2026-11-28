@@ -759,7 +759,35 @@ def has_send_arrow_outline(frame, region=SEND_CONTROL):
     return _send_arrow_bbox(frame, region=region) is not None
 
 
+class RendererLost(RuntimeError):
+    """A renderer handle went stale and could not be re-acquired in one retry.
+
+    G3 (driver fix plan #295 c.7231390117): the handle a click captured is
+    re-verified at the point of use, and a re-render between those moments used
+    to strand the phase in PREPARE ("the verified composer renderer is no
+    longer available"). The label `renderer-reacquire-exhausted` keeps that
+    park distinct from a generic prepare failure when the bounded retry cannot
+    recover.
+    """
+
+
+#: Messages that mean "the handle I hold is no longer the live renderer".
+RENDERER_LOSS_MESSAGES = (
+    "renderer is no longer available",
+    "renderer changed",
+)
+
+
+def renderer_lost(error):
+    """Is this failure a stale renderer handle rather than something else?"""
+    text = str(error).casefold()
+    return any(fragment in text for fragment in RENDERER_LOSS_MESSAGES)
+
+
 class Dispatch:
+    #: One in-episode re-acquire is the bound the fix plan allows.
+    RENDERER_REACQUIRE_RETRIES = 1
+
     def __init__(self, output, key, *, thread=THREAD, scoped_input=False, standing=False):
         from PIL import Image, ImageOps
 
@@ -792,6 +820,12 @@ class Dispatch:
                      f"Restart the existing {self.label} FreeBuff session ({thread}) once in place.")
         self.composer_renderer = None
         self.search_renderer = None
+        # The verified point each handle was bound to, so a stale handle can be
+        # re-acquired from the same geometry instead of guessing again (G3).
+        self.composer_point = None
+        self.composer_size = None
+        self.search_point = None
+        self.search_size = None
         self.allow_navigation = False
         self.phase = None
         self.send_deadline = None
@@ -943,28 +977,95 @@ class Dispatch:
             time.sleep(0.05)
         if params["control"] == f"{self.label} composer":
             self.composer_renderer = hit
+            self.composer_point = tuple(params["point"])
+            self.composer_size = tuple(params["size"])
         if params["control"] == "Search chats field":
             self.search_renderer = hit
+            self.search_point = tuple(params["point"])
+            self.search_size = tuple(params["size"])
+
+    def renderer_alive(self, handle):
+        """Is this handle still the renderer in the FreeBuff foreground window?"""
+        if not handle:
+            return False
+        try:
+            return self.user.GetAncestor(handle, 2) == self.require_foreground()
+        except (OSError, ValueError):
+            return False
+
+    def reacquire_renderer(self, role):
+        """Re-bind a renderer from its last verified point, or refuse by label."""
+        point = self.composer_point if role == "composer" else self.search_point
+        size = self.composer_size if role == "composer" else self.search_size
+        if not point or not size:
+            raise RendererLost(
+                f"renderer-reacquire-exhausted: no verified point was recorded for the "
+                f"{role} renderer")
+        try:
+            hit, _x, _y = self.renderer_point({"point": list(point), "size": list(size)})
+        except RuntimeError as error:
+            raise RendererLost(
+                f"renderer-reacquire-exhausted: the {role} renderer could not be "
+                f"re-acquired ({error})") from error
+        setattr(self, f"{role}_renderer", hit)
+        self.audit.append("renderer-reacquired", step_id=f"{role}-renderer",
+                          point=list(point), size=list(size))
+        return hit
+
+    def with_renderer(self, role, handle, operation):
+        """Run ``operation(handle)``; one re-acquire and retry when it goes stale."""
+        handle = handle or (self.composer_renderer if role == "composer" else self.search_renderer)
+        try:
+            return operation(handle)
+        except RuntimeError as error:
+            if not renderer_lost(error):
+                raise
+            self.audit.append("renderer-stale", step_id=f"{role}-renderer",
+                              reason=str(error)[:200])
+        fresh = self.reacquire_renderer(role)
+        try:
+            return operation(fresh)
+        except RuntimeError as error:
+            if not renderer_lost(error):
+                raise
+            raise RendererLost(
+                f"renderer-reacquire-exhausted: the {role} renderer went stale again "
+                f"after one re-acquire ({error})") from error
 
     def type_text(self, action, params):
         if params["text"] != self.text:
             raise RuntimeError("the text differs from the approved continuation")
         hit = self.composer_renderer
-        keyboard = osal._WindowsInputApi()
         if self.standing or self.text == DISK_POINTER or (self.scoped_input and self.thread == DISK_THREAD):
-            for character in self.text:
-                if not hit or self.user.GetAncestor(hit, 2) != self.require_foreground():
-                    raise RuntimeError("the verified composer renderer is no longer available")
-                if not self.user.PostMessageW(hit, 0x0102, ord(character), 1):
-                    raise RuntimeError("the verified FreeBuff composer refused a character")
+            typed = 0
+
+            def type_on(handle):
+                nonlocal typed
+                while typed < len(self.text):
+                    if not self.renderer_alive(handle):
+                        raise RuntimeError("the verified composer renderer is no longer available")
+                    if not self.user.PostMessageW(handle, 0x0102, ord(self.text[typed]), 1):
+                        raise RuntimeError("the verified FreeBuff composer refused a character")
+                    typed += 1
+                return handle
+
+            # G3: a re-render between the click and the keystrokes re-binds the
+            # handle once and resumes at the first untyped character.
+            self.composer_renderer = self.with_renderer("composer", hit, type_on)
         else:
             # One call for the whole approved text: osal.type_text() is what
             # turns a newline into a real Return press, and typing character by
             # character would send U+000A as text no editor breaks on. The
             # launch mission of record depends on exactly that.
-            if not hit or self.user.GetAncestor(hit, 2) != self.require_foreground():
-                raise RuntimeError("the verified composer renderer is no longer available")
-            keyboard.type_text(self.text)
+            keyboard = osal._WindowsInputApi()
+
+            def type_all(handle):
+                if not self.renderer_alive(handle):
+                    raise RuntimeError("the verified composer renderer is no longer available")
+                keyboard.type_text(self.text)
+                return handle
+
+            self.composer_renderer = self.with_renderer("composer", hit, type_all)
 
     def send(self, action, params):
         if params["thread"] != self.thread or params["text"] != self.text:
@@ -998,12 +1099,19 @@ class Dispatch:
         if (params["thread"] != self.thread or params["text"] != self.session_name
                 or params["control"] != "Search chats field"):
             raise RuntimeError("search parameters differ from the approved session")
-        renderer = self.search_renderer
-        for character in self.session_name:
-            if not renderer or self.user.GetAncestor(renderer, 2) != self.require_foreground():
-                raise RuntimeError("the verified search renderer changed")
-            if not self.user.PostMessageW(renderer, 0x0102, ord(character), 1):
-                raise RuntimeError("FreeBuff refused a search character")
+        typed = 0
+
+        def query_on(renderer):
+            nonlocal typed
+            while typed < len(self.session_name):
+                if not self.renderer_alive(renderer):
+                    raise RuntimeError("the verified search renderer changed")
+                if not self.user.PostMessageW(renderer, 0x0102, ord(self.session_name[typed]), 1):
+                    raise RuntimeError("FreeBuff refused a search character")
+                typed += 1
+            return renderer
+
+        self.search_renderer = self.with_renderer("search", self.search_renderer, query_on)
 
     def act(self, step, action, params):
         if self.standing:
@@ -3642,11 +3750,19 @@ class Dispatch:
         """
         if params.get("control") != f"{self.label} composer":
             raise RuntimeError("the clear request names another control")
+        if not self.renderer_alive(self.composer_renderer):
+            self.composer_renderer = self.reacquire_renderer("composer")
         hit = self.composer_renderer
+        reacquired = False
         for attempt in range(1, self._CLEAR_BACKSPACES + 1):
-            if attempt % 16 == 1 and (
-                    not hit or self.user.GetAncestor(hit, 2) != self.require_foreground()):
-                raise RuntimeError("the verified composer renderer is no longer available")
+            if attempt % 16 == 1 and not self.renderer_alive(hit):
+                if reacquired:
+                    raise RendererLost(
+                        "renderer-reacquire-exhausted: the composer renderer went stale "
+                        "again during the clear")
+                hit = self.reacquire_renderer("composer")
+                self.composer_renderer = hit
+                reacquired = True
             # Chrome's editor consumes Backspace from the key channel; a bare
             # WM_CHAR is delivered but does not delete (measured 2026-11-27,
             # dyn-7228544294: 320 characters posted, the text read back intact).
