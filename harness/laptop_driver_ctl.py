@@ -29,7 +29,10 @@ DEFAULT_PYTHON = r"C:\Python314\python.exe"
 _WATCH_HIDDEN_VBS = """' Launch the Harness Laptop Driver Watch silently with no console window.
 ' Scheduled as: wscript.exe //B //Nologo "{watch_dir}\\watch-hidden.vbs"
 Set sh = CreateObject("WScript.Shell")
-sh.Run "\"\"\"{pythonw}\"\" \"\"{watch_dir}\\run-watch.py\"\"\"", 0, False
+Dim q, cmd
+q = Chr(34)
+cmd = q & "{pythonw}" & q & " " & q & "{watch_dir}\\run-watch.py" & q
+sh.Run cmd, 0, False
 """
 
 _DRIVER_CTL_CMD = """@echo off

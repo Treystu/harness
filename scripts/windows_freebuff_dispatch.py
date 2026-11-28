@@ -1555,7 +1555,8 @@ class Dispatch:
             # chat is always the lower of the two rows, so the selection must be
             # the lowest exact title in this project, never the heading.
             exacts = [candidate for candidate in rows
-                      if self.exact_session_title(candidate["text"], self.session_name)
+                      if (self.exact_session_title(candidate["text"], self.session_name)
+                          or self.clipped_row(candidate["text"], self.session_name))
                       and self.project_of_row(rows, candidate) == self.project]
             lowest = max(exacts, key=lambda candidate: candidate["y"]) if exacts else None
             if row is not None and lowest is not None and row["y"] == lowest["y"]:
@@ -1580,7 +1581,13 @@ class Dispatch:
                 time.sleep(1.2)
                 continue
             row = self.highlighted_row(frame, rows)
-            if row and self.row_matches(row["text"], self.session_name):
+            # A highlighted row whose reading is this lane's own title cut off by
+            # the sidebar is this lane: after the click the list re-renders
+            # narrower and the selected row reads "Carrier Census Ver V" while the
+            # title is "Carrier Census Verification Mission" (measured
+            # 2026-11-28, dyn-7238342289). A different chat is refused because its
+            # reading is not a truncated form of THIS title.
+            if row and self._is_lane_row(row["text"]):
                 project = self.project_of_row(rows, row)
                 # The lane lives under the cloud/local variant on this box
                 # (measured 2026-11-27, dyn-7226574169: the selected row read
@@ -1611,13 +1618,18 @@ class Dispatch:
                 return False
             time.sleep(0.8)
 
+    def _is_lane_row(self, text):
+        """Does this reading name this lane, whole or clipped by the sidebar?"""
+        return self.row_matches(text, self.session_name) \
+            or self.clipped_row(text, self.session_name)
+
     def _no_rival_for_name(self, rows, row):
         """Is the selected row the only row in this frame carrying its name?"""
         here = (row.get("x"), row.get("y"))
         for candidate in rows:
             if (candidate.get("x"), candidate.get("y")) == here:
                 continue
-            if self.row_matches(candidate["text"], self.session_name):
+            if self._is_lane_row(candidate["text"]):
                 return False
         return True
 

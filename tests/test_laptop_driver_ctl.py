@@ -104,7 +104,14 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertTrue(Path(payload["vbs"]).is_file())
         self.assertTrue(Path(payload["ps1"]).is_file())
         self.assertTrue(Path(payload["cmd"]).is_file())
-        self.assertIn("watch-hidden.vbs", Path(payload["vbs"]).read_text(encoding="utf-8"))
+        vbs_text = Path(payload["vbs"]).read_text(encoding="utf-8")
+        self.assertIn("watch-hidden.vbs", vbs_text)
+        # The launcher has to compile: four adjacent quotes made the scheduled
+        # task exit 1 with "Expected end of statement" (measured 2026-11-28,
+        # Last Result 1 while ticks fired). Quotes are built with Chr(34).
+        self.assertNotIn('""""', vbs_text)
+        self.assertIn("Chr(34)", vbs_text)
+        self.assertIn("sh.Run cmd, 0, False", vbs_text)
 
         out2 = io.StringIO()
         with patch("sys.stdout", out2):
