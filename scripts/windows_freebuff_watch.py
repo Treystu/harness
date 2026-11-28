@@ -22,6 +22,7 @@ from . import freebuff_queue
 from . import standing_prompts
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
+    boot_marker,
 )
 from .windows_freebuff_runner import (
     BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
@@ -733,6 +734,97 @@ def heartbeat(known, state, evidence=None):
         if detail:
             message += f" {detail}."
         issue_comment(message)
+
+
+#: G8 (#295 c.7231390117): the watch's own scheduled task, registered at logon by
+#: harness/laptop_driver_ctl.py. The boot check names it when it is gone.
+BOOT_TASK_NAME = "HarnessLaptopDriverWatch"
+#: The ledger record of the boot this watch last saw.
+BOOT_RECORD = "boot.json"
+
+
+def registration_state(task=BOOT_TASK_NAME):
+    """Is the watch's own auto-start task registered? present | missing | unknown.
+
+    Unknown is its own answer: a PowerShell that cannot be read is not evidence
+    that the task is gone, and assuming either way is how a residency claim
+    becomes a guess.
+    """
+    if os.name != "nt":
+        return "unknown"
+    script = (f"$t = Get-ScheduledTask -TaskName '{task}' -ErrorAction SilentlyContinue; "
+              "if ($t) { 'present' } else { 'missing' }")
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=20,
+            **_runner_hidden_kwargs())
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    reading = ((result.stdout or "") + (result.stderr or "")).casefold()
+    if "present" in reading:
+        return "present"
+    if "missing" in reading:
+        return "missing"
+    return "unknown"
+
+
+_UNSET_BOOT = object()
+
+
+def record_boot_residency(known, *, now=None, marker=_UNSET_BOOT, registration=None):
+    """The post-boot self-check: name residency, never assume it (G8).
+
+    Returns one of ``registration-lost``, ``boot-unknown``, ``boot-first-seen``,
+    ``boot-resumed`` or ``already-resident``. Only a changed boot marker files
+    the resume heartbeat, and the same boot files nothing - so the record says
+    the watch came back on its own after a restart, and never says it twice.
+    """
+    registration = registration_state() if registration is None else registration
+    if registration == "missing":
+        name = ("boot-registration-lost-"
+                + (now or datetime.now(timezone.utc)).strftime("%Y%m%d-%H") + ".json")
+        if name not in known:
+            checkpoint(name, {"state": "registration-lost", "task": BOOT_TASK_NAME})
+            issue_comment(
+                f"Vision watch {CUTOVER} boot check: the scheduled task "
+                f"`{BOOT_TASK_NAME}` is missing, so this watch will not resume after "
+                "the next reboot. Nothing was re-registered automatically; install "
+                "the task again at the control surface.")
+        return "registration-lost"
+    marker = boot_marker(now) if marker is _UNSET_BOOT else marker
+    if marker is None:
+        return "boot-unknown"
+    try:
+        prior = read_checkpoint(BOOT_RECORD)
+    except RuntimeError as error:
+        if "is not readable" not in str(error):
+            raise
+        prior = None
+    if not isinstance(prior, dict):
+        checkpoint(BOOT_RECORD, {"state": "boot-first-seen", "boot": marker})
+        issue_comment(f"Vision watch {CUTOVER} boot check: first boot recorded ({marker}).")
+        return "boot-first-seen"
+    if prior.get("boot") == marker:
+        return "already-resident"
+    checkpoint(BOOT_RECORD, {"state": "boot-resumed", "boot": marker,
+                             "previous": prior.get("boot")})
+    issue_comment(
+        f"Vision watch {CUTOVER} boot check: resumed unattended on a new boot "
+        f"({marker}; previous {prior.get('boot')}).")
+    return "boot-resumed"
+
+
+def boot_self_check(known):
+    """G8: run the residency check without letting it break a tick.
+
+    A boot check that cannot read the ledger is not a reason to skip the
+    queue; it is reported as ``boot-unknown`` and the tick continues.
+    """
+    try:
+        return record_boot_residency(known)
+    except RuntimeError:
+        return "boot-unknown"
 
 
 def canary(evidence):
@@ -2348,6 +2440,10 @@ def main():
         report_refusal(head_refusal_detail())
         return
     known = checkpoints()
+    # G8: the post-boot self-check rides the ledger read this tick already made,
+    # so a reboot is recorded on the first tick that got as far as the queue,
+    # and the check costs no extra request.
+    boot_self_check(known)
     if "owner-paused.json" in known:
         report_refusal("an owner pause is recorded in the ledger (owner-paused.json)")
         return

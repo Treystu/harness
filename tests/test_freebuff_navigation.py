@@ -1720,3 +1720,56 @@ class ComposerClearReadbackTests(unittest.TestCase):
                 dispatch.clear_composer(None, self._params())
         steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
         self.assertNotIn("composer-cleared", steps)
+
+
+class RendererBootTransitionTests(unittest.TestCase):
+    """G8: a handle bound before a reboot cannot be the session's renderer.
+
+    The reboot itself is the owner's act; the lane's half is refusing the
+    pre-boot handle by name and re-binding from the recorded point.
+    """
+
+    OLD_BOOT = "2026-11-28T08:00:00Z"
+    NEW_BOOT = "2026-11-29T00:02:00Z"
+
+    def _dispatch(self, role="composer"):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock(role="renderer")
+        dispatch.composer_renderer = "old-handle"
+        dispatch.composer_boot = self.OLD_BOOT
+        dispatch.composer_point = [100, 200]
+        dispatch.composer_size = [40, 20]
+        dispatch.renderer_point = Mock(return_value=("new-handle", 105, 205))
+        return dispatch
+
+    def test_a_handle_bound_before_a_reboot_is_refused_and_rebound(self):
+        dispatch = self._dispatch()
+        seen = []
+        with patch.object(dispatch_module, "boot_marker", return_value=self.NEW_BOOT):
+            result = dispatch.with_renderer(
+                "composer", "old-handle", lambda handle: seen.append(handle) or handle)
+        self.assertEqual(seen, ["new-handle"])
+        self.assertEqual(result, "new-handle")
+        dispatch.renderer_point.assert_called_once()
+        steps = [call.args[0] for call in dispatch.audit.append.call_args_list]
+        self.assertIn("renderer-stale-boot", steps)
+        self.assertIn("renderer-reacquired", steps)
+        self.assertEqual(dispatch.composer_boot, self.NEW_BOOT)
+
+    def test_the_same_boot_keeps_the_handle_and_rebinds_nothing(self):
+        dispatch = self._dispatch()
+        seen = []
+        with patch.object(dispatch_module, "boot_marker", return_value=self.OLD_BOOT):
+            dispatch.with_renderer("composer", "old-handle", lambda handle: seen.append(handle))
+        self.assertEqual(seen, ["old-handle"])
+        dispatch.renderer_point.assert_not_called()
+
+    def test_an_unknown_boot_marker_never_refuses_a_handle(self):
+        dispatch = self._dispatch()
+        seen = []
+        with patch.object(dispatch_module, "boot_marker", return_value=None):
+            dispatch.with_renderer("composer", "old-handle", lambda handle: seen.append(handle))
+        self.assertEqual(seen, ["old-handle"])
+        dispatch.renderer_point.assert_not_called()
+        steps = [call.args[0] for call in dispatch.audit.append.call_args_list]
+        self.assertNotIn("renderer-stale-boot", steps)
