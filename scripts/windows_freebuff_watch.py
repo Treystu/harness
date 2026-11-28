@@ -795,16 +795,25 @@ def record_boot_residency(known, *, now=None, marker=_UNSET_BOOT, registration=N
     marker = boot_marker(now) if marker is _UNSET_BOOT else marker
     if marker is None:
         return "boot-unknown"
-    try:
-        prior = read_checkpoint(BOOT_RECORD)
-    except RuntimeError as error:
-        if "is not readable" not in str(error):
-            # A ledger that cannot be read is not a ledger without a record:
-            # filing a boot here would claim a resume nobody observed.
-            return "boot-unknown"
+    # Absence is answered by the listing this tick already holds, not by an
+    # error message: a missing boot.json comes back from the contents API as
+    # "GitHub GET failed ... Not Found (HTTP 404)", so a message test read the
+    # first boot as unreadable and the live check silently never recorded it
+    # (measured 2026-11-28: three ticks at dadfa608, no boot.json, no filing).
+    if BOOT_RECORD not in known:
         prior = None
-    except Exception:  # noqa: BLE001 - any transport failure is "unknown"
-        return "boot-unknown"
+    else:
+        try:
+            prior = read_checkpoint(BOOT_RECORD)
+        except RuntimeError as error:
+            if "not readable" in str(error) or "Not Found" in str(error):
+                prior = None
+            else:
+                # A ledger that cannot be read is not a ledger without a record:
+                # filing a boot here would claim a resume nobody observed.
+                return "boot-unknown"
+        except Exception:  # noqa: BLE001 - any transport failure is "unknown"
+            return "boot-unknown"
     if not isinstance(prior, dict):
         checkpoint(BOOT_RECORD, {"state": "boot-first-seen", "boot": marker})
         issue_comment(f"Vision watch {CUTOVER} boot check: first boot recorded ({marker}).")
