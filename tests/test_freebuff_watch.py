@@ -2120,6 +2120,9 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d.verify_lane = Mock()
         d.verify_tier = Mock(return_value="paid")
         d.turn_running = Mock(return_value=False)
+        # The release cue is the composer's own words now: this lane's prompt
+        # line is the ordinary one, so the send proceeds.
+        d.lane_busy = Mock(return_value=(False, "the composer shows its ordinary prompt"))
         d.locate_placeholder = Mock(return_value=None)
         d.locate_exact_text = Mock(return_value=[670, 1020])
         d.read_lines = Mock(side_effect=[
@@ -2163,6 +2166,12 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d2.verify_lane = Mock()
             d2.verify_tier = Mock(return_value="paid")
             d2.turn_running = Mock(return_value=False)
+            # Two idle reads before the click (the guard and the pre-send
+            # re-read), then the app's own queue wording after it.
+            d2.lane_busy = Mock(side_effect=[
+                (False, "the composer shows its ordinary prompt"),
+                (False, "the composer shows its ordinary prompt"),
+                (True, "the composer offers to queue")])
             d2.locate_placeholder = Mock(return_value=None)
             d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
             d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
@@ -2255,6 +2264,43 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
                 )
             self.assertFalse(res2)
             self.assertEqual(execute.call_count, 1)
+
+    def test_a_deferred_standing_attempt_is_retried_in_five_minutes_not_twenty(self):
+        """A deferral is a wait: the lane released at +5 minutes is restarted then.
+
+        Measured 2026-11-29 (standing-20261129-041835-315608d2): the send leg
+        refused a lane that was mid-turn, which read as a park and cost the full
+        twenty-minute cooldown even though the lane was released seconds later.
+        """
+        now = datetime(2026, 11, 29, 5, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "monitor.json"
+            calls = []
+
+            def execute(out, item, mission, digest, bystanders, outcome=None):
+                calls.append(item)
+                if outcome is not None:
+                    outcome["state"] = "deferred: lane busy: the composer offers to queue"
+                return 75
+
+            control = {"continuous_burndown": True, "watched_lanes": (dispatch.THREAD,),
+                       "from_file": True}
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_MONITOR_STATE": str(state_path)}), \
+                 patch.object(watch, "pause_requested", return_value=None), \
+                 patch.object(watch, "_sync_issue_comments", return_value=[]), \
+                 patch.object(watch, "_standing_lane_still", return_value=True), \
+                 patch.object(watch, "guard_approval", Mock()), \
+                 patch.object(watch, "desktop_idle", lambda: True), \
+                 patch.object(watch, "foreground_blocker", return_value=None), \
+                 patch.object(watch, "checkpoint", Mock()), \
+                 runtime_present(), \
+                 patch.object(watch, "execute", execute):
+                self.assertTrue(watch.poll_standing_burndown_restarts(
+                    set(), control=control, now=now))
+                self.assertTrue(watch.poll_standing_burndown_restarts(
+                    set(), control=control, now=now + watch.timedelta(minutes=5)))
+            self.assertEqual(len(calls), 2)
 
 
 NL = chr(10)

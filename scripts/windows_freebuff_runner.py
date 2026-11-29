@@ -20,7 +20,7 @@ from driver_core.osal import _WindowsWindowApi
 from .windows_freebuff_capture import FreeBuffWindow
 from .windows_focus import activate_exact
 from .windows_freebuff_dispatch import (
-    CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Dispatch,
+    CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
 )
 from .windows_notepad_window import WindowsWindowScreen
 from . import freebuff_queue
@@ -348,6 +348,12 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                          state=resumed[-1])
             time.sleep(2)
             return True
+        if process.returncode == 75:
+            detail = stdout.strip().splitlines()
+            message = detail[-1] if detail else "the lane was not released"
+            audit.append("verification", step_id=f"{phase}-deferred", target=thread,
+                         state=message[:200])
+            raise Deferred(message)
         if process.returncode:
             detail = stdout.strip().splitlines()
             if phase in {"prepare", "vision-resume"} and detail and "already running; no restart input" in detail[-1]:
@@ -436,7 +442,7 @@ def _pickup_latency_note(filed_at, claimed_at, completed_at):
     return f" Timestamps: filed {filed or 'unknown'}, claimed {claimed_at}, completed {completed_at}{pickup}."
 
 
-def execute(output, number, mission, digest, bystanders):
+def execute(output, number, mission, digest, bystanders, outcome=None):
     audit = AuditLog(output / "runner.jsonl")
     claimed_at = _utc_iso_now()
     filed_at = str(mission.get("filed_at") or "").strip()
@@ -508,6 +514,11 @@ def execute(output, number, mission, digest, bystanders):
         if bystander_needs_pair(t5_before):
             paired = observe_bystander(output, audit, "after")
             audit.append("verification", step_id="t5-pair", target=THREAD, passed=paired)
+    except Deferred as error:
+        # Not a park: the restart arrived while its lane was still in a turn and
+        # the app said the text would be queued behind it. The watch retries on
+        # the next still tick, so the cycle lands when the lane is released.
+        state = f"deferred: {error}"
     except UncertainDriverExit as error:
         uncertain = error
         state = f"parked: {error}"
@@ -563,8 +574,12 @@ def execute(output, number, mission, digest, bystanders):
             f"{prefix} Evidence: "
             + " ".join(f"[{index}]({url})" for index, url in enumerate(links, start=1)) + note + latency_note)
     print(state)
+    if outcome is not None:
+        outcome["state"] = state
     if uncertain:
         raise uncertain
+    if state.startswith("deferred"):
+        return 75
     return int(not state.startswith("verified running"))
 
 

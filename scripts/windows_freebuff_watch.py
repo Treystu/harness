@@ -1774,6 +1774,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         bucket = now.strftime("%Y%m%d-%H%M%S")
         item = f"standing-{bucket}-{lane}"
         out = state_dir / item
+        deferred = False
         try:
             out.mkdir(parents=True, exist_ok=True)
             mission = {
@@ -1784,7 +1785,10 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
                 "phase_timeout": dynamic_phase_timeout(item),
             }
             digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
-            status = "parked" if execute(out, item, mission, digest, ()) else "verified running"
+            outcome = {}
+            made = execute(out, item, mission, digest, (), outcome=outcome)
+            status = outcome.get("state") or ("parked" if made else "verified running")
+            deferred = status.startswith("deferred")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": "standing-7183684276", "thread": lane, "state": str(error)})
             issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
@@ -1800,7 +1804,11 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
             map_r = fresh_state.get("standing_restarts") if isinstance(fresh_state.get("standing_restarts"), dict) else {}
-            map_r[lane] = now.isoformat()
+            # A deferral is a wait, not an attempt: hold it five minutes rather
+            # than the full cooldown, so the restart lands in the first tick
+            # where the lane is released instead of the first one after a park.
+            stamp = now - timedelta(minutes=max(0, cooldown_minutes - 5)) if deferred else now
+            map_r[lane] = stamp.isoformat()
             fresh_state["standing_restarts"] = map_r
             _save_monitor_state(fresh_state)
         return True

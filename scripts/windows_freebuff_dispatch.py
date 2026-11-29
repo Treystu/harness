@@ -993,6 +993,19 @@ def renderer_lost(error):
     return any(fragment in text for fragment in RENDERER_LOSS_MESSAGES)
 
 
+class Deferred(RuntimeError):
+    """The lane is not released yet: the restart must be retried, not parked.
+
+    A standing restart that finds its lane mid-turn has not failed — it has
+    arrived early. Measured 2026-11-29 (standing-20261129-041835-315608d2): the
+    turn cue was a fixed 1501,1066 patch that the in-app browser pane covered,
+    so "is this lane running" was answered from the pane, and a restart could
+    either park on an unrelated readback or read the running turn's stop square
+    as its own success. The composer's own placeholder answers the question in
+    words, and a busy answer means wait.
+    """
+
+
 class Dispatch:
     #: One in-episode re-acquire is the bound the fix plan allows.
     RENDERER_REACQUIRE_RETRIES = 1
@@ -3376,19 +3389,17 @@ class Dispatch:
                           box=list(box), reading=reading[:80])
         return reading, box
 
-    def locate_placeholder(self, frame):
-        """Find the composer's own prompt line and the row it sits on.
+    def prompt_hit(self, frame, step="composer-prompt-band"):
+        """The composer's own prompt line, or None unless it is exactly one hit.
 
-        Returns ``(point, region)`` or None. Matching is by containment because
-        the app prints variants ("Type a message - added to the queue") that no
-        fixed label equals; exactly one hit is required, since two would mean
-        the band caught something that is not this composer. The point is the
-        prompt's own center, so the click lands in the editor this lane shows
-        instead of at the center of a rectangle measured on another layout.
+        Matching is by containment because the app prints variants ("Type a
+        message - added to the queue") that no fixed label equals; exactly one
+        hit is required, since two would mean the band caught something that is
+        not this composer.
         """
         try:
             band = composer_band(frame.size)
-            lines = self.read_line_boxes("composer-prompt-band", frame, band)
+            lines = self.read_line_boxes(step, frame, band)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
             audit = getattr(self, "audit", None)
             if audit is not None:
@@ -3399,11 +3410,38 @@ class Dispatch:
                   if label]
         hits = [line for line in lines
                 if any(label in self._norm(line.get("text")) for label in labels)]
-        self.audit.append("extraction", step_id="composer-prompt-band", band=list(band),
+        self.audit.append("extraction", step_id=step, band=list(band),
                           lines=len(lines), hits=[line["text"][:60] for line in hits][:4])
         if len(hits) != 1:
             return None
-        box = hits[0]["box"]
+        return hits[0]
+
+    def lane_busy(self, frame, step="composer-prompt-band"):
+        """Whether this lane is mid-turn, read from the composer's own words.
+
+        The app answers without any geometry: a running turn renders "Type a
+        message — added to the queue", an idle one its ordinary prompt. A prompt
+        line that cannot be located counts as busy, because deferring a restart
+        is always safe and sending into an unknown composer is not.
+        """
+        hit = self.prompt_hit(frame, step)
+        if hit is None:
+            return True, "the composer's prompt line could not be located"
+        if "addedtothequeue" in self._norm(hit.get("text")):
+            return True, "the composer offers to queue"
+        return False, "the composer shows its ordinary prompt"
+
+    def locate_placeholder(self, frame):
+        """Find the composer's own prompt line and the row it sits on.
+
+        Returns ``(point, region)`` or None. The point is the prompt's own
+        center, so the click lands in the editor this lane shows instead of at
+        the center of a rectangle measured on another layout.
+        """
+        hit = self.prompt_hit(frame)
+        if hit is None:
+            return None
+        box = hit["box"]
         point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
         region = composer_text_region(box, frame.size)
         self.audit.append("verification", step_id="composer-prompt-located",
@@ -4249,6 +4287,43 @@ class Dispatch:
             if not self.user.PostMessageW(hwnd, message, key, lparam):
                 raise RuntimeError("the verified FreeBuff composer refused the select-all key")
 
+    def guard_lane_released(self, frame, step="send-prompt-band"):
+        """Stop a send into a lane that is still in a turn.
+
+        A standing restart defers: the app says the text would be queued behind
+        the running turn, and clicking now would inject the continuation into
+        that turn and then read its stop cue as this send's own success — a false
+        "verified running". A scoped restart refuses outright, as before. An
+        ordinary one-shot run keeps its own gates.
+        """
+        busy, why = self.lane_busy(frame, step)
+        if not busy:
+            return
+        if self.standing:
+            self._record_deferred_send(frame, why)
+            raise Deferred(f"lane busy: {why}; the restart waits for the lane to be released")
+        if self.scoped_input:
+            raise RuntimeError(f"the lane is still in a turn ({why}); no restart input")
+        self.audit.append("verification", step_id="lane-mid-turn", reason=why)
+
+    def _record_deferred_send(self, frame, why):
+        """Record a restart that found its lane mid-turn instead of parking.
+
+        The marker is what makes the wait inspectable: the next attempt reads
+        that the lane was busy at this minute, with the text that was staged, so
+        a deferral is never mistaken for a driver that did nothing.
+        """
+        payload = {"thread": self.thread, "text": self.text, "reason": why,
+                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                   "size": list(frame.size)}
+        try:
+            (self.output / "deferred-send.json").write_text(
+                json.dumps(payload, indent=2), encoding="utf-8")
+        except OSError as error:
+            self.audit.append("escalation", step_id="deferred-marker", reason=str(error)[:200])
+        self.audit.append("verification", step_id="deferred-send", target=self.thread,
+                          reason=why)
+
     def send_draft(self):
         pointer = self.text == DISK_POINTER
         operation = "steer" if pointer else "send"
@@ -4285,8 +4360,8 @@ class Dispatch:
                               source="standing-rule-7183684276")
         else:
             frame = self.verify_draft(frame)
-        if self.scoped_input and not pointer and self.turn_running(frame):
-            raise RuntimeError("the requested session resumed before send; no restart input")
+        if not pointer:
+            self.guard_lane_released(frame)
         region = (1439, 1040, 1487, 1105) if pointer else self.send_region(frame)
         # The arrow's own pixels answer this, and they answer it exactly: the
         # outline is located in the send control's own region. Asking a model
@@ -4326,9 +4401,9 @@ class Dispatch:
             # Compare the row the draft was verified on, not the whole card: an
             # in-app pane animating inside COMPOSER is not the composer changing.
             box = getattr(self, "composer_text_region", None) or COMPOSER
-            if (not composer_unchanged(frame.crop(box), fresh.crop(box))
-                    or (not pointer and self.turn_running(fresh))):
+            if not composer_unchanged(frame.crop(box), fresh.crop(box)):
                 raise RuntimeError("composer changed between verification and send")
+            self.guard_lane_released(fresh, "pre-send-prompt-band")
         age = time.monotonic() - observed_at
         if age > 60:
             # Identity re-verification can outlast the observation window by itself
@@ -4367,27 +4442,26 @@ class Dispatch:
         for observation, delay in enumerate((1.2, 2.0, 3.0, 5.0), start=1):
             time.sleep(delay)
             frame = self.frame(f"platform-response-{observation}")
-            if not self.stop_visible(frame):
+            # The same located prompt line that refused (or deferred) the send
+            # answers whether the turn is now running, so the proof and the
+            # refusal can never measure two different layouts.
+            busy, why = self.lane_busy(frame, f"platform-prompt-{observation}")
+            if not busy:
                 notice = self.platform_refusal_notice(f"platform-refusal-{observation}", frame)
                 if notice:
                     self.audit.append("escalation", step_id="platform-refused", reason=notice)
                     print(f"Platform state: refused: {notice}")
                     raise RuntimeError(f"platform refused restart: {notice}")
                 continue
-            try:
-                self.locate_exact_text("verify-queue-placeholder", frame,
-                                       QUEUE_PLACEHOLDER, QUEUE_REGION)
-            except RuntimeError:
-                continue
             self.verify_lane(frame)
             working_seconds = self.working_banner("verify-working-seconds", frame)
             self.audit.append("verification", step_id="platform-running",
-                              target=self.thread, stop_cue=True,
+                              target=self.thread, stop_cue=True, cue=why,
                               working_seconds=working_seconds)
             print("Platform state: running")
             return
-        print("Platform state: refused: Stop square and exact queue placeholder were not verified")
-        raise RuntimeError("one send dispatched; the Stop square and exact queue placeholder were not verified")
+        print("Platform state: refused: the composer never offered to queue a running turn")
+        raise RuntimeError("one send dispatched; the composer never offered to queue a running turn")
 
     def platform_refusal_notice(self, step, frame):
         """Return a named refusal/expiry string if FreeBuff displayed one after send."""
@@ -4675,7 +4749,7 @@ class Dispatch:
         return bool(self.turn_running(frame) or self.working_banner("corroborate-working", frame) is not None)
 
     def turn_running(self, frame):
-        return self.stop_visible(frame) and not self.turn_ended_banner(frame)
+        return self.lane_busy(frame)[0]
 
     @staticmethod
     def stop_visible(frame):
@@ -4924,6 +4998,10 @@ def main():
                 print(f"Platform state: {RESUMED_WITHOUT_SEND} via {dispatch.resume_outcome}")
         else:
             dispatch.send_draft()
+    except Deferred as deferred:
+        dispatch.audit.append("escalation", step_id="deferred", reason=str(deferred))
+        print(f"DEFERRED: {deferred}")
+        return 75
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as error:
         dispatch.audit.append("escalation", step_id="dispatch", reason=str(error))
         print(f"BLOCKED: {error}")
