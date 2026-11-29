@@ -274,6 +274,22 @@ class DutyDischargeTests(unittest.TestCase):
         self.assertTrue(watch.duty_discharged({"failure-dyn-1-abc-1.json"}, "dyn-1-abc"))
         self.assertFalse(watch.duty_discharged({"delivered-dyn-2-x.json"}, "dyn-1-abc"))
 
+    def test_a_boundary_hold_never_arms_the_runner(self):
+        """The held duty stays owed to the lane; the fallback is for a lane that
+        cannot be read, never for one that was simply still working."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "retry-dyn-1-abc.json").write_text("{\"runner_execute\": true}", encoding="utf-8")
+            with patch.object(watch, "checkpoint"):
+                held = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver-when-free: the lane was still mid-turn at the turn boundary",
+                    claim="claim-dyn-1-abc.json", state="held")
+            self.assertEqual(held["state"], "held")
+            self.assertFalse(watch.duty_runner_executes(held))
+            self.assertFalse((state / "retry-dyn-1-abc.json").exists())
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
     def test_a_second_runner_execution_needs_a_failure_after_the_last_one(self):
         """Otherwise the old failure keeps re-authorising executions and the
         79a6ae22 re-claim storm returns at a slower cadence."""
@@ -296,6 +312,126 @@ class DutyDischargeTests(unittest.TestCase):
                 "at": "2026-11-29T07:15:00+00:00"}), encoding="utf-8")
             self.assertTrue(watch.delivery_already_failed(
                 state / item, state, item, since="2026-11-29T07:00:00Z"))
+
+
+class SessionOfRecordTests(unittest.TestCase):
+    """#295 item 4: v2 executed against the retired session 315608d2 because a
+    lane's identity was a static map. The registry is written from the app's own
+    evidence and re-verified at every claim."""
+
+    def _registry(self, folder):
+        return patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(Path(folder) / "reg.json")})
+
+    def test_the_first_binding_is_recorded_from_local_evidence(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid",
+                             return_value="aaaa1111-2222-3333-4444-555566667777"):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "aaaa1111-2222-3333-4444-555566667777")
+            self.assertIn("local evidence", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"], bound)
+            self.assertEqual(watch.session_of_record("315608d2")["source"],
+                             "local-storage-first-binding")
+
+    def test_a_rotated_session_holds_the_duty_instead_of_binding_it(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="bbbb9999-2222-3333-4444-555566667777"):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound, "")
+            self.assertIn("rotated", detail)
+            self.assertIn("aaaa1111 -> bbbb9999", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"][:8], "bbbb9999")
+
+    def test_a_stable_session_binds_from_the_registry_when_storage_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid", return_value=None):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound[:8], "aaaa1111")
+            self.assertIn("registry", detail)
+
+    def test_no_session_evidence_anywhere_holds_rather_than_guesses(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid", return_value=None):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "")
+            self.assertIn("no session of record", detail)
+
+
+class LaneLivenessRestartTests(unittest.TestCase):
+    """#295 item 3: repo stillness is not lane liveness. A stopped lane with a
+    duty still owed restarts in place, with no dispatch filed."""
+
+    def test_pending_duties_are_counted_per_lane_from_durable_markers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-2-def.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-3-ghi.json").write_text(
+                json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
+            (state / "parked-dyn-4-jkl-x.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state),
+                             {"315608d2": 2, "9ecc3453": 1})
+
+    def test_an_unreadable_composer_is_never_a_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "run_phases", side_effect=RuntimeError("no window")):
+                self.assertEqual(watch.lane_liveness("315608d2", state)["state"],
+                                 "unreadable")
+
+    def test_a_stopped_lane_with_a_duty_fires_the_standing_restart_and_names_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "require_driver_runtime"), \
+                    patch.object(watch, "desktop_idle", return_value=True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "guard_approval"), \
+                    patch.object(watch, "execute", return_value=True) as fired, \
+                    patch.object(watch, "heartbeat") as beat, \
+                    patch.object(watch, "checkpoint"), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "current_evidence", return_value={}):
+                outcome = watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]})
+            self.assertTrue(outcome)
+            fired.assert_called_once()
+            self.assertEqual(fired.call_args[0][2]["thread"], "315608d2")
+            self.assertTrue(fired.call_args[0][2]["skip_pre_ack"])
+            message = beat.call_args[0][1]
+            self.assertIn("standing restart fired", message)
+            self.assertIn("315608d2", message)
+            self.assertIn("no dispatch filed", message)
+
+    def test_a_running_lane_never_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "running"}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "execute") as fired:
+                self.assertFalse(watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]}))
+            fired.assert_not_called()
 
 
 class CrossModuleImportTests(unittest.TestCase):
@@ -425,11 +561,13 @@ class DeliverWhenFreeTests(unittest.TestCase):
             instance.deliver_when_free(wait_seconds=30, poll=0)
         self.assertEqual(calls, ["prepare", "send"])
 
-    def test_it_refuses_by_name_when_the_lane_never_frees(self):
+    def test_it_refuses_by_name_when_the_control_cannot_be_read(self):
+        """An unreadable control for a whole window is a real failure, not a
+        hold: a hold that can never end is a silent stall."""
         with tempfile.TemporaryDirectory() as folder:
             instance = self._dispatch()
             instance.output = Path(folder)
-            instance.control_running = lambda frame: True
+            instance.control_running = lambda frame: None
             with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
                     self.assertRaises(RuntimeError) as caught:
                 instance.deliver_when_free(wait_seconds=0.01, poll=0)
@@ -440,6 +578,24 @@ class DeliverWhenFreeTests(unittest.TestCase):
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertIn("never painted an idle send control", record["reason"])
             self.assertGreaterEqual(record["probes"], 1)
+
+    def test_a_window_that_closes_mid_turn_is_a_boundary_hold(self):
+        """#295 item 2: a busy lane never paints an idle control, so closing the
+        window inside its turn is a hold, not a delivery failure. The record
+        says so, and the type is what the watch holds on."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch()
+            instance.output = Path(folder)
+            instance.control_running = lambda frame: True
+            instance.prepare_draft = Mock(side_effect=AssertionError("sent mid-turn"))
+            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
+                    self.assertRaises(dispatch.LaneTurnBoundary) as caught:
+                instance.deliver_when_free(wait_seconds=0.01, poll=0)
+            self.assertIn("mid-turn at the turn boundary", str(caught.exception))
+            self.assertNotIn("never painted", str(caught.exception))
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["boundary"], "lane-mid-turn")
+            instance.prepare_draft.assert_not_called()
 
 
 class RetryMarkerTests(unittest.TestCase):

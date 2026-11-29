@@ -23,13 +23,13 @@ from . import freebuff_queue
 from . import standing_prompts
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
-    boot_marker,
+    boot_marker, lookup_local_session_uuid,
 )
 from .windows_freebuff_runner import (
     BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
     _hidden_subprocess_kwargs as _runner_hidden_kwargs,
     api as _DEFAULT_RUNNER_API,
-    approved, execute, post_queue_comment,
+    approved, execute, post_queue_comment, run_phases,
 )
 api = _DEFAULT_RUNNER_API
 
@@ -1559,7 +1559,8 @@ def duty_rearmed(state_dir, item):
     return record if isinstance(record, dict) else {}
 
 
-def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=None):
+def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=None,
+               state="re-armed"):
     """Hand a runner-executed duty back to its lane instead of spending it.
 
     Defect of record (#295 c.7258946387): the v3 duty was claimed in 9 s at
@@ -1573,7 +1574,7 @@ def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=
     rearmed = {
         "dispatch": cid,
         "thread": thread,
-        "state": "re-armed",
+        "state": state,
         "awaiting": "lane-stop",
         "delivery_pending": True,
         "runner_executed_at": executed_at,
@@ -1586,6 +1587,110 @@ def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=
     if claim:
         (state_dir / claim).unlink(missing_ok=True)
     return rearmed
+
+
+def session_registry_path():
+    """Where this host records each lane's current session of record."""
+    override = os.environ.get("HARNESS_SESSION_REGISTRY")
+    if override:
+        return Path(override)
+    return runtime_root().parent / "session-registry.json"
+
+
+def session_of_record(lane):
+    """The lane's current session as last bound from the app itself."""
+    try:
+        registry = json.loads(session_registry_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    entry = registry.get(str(lane)) if isinstance(registry, dict) else None
+    return entry if isinstance(entry, dict) else {}
+
+
+def record_session_of_record(lane, session_uuid, *, source, dispatch=None):
+    """Record the session this lane is actually in, with where it came from.
+
+    #295 item 4: v2 executed against the retired session 315608d2 because the
+    lane's identity was a static map (SESSIONS / PINNED_UUIDS). This registry is
+    written from the app's own local evidence and read back at every claim, so a
+    duty binds a session that was verified, not one that was assumed.
+    """
+    path = session_registry_path()
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        registry = {}
+    if not isinstance(registry, dict):
+        registry = {}
+    entry = {"lane": str(lane), "uuid": str(session_uuid), "source": source,
+             "dispatch": dispatch,
+             "recorded_at": _utc_stamp(datetime.now(timezone.utc))}
+    registry[str(lane)] = entry
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(registry, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with open(path.with_suffix(".jsonl"), "a", encoding="utf-8") as history:
+            history.write(json.dumps(entry, sort_keys=True) + "\n")
+    except OSError:
+        return entry
+    checkpoint("session-of-record.json", entry)
+    return entry
+
+
+def bind_duty_session(lane, *, dispatch=None):
+    """Re-verify the lane's current session at claim time; never a retired id.
+
+    Returns ``(uuid, detail)``. An empty uuid means the claim must hold: either
+    no session of record could be verified, or the lane's evidence shows the
+    session rotated away from the recorded one, which is exactly the condition
+    that let v2 be typed into a retired session.
+    """
+    live = lookup_local_session_uuid(lane) or ""
+    recorded = (session_of_record(lane) or {}).get("uuid") or ""
+    if live and recorded and live != recorded:
+        record_session_of_record(lane, live, source="local-storage-rotation", dispatch=dispatch)
+        return "", ("the lane's session of record rotated "
+                     f"{recorded[:8]} -> {live[:8]}; the duty holds until the lane "
+                     "is bound again")
+    if live and not recorded:
+        record_session_of_record(lane, live, source="local-storage-first-binding", dispatch=dispatch)
+        return live, f"bound to {live[:8]} from the app's own local evidence"
+    if recorded and not live:
+        return recorded, f"re-verified against the registry as {recorded[:8]}"
+    return "", "no session of record could be verified for this lane"
+
+
+def duty_lanes_pending(state_dir):
+    """Lanes with a duty still owed, from the durable markers alone."""
+    lanes = {}
+    for pattern in ("rearm-*.json", "retry-*.json"):
+        for path in sorted(state_dir.glob(pattern)):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                continue
+            lane = str((record or {}).get("thread") or "")
+            if lane:
+                lanes[lane] = lanes.get(lane, 0) + 1
+    return lanes
+
+
+def lane_liveness(lane, state_dir, *, timeout=45):
+    """Ask the lane's own composer whether a turn is running right now.
+
+    A phase child reads the send control inside the lane's window, so a stopped
+    lane is evidence, not an inference from a quiet repository. Any error is
+    ``unreadable``: an unreadable control never triggers a restart.
+    """
+    out = state_dir / f"liveness-{lane}"
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        run_phases(out, lane, AuditLog(out / "runner.jsonl"), ("lane-liveness",),
+                   standing=True, timeout=timeout)
+        record = json.loads((out / "lane-liveness" / "liveness.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, RuntimeError, UncertainDriverExit) as error:
+        return {"state": "unreadable", "detail": str(error)[:160]}
+    return record if isinstance(record, dict) else {"state": "unreadable"}
 
 
 def duty_discharged(known, item):
@@ -2383,6 +2488,87 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
     return False
 
 
+def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
+                                cooldown_minutes=10):
+    """Standing restart on a detected lane stop, with no dispatch filed.
+
+    #295 item 3: a stopped priority lane with work still owed is not a quiet
+    repository, so ``_standing_lane_still`` cannot see it. The lane's own
+    composer is the liveness read: when it reports idle and a duty is still
+    owed, the restart fires in place under the standing rule and the heartbeat
+    names the firing.
+    """
+    now = now or datetime.now(timezone.utc)
+    ctrl = control if control is not None else local_control_state()
+    if not ctrl.get("enabled", True) or pause_requested():
+        return False
+    state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
+    pending = duty_lanes_pending(state_dir)
+    if not pending:
+        return False
+    watched = tuple(ctrl.get("watched_lanes") or (THREAD,))
+    state = _load_monitor_state() if _monitor_enabled() else {}
+    fired = state.get("liveness_restarts") if isinstance(state.get("liveness_restarts"), dict) else {}
+    for lane, owed in sorted(pending.items()):
+        if lane in cancelled or lane not in watched:
+            continue
+        last_raw = fired.get(lane)
+        if last_raw:
+            try:
+                if (now - _parse_iso(last_raw)) < timedelta(minutes=cooldown_minutes):
+                    continue
+            except ValueError:
+                pass
+        probe = lane_liveness(lane, state_dir)
+        if probe.get("state") != "idle":
+            continue
+        require_driver_runtime()
+        if not desktop_idle():
+            return "deferred"
+        if foreground_blocker() is not None:
+            return "deferred"
+        guard_approval()
+        bucket = now.strftime("%Y%m%d-%H%M%S")
+        item = f"liveness-{bucket}-{lane}"
+        out = state_dir / item
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            mission = {"thread": lane, "dispatch": "standing-liveness",
+                       "standing": True, "skip_pre_ack": True,
+                       "phase_timeout": dynamic_phase_timeout(item)}
+            digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
+            outcome = {}
+            made = execute(out, item, mission, digest, (), outcome=outcome)
+            status = outcome.get("state") or ("parked" if made else "verified running")
+        except UncertainDriverExit as error:
+            checkpoint(f"interlock-{item}.json",
+                       {"dispatch": "standing-liveness", "thread": lane, "state": str(error)})
+            issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
+            status = "parked with desktop interlock"
+        except (OSError, RuntimeError) as error:
+            status = f"parked after liveness restart: {error}"
+        finally:
+            _clear_comments_etag()
+        checkpoint(f"liveness-result-{bucket}-{lane}.json", {
+            "rule": "standing-liveness", "thread": lane, "state": status,
+            "owed": owed, "probe": probe.get("state"), "dispatch_filed": False,
+        })
+        if _monitor_enabled():
+            fresh_state = _load_monitor_state()
+            map_l = fresh_state.get("liveness_restarts") if isinstance(
+                fresh_state.get("liveness_restarts"), dict) else {}
+            map_l[lane] = now.isoformat()
+            fresh_state["liveness_restarts"] = map_l
+            _save_monitor_state(fresh_state)
+        heartbeat(
+            known,
+            f"standing restart fired: `{lane}` stopped (composer idle) with {owed} "
+            f"duty(ies) still owed and no dispatch filed; {status}.",
+            current_evidence())
+        return True
+    return False
+
+
 def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
     """One sweep per tick; supersession filings are batched on the way out (G5)."""
     try:
@@ -2607,11 +2793,30 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 mission["phases"] = duty_phases(parsed)
                 mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
             rearmed = duty_rearmed(state_dir, item)
+            # #295 item 4: bind the lane's CURRENT session, re-verified at claim
+            # time. An unverifiable or rotated session holds the duty instead of
+            # typing into a retired id (the v2 / 315608d2 defect).
+            bound, binding_detail = ("", "")
+            if parsed.get("kind") == "launch-duty":
+                bound, binding_detail = bind_duty_session(thread, dispatch=cid)
+                if bound:
+                    mission["session_of_record"] = bound
+                    mission["session_verified_at"] = _utc_stamp(datetime.now(timezone.utc))
+            # The floor is the last execution, or the re-arm itself: a failure
+            # older than either cannot re-authorise another execution.
+            since = rearmed.get("runner_executed_at") or rearmed.get("rearmed_at")
             runner_executes = duty_runner_executes(marker) or (
                 parsed.get("kind") == "launch-duty"
-                and delivery_already_failed(out, state_dir, item,
-                                            since=rearmed.get("runner_executed_at")))
-            if runner_executes:
+                and delivery_already_failed(out, state_dir, item, since=since))
+            if (not runner_executes and parsed.get("kind") == "launch-duty"
+                    and not bound):
+                rearm_duty(state_dir, item, cid, thread, binding_detail,
+                           claim=claim, state="held")
+                status = f"held: {binding_detail}"
+                if isinstance(known, set):
+                    known.add(f"rearm-{item}.json")
+                    known.discard(claim)
+            elif runner_executes:
                 record = execute_duty_in_runner(
                     out, cid, thread, mission["text"],
                     marker.get("last_error") or "the lane could not be reached")
@@ -2657,7 +2862,20 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             issue_comment(f"Vision watch desktop interlock #{cid} / `{thread}`. {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
-            if parsed.get("kind") == "launch-duty" and "deliver-when-free" in str(error):
+            if (parsed.get("kind") == "launch-duty"
+                    and "mid-turn at the turn boundary" in str(error)):
+                # #295 item 2: the window closed inside the lane's own turn, so
+                # nothing is proven about delivery. Hold it and fire at the next
+                # stop; never call it a failure and never hand it to the runner.
+                rearm_duty(state_dir, item, cid, thread, str(error), claim=claim,
+                           state="held")
+                if isinstance(known, set):
+                    known.add(f"rearm-{item}.json")
+                    known.discard(claim)
+                status = ("held at the turn boundary: the lane was still mid-turn when "
+                          "this window closed; the duty stays owed and fires at its "
+                          "next stop")
+            elif parsed.get("kind") == "launch-duty" and "deliver-when-free" in str(error):
                 # The lane stayed occupied for the whole watch window. Hand the
                 # duty back instead of spending the claim; the next tick watches
                 # again. Measured need: the first deliver phase can only watch,
@@ -2763,6 +2981,16 @@ def run_burn(receipts, known, cancelled=()):
                 return
             if standing_outcome:
                 return
+        # Dispatch-independent standing restart: lane liveness, not repo
+        # stillness (#295 item 3). Runs on every control-enabled tick, before
+        # the burndown-only path above could ever apply.
+        try:
+            liveness_outcome = poll_lane_liveness_restarts(known, cancelled=cancelled, control=control)
+        except Exception as error:
+            report_claim_fault(known, error)
+            return
+        if liveness_outcome:
+            return
         evidence = current_evidence()
         problems = canary(evidence or {})
         if problems:
