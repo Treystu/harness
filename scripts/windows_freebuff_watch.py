@@ -1376,6 +1376,25 @@ def _write_local(state_dir, name, event):
     tmp.replace(path)
 
 
+def _rotate_attempt(out, state_dir, item):
+    """Park a finished attempt's evidence so the next attempt starts clean.
+
+    The runner creates ``search``/``query``/``select``/``prepare`` under the
+    dispatch directory and fails with FileExistsError when a re-armed claim
+    reuses it (measured on the first v2 retry, 10:36:46Z). The evidence is
+    moved aside, never deleted.
+    """
+    attempts = state_dir / "attempts"
+    attempts.mkdir(parents=True, exist_ok=True)
+    stamp = _utc_stamp(datetime.now(timezone.utc)).replace(":", "")
+    target = attempts / f"{item}-{stamp}"
+    try:
+        out.rename(target)
+        return target
+    except OSError:
+        return None
+
+
 def _retry_armed(state_dir, item, known):
     """Is a no-input attempt re-armed, locally or on the ledger?"""
     name = f"retry-{item}.json"
@@ -2326,6 +2345,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                          "armed_at": _utc_stamp(datetime.now(timezone.utc))}
                 _write_local(state_dir, f"retry-{item}.json", armed)
                 checkpoint(f"retry-{item}.json", armed)
+                _rotate_attempt(out, state_dir, item)
                 if isinstance(known, set):
                     known.add(f"retry-{item}.json")
                     known.discard(claim)
