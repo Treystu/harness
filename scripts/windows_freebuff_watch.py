@@ -1470,7 +1470,13 @@ LAUNCH_INSTRUCTION = re.compile(
     "^" + _MD_PREFIX + r"INSTRUCTION\s*:", re.I | re.M)
 #: Registry file stems that name a lane the watch can address.
 REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD}
-REVOCATION = re.compile(r"\brevok\w*", re.I)
+#: A revocation is a line that starts with the word, not any mention of the
+#: word anywhere in a body. LAUNCH-24-7 v2's own first line *describes* its
+#: revocation mechanism next to its own dispatch ID, so a body-wide test read
+#: the duty as revoking itself (observed on the first pinned tick, #844
+#: c.7254035472).
+REVOCATION_LINE = re.compile(
+    "^" + _MD_PREFIX + r"(?:REVOCATION|REVOKE|REVOKED)\b[^\n]*", re.I | re.M)
 #: A proven no-input attempt is re-armed, not retried on every tick: the lane
 #: stays busy for as long as a turn runs, and a 2-minute retry loop would be
 #: the polling storm in another form.
@@ -1497,18 +1503,25 @@ def _launch_duty_lane(body, instruction):
     return None
 
 
-def launch_duty_revoked(comments, dispatch_id, *, filed_at=""):
-    """Has a later oversight comment revoked this duty by naming it?"""
+def launch_duty_revoked(comments, dispatch_id, *, filed_at="", duty_id=None):
+    """Has a later oversight comment revoked this duty, naming it on the line?
+
+    The duty's own text describes how to revoke it; that description is not a
+    revocation. Only a line that begins with the revocation word and carries
+    this dispatch ID counts, and a duty is never its own revocation.
+    """
     if not dispatch_id:
         return False
     for comment in comments:
         if not owner(comment):
             continue
+        if duty_id is not None and comment.get("id") == duty_id:
+            continue
         if (comment.get("created_at") or "") < (filed_at or ""):
             continue
-        body = _comment_body(comment)
-        if dispatch_id in body and REVOCATION.search(body):
-            return True
+        for line in REVOCATION_LINE.finditer(_comment_body(comment)):
+            if dispatch_id in line.group(0):
+                return True
     return False
 
 
@@ -2143,7 +2156,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             continue
         if parsed["kind"] == "launch-duty" and launch_duty_revoked(
                 comments, parsed.get("dispatch_id") or "",
-                filed_at=parsed.get("filed_at") or ""):
+                filed_at=parsed.get("filed_at") or "",
+                duty_id=parsed.get("comment_id")):
             skipped_verdict(known, parsed, "the oversight revoked this duty by name")
             continue
         if parsed["kind"] in {"restart", "launch-duty"} and lane_in_turn() is True:
