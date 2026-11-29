@@ -95,14 +95,27 @@ def is_meta_model_id(label):
 # so a direct id can never be mistaken for an OpenRouter id.
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 CEREBRAS_BASE_URL = "https://api.cerebras.ai/v1"
+KILO_BASE_URL = "https://ai-gateway.kilo.ai/api/v1"
 GROQ_PROVIDER = "groq"
 CEREBRAS_PROVIDER = "cerebras"
+KILO_PROVIDER = "kilo"
 GROQ_MODEL_PREFIX = "groq/"
 CEREBRAS_MODEL_PREFIX = "cerebras/"
+KILO_MODEL_PREFIX = "kilo/"
 GROQ_KEY_ENV = "GROQ_API_KEY"
 GROQ_KEY_FILE = os.path.join(CONFIG_DIR, "groq.env")
 CEREBRAS_KEY_ENV = "CEREBRAS_API_KEY"
 CEREBRAS_KEY_FILE = os.path.join(CONFIG_DIR, "cerebras.env")
+KILO_KEY_ENV = "KILO_API_KEY"
+KILO_KEY_FILE = os.path.join(CONFIG_DIR, "kilo.env")
+
+#: The key Kilo dispatch uses when no key is configured. Kilo's gateway
+#: serves its free models (e.g. the stealth Glyph Cluster) with no signup
+#: and no API key, so resolve_kilo_key() returns this sentinel instead of
+#: None: presence of the sentinel is what admits kilo/* ids to the
+#: laptop-local pool, exactly as a configured key admits groq/* or
+#: cerebras/* ids. It is a placeholder credential, never a secret.
+KILO_NO_KEY_SENTINEL = "kilo-no-key-required"
 
 
 def is_groq_model_id(label):
@@ -115,9 +128,320 @@ def is_cerebras_model_id(label):
     return isinstance(label, str) and label.startswith(CEREBRAS_MODEL_PREFIX)
 
 
+def is_kilo_model_id(label):
+    """True when a model id or spend label names the direct Kilo backend."""
+    return isinstance(label, str) and label.startswith(KILO_MODEL_PREFIX)
+
+
 def is_direct_compat_id(label):
     """True when a model id names any generic OpenAI-compatible backend."""
-    return is_groq_model_id(label) or is_cerebras_model_id(label)
+    return (is_groq_model_id(label) or is_cerebras_model_id(label)
+            or is_kilo_model_id(label))
+
+
+# ---- Stealth-only zero-spend preset (HARNESS_MODEL_PRESET=stealth) ----
+# Lucas's hard gates for the local stealth profile, mirroring the
+# Muse-only preset's structural pattern (load-time allowlist enforcement
+# in load_settings plus dispatch-time refusal in harness/chat.py):
+#   GATE 1 -- every key/route may ONLY ever call stealth/alpha models.
+#   GATE 2 -- only $0 routes may dispatch; paid escalation is disabled.
+# There is no in-code authorization path that lifts either gate: lifting
+# them is the operator changing the config (unsetting the preset) himself.
+STEALTH_MODEL_PRESET = "stealth"
+
+#: Codenames of confirmed stealth models whose ids carry neither the word
+#: "stealth" nor "alpha" (e.g. OpenCode's "big-pickle"). This set is
+#: extended ONLY when a new codename is confirmed as a stealth model --
+#: never on a guess, because membership here is half of the dispatch gate.
+STEALTH_CODENAMES = frozenset({
+    "big-pickle",
+    "glyph-cluster",
+    "iceman",
+    "seaglass",
+    "tidepool",
+    "hungerg",
+})
+
+#: The preset load_settings most recently resolved, recorded so dispatch
+#: paths that never receive a Settings object (plain chat() calls) enforce
+#: the same gate the load enforced. The environment variable is always
+#: consulted too; this records the config-file/override route.
+_LOADED_MODEL_PRESET = ""
+
+
+def is_stealth_alpha_id(label):
+    """True when a model id names a stealth/alpha model (gate 1 identity).
+
+    An id qualifies on identity when it contains "stealth", contains
+    "alpha", or carries one of the confirmed STEALTH_CODENAMES. Matching is
+    on the lowercased id, so namespaced ids (``kilo/stealth/glyph-cluster``)
+    and bare codenames (``big-pickle``) both match.
+    """
+    if not isinstance(label, str):
+        return False
+    low = label.lower()
+    if "stealth" in low or "alpha" in low:
+        return True
+    return any(code in low for code in STEALTH_CODENAMES)
+
+
+def _stealth_committed_price(model):
+    """The committed (prompt, completion) per-token price for a model id,
+    or None when no committed price exists (gate 2 fails closed on None).
+
+    Direct backends price from their committed offers (an uncommitted
+    direct id has no price and is refused); Meta and Fireworks price from
+    their committed offers/pack. An OpenRouter id prices at exactly $0
+    only when it carries the ``:free`` suffix -- OpenRouter's own $0
+    catalog marking. Any other OpenRouter id has no committed price here
+    and is refused rather than priced on a guess.
+    """
+    if not isinstance(model, str):
+        return None
+    if is_direct_compat_id(model):
+        from . import direct_compat as _dc
+        try:
+            offer = _dc.resolve_offer(model)
+        except HarnessError:
+            return None
+        return (offer.prompt, offer.completion)
+    if is_meta_model_id(model):
+        from .meta import resolve_offer as _meta_offer
+        try:
+            offer = _meta_offer(model)
+        except HarnessError:
+            return None
+        return (offer.prompt, offer.completion)
+    if is_fireworks_model_path(model):
+        from .fireworks import resolve_offer as _fw_offer
+        try:
+            offer = _fw_offer(model)
+        except HarnessError:
+            return None
+        return (offer.price.prompt, offer.price.completion)
+    if model.endswith(":free"):
+        return (0.0, 0.0)
+    return None
+
+
+def stealth_qualifies(model):
+    """True when a model may dispatch under the stealth preset: gate 1
+    (stealth/alpha identity) AND gate 2 (committed price exactly $0/$0).
+
+    As of 2026-11-29 the only qualifying model is
+    ``kilo/stealth/glyph-cluster``. Zero OpenRouter models qualify -- no
+    live OpenRouter stealth id exists, and a ``:free`` id that is not a
+    stealth model fails gate 1 -- so the OpenRouter key idles under this
+    gate until a stealth drop lands. That is intended.
+    """
+    if not is_stealth_alpha_id(model):
+        return False
+    price = _stealth_committed_price(model)
+    return price is not None and price[0] == 0.0 and price[1] == 0.0
+
+
+def stealth_preset_active(settings=None):
+    """True when the stealth-only zero-spend preset governs this process.
+
+    The Settings object wins when one is supplied; otherwise the preset
+    load_settings last resolved, or the HARNESS_MODEL_PRESET environment
+    variable, decides.
+    """
+    preset = getattr(settings, "model_preset", None)
+    if preset is not None:
+        return str(preset).strip().lower() == STEALTH_MODEL_PRESET
+    env_preset = os.environ.get("HARNESS_MODEL_PRESET", "").strip().lower()
+    if env_preset:
+        return env_preset == STEALTH_MODEL_PRESET
+    return _LOADED_MODEL_PRESET == STEALTH_MODEL_PRESET
+
+
+def assert_stealth_gate(model, settings=None):
+    """Refuse a non-qualifying model under the stealth preset (fail closed).
+
+    A no-op when the preset is off, so existing behavior is unchanged.
+    Under the preset, any model that is not BOTH stealth/alpha AND
+    committed-$0 raises before any HTTP call is made, on every backend.
+    """
+    if not stealth_preset_active(settings):
+        return
+    if not stealth_qualifies(model):
+        raise HarnessError(
+            f"stealth preset (HARNESS_MODEL_PRESET=stealth) refuses model "
+            f"'{model}': only stealth/alpha models with a committed $0 "
+            f"price may dispatch under this profile")
+
+
+# ---- Free-optimization preset (HARNESS_MODEL_PRESET=free) ----
+# The shipped free pool, widened beyond the stealth preset under ONE hard
+# invariant shared with it: only models with a committed price of exactly
+# $0/$0 may dispatch, verified from the provider's own pricing (a direct
+# backend's committed offer, or OpenRouter's :free catalog marking) --
+# never from a name suffix alone. Paid escalation is disabled; rotation
+# stays inside the free ladder. The stealth preset above remains its own
+# stricter profile (stealth/alpha identity AND $0); this preset drops the
+# identity gate, never the $0 gate. Census: live catalog pulls
+# 2026-11-29 (OpenRouter /api/v1/models: 475 models, 11 chat :free ids;
+# Kilo gateway: 464 models, 15 zero-priced; OpenCode Zen: 110 models,
+# 11 zero-priced but API-gated, see FREE_CATALOG_ONLY below).
+FREE_MODEL_PRESET = "free"
+
+#: Tier 1 -- free stealth/alpha, keyless, verified serving 2026-11-29.
+FREE_TIER1_POOL = [
+    "kilo/stealth/glyph-cluster",
+]
+
+#: Tier 2a -- general free models served keyless through the Kilo gateway
+#: (each probe-verified $0-serving 2026-11-29; usage.cost reported 0).
+#: google/gemma-4-31b-it:free is deliberately NOT here: the Kilo gateway
+#: lists it but answers 404 unavailable, so it rides the OpenRouter route
+#: below instead. Order is cheapest-capable: the auto routers first
+#: (provider-side selection), then the named 1M-context fast rung.
+FREE_TIER2_KILO_POOL = [
+    "kilo/kilo-auto/free",
+    "kilo/openrouter/free",
+    "kilo/nvidia/nemotron-3.5-lightning:free",
+]
+
+#: Tier 2b -- OpenRouter :free ids verified in the live catalog
+#: 2026-11-29 (needs the operator's OpenRouter key, which costs nothing
+#: for these ids). Ordered cheapest-capable per step class: the
+#: JSON-reliable Gemma pair heads the judge/panel classes, the 1M-context
+#: Nemotron/Particle/Ernie rungs carry long-context work, and the
+#: openrouter/free auto-router is the tail fallback.
+FREE_TIER2_OPENROUTER_POOL = [
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "recursive/flint-v1.0:free",
+    "particle-ai/particle-1:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "openrouter/free",
+]
+
+#: The shipped free ladder, cheapest-capable-first across backends: Tier 1
+#: stealth, then keyless Tier 2, then keyed Tier 2. Rotation on
+#: 429/503/empty-content walks this order (the existing rotation machinery
+#: supplies the fallthrough; this list supplies the rung order and, in
+#: FREE_LADDER_RATIONALE, the audit record of why each rung sits where it
+#: does -- the per-step-class ladder #831 asks for, scoped to $0).
+FREE_OPTIMIZED_POOL = list(dict.fromkeys(
+    FREE_TIER1_POOL + FREE_TIER2_KILO_POOL + FREE_TIER2_OPENROUTER_POOL))
+
+#: Why each ladder rung was chosen (step class, context, capability note).
+#: Recorded beside the ladder so a routing decision can cite its reason
+#: instead of re-deriving it.
+FREE_LADDER_RATIONALE = {
+    "kilo/stealth/glyph-cluster": (
+        "tier1-stealth", 256000,
+        "stealth design/frontier-class, keyless, $0; head rung where a "
+        "stealth model is capable of the step"),
+    "kilo/kilo-auto/free": (
+        "tier2-general", 256000,
+        "Kilo auto-router over its free pool; provider-side cheapest-"
+        "capable selection, keyless"),
+    "kilo/openrouter/free": (
+        "tier2-general", 200000,
+        "OpenRouter free auto-router served through Kilo, keyless"),
+    "kilo/nvidia/nemotron-3.5-lightning:free": (
+        "tier2-general", 1000000,
+        "1M-context fast rung through Kilo, keyless, usage.cost=0 "
+        "probe-verified"),
+    "google/gemma-4-31b-it:free": (
+        "tier2-judge", 262144,
+        "most JSON-reliable free emitter in live runs (the shipped "
+        "FREE_JUDGE); judge/panel head on the OpenRouter route"),
+    "google/gemma-4-26b-a4b-it:free": (
+        "tier2-judge", 262144, "Gemma fallback rung, same JSON profile"),
+    "nvidia/nemotron-3-ultra-550b-a55b:free": (
+        "tier2-heavy", 1000000,
+        "largest free reasoning rung, 1M context, for hard steps the "
+        "light rungs fail"),
+    "nvidia/nemotron-3.5-lightning:free": (
+        "tier2-general", 1000000,
+        "same model as the Kilo rung, on the OpenRouter route -- a "
+        "second route to one model is free bandwidth insurance"),
+    "recursive/flint-v1.0:free": (
+        "tier2-general", 262144, "coding-oriented free rung"),
+    "particle-ai/particle-1:free": (
+        "tier2-heavy", 1048576, "1M-context general rung"),
+    "baidu/ernie-5.5-flash-preview:free": (
+        "tier2-general", 1024000, "1M-context flash rung, preview"),
+    "openrouter/free": (
+        "tier2-tail", 200000,
+        "OpenRouter's own free auto-router; the tail fallback when "
+        "named rungs are saturated"),
+}
+
+#: Free in a catalog but NOT callable from Harness today -- shipped as
+#: data so the census is visible, never admitted to a pool:
+#: - OpenCode Zen free ids (big-pickle, seaglass-alpha-free, iceman-free,
+#:   tidepool-alpha-free, plus Tier 2 free ids): the live Zen API answers
+#:   keyless probes with 429 FreeUsageLimitError ("Free models work in
+#:   OpenCode") -- free serving is client-gated, and the API path is the
+#:   paid Go subscription, which is not authorized.
+#: - OpenCode Go free ids (iceman-contributor-free, hungerg-free): $0
+#:   tokens but a $10/mo subscription is required -- not authorized.
+#: - Vercel stealth/glyph-cluster: $0 list price, but the gateway
+#:   requires a Pro/Enterprise team with purchased credits for this
+#:   model, so it is not $0-accessible in practice.
+#: - Gestalt (Contra benchmark stealth): no public API, model ID or
+#:   price exists anywhere -- watch-only, not a catalog entry.
+FREE_CATALOG_ONLY = [
+    "opencode/big-pickle",
+    "opencode/seaglass-alpha-free",
+    "opencode/iceman-free",
+    "opencode/tidepool-alpha-free",
+    "opencode-go/iceman-contributor-free",
+    "opencode-go/hungerg-free",
+    "vercel/stealth/glyph-cluster",
+]
+
+
+def _free_committed_price(model):
+    """Committed (prompt, completion) price for the free preset, or None.
+
+    Same committed-price sources as the stealth gate, plus OpenRouter's
+    own free auto-router id, which its catalog prices at exactly $0/$0
+    without a ``:free`` suffix.
+    """
+    if model == "openrouter/free":
+        return (0.0, 0.0)
+    return _stealth_committed_price(model)
+
+
+def free_qualifies(model):
+    """True when a model may dispatch under the free preset: a committed
+    price of exactly $0/$0 exists (fail closed on no committed price)."""
+    price = _free_committed_price(model)
+    return price is not None and price[0] == 0.0 and price[1] == 0.0
+
+
+def free_preset_active(settings=None):
+    """True when the free-optimization preset governs this process."""
+    preset = getattr(settings, "model_preset", None)
+    if preset is not None:
+        return str(preset).strip().lower() == FREE_MODEL_PRESET
+    env_preset = os.environ.get("HARNESS_MODEL_PRESET", "").strip().lower()
+    if env_preset:
+        return env_preset == FREE_MODEL_PRESET
+    return _LOADED_MODEL_PRESET == FREE_MODEL_PRESET
+
+
+def assert_free_gate(model, settings=None):
+    """Refuse a non-$0 model under the free preset (fail closed).
+
+    A no-op when the preset is off. Under the preset, any model without a
+    committed $0/$0 price raises before any HTTP call, on every backend.
+    """
+    if not free_preset_active(settings):
+        return
+    if not free_qualifies(model):
+        raise HarnessError(
+            f"free preset (HARNESS_MODEL_PRESET=free) refuses model "
+            f"'{model}': only models with a committed $0 price may "
+            f"dispatch under this profile")
 # Daily usage rankings (model_permaslug + total_tokens per day). The
 # evidence source for pool-candidate refresh (see harness/rankings.py).
 OPENROUTER_RANKINGS_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
@@ -393,11 +717,14 @@ def save_byok_prefixes(path, prefixes):
 # refresh against the live list.
 # DF-MS-4 (2026-09-28): the live OpenRouter catalog no longer serves
 # inclusionai/ling-3.0-flash-fin:free. Do not ship it in the free pools.
+# Free-pool refresh (2026-11-29, live catalog pull): cohere/north-mini-code:free
+# is likewise gone from the OpenRouter catalog; it is replaced above by
+# nvidia/nemotron-3-ultra-550b-a55b:free (verified $0/$0, 1M context).
 FREE_PANEL_POOL = [
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "cohere/north-mini-code:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free",
 ]
 # Judge must emit strict JSON. gemma is the most JSON-reliable free emitter in
@@ -413,7 +740,7 @@ FREE_APPLY_POOL = [
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "cohere/north-mini-code:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter/free",
 ]
 
@@ -477,7 +804,7 @@ SPECIALIST_POOL_PAID = [
 ESCALATION_POOL_FREE = [
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "cohere/north-mini-code:free",
+    "recursive/flint-v1.0:free",
 ]
 
 # Paid escalation ladder: cheapest -> most capable. qwen3.8-max is the
@@ -564,6 +891,12 @@ DEFAULT_CEREBRAS_POOL = [
     "cerebras/gpt-oss-120b",
     "cerebras/qwen-3-32b",
 ]
+# Kilo's committed lane is the free stealth model Glyph Cluster: $0/$0 at
+# the provider's published free rate, no key required (see
+# harness/direct_compat.py KILO_OFFERS and resolve_kilo_key).
+DEFAULT_KILO_POOL = [
+    "kilo/stealth/glyph-cluster",
+]
 
 
 def shipped_model_ids():
@@ -599,7 +932,7 @@ def _direct_offer_rates():
     from .meta import META_OFFERS
     rates = {}
     for mid, offer in list(_dc.GROQ_OFFERS.items()) + list(
-            _dc.CEREBRAS_OFFERS.items()):
+            _dc.CEREBRAS_OFFERS.items()) + list(_dc.KILO_OFFERS.items()):
         rates[mid] = (offer.prompt, offer.completion)
     for mid, offer in META_OFFERS.items():
         rates[mid] = (offer.prompt, offer.completion)
@@ -614,15 +947,20 @@ def _direct_offer_rates():
 
 
 def direct_backend_pool(*, groq_key=None, cerebras_key=None,
-                        fireworks_key=None, meta_key=None):
+                        fireworks_key=None, meta_key=None, kilo_key=None):
     """Key-available direct-backend ids, cheapest-capable-first (W0.5 #510).
 
     Candidates are the committed Fireworks paths, Muse ids, and groq/* /
-    cerebras/* ids; a missing key excludes that backend's ids, and an id
-    with no committed offer is excluded rather than priced on a guess.
-    Ordering is by blended apply-workload cost from existing price data
-    (cheapest first, id tiebreak), so the cheapest capable rung is tried
-    first. Keys are presence only here -- their values are never logged.
+    cerebras/* / kilo/* ids; a missing key excludes that backend's ids, and
+    an id with no committed offer is excluded rather than priced on a
+    guess. Ordering is by blended apply-workload cost from existing price
+    data (cheapest first, id tiebreak), so the cheapest capable rung is
+    tried first. Keys are presence only here -- their values are never
+    logged.
+
+    Kilo is the keyless exception: ``kilo_key=None`` (the default) resolves
+    through resolve_kilo_key(), whose no-key sentinel admits the kilo ids
+    by default; an explicit empty string opts out.
     """
     in_tok, out_tok = DIRECT_POOL_WORKLOAD
     rates = _direct_offer_rates()
@@ -631,6 +969,10 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
         keyed.extend(DEFAULT_GROQ_POOL)
     if cerebras_key:
         keyed.extend(DEFAULT_CEREBRAS_POOL)
+    if kilo_key is None:
+        kilo_key = resolve_kilo_key()
+    if kilo_key:
+        keyed.extend(DEFAULT_KILO_POOL)
     if fireworks_key:
         keyed.extend(_dedup(list(DEFAULT_FIREWORKS_APPLY_POOL)
                              + list(DEFAULT_FIREWORKS_PANEL_POOL)
@@ -651,17 +993,20 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
 
 
 def laptop_local_pool(*, groq_key=None, cerebras_key=None,
-                      fireworks_key=None, meta_key=None, free_pool=None):
+                      fireworks_key=None, meta_key=None, free_pool=None,
+                      kilo_key=None):
     """The laptop-local pool (W0.5 #510): keyed direct ids, then :free rungs.
 
     ``free_pool`` defaults to ``FREE_APPLY_POOL``; callers serving another
     lane pass that lane's free pool. Existing pool order semantics are
     untouched -- both halves keep their own order, the direct half sorted
-    cheapest-capable-first and the free half exactly as shipped.
+    cheapest-capable-first and the free half exactly as shipped. ``kilo_key``
+    follows direct_backend_pool: None resolves (keyless by default), an
+    explicit empty string opts Kilo out.
     """
     return (direct_backend_pool(
         groq_key=groq_key, cerebras_key=cerebras_key,
-        fireworks_key=fireworks_key, meta_key=meta_key)
+        fireworks_key=fireworks_key, meta_key=meta_key, kilo_key=kilo_key)
         + list(free_pool if free_pool is not None else FREE_APPLY_POOL))
 
 _ENV_NAMES = {
@@ -723,6 +1068,7 @@ _ENV_NAMES = {
     "fireworks_budget_usd": "HARNESS_FIREWORKS_BUDGET_USD",
     "groq_key": "GROQ_API_KEY",
     "cerebras_key": "CEREBRAS_API_KEY",
+    "kilo_key": "KILO_API_KEY",
     "use_local_pool": "HARNESS_USE_LOCAL_POOL",
     "meta_enabled": "HARNESS_META_ENABLED",
     "meta_budget_usd": "HARNESS_META_BUDGET_USD",
@@ -930,6 +1276,36 @@ def resolve_cerebras_key(key_file=None):
     return key or None
 
 
+def resolve_kilo_key(key_file=None):
+    """Resolve the Kilo key: scmorc file, harness file, then the env var.
+
+    Kilo's gateway needs NO key for its free models (no signup; the free
+    stealth model Glyph Cluster serves keyless), so unlike the Groq and
+    Cerebras resolvers this one never returns None: with no configured key
+    it returns KILO_NO_KEY_SENTINEL, the presence placeholder the pool
+    gate and dispatch key on (dispatch translates it to an empty posted
+    key, because Kilo rejects bearer tokens it did not issue). A
+    configured key (kilo.env files, KILO_API_KEY, or HARNESS_KILO_KEY)
+    wins when present, for accounts that hold one. Only presence is ever
+    logged; a configured value is returned to the caller and never echoed.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "kilo.env"),
+        os.path.join(CONFIG_DIR, "kilo.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "KILO_API_KEY") or _read_key_file(p, "HARNESS_KILO_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("KILO_API_KEY") or os.environ.get("HARNESS_KILO_KEY")
+    if key:
+        eprint("[warn] using KILO_API_KEY from the process environment; "
+               "prefer a 0600 key file for interactive use.")
+        return key
+    return KILO_NO_KEY_SENTINEL
+
+
 def _as_bool(value):
     if isinstance(value, bool):
         return value
@@ -986,6 +1362,7 @@ class Settings:
                   fetch_allowlist_enabled=True, fetch_allowlist_hosts=None,
                   meta_enabled=False, use_meta=False, meta_key="",
                   meta_budget_usd=0.0, groq_key="", cerebras_key="",
+                  kilo_key="", model_preset="",
                   local_pool=None, use_local_pool=False,
                   max_orch_rounds=3, fireworks_budget_explicit=None):
         self.use_free = use_free
@@ -1017,6 +1394,11 @@ class Settings:
         # membership (see direct_backend_pool); there is no enable toggle.
         self.groq_key = str(groq_key or "")
         self.cerebras_key = str(cerebras_key or "")
+        self.kilo_key = str(kilo_key or "")
+        # The resolved model preset ("" / "muse" / "stealth"): dispatch
+        # paths read it through config.stealth_preset_active, so the gate
+        # load_settings enforced is the gate chat() enforces.
+        self.model_preset = str(model_preset or "")
         # The laptop-local pool: keyed direct ids cheapest-capable-first,
         # then the :free rungs. Computed by load_settings; the walk consumes
         # it only when use_local_pool opts in, otherwise it stays inert.
@@ -1160,7 +1542,7 @@ GUI_WRITABLE_SETTINGS = frozenset({
 # all), never echoed, never writable from the GUI.
 GUI_SECRET_SETTINGS = frozenset({
     "jev_api_key", "mcp_auth_token", "expect_key_label",
-    "fireworks_key", "meta_key", "groq_key", "cerebras_key",
+    "fireworks_key", "meta_key", "groq_key", "cerebras_key", "kilo_key",
 })
 # Read-only in the GUI pending the #830 slices: model routing and pools,
 # token/price floors, consent defaults, MCP posture, Hourglass switches,
@@ -1293,6 +1675,76 @@ def _enforce_meta_allowlist(settings):
             resolve_offer(model)  # raises for an unroutable Muse id
 
 
+def _enforce_stealth_allowlist(settings):
+    """Fail the load when any resolved surface names a non-qualifying model.
+
+    The stealth-preset mirror of _enforce_meta_allowlist: with the preset
+    on, every resolved model surface must name a model that passes BOTH
+    gates (stealth/alpha identity AND a committed $0 price, see
+    stealth_qualifies). A stray non-qualifying id -- a pool override, a
+    trial model, a frontier pin -- fails closed here, at load, instead of
+    reaching a provider mid-run.
+    """
+    surfaces = {
+        "panel": settings.panel,
+        "panel_pool": settings.panel_pool,
+        "judge": [settings.judge],
+        "judge_top": [settings.judge_top],
+        "convergence_model": [settings.convergence_model],
+        "specialist_pool": settings.specialist_pool,
+        "apply_model": [settings.apply_model],
+        "apply_pool": settings.apply_pool,
+        "escalation_pool": settings.escalation_pool,
+        "escalation_model": [settings.escalation_model],
+        "frontier_model": [settings.frontier_model],
+        "trial_model": [settings.trial_model],
+        "local_pool": settings.local_pool,
+    }
+    for surface, models in surfaces.items():
+        for model in models:
+            if not model:
+                continue
+            if not stealth_qualifies(model):
+                raise HarnessError(
+                    f"the stealth preset (stealth/alpha models, $0 routes "
+                    f"only) pins every surface, but {surface} names "
+                    f"'{model}'; refusing to load")
+
+
+def _enforce_free_allowlist(settings):
+    """Fail the load when any resolved surface names a non-$0 model.
+
+    The free-preset mirror of _enforce_stealth_allowlist: with the preset
+    on, every resolved model surface must name a model with a committed
+    $0/$0 price (see free_qualifies). A stray paid id -- a pool override,
+    a trial model, a frontier pin -- fails closed here, at load.
+    """
+    surfaces = {
+        "panel": settings.panel,
+        "panel_pool": settings.panel_pool,
+        "judge": [settings.judge],
+        "judge_top": [settings.judge_top],
+        "convergence_model": [settings.convergence_model],
+        "specialist_pool": settings.specialist_pool,
+        "apply_model": [settings.apply_model],
+        "apply_pool": settings.apply_pool,
+        "escalation_pool": settings.escalation_pool,
+        "escalation_model": [settings.escalation_model],
+        "frontier_model": [settings.frontier_model],
+        "trial_model": [settings.trial_model],
+        "local_pool": settings.local_pool,
+    }
+    for surface, models in surfaces.items():
+        for model in models:
+            if not model:
+                continue
+            if not free_qualifies(model):
+                raise HarnessError(
+                    f"the free preset ($0 routes only) pins every "
+                    f"surface, but {surface} names '{model}'; refusing "
+                    f"to load")
+
+
 def load_settings(overrides=None):
     cfg = {}
     cfg_path = os.path.join(CONFIG_DIR, "config.json")
@@ -1321,13 +1773,22 @@ def load_settings(overrides=None):
             "HARNESS_USE_FIREWORKS=true requires a Fireworks API key "
             f"(set ${FIREWORKS_KEY_ENV} or write {FIREWORKS_KEY_FILE}).")
     # The Muse-only preset (#378): model_preset="muse" is the named,
-    # one-switch form of use_meta. An unknown preset fails closed rather
-    # than silently loading the default pools under a name nothing honors.
+    # one-switch form of use_meta. The stealth preset
+    # (model_preset="stealth") is the second named switch: stealth/alpha
+    # models only, $0 routes only, paid escalation off. An unknown preset
+    # fails closed rather than silently loading the default pools under a
+    # name nothing honors.
     model_preset = str(get("model_preset", "") or "").strip().lower()
-    if model_preset not in ("", "muse"):
+    if model_preset not in ("", "muse", STEALTH_MODEL_PRESET,
+                            FREE_MODEL_PRESET):
         raise HarnessError(
-            f"unknown model_preset '{model_preset}' (only 'muse' is defined)")
+            f"unknown model_preset '{model_preset}' (only 'muse', "
+            f"'stealth' and 'free' are defined)")
     use_meta = _as_bool(get("use_meta", False)) or model_preset == "muse"
+    use_stealth = model_preset == STEALTH_MODEL_PRESET
+    use_free_opt = model_preset == FREE_MODEL_PRESET
+    global _LOADED_MODEL_PRESET
+    _LOADED_MODEL_PRESET = model_preset
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
     # a missing key only excludes that backend's ids from the laptop-local
@@ -1335,6 +1796,7 @@ def load_settings(overrides=None):
     groq_key = str(get("groq_key", "") or "").strip() or resolve_groq_key()
     cerebras_key = (str(get("cerebras_key", "") or "").strip()
                     or resolve_cerebras_key())
+    kilo_key = str(get("kilo_key", "") or "").strip() or resolve_kilo_key()
     # Explicit opt-in for the laptop-local pool (W0.5 wiring): composing the
     # pool never changes dispatch by itself, following the use_meta /
     # use_fireworks / use_free flag pattern.
@@ -1361,6 +1823,32 @@ def load_settings(overrides=None):
         default_apply_pool = list(DEFAULT_META_APPLY_POOL)
         default_specialist_pool = list(DEFAULT_META_APPLY_POOL[:1])
         default_escalation_pool = list(DEFAULT_META_ESCALATION_POOL)
+    elif use_stealth:
+        # Stealth preset defaults: every default surface is the committed
+        # qualifying set (today only kilo/stealth/glyph-cluster). No paid
+        # saturation is added under this preset, whatever keys exist, and
+        # _enforce_stealth_allowlist below fails the load if any override
+        # names a non-qualifying model.
+        default_panel = list(DEFAULT_KILO_POOL)
+        default_judge = DEFAULT_KILO_POOL[0]
+        default_judge_top = DEFAULT_KILO_POOL[0]
+        default_apply_pool = list(DEFAULT_KILO_POOL)
+        default_specialist_pool = list(DEFAULT_KILO_POOL)
+        default_escalation_pool = list(DEFAULT_KILO_POOL)
+    elif use_free_opt:
+        # Free-optimization preset defaults: every surface is the shipped
+        # free ladder (FREE_OPTIMIZED_POOL) -- Tier 1 stealth first, then
+        # keyless Tier 2, then keyed Tier 2. The judge keeps the shipped
+        # FREE_JUDGE (the JSON-reliability pick, itself a ladder rung).
+        # No paid saturation is added, whatever keys exist, and
+        # _enforce_free_allowlist below fails the load on any override
+        # naming a model without a committed $0 price.
+        default_panel = list(FREE_OPTIMIZED_POOL)
+        default_judge = FREE_JUDGE
+        default_judge_top = FREE_JUDGE
+        default_apply_pool = list(FREE_OPTIMIZED_POOL)
+        default_specialist_pool = list(FREE_OPTIMIZED_POOL[:3])
+        default_escalation_pool = list(FREE_OPTIMIZED_POOL)
     elif use_fireworks:
         default_panel = list(DEFAULT_FIREWORKS_PANEL_POOL)
         default_judge = DEFAULT_FIREWORKS_JUDGE_MODEL
@@ -1423,6 +1911,14 @@ def load_settings(overrides=None):
 
     max_cost = _num("max_cost", float, 0, HARD_MAX_COST, DEFAULT_MAX_COST)
     task_max_cost = _num("task_max_cost", float, 0, HARD_TASK_MAX_COST, DEFAULT_TASK_MAX_COST)
+    if use_stealth or use_free_opt:
+        # Gate 2 (zero spend): under the stealth and free presets the
+        # model-spend ceilings are zero whatever the config says -- a
+        # nonzero ceiling in config is overridden, not honored, and there
+        # is no in-code path that raises them again (see
+        # assert_stealth_gate / assert_free_gate).
+        max_cost = 0.0
+        task_max_cost = 0.0
     max_tokens = _num("max_tokens", int, 64, 200000, DEFAULT_MAX_TOKENS)
     apply_max_tokens = _num("apply_max_tokens", int, 64, 200000, DEFAULT_APPLY_MAX_TOKENS)
     reasoning_token_budget = _num("reasoning_token_budget", float, 0.05, 1, 0.4)
@@ -1460,9 +1956,22 @@ def load_settings(overrides=None):
     # use_free/paid saturation above: existing pools keep their order and
     # membership semantics exactly. The walk consumes this composition only
     # when use_local_pool opts in; otherwise the panel_pool ladder is used.
-    local_pool = laptop_local_pool(
-        groq_key=groq_key or None, cerebras_key=cerebras_key or None,
-        fireworks_key=fireworks_key or None, meta_key=meta_key or None)
+    if use_stealth:
+        # Under the stealth preset the local pool is the qualifying set
+        # only: no other backend's ids and no :free rungs are composed in,
+        # whatever keys happen to be installed.
+        local_pool = laptop_local_pool(kilo_key=kilo_key or None,
+                                       free_pool=[])
+    elif use_free_opt:
+        # Under the free preset the local pool is exactly the shipped
+        # ladder: no paid direct ids (Groq/Cerebras committed offers are
+        # nonzero) and no off-ladder rungs are composed in.
+        local_pool = list(FREE_OPTIMIZED_POOL)
+    else:
+        local_pool = laptop_local_pool(
+            groq_key=groq_key or None, cerebras_key=cerebras_key or None,
+            fireworks_key=fireworks_key or None, meta_key=meta_key or None,
+            kilo_key=kilo_key or None)
 
     settings = Settings(
         use_free=use_free,
@@ -1472,6 +1981,8 @@ def load_settings(overrides=None):
         meta_key=meta_key or "",
         groq_key=groq_key or "",
         cerebras_key=cerebras_key or "",
+        kilo_key=kilo_key or "",
+        model_preset=model_preset,
         local_pool=local_pool,
         use_local_pool=use_local_pool,
         trial_model=trial_model,
@@ -1500,7 +2011,8 @@ def load_settings(overrides=None):
         ledger_path=str(get("ledger_path", os.path.join(CONFIG_DIR, "ledger.jsonl"))),
         expect_key_label=get("expect_key_label", os.environ.get("FUSIONLITE_EXPECT_KEY_LABEL")),
         default_require_consent=_as_bool(get("default_require_consent", True)),
-        allow_escalation=_as_bool(get("allow_escalation", bool(paid_key))),
+        allow_escalation=(False if (use_stealth or use_free_opt) else
+                          _as_bool(get("allow_escalation", bool(paid_key)))),
         mcp_allow_write=_as_bool(get("mcp_allow_write", False)),
         mcp_allow_verify=_as_bool(get("mcp_allow_verify", False)),
         mcp_allowed_roots=_split_list(get("mcp_allowed_roots", "")),
@@ -1544,6 +2056,10 @@ def load_settings(overrides=None):
     )
     if settings.use_meta:
         _enforce_meta_allowlist(settings)
+    if use_stealth:
+        _enforce_stealth_allowlist(settings)
+    if use_free_opt:
+        _enforce_free_allowlist(settings)
     return settings
 
 

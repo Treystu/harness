@@ -21,16 +21,22 @@ from .config import (
     FIREWORKS_CHAT_URL,
     FIREWORKS_PROVIDER,
     GROQ_PROVIDER,
+    KILO_NO_KEY_SENTINEL,
+    KILO_PROVIDER,
     META_CHAT_URL,
     META_PROVIDER,
     OPENROUTER_CHAT_URL,
+    assert_free_gate,
+    assert_stealth_gate,
     is_direct_compat_id,
     is_fireworks_model_path,
     is_groq_model_id,
+    is_kilo_model_id,
     is_meta_model_id,
     resolve_cerebras_key,
     resolve_fireworks_key,
     resolve_groq_key,
+    resolve_kilo_key,
     resolve_meta_key,
 )
 from .direct_compat import cost_estimate as direct_cost_estimate
@@ -439,6 +445,18 @@ def _ensure_accounted(governor, model, resp, usage):
     usage["cost_estimated"] = True
 
 
+def _kilo_dispatch_key(key):
+    """The credential actually posted to Kilo for a resolved Kilo key.
+
+    Kilo's free gateway rejects a bearer token it did not issue (401
+    INVALID_TOKEN) but serves requests with no token at all, so the
+    resolver's no-key sentinel is translated to an empty key here -- the
+    transport then posts an empty bearer, which Kilo accepts. A configured
+    Kilo key posts as-is.
+    """
+    return "" if key == KILO_NO_KEY_SENTINEL else key
+
+
 def _may_lend_threaded_key(governor, api_key, backend_label="meta"):
     """Whether the lane-threaded api_key may serve a direct backend (#449).
 
@@ -460,7 +478,7 @@ def _may_lend_threaded_key(governor, api_key, backend_label="meta"):
 def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto",
          reasoning_token_budget=0.4, governor=None, enable_floor=True,
          max_price=None, provider_sort="price", meta_key=None,
-         groq_key=None, cerebras_key=None):
+         groq_key=None, cerebras_key=None, kilo_key=None):
     """One chat completion with the spend governor's payload guards.
 
     Provider dispatch happens at the head: Fireworks model paths and
@@ -477,6 +495,11 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
     accounting: a missing usage.cost is resolved here, once, so no lane can
     bill a paid call as $0.
     """
+    # Stealth preset gate (config.assert_stealth_gate): under
+    # HARNESS_MODEL_PRESET=stealth, a non-qualifying model is refused here,
+    # before any backend branch or HTTP call, on every backend.
+    assert_stealth_gate(model)
+    assert_free_gate(model)
     if is_meta_model_id(model):
         # #447/#449 P2: a bare Muse id claims the Meta lane, but the
         # threaded api_key is NOT trusted here. Outside Meta mode it is
@@ -532,6 +555,20 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 "$HARNESS_CONFIG_DIR/groq.env (default: "
                 "~/.config/harness/groq.env), GROQ_API_KEY, or "
                 "HARNESS_GROQ_KEY")
+        elif is_kilo_model_id(model):
+            # Kilo is keyless: resolve_kilo_key returns the no-key
+            # sentinel when nothing is configured, so this branch's
+            # missing-key refusal is unreachable in practice -- it is kept
+            # so the direct branch's shape stays uniform. The sentinel is
+            # translated to an empty posted key below, after the
+            # missing-key check (Kilo rejects bogus bearer tokens; see
+            # _kilo_dispatch_key).
+            key = kilo_key or resolve_kilo_key()
+            missing_msg = (
+                "Kilo key missing: set ~/.config/scmorc/kilo.env, "
+                "$HARNESS_CONFIG_DIR/kilo.env (default: "
+                "~/.config/harness/kilo.env), KILO_API_KEY, or "
+                "HARNESS_KILO_KEY")
         else:
             key = cerebras_key or resolve_cerebras_key()
             missing_msg = (
@@ -541,6 +578,8 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 "HARNESS_CEREBRAS_KEY")
         if not key:
             raise HarnessError(missing_msg)
+        if is_kilo_model_id(model):
+            key = _kilo_dispatch_key(key)
         return _chat_direct(transport, key, model, messages, max_tokens,
                             governor=governor)
     canonical_model = strip_variant_suffix(model)
@@ -853,7 +892,7 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
                         label="ask", reasoning_effort="auto",
                         reasoning_token_budget=0.4,
                         preserve_billed_overrun=False,
-                        groq_key=None, cerebras_key=None):
+                        groq_key=None, cerebras_key=None, kilo_key=None):
     """Single-shot governed call with provider-reported usage metadata.
 
     This is the sole preflight/chat/billing owner for direct text helpers.
@@ -864,6 +903,10 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
         from .errors import HarnessError
         raise HarnessError("governed_text requires a SpendGovernor")
     from .errors import HarnessError
+    # Stealth preset gate: refuse a non-qualifying model before preflight
+    # or any dispatch (this path's Meta branch bypasses chat()).
+    assert_stealth_gate(model)
+    assert_free_gate(model)
     governor.check_byok(model)
     preflight_outcome = governor.preflight(prompt, [(label, model, max_tokens, 0)])
     if is_meta_model_id(model):
@@ -894,7 +937,8 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
                             max_tokens, reasoning_effort=reasoning_effort,
                             reasoning_token_budget=reasoning_token_budget,
                             governor=governor,
-                            groq_key=groq_key, cerebras_key=cerebras_key)
+                            groq_key=groq_key, cerebras_key=cerebras_key,
+                            kilo_key=kilo_key)
     if status != 200:
         from .results import _http_error
         raise HarnessError(_http_error(status, resp))
@@ -1180,14 +1224,17 @@ def _book_unknown_meta(governor, unknown, payload, model, offer, max_tokens):
 def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                    max_tokens, governor=None, meta_key=None,
                    reasoning_effort="auto", reasoning_token_budget=0.4,
-                   groq_key=None, cerebras_key=None):
+                   groq_key=None, cerebras_key=None, kilo_key=None):
     """Dispatch one call to the provider a Route names.
 
     OpenRouter routes go through the unchanged chat() path, including the
     reasoning options a lane may have set. Fireworks, Meta, and generic
-    direct (Groq/Cerebras) routes use their plain direct payloads and never
-    reach OpenRouter.
+    direct (Groq/Cerebras/Kilo) routes use their plain direct payloads and
+    never reach OpenRouter.
     """
+    # Stealth preset gate: refuse a non-qualifying route before dispatch.
+    assert_stealth_gate(route.wire_model)
+    assert_free_gate(route.wire_model)
     if route.provider == META_PROVIDER:
         if not meta_key:
             raise HarnessError(
@@ -1196,7 +1243,7 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                 "~/.config/harness/meta.env), META_API_KEY, or MUSE_API_KEY")
         return _chat_meta(transport, meta_key, route.wire_model,
                           messages, max_tokens, governor)
-    if route.provider in (GROQ_PROVIDER, CEREBRAS_PROVIDER):
+    if route.provider in (GROQ_PROVIDER, CEREBRAS_PROVIDER, KILO_PROVIDER):
         # W0.5 (#510): the key surface follows the backend the route names,
         # exactly as the Fireworks/Meta branches do. Without the
         # configured-key fallback a settings-less lane would refuse even
@@ -1210,6 +1257,18 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                     "~/.config/harness/groq.env), GROQ_API_KEY, or "
                     "HARNESS_GROQ_KEY")
             direct_key = groq_key
+        elif route.provider == KILO_PROVIDER:
+            # Keyless: resolve_kilo_key's sentinel means this never
+            # refuses in practice (see chat()'s direct branch); the
+            # sentinel is translated to an empty posted key.
+            kilo_key = kilo_key or resolve_kilo_key()
+            if not kilo_key:
+                raise HarnessError(
+                    "Kilo key missing: set ~/.config/scmorc/kilo.env, "
+                    "$HARNESS_CONFIG_DIR/kilo.env (default: "
+                    "~/.config/harness/kilo.env), KILO_API_KEY, or "
+                    "HARNESS_KILO_KEY")
+            direct_key = _kilo_dispatch_key(kilo_key)
         else:
             cerebras_key = cerebras_key or resolve_cerebras_key()
             if not cerebras_key:
@@ -1238,7 +1297,8 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
 def chat_routed(transport, api_key, model, messages, max_tokens,
                 reasoning_effort="auto", reasoning_token_budget=0.4,
                 governor=None, *, settings=None, meta_key=None,
-                fireworks_key=None, groq_key=None, cerebras_key=None):
+                fireworks_key=None, groq_key=None, cerebras_key=None,
+                kilo_key=None):
     """Resolve *model* to its backend and dispatch through that route.
 
     The single entry point for lanes that hold a model id -- panel seats, the
@@ -1257,6 +1317,10 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
     instead of falling back.
     """
     from .routing_table import route_for_model
+    # Stealth preset gate, settings-aware: refuse before any key surface
+    # or dispatch work when this lane's settings carry the preset.
+    assert_stealth_gate(model, settings=settings)
+    assert_free_gate(model, settings=settings)
     route = route_for_model(model, settings=settings)
     if route.provider == META_PROVIDER:
         meta_key = (meta_key
@@ -1276,7 +1340,7 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
         fireworks_key = (fireworks_key
                          or getattr(settings, "fireworks_key", None)
                          or resolve_fireworks_key())
-    elif route.provider in (GROQ_PROVIDER, CEREBRAS_PROVIDER):
+    elif route.provider in (GROQ_PROVIDER, CEREBRAS_PROVIDER, KILO_PROVIDER):
         # W0.5 (#510): same key-surface rule for the generic direct
         # backends -- the settings surface feeds the route's backend.
         groq_key = (groq_key
@@ -1285,12 +1349,15 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
         cerebras_key = (cerebras_key
                         or getattr(settings, "cerebras_key", None)
                         or resolve_cerebras_key())
+        kilo_key = (kilo_key
+                    or getattr(settings, "kilo_key", None)
+                    or resolve_kilo_key())
     return chat_for_route(
         route, transport, api_key, fireworks_key, messages, max_tokens,
         governor=governor, meta_key=meta_key,
         reasoning_effort=reasoning_effort,
         reasoning_token_budget=reasoning_token_budget,
-        groq_key=groq_key, cerebras_key=cerebras_key)
+        groq_key=groq_key, cerebras_key=cerebras_key, kilo_key=kilo_key)
 
 
 def chat_ladder(settings) -> list:

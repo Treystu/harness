@@ -18,15 +18,19 @@ from unittest import mock
 from harness import config
 from harness.chat import (chat, chat_for_route, chat_routed,
                             governed_completion)
-from harness.direct_compat import (provider_for, resolve_offer,
+from harness.direct_compat import (base_url_for, chat_url_for,
+                                   provider_for, resolve_offer,
                                    wire_model)
 from harness.config import (CEREBRAS_PROVIDER, DEFAULT_CEREBRAS_POOL,
-                            DEFAULT_GROQ_POOL, FREE_APPLY_POOL,
-                            GROQ_PROVIDER, direct_backend_pool,
+                            DEFAULT_GROQ_POOL, DEFAULT_KILO_POOL,
+                            FREE_APPLY_POOL, GROQ_PROVIDER, KILO_PROVIDER,
+                            KILO_NO_KEY_SENTINEL, direct_backend_pool,
                             is_cerebras_model_id, is_direct_compat_id,
-                            is_groq_model_id, laptop_local_pool,
+                            is_groq_model_id, is_kilo_model_id,
+                            is_stealth_alpha_id, laptop_local_pool,
                             resolve_cerebras_key, resolve_groq_key,
-                            shipped_model_ids)
+                            resolve_kilo_key, shipped_model_ids,
+                            stealth_qualifies)
 from harness.errors import HarnessError
 from harness.results import _http_error
 from harness.routing_table import (backend_for_model, backend_registry,
@@ -35,10 +39,15 @@ from harness.routing_table import (backend_for_model, backend_registry,
 GROQ_ID = "groq/openai/gpt-oss-120b"
 GROQ_WIRE = "openai/gpt-oss-120b"
 CEREBRAS_ID = "cerebras/gpt-oss-120b"
+KILO_ID = "kilo/stealth/glyph-cluster"
+KILO_WIRE = "stealth/glyph-cluster"
+KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
 MESSAGES = [{"role": "user", "content": "Reply with the single word: ok"}]
 _DIRECT_ENV = ("GROQ_API_KEY", "HARNESS_GROQ_KEY", "CEREBRAS_API_KEY",
                "HARNESS_CEREBRAS_KEY", "HARNESS_GROQ_BASE_URL",
-               "HARNESS_CEREBRAS_BASE_URL")
+               "HARNESS_CEREBRAS_BASE_URL", "KILO_API_KEY",
+               "HARNESS_KILO_KEY", "HARNESS_KILO_BASE_URL",
+               "HARNESS_MODEL_PRESET")
 _OTHER_KEYS = ("OPENROUTER_API_KEY", "FIREWORKS_API_KEY",
                "HARNESS_FIREWORKS_KEY", "META_API_KEY", "MUSE_API_KEY")
 
@@ -425,12 +434,15 @@ class SpendPricingTests(unittest.TestCase):
 
 
 class PoolTests(_IsolatedHome):
-    def test_no_keys_means_no_direct_ids_only_free_rungs(self):
-        self.assertEqual(direct_backend_pool(), [])
-        self.assertEqual(laptop_local_pool(), list(FREE_APPLY_POOL))
+    def test_no_keys_means_only_the_keyless_kilo_id(self):
+        # Kilo is keyless (resolve_kilo_key's sentinel), so its id is in
+        # the pool by default; every keyed backend is absent without a key.
+        self.assertEqual(direct_backend_pool(), list(DEFAULT_KILO_POOL))
+        self.assertEqual(laptop_local_pool(),
+                         list(DEFAULT_KILO_POOL) + list(FREE_APPLY_POOL))
 
     def test_missing_keys_exclude_their_ids(self):
-        pool = direct_backend_pool(groq_key="g-key")
+        pool = direct_backend_pool(groq_key="g-key", kilo_key="")
         self.assertTrue(all(mid.startswith("groq/") for mid in pool))
         self.assertEqual(pool, list(DEFAULT_GROQ_POOL))
 
@@ -494,6 +506,239 @@ class NoNetworkTests(unittest.TestCase):
                            groq_key="g-key")
             direct_backend_pool(groq_key="g", cerebras_key="c")
             laptop_local_pool(groq_key="g")
+
+
+class KiloNamespaceTests(unittest.TestCase):
+    def test_prefix_predicates(self):
+        self.assertTrue(is_kilo_model_id(KILO_ID))
+        self.assertTrue(is_direct_compat_id(KILO_ID))
+        self.assertFalse(is_kilo_model_id(GROQ_ID))
+        self.assertFalse(is_kilo_model_id(CEREBRAS_ID))
+
+    def test_provider_wire_and_urls(self):
+        self.assertEqual(provider_for(KILO_ID), KILO_PROVIDER)
+        self.assertEqual(wire_model(KILO_ID), KILO_WIRE)
+        self.assertEqual(base_url_for(KILO_ID),
+                         "https://ai-gateway.kilo.ai/api/v1")
+        self.assertEqual(chat_url_for(KILO_ID), KILO_URL)
+
+    def test_base_url_override_is_honored(self):
+        with mock.patch.dict(os.environ,
+                             {"HARNESS_KILO_BASE_URL": "https://kilo.local/v1"}):
+            self.assertEqual(base_url_for(KILO_ID), "https://kilo.local/v1")
+            self.assertEqual(chat_url_for(KILO_ID),
+                             "https://kilo.local/v1/chat/completions")
+
+    def test_committed_offer_is_exactly_free(self):
+        offer = resolve_offer(KILO_ID)
+        self.assertEqual(offer.wire, KILO_WIRE)
+        self.assertEqual(offer.provider, KILO_PROVIDER)
+        self.assertEqual(offer.prompt, 0.0)
+        self.assertEqual(offer.completion, 0.0)
+        self.assertEqual(DEFAULT_KILO_POOL, [KILO_ID])
+        for mid in DEFAULT_KILO_POOL:
+            resolve_offer(mid)
+
+    def test_unknown_kilo_ids_fail_closed(self):
+        for mid in ("kilo/no-such-model", "kilo/stealth/no-such-model"):
+            with self.assertRaises(HarnessError, msg=mid):
+                resolve_offer(mid)
+            with self.assertRaises(HarnessError, msg=mid):
+                route_for_model(mid)
+
+    def test_backend_registry_names_kilo(self):
+        registry = backend_registry()
+        self.assertIn(KILO_PROVIDER, registry)
+        self.assertEqual(backend_for_model(KILO_ID), KILO_PROVIDER)
+        route = route_for_model(KILO_ID)
+        self.assertEqual(route.provider, KILO_PROVIDER)
+        self.assertEqual(route.offer.model, KILO_ID)
+
+
+class KiloKeyTests(_IsolatedHome):
+    def test_no_key_anywhere_resolves_to_the_sentinel(self):
+        # Kilo's free gateway needs no key: the resolver returns the
+        # sentinel, never None, so key-gated surfaces admit kilo ids.
+        self.assertEqual(resolve_kilo_key(), KILO_NO_KEY_SENTINEL)
+
+    def test_configured_file_key_wins_over_the_sentinel(self):
+        self._write(".config/harness/kilo.env", "KILO_API_KEY=file-key\n")
+        self.assertEqual(resolve_kilo_key(), "file-key")
+
+    def test_scmorc_file_wins_over_harness_file_and_env(self):
+        self._write(".config/scmorc/kilo.env", "KILO_API_KEY=scmorc-key\n")
+        self._write(".config/harness/kilo.env", "KILO_API_KEY=harness-key\n")
+        os.environ["KILO_API_KEY"] = "env-key"
+        self.assertEqual(resolve_kilo_key(), "scmorc-key")
+
+    def test_env_key_wins_over_the_sentinel_and_is_never_logged(self):
+        os.environ["KILO_API_KEY"] = "kilo-super-secret-value"
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            self.assertEqual(resolve_kilo_key(), "kilo-super-secret-value")
+        self.assertNotIn("kilo-super-secret-value", buf.getvalue())
+
+
+class KiloDispatchTests(_IsolatedHome):
+    def _ok(self, **usage):
+        return RecordingTransport([(200, _resp(**usage))])
+
+    def test_kilo_posts_the_openai_shape_to_the_kilo_url_keyless(self):
+        transport = self._ok(cost=0.0)
+        status, _ = chat(transport, "or-key", KILO_ID, MESSAGES, 64)
+        self.assertEqual(status, 200)
+        (url, key, payload), = transport.calls
+        self.assertEqual(url, KILO_URL)
+        # No configured key: the resolver's sentinel is translated to an
+        # empty posted key (Kilo rejects bearer tokens it did not issue),
+        # and the threaded OpenRouter key is never posted to Kilo.
+        self.assertEqual(key, "")
+        self.assertNotEqual(key, "or-key")
+        self.assertEqual(payload, {"model": KILO_WIRE, "messages": MESSAGES,
+                                   "max_tokens": 64})
+
+    def test_kilo_explicit_key_wins(self):
+        transport = self._ok(cost=0.0)
+        chat(transport, "or-key", KILO_ID, MESSAGES, 64, kilo_key="k-key")
+        (_, key, _), = transport.calls
+        self.assertEqual(key, "k-key")
+
+    def test_kilo_routed_dispatch_posts_an_empty_key(self):
+        transport = self._ok(cost=0.0)
+        route = route_for_model(KILO_ID)
+        status, _ = chat_for_route(route, transport, "or-key", None,
+                                   MESSAGES, 64)
+        self.assertEqual(status, 200)
+        (url, key, _), = transport.calls
+        self.assertEqual(url, KILO_URL)
+        self.assertEqual(key, "")
+
+    def test_kilo_missing_cost_is_estimated_at_zero_from_committed_rates(self):
+        transport = RecordingTransport(
+            [(200, _resp(prompt_tokens=1000, completion_tokens=500))])
+        status, resp = chat(transport, "or-key", KILO_ID, MESSAGES, 64,
+                            governor=_StubGovernor())
+        self.assertEqual(status, 200)
+        self.assertEqual(resp["usage"]["cost"], 0.0)
+        self.assertTrue(resp["usage"]["cost_estimated"])
+
+    def test_kilo_priced_from_committed_offer_without_catalog(self):
+        from harness.spend import SpendGovernor
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        gov = SpendGovernor(transport, "or-key")
+        with mock.patch.object(
+                gov, "fetch_models",
+                side_effect=AssertionError("must not consult catalog")):
+            pricing = gov.fetch_pricing([KILO_ID])
+        self.assertEqual(pricing[KILO_ID], (0.0, 0.0))
+        with mock.patch.object(
+                gov, "fetch_models",
+                side_effect=AssertionError("must not consult catalog")):
+            with self.assertRaises(HarnessError):
+                gov.fetch_pricing(["kilo/no-such-model"])
+
+
+class StealthGateTests(_IsolatedHome):
+    """HARNESS_MODEL_PRESET=stealth: stealth/alpha only, $0 only, fail closed."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["HARNESS_MODEL_PRESET"] = "stealth"
+
+    def tearDown(self):
+        # load_settings records the resolved preset in a module global;
+        # clear it so the gate cannot leak into later tests.
+        config._LOADED_MODEL_PRESET = ""
+        super().tearDown()
+
+    def test_qualifying_predicate(self):
+        self.assertTrue(is_stealth_alpha_id(KILO_ID))
+        self.assertTrue(is_stealth_alpha_id("big-pickle"))
+        self.assertTrue(is_stealth_alpha_id("openrouter/owl-alpha"))
+        self.assertFalse(is_stealth_alpha_id("google/gemma-4-31b-it:free"))
+        self.assertTrue(stealth_qualifies(KILO_ID))
+        # Identity without a committed $0 price does not qualify.
+        self.assertFalse(stealth_qualifies("openrouter/owl-alpha"))
+        self.assertFalse(stealth_qualifies("stealth/crouton-alpha"))
+        # Free without stealth identity does not qualify.
+        self.assertFalse(stealth_qualifies("google/gemma-4-31b-it:free"))
+        # Paid committed offers do not qualify.
+        self.assertFalse(stealth_qualifies(GROQ_ID))
+        self.assertFalse(stealth_qualifies(CEREBRAS_ID))
+
+    def test_kilo_dispatches_under_the_preset(self):
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        status, _ = chat(transport, "or-key", KILO_ID, MESSAGES, 64)
+        self.assertEqual(status, 200)
+        (url, key, _), = transport.calls
+        self.assertEqual(url, KILO_URL)
+        self.assertEqual(key, "")
+
+    def test_free_but_non_stealth_openrouter_id_is_refused(self):
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        with self.assertRaisesRegex(HarnessError, "stealth preset"):
+            chat(transport, "or-key", "google/gemma-4-31b-it:free",
+                 MESSAGES, 64)
+        self.assertEqual(transport.calls, [])
+
+    def test_paid_stealth_shaped_id_is_refused(self):
+        # A stealth-named direct offer at a nonzero price fails gate 2.
+        from harness import direct_compat as _dc
+        paid = _dc._offer("kilo/stealth/paid-model", "stealth/paid-model",
+                          KILO_PROVIDER, 1.0, 2.0)
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        with mock.patch.dict(_dc.KILO_OFFERS,
+                             {"kilo/stealth/paid-model": paid}):
+            self.assertFalse(stealth_qualifies("kilo/stealth/paid-model"))
+            with self.assertRaisesRegex(HarnessError, "stealth preset"):
+                chat(transport, "or-key", "kilo/stealth/paid-model",
+                     MESSAGES, 64)
+        self.assertEqual(transport.calls, [])
+        # An OpenRouter stealth id with no committed $0 price is refused.
+        with self.assertRaisesRegex(HarnessError, "stealth preset"):
+            chat(transport, "or-key", "stealth/crouton-alpha", MESSAGES, 64)
+        self.assertEqual(transport.calls, [])
+
+    def test_unknown_kilo_id_is_refused_under_the_preset(self):
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        with self.assertRaisesRegex(HarnessError, "stealth preset"):
+            chat(transport, "or-key", "kilo/no-such-model", MESSAGES, 64)
+        self.assertEqual(transport.calls, [])
+
+    def test_governor_preflight_refuses_non_qualifying_and_priced(self):
+        from harness.spend import SpendGovernor
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        gov = SpendGovernor(transport, "or-key")
+        total, _ = gov.preflight("hi", [("apply", KILO_ID, 64, 0)])
+        self.assertEqual(total, 0.0)
+        with self.assertRaisesRegex(HarnessError, "stealth preset"):
+            gov.preflight("hi", [("apply", "google/gemma-4-31b-it:free",
+                                  64, 0)])
+        self.assertEqual(transport.calls, [])
+
+    def test_load_settings_under_the_preset(self):
+        from harness.config import load_settings
+        settings = load_settings(overrides={"model_preset": "stealth"})
+        self.assertEqual(settings.model_preset, "stealth")
+        self.assertEqual(settings.max_cost, 0.0)
+        self.assertEqual(settings.task_max_cost, 0.0)
+        self.assertFalse(settings.allow_escalation)
+        self.assertEqual(settings.apply_pool, [KILO_ID])
+        self.assertEqual(settings.panel_pool, [KILO_ID])
+        self.assertEqual(settings.local_pool, [KILO_ID])
+
+    def test_load_settings_refuses_a_non_qualifying_pool_override(self):
+        from harness.config import load_settings
+        with self.assertRaisesRegex(HarnessError, "stealth preset"):
+            load_settings(overrides={
+                "model_preset": "stealth",
+                "apply_pool": "google/gemma-4-31b-it:free"})
+
+    def test_preset_off_leaves_the_gate_open(self):
+        os.environ.pop("HARNESS_MODEL_PRESET", None)
+        config._LOADED_MODEL_PRESET = ""
+        config.assert_stealth_gate("google/gemma-4-31b-it:free")
+        config.assert_stealth_gate(GROQ_ID)
 
 
 if __name__ == "__main__":
