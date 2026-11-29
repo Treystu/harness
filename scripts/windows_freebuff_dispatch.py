@@ -3445,9 +3445,22 @@ class Dispatch:
         derived region's pixels are warm even though the region clips it.
         """
         try:
-            region = self.send_region(frame)
+            located = self.locate_chip(frame)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
-            region = SEND_CONTROL
+            located = None
+        if located is None:
+            # The control's position comes from the composer's own row. A frame
+            # where that row cannot be measured is NOT an idle lane: the stored
+            # control rectangle sits inside the in-app browser pane on the
+            # layouts measured since 2026-11-28, so answering "idle" there would
+            # aim a click at the pane. Measured 2026-11-29: one degenerate
+            # capture (no column edge, chip unreadable) read "arrow" while five
+            # consecutive good frames read the running turn's disc at 630 warm
+            # pixels each.
+            self.audit.append("escalation", step_id="send-control-unmeasurable",
+                              reason="the composer's control row could not be located")
+            return None
+        region = send_control_region(message_column_right(frame), located[1])
         try:
             # tobytes(), not get_flattened_data(): the hermetic suite's py3.9
             # environment carries a Pillow without that accessor (measured

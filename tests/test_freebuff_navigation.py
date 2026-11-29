@@ -1472,15 +1472,19 @@ class BusyLaneDeferralTests(unittest.TestCase):
         orange disc at (1162,1054) with a dark square at its centre.
         """
         dispatch = self._dispatch(tempfile.gettempdir(), None)
-        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
-        self.assertEqual(dispatch.lane_busy(self._control_frame(True)),
-                         (True, "the send control shows the running turn's stop disc"))
+        dispatch.locate_chip = Mock(return_value=("DeepSeek V4.1 Flash Efficient",
+                                                  (474, 1064, 706, 1080)))
+        with patch.object(dispatch_module, "message_column_right", return_value=1251):
+            self.assertEqual(dispatch.lane_busy(self._control_frame(True)),
+                             (True, "the send control shows the running turn's stop disc"))
 
     def test_a_staged_draft_reads_the_arrow_as_a_released_lane(self):
         dispatch = self._dispatch(tempfile.gettempdir(), None)
-        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
-        self.assertEqual(dispatch.lane_busy(self._control_frame(False)),
-                         (False, "the send control shows its arrow"))
+        dispatch.locate_chip = Mock(return_value=("DeepSeek V4.1 Flash Efficient",
+                                                  (474, 1064, 706, 1080)))
+        with patch.object(dispatch_module, "message_column_right", return_value=1251):
+            self.assertEqual(dispatch.lane_busy(self._control_frame(False)),
+                             (False, "the send control shows its arrow"))
 
     def test_a_flat_unreadable_control_counts_as_busy(self):
         """Deferring is always safe; sending into an unknown composer is not."""
@@ -1489,6 +1493,20 @@ class BusyLaneDeferralTests(unittest.TestCase):
         dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
         flat = Image.new("RGB", (1800, 1131), (255, 255, 255))
         self.assertTrue(dispatch.lane_busy(flat)[0])
+
+    def test_a_frame_whose_control_row_cannot_be_measured_is_never_idle(self):
+        """The stored control rectangle lives in the browser pane on this layout.
+
+        Measured 2026-11-29: a degenerate capture (no column edge, chip
+        unreadable) read "arrow" from the stored rectangle, which on the live
+        window is the pane's login card, not the Send control.
+        """
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.locate_chip = Mock(return_value=None)
+        frame = self._control_frame(False)
+        self.assertIsNone(dispatch.control_running(frame))
+        self.assertEqual(dispatch.lane_busy(frame),
+                         (True, "neither the prompt line nor the send control could be read"))
 
     def test_two_prompt_lines_are_ambiguous_and_count_as_busy(self):
         """Two hits mean the band caught something that is not this composer."""
