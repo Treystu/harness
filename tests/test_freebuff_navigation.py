@@ -1489,6 +1489,112 @@ class TierPrecheckTests(unittest.TestCase):
     def test_a_reading_with_no_word_at_all_is_unknown_not_paid(self):
         self.assertEqual(dispatch_module.tier_verdict("... :: --"), "unknown")
         self.assertEqual(dispatch_module.tier_verdict("Free"), "free")
+
+    def test_a_blank_box_locates_the_chip_and_records_the_box_it_found(self):
+        """Measured 2026-11-29: the stored box read "" after the layout moved."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_lines = Mock(return_value=[""])
+        dispatch.locate_chip = Mock(return_value=("DeepSeek V4.1 Flash Efficient",
+                                                  (470, 1040, 645, 1065)))
+        dispatch.record_chip_calibration = Mock(return_value=True)
+        with patch.dict(os.environ, {"HARNESS_FREEBUFF_MODEL_CHIP": "925,1048,1185,1088"}):
+            self.assertEqual(dispatch.verify_tier(Mock(size=(1800, 1131))), "paid")
+        dispatch.locate_chip.assert_called_once()
+        dispatch.record_chip_calibration.assert_called_once()
+        steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("tier-checked-located", steps)
+
+    def test_a_located_free_chip_still_refuses_the_restart(self):
+        """Locating may not widen the gate: a free chip is still a refusal."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_lines = Mock(return_value=[""])
+        dispatch.locate_chip = Mock(return_value=("DeepSeek V4.1 Flash Free",
+                                                  (470, 1040, 645, 1065)))
+        dispatch.record_chip_calibration = Mock(return_value=True)
+        with patch.dict(os.environ, {"HARNESS_FREEBUFF_MODEL_CHIP": "925,1048,1185,1088"}):
+            with self.assertRaisesRegex(RuntimeError, "free tier"):
+                dispatch.verify_tier(Mock(size=(1800, 1131)))
+
+    def test_a_blank_box_with_no_chip_on_the_row_refuses_by_name(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_lines = Mock(return_value=[""])
+        dispatch.locate_chip = Mock(return_value=None)
+        with patch.dict(os.environ, {"HARNESS_FREEBUFF_MODEL_CHIP": "925,1048,1185,1088"}):
+            with self.assertRaisesRegex(RuntimeError, "control row was searched"):
+                dispatch.verify_tier(Mock(size=(1800, 1131)))
+
+    def test_a_noisy_box_is_never_replaced_by_a_search(self):
+        """Only a blank box is stale. A reading that said something is evidence."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_lines = Mock(return_value=["...", "- -"])
+        dispatch.locate_chip = Mock(side_effect=AssertionError("must not search"))
+        with patch.dict(os.environ, {"HARNESS_FREEBUFF_MODEL_CHIP": "925,1048,1185,1088"}):
+            with self.assertRaisesRegex(RuntimeError, "no recognizable tier"):
+                dispatch.verify_tier(Mock(size=(1800, 1131)))
+
+    def _control(self, text, box):
+        return {"text": text, "box": box}
+
+    def test_the_model_selector_is_the_left_of_the_adjacent_chevron_pair(self):
+        lines = [self._control("Session remaining", (20, 1010, 160, 1030)),
+                 self._control("56:22", (180, 1010, 230, 1030)),
+                 self._control("DeepSeek V4.1 Flash Efficient v", (470, 1040, 645, 1065)),
+                 self._control("Local v", (655, 1040, 745, 1065))]
+        label, box, route = dispatch_module.chip_control(lines)
+        self.assertEqual(label, "DeepSeek V4.1 Flash Efficient")
+        self.assertEqual(box, (470, 1040, 645, 1065))
+        self.assertEqual(route, "adjacent-control-row")
+
+    def test_chevron_controls_on_different_rows_are_not_a_pair(self):
+        lines = [self._control("DeepSeek V4.1 Flash Efficient v", (470, 1040, 645, 1065)),
+                 self._control("Local v", (470, 200, 560, 225))]
+        self.assertIsNone(dispatch_module.chip_control(lines))
+
+    def test_three_chevron_controls_are_ambiguous_and_refused(self):
+        lines = [self._control("DeepSeek V4.1 Flash Efficient v", (470, 1040, 645, 1065)),
+                 self._control("Local v", (655, 1040, 745, 1065)),
+                 self._control("Model v", (755, 1040, 845, 1065))]
+        self.assertIsNone(dispatch_module.chip_control(lines))
+
+    def test_a_row_with_one_chevron_control_is_not_this_composer(self):
+        lines = [self._control("Local v", (655, 1040, 745, 1065))]
+        self.assertIsNone(dispatch_module.chip_control(lines))
+
+    def test_a_merged_control_row_takes_the_text_before_the_first_chevron(self):
+        lines = [self._control("DeepSeek V4.1 Flash Efficient v Local v",
+                               (470, 1040, 745, 1065))]
+        label, _, route = dispatch_module.chip_control(lines)
+        self.assertEqual(label, "DeepSeek V4.1 Flash Efficient")
+        self.assertEqual(route, "merged-control-row")
+
+    def test_the_footer_band_follows_the_captured_window(self):
+        self.assertEqual(dispatch_module.footer_band((1800, 1131)), (0, 950, 1800, 1131))
+        self.assertEqual(dispatch_module.footer_band((1551, 1100)), (0, 924, 1551, 1100))
+
+    def test_a_proven_box_is_written_as_the_install_calibration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "model-chip.json"
+            dispatch = object.__new__(Dispatch)
+            dispatch.output = Path(tmp) / "dyn-1"
+            dispatch.audit = Mock()
+            with patch.object(dispatch_module, "CHIP_CALIBRATION", record):
+                self.assertTrue(dispatch.record_chip_calibration(
+                    (470, 1040, 645, 1065), "DeepSeek V4.1 Flash Efficient",
+                    Mock(size=(1800, 1131))))
+            written = json.loads(record.read_text(encoding="utf-8"))
+            # The recorded box carries a 4 px margin so the fast path is not
+            # clipped by a text-tight crop a second time.
+            self.assertEqual(written["region"], [466, 1036, 649, 1069])
+            self.assertEqual(written["reads"], "DeepSeek V4.1 Flash Efficient")
+            self.assertEqual(written["window"], [1800, 1131])
+            with patch.object(dispatch_module, "CHIP_CALIBRATION", record):
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("HARNESS_FREEBUFF_MODEL_CHIP", None)
+                    self.assertEqual(dispatch_module.model_chip_region(), (466, 1036, 649, 1069))
     def test_an_exact_row_wins_in_the_narrowed_panel(self):
         """Measured 2026-11-27: the "Lane 2" panel held a rival and a placeholder."""
         dispatch = object.__new__(Dispatch)

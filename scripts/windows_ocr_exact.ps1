@@ -29,7 +29,8 @@ try {
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
             $lines = foreach ($line in $result.Lines) {
                 $words = @($line.Words | ForEach-Object {
-                    @{ text=$_.Text; x=$_.BoundingRect.X; y=$_.BoundingRect.Y }
+                    @{ text=$_.Text; x=$_.BoundingRect.X; y=$_.BoundingRect.Y;
+                       w=$_.BoundingRect.Width; h=$_.BoundingRect.Height }
                 })
                 if ($words.Count) { @{ text=$line.Text; words=$words } }
             }
