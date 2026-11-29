@@ -1414,22 +1414,37 @@ def duty_runner_executes(marker):
     return bool((marker or {}).get("runner_execute"))
 
 
-def delivery_already_failed(out, state_dir, item):
-    """Did a previous attempt's own audit record a delivery failure?
+def arm_runner_execute(state_dir, item, cid, thread, reason):
+    """Arm the next claim to execute the duty in the runner, and return the marker.
 
-    The deliver timeout reached the runner as a plain park on 68650b52
-    (`parked: deliver: BLOCKED: deliver-when-free: the lane never painted an
-    idle send control`), so the failure path never armed the fallback. The
-    evidence that it failed is in the attempt's own runner.jsonl, which the
-    next claim parks under attempts/ before it starts.
+    One step, so a park can never leave the fallback unarmed: measured on
+    68650b52 and c49b10d8, every deliver timeout ended as a plain park and the
+    very next claim watched the lane again instead of running the duty.
     """
-    for path in sorted((state_dir / "attempts").glob(f"{item}-*/runner.jsonl"))[-3:]:
+    armed = {"dispatch": cid, "thread": thread,
+             "armed_at": _utc_stamp(datetime.now(timezone.utc)),
+             "ready": True, "runner_execute": True,
+             "last_error": str(reason)[:200]}
+    _write_local(state_dir, f"retry-{item}.json", armed)
+    checkpoint(f"retry-{item}.json", armed)
+    return armed
+
+
+def delivery_already_failed(out, state_dir, item):
+    """Did a previous attempt's deliver child leave a durable failure record?
+
+    The child writes ``deliver/failure.json`` beside the frames it polls when
+    it never paints an idle control, and ``attempts/<item>-<stamp>/`` keeps
+    that file for good once the claim is rotated. The per-claim runner.jsonl
+    could not carry this: measured on c49b10d8, five rotated attempts held
+    zero result records, so a scan of that log never armed the fallback.
+    """
+    for path in sorted((state_dir / "attempts").glob(f"{item}-*/deliver/failure.json")):
         try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        if '"step_id": "result"' in text and "deliver" in text and (
-                "BLOCKED" in text or "ImportError" in text or "FileExistsError" in text):
+        if isinstance(record, dict) and record.get("reason"):
             return True
     return False
 
@@ -2442,16 +2457,16 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
             else:
                 status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
-            if runner_executes:
-                pass
-            elif parsed["kind"] == "launch-duty" and not _delivered(out):
-                # The duty was claimed on a lane that was still turning, so no
-                # text reached it. Re-arm it instead of spending the claim.
-                status = "deferred: the lane was already in a turn; no input sent (retry armed)"
-                armed = {"dispatch": cid, "thread": thread,
-                         "armed_at": _utc_stamp(datetime.now(timezone.utc))}
-                _write_local(state_dir, f"retry-{item}.json", armed)
-                checkpoint(f"retry-{item}.json", armed)
+            if not runner_executes and status == "parked" and parsed.get("kind") == "launch-duty":
+                # The deliver phase never painted an idle control and never
+                # sent. Arm the runner in the SAME step that parks, so the next
+                # tick cannot park again: measured on 68650b52 and c49b10d8,
+                # the timeout ended as a plain park and nothing armed it.
+                status = ("deferred: no idle control was painted; "
+                          "the runner executes it next tick (retry armed)")
+                arm_runner_execute(
+                    state_dir, item, cid, thread,
+                    "deliver: the lane never painted an idle send control")
                 _rotate_attempt(out, state_dir, item)
                 if isinstance(known, set):
                     known.add(f"retry-{item}.json")

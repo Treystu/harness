@@ -3521,6 +3521,21 @@ class Dispatch:
                                   source="the composer's send control paints its arrow")
                 break
             if time.monotonic() >= deadline:
+                # Durable, per-item failure record written by the child itself,
+                # beside the frames it polls: the claim rotates this directory
+                # into attempts/ intact, so the evidence survives rotation even
+                # though the per-claim runner.jsonl does not (measured c49b10d8).
+                output = getattr(self, "output", None)
+                try:
+                    if output is not None:
+                        (output / "failure.json").write_text(
+                            json.dumps({"reason": "deliver-when-free: the lane never "
+                                        "painted an idle send control",
+                                        "probes": probes, "wait_seconds": wait_seconds,
+                                        "at": datetime.now(timezone.utc).isoformat()},
+                                       indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                except OSError:
+                    pass
                 raise RuntimeError(
                     "deliver-when-free: the lane never painted an idle send control "
                     f"within {wait_seconds:g}s ({probes} probes)")
