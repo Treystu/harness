@@ -3496,6 +3496,38 @@ class Dispatch:
             return None
         return False
 
+    def deliver_when_free(self, wait_seconds=900, poll=1.0):
+        """Hold the instruction and send it the instant the lane paints its arrow.
+
+        A launch duty's target lane is the lane that is itself working, so a
+        claim made while that lane turns can only end as "already running; no
+        input" (measured three times on edc04343). This phase does not claim a
+        turn's worth of navigation at a fixed cadence: it watches the composer's
+        own control, which the app paints as its arrow when idle and as the warm
+        stop disc while a turn runs, and runs the ordinary prepare and send in
+        the first idle moment — inside the same process that saw it go idle.
+        """
+        deadline = time.monotonic() + max(1.0, float(wait_seconds))
+        probes = 0
+        while True:
+            # One step name: each probe overwrites the last frame, so a long
+            # watch costs a constant amount of evidence, not a PNG per second.
+            frame = self.frame("deliver-when-free")
+            running = self.control_running(frame)
+            probes += 1
+            if running is False:
+                self.audit.append("verification", step_id="deliver-when-free-idle",
+                                  probes=probes,
+                                  source="the composer's send control paints its arrow")
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "deliver-when-free: the lane never painted an idle send control "
+                    f"within {wait_seconds:g}s ({probes} probes)")
+            time.sleep(poll)
+        self.prepare_draft()
+        self.send_draft()
+
     def lane_busy(self, frame, step="composer-prompt-band"):
         """Whether this lane is mid-turn, read from the app's own signals.
 
@@ -5015,9 +5047,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
-                                           "send", "steer-prepare", "steer-send", "observe-running", "vision-resume",
-                                           "vision-start-staged", "vision-start-focus-cure", "launch"),
+                                           "send", "deliver", "steer-prepare", "steer-send", "observe-running",
+                                           "vision-resume", "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
+    parser.add_argument("--wait-seconds", type=float, default=900.0,
+                        help="deliver: how long to watch for the lane's idle send control")
     parser.add_argument("--thread", default=THREAD)
     parser.add_argument("--scoped-input", action="store_true")
     parser.add_argument("--standing", action="store_true")
@@ -5045,7 +5079,7 @@ def main():
     # proved this lane is how the send drifted into another conversation
     # (measured 2026-11-28, dyn-7238668752: send-identity read a foreign draft
     # after the highlight walk crossed Harness, SCMessenger and Agensi rows).
-    dispatch.allow_navigation = args.phase in {"prepare", "vision-resume"}
+    dispatch.allow_navigation = args.phase in {"prepare", "vision-resume", "deliver"}
     dispatch.phase = args.phase
     try:
         if args.phase == "launch":
@@ -5092,6 +5126,8 @@ def main():
             dispatch.text = DISK_POINTER
             dispatch.goal = "Steer the running verified Disk Audit session to the pinned D-007 artifact."
             dispatch.send_draft()
+        elif args.phase == "deliver":
+            dispatch.deliver_when_free(args.wait_seconds)
         elif args.phase == "prepare":
             # The old refusal for SCMessenger's composer is gone: prepare now
             # proves the composer route and reads the draft back, and send

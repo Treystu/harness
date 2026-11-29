@@ -176,6 +176,55 @@ class LaunchNoInputRetryTests(unittest.TestCase):
             self.assertTrue(watch._delivered(Path(folder)))
 
 
+class RetryReadyTests(unittest.TestCase):
+    def test_a_watch_only_attempt_goes_straight_back_to_watching(self):
+        self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T11:00:00Z", "ready": True}))
+
+    def test_a_fresh_marker_still_honours_the_cooldown(self):
+        now = watch._utc_stamp(datetime.now(timezone.utc))
+        self.assertFalse(watch.retry_ready({"armed_at": now}))
+
+    def test_an_old_marker_is_ready(self):
+        self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T00:00:00Z"}))
+
+
+class DutyPhasesTests(unittest.TestCase):
+    def test_a_launch_duty_runs_only_the_queue_until_free_phase(self):
+        self.assertEqual(watch.duty_phases({"kind": "launch-duty"}), ("deliver",))
+
+    def test_an_ordinary_restart_keeps_the_default_phases(self):
+        self.assertIsNone(watch.duty_phases({"kind": "restart"}))
+
+
+class DeliverWhenFreeTests(unittest.TestCase):
+    """A duty waits for the lane's own idle arrow, then sends in that window."""
+
+    def _dispatch(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.frame = lambda step: object()
+        return instance
+
+    def test_it_waits_through_busy_probes_then_prepares_and_sends(self):
+        instance = self._dispatch()
+        states = iter([True, True, False])
+        instance.control_running = lambda frame: next(states)
+        calls = []
+        instance.prepare_draft = lambda: calls.append("prepare")
+        instance.send_draft = lambda: calls.append("send")
+        with patch("scripts.windows_freebuff_dispatch.time.sleep"):
+            instance.deliver_when_free(wait_seconds=30, poll=0)
+        self.assertEqual(calls, ["prepare", "send"])
+
+    def test_it_refuses_by_name_when_the_lane_never_frees(self):
+        instance = self._dispatch()
+        instance.control_running = lambda frame: True
+        with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
+                self.assertRaises(RuntimeError) as caught:
+            instance.deliver_when_free(wait_seconds=0.01, poll=0)
+        self.assertIn("never painted an idle send control", str(caught.exception))
+
+
 class RetryMarkerTests(unittest.TestCase):
     """The retry gate must agree with the checkpoint it reads."""
 
