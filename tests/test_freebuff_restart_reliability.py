@@ -188,6 +188,11 @@ class RetryMarkerTests(unittest.TestCase):
                 json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))["armed_at"],
                 "2026-11-29T10:15:40Z")
 
+    def test_a_launch_duty_retries_every_minute_and_a_restart_does_not(self):
+        # A duty aimed at the working lane can only land in a release window.
+        self.assertEqual(watch._retry_cooldown({"kind": "launch-duty"}), 60)
+        self.assertEqual(watch._retry_cooldown({"kind": "restart"}), 600)
+
     def test_a_finished_attempt_is_parked_so_the_next_one_starts_clean(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)

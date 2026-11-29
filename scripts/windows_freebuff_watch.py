@@ -1395,6 +1395,12 @@ def _rotate_attempt(out, state_dir, item):
         return None
 
 
+def _retry_cooldown(parsed):
+    """How long a proven no-input attempt waits before re-claiming."""
+    return (LAUNCH_DUTY_COOLDOWN_SECONDS if parsed.get("kind") == "launch-duty"
+            else RETRY_COOLDOWN_SECONDS)
+
+
 def _retry_armed(state_dir, item, known):
     """Is a no-input attempt re-armed, locally or on the ledger?"""
     name = f"retry-{item}.json"
@@ -1519,6 +1525,13 @@ REVOCATION_LINE = re.compile(
 #: stays busy for as long as a turn runs, and a 2-minute retry loop would be
 #: the polling storm in another form.
 RETRY_COOLDOWN_SECONDS = 600
+#: A duty aimed at the lane that is itself working can only be delivered in a
+#: release window, and those windows are short: a 10-minute cooldown landed
+#: every attempt inside a *new* turn and the duty was swallowed indefinitely
+#: (measured 2026-11-29: claims 10:12, 10:48, 11:02, each inside a turn). A
+#: launch duty therefore retries every minute, which cannot miss a window;
+#: ordinary restarts keep the longer cooldown.
+LAUNCH_DUTY_COOLDOWN_SECONDS = 60
 
 
 def _dispatch_id(body):
@@ -2224,7 +2237,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 armed_at = json.loads(
                     (state_dir / f"retry-{item}.json").read_text(encoding="utf-8")
                 ).get("armed_at") or ""
-                if armed_at and (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() < RETRY_COOLDOWN_SECONDS:
+                cooldown = _retry_cooldown(parsed)
+                if armed_at and (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() < cooldown:
                     continue
             except (OSError, ValueError, TypeError):
                 pass
