@@ -748,6 +748,29 @@ def chip_control(lines):
     return chip["label"], chip["box"], "adjacent-control-row"
 
 
+# Same cure, same reason (measured 2026-11-29): the stored composer rectangles
+# (640,925,1540,1045) read the in-app browser pane's login notice once that pane
+# narrowed the message column, and the placeholder crop missed the prompt's own
+# first words. The composer is found by its prompt line instead, and the text
+# region is grown from the row that line was measured on.
+COMPOSER_BAND = (0.10, 0.74)  # fractions of the window: x start, y start
+
+
+def composer_band(size):
+    """The band a composer's prompt line lives in, in frame coordinates."""
+    width, height = size
+    return (round(width * COMPOSER_BAND[0]), round(height * COMPOSER_BAND[1]),
+            width, height)
+
+
+def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34)):
+    """The composer's text row, grown from its prompt line's own box."""
+    left, top, right, bottom = box
+    width, height = size
+    return (max(0, left - pad[0]), max(0, top - pad[1]),
+            min(width, right + grow_right), min(height, bottom + pad[3]))
+
+
 CHIP_CALIBRATION = Path.home() / ".harness" / "driver-watch" / "model-chip.json"
 
 
@@ -978,6 +1001,8 @@ class Dispatch:
         # re-acquired from the same geometry instead of guessing again (G3).
         self.composer_point = None
         self.composer_size = None
+        #: The composer's text row, measured from its prompt line this run.
+        self.composer_text_region = None
         self.search_point = None
         self.search_size = None
         self.allow_navigation = False
@@ -3311,6 +3336,38 @@ class Dispatch:
                           box=list(box), reading=reading[:80])
         return reading, box
 
+    def locate_placeholder(self, frame):
+        """Find the composer's own prompt line and the row it sits on.
+
+        Returns ``(point, region)`` or None. Matching is by containment because
+        the app prints variants ("Type a message - added to the queue") that no
+        fixed label equals; exactly one hit is required, since two would mean
+        the band caught something that is not this composer. The point is the
+        prompt's own center, so the click lands in the editor this lane shows
+        instead of at the center of a rectangle measured on another layout.
+        """
+        band = composer_band(frame.size)
+        try:
+            lines = self.read_line_boxes("composer-prompt-band", frame, band)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+            self.audit.append("escalation", step_id="composer-prompt-failed",
+                              reason=str(error)[:200])
+            return None
+        labels = [label for label in (self._norm(known) for known in COMPOSER_PLACEHOLDERS)
+                  if label]
+        hits = [line for line in lines
+                if any(label in self._norm(line.get("text")) for label in labels)]
+        self.audit.append("extraction", step_id="composer-prompt-band", band=list(band),
+                          lines=len(lines), hits=[line["text"][:60] for line in hits][:4])
+        if len(hits) != 1:
+            return None
+        box = hits[0]["box"]
+        point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
+        region = composer_text_region(box, frame.size)
+        self.audit.append("verification", step_id="composer-prompt-located",
+                          box=list(box), region=list(region))
+        return point, region
+
     def record_chip_calibration(self, box, reading, frame):
         """Record the box a proven reading came from as the install's chip box.
 
@@ -3905,6 +3962,10 @@ class Dispatch:
     def verify_draft(self, frame):
         pointer = self.text == DISK_POINTER
         region = (644, 949, 1528, 1039) if pointer else (640, 925, 1540, 1045)
+        if not pointer:
+            # The row the prompt line was measured on is where this draft lands;
+            # the stored rectangle assumes a layout this window may not have.
+            region = getattr(self, "composer_text_region", None) or region
         if pointer:
             self.locate_exact_text("read-exact-draft", frame, self.text, region, whole=True)
         elif not self.saw_text("read-exact-draft", frame, region, self.text):
@@ -4321,13 +4382,14 @@ class Dispatch:
         # a 0.53 'stop' guess on a composer the OCR could read outright).
         point = None
         placeholder = "Ask Freebuff... Use / for commands, @ for files"
-        try:
-            point = self.locate_exact_text("locate-empty-placeholder", frame, placeholder,
-                                           (646, 950, 1260, 1014))
+        located = self.locate_placeholder(frame)
+        if located is not None:
+            point, self.composer_text_region = located
+            self._placeholder_confirmed = True
             route = "placeholder"
             self.audit.append("verification", step_id="composer-placeholder-ocr",
-                              source="exact OCR, not a model choice")
-        except RuntimeError:
+                              source="the composer's own prompt line")
+        else:
             banner_lines = self.read_lines("composer-expired-banner", frame, EXPIRED_BANNER_REGION)
             staged_lines = self.read_lines("composer-staged-mission", frame, (640, 745, 1530, 1048))
             if expired_with_staged_mission(banner_lines, staged_lines):

@@ -2120,7 +2120,8 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d.verify_lane = Mock()
         d.verify_tier = Mock(return_value="paid")
         d.turn_running = Mock(return_value=False)
-        d.locate_exact_text = Mock(side_effect=[RuntimeError("no placeholder"), [670, 1020]])
+        d.locate_placeholder = Mock(return_value=None)
+        d.locate_exact_text = Mock(return_value=[670, 1020])
         d.read_lines = Mock(side_effect=[
             [],  # composer-expired-banner
             [],  # composer-staged-mission
@@ -2162,6 +2163,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d2.verify_lane = Mock()
             d2.verify_tier = Mock(return_value="paid")
             d2.turn_running = Mock(return_value=False)
+            d2.locate_placeholder = Mock(return_value=None)
             d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
             d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
             d2.act = Mock()
@@ -2578,20 +2580,26 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         # The ack is the first word on the issue and it precedes any input.
         self.assertEqual(order[0][0], "comment")
         self.assertIn("ack #996001", order[0][1])
-        self.assertIn("claimed 2026-11-28T", order[0][1])
+        # The claim stamp is wall-clock at claim (it is deliberately not the
+        # injected `now`), so only its shape is pinned - a literal date here
+        # failed the suite by turning over at midnight.
+        stamp = r"claimed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+        self.assertRegex(order[0][1], stamp)
         self.assertIn("filed 2026-11-28T05:58:00Z", order[0][1])
         self.assertEqual(order[1][0], "execute")
         verdict = [text for kind, text in order if kind == "comment" and "result #996001" in text]
         self.assertEqual(len(verdict), 1)
-        for stamp in ("filed 2026-11-28T05:58:00Z", ", claimed 2026-11-28T",
-                      ", completed 2026-11-28T", "pickup ", "execution "):
+        for stamp in ("filed 2026-11-28T05:58:00Z", "pickup ", "execution "):
             self.assertIn(stamp, verdict[0])
+        self.assertRegex(verdict[0], r", claimed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+        self.assertRegex(verdict[0], r", completed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
         self.assertIn("ack-dyn-996001-315608d2.json", saved)
         result = saved["result-dyn-996001-315608d2.json"]
         self.assertEqual(result["filed_at"], "2026-11-28T05:58:00Z")
-        self.assertTrue(result["claimed_at"].startswith("2026-11-28T"))
-        self.assertTrue(result["completed_at"].startswith("2026-11-28T"))
+        iso_stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
+        self.assertRegex(result["claimed_at"], iso_stamp)
+        self.assertRegex(result["completed_at"], iso_stamp)
         # The stamps are wall-clock at claim; only the shape is asserted here.
         self.assertIsInstance(result["pickup_seconds"], int)
         self.assertGreaterEqual(result["pickup_seconds"], 0)

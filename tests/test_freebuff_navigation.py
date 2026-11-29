@@ -1200,7 +1200,9 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         dispatch.verify_lane = Mock()
         dispatch.verify_tier = Mock(return_value="paid")
         dispatch.turn_running = Mock(return_value=False)
-        dispatch.locate_exact_text = Mock(return_value=[780, 980])
+        # The prompt line is the anchor now: the point is its own center and the
+        # row it measured is where the draft is read back.
+        dispatch.locate_placeholder = Mock(return_value=([780, 980], (422, 928, 1168, 996)))
         dispatch.choose = Mock()
         dispatch.act = Mock()
         dispatch.frame = Mock(return_value=ready)
@@ -1211,6 +1213,7 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
                          ["focus-verified-composer", "type-continuation"])
         self.assertEqual(dispatch.act.call_args_list[0].args[2]["point"], [780, 980])
+        self.assertEqual(dispatch.composer_text_region, (422, 928, 1168, 996))
 
     def test_prepare_draft_resumes_expired_session_with_staged_mission(self):
         """R7: expired free session + staged /mission is resumed, not refused.
@@ -1574,6 +1577,54 @@ class TierPrecheckTests(unittest.TestCase):
     def test_the_footer_band_follows_the_captured_window(self):
         self.assertEqual(dispatch_module.footer_band((1800, 1131)), (0, 950, 1800, 1131))
         self.assertEqual(dispatch_module.footer_band((1551, 1100)), (0, 924, 1551, 1100))
+
+    # --- the composer is anchored on its own prompt line, for the same reason ---
+
+    def test_the_prompt_band_follows_the_window(self):
+        self.assertEqual(dispatch_module.composer_band((1800, 1131)), (180, 837, 1800, 1131))
+
+    def test_the_text_region_grows_from_the_prompt_line(self):
+        self.assertEqual(
+            dispatch_module.composer_text_region((434, 942, 748, 962), (1800, 1131)),
+            (422, 928, 1168, 996))
+
+    def test_the_prompt_line_is_located_by_containment(self):
+        """The live prompt reads 'Type a message - added to the queue'."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_line_boxes = Mock(return_value=[
+            {"text": "Type a message - added to the queue", "box": (434, 942, 748, 962)},
+            {"text": "Mission Skills", "box": (541, 1020, 692, 1030)}])
+        point, region = dispatch.locate_placeholder(Mock(size=(1800, 1131)))
+        self.assertEqual(point, [591, 952])
+        self.assertEqual(region, (422, 928, 1168, 996))
+
+    def test_two_prompt_lines_are_ambiguous_and_never_clicked(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_line_boxes = Mock(return_value=[
+            {"text": "Type a message", "box": (434, 942, 748, 962)},
+            {"text": "Ask Freebuff... Use / for commands, @ for files",
+             "box": (434, 300, 748, 320)}])
+        self.assertIsNone(dispatch.locate_placeholder(Mock(size=(1800, 1131))))
+
+    def test_no_prompt_line_leaves_the_stored_route_in_charge(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_line_boxes = Mock(return_value=[{"text": "Log in with Bitbucket Cloud",
+                                                       "box": (1307, 300, 1600, 320)}])
+        self.assertIsNone(dispatch.locate_placeholder(Mock(size=(1800, 1131))))
+
+    def test_verify_draft_reads_the_row_the_prompt_line_measured(self):
+        """The draft lands on the prompt's row, not in a stored rectangle."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.text = "continue in full"
+        dispatch.composer_text_region = (422, 928, 1168, 996)
+        dispatch.saw_text = Mock(return_value=True)
+        dispatch.yes = Mock()
+        dispatch.verify_draft(Mock())
+        self.assertEqual(dispatch.saw_text.call_args.args[2], (422, 928, 1168, 996))
 
     def test_a_proven_box_is_written_as_the_install_calibration(self):
         with tempfile.TemporaryDirectory() as tmp:
