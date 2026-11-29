@@ -761,6 +761,21 @@ class PhaseErrorTests(unittest.TestCase):
         self.assertIs(type(error), RuntimeError)
 
 
+class ClaimGateTests(unittest.TestCase):
+    """Measured 2026-11-29 22:24:43Z-22:30:37Z on 2d842398: every tick deferred the
+    first launch duty (#7251861405) because the lane was in a turn, and returned
+    "deferred" - so the armed duty #7263199512 was never reached."""
+
+    def test_a_launch_duty_is_not_stopped_at_the_claim(self):
+        self.assertFalse(watch.claim_defers_while_lane_turns("launch-duty"))
+
+    def test_a_restart_still_waits_for_the_lane(self):
+        self.assertTrue(watch.claim_defers_while_lane_turns("restart"))
+
+    def test_other_kinds_keep_their_existing_path(self):
+        self.assertFalse(watch.claim_defers_while_lane_turns("launch"))
+
+
 class RetryMarkerTests(unittest.TestCase):
     """The retry gate must agree with the checkpoint it reads."""
 

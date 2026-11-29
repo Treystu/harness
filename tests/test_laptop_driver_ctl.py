@@ -18,6 +18,42 @@ from harness.server import make_server
 from tests.test_server import _request
 
 
+class WatchLockBoundTests(unittest.TestCase):
+    """Measured 2026-11-29: the 22:06:29Z tick hung holding watch.lock and four
+    ticks logged "skipped", so a pin installed at 22:21 could not be adopted.
+    The bound is what makes the lock unable to outlive its tick.
+    """
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_lock_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def test_a_holder_past_the_bound_is_expired(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertTrue(expired("8544 2026-11-29T22:06:29Z", now))
+
+    def test_a_holder_inside_the_bound_is_not(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertFalse(expired("8544 2026-11-29T22:18:29Z", now))
+
+    def test_an_unreadable_stamp_never_expires_a_live_holder(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertFalse(expired("", now))
+        self.assertFalse(expired("not a stamp", now))
+        self.assertFalse(expired("0 2026-11-29T00:00:00Z", now))
+
+    def test_the_bound_covers_the_longest_phase_budget(self):
+        namespace = self._namespace()
+        self.assertGreater(namespace["LOCK_BOUND_SECONDS"], 780)
+
+
 class LaptopDriverWatchControlTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="harness-watch-ctl-")

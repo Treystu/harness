@@ -1835,6 +1835,18 @@ def _retry_armed(state_dir, item, known):
     return (state_dir / name).exists() or name in {str(n) for n in known or ()}
 
 
+def claim_defers_while_lane_turns(kind):
+    """Whether a mid-turn lane should stop this claim before it is taken.
+
+    Only a restart: it has no phase that waits for the arrow, so claiming it
+    mid-turn is a spent claim. A launch duty's deliver phase waits for the arrow
+    and holds (never spends) a window that closes mid-turn, so gating it at claim
+    time only stopped the wait from ever starting (#897; measured 22:24-22:30Z on
+    2d842398: every tick deferred the first launch duty and starved the queue).
+    """
+    return str(kind) == "restart"
+
+
 def duty_phases(parsed):
     """The phases a claim runs; a launch duty is one queue-until-free send."""
     return ("deliver",) if parsed.get("kind") == "launch-duty" else None
@@ -2758,10 +2770,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             clear_duty_hold(state_dir, f"dyn-{cid}-{parsed['thread']}")
             skipped_verdict(known, parsed, "the oversight revoked this duty by name")
             continue
-        if parsed["kind"] in {"restart", "launch-duty"} and lane_in_turn() is True:
-            # A claim taken mid-turn can only complete as "already in a turn; no
-            # input sent", which spends the at-most-once claim without a
+        if claim_defers_while_lane_turns(parsed["kind"]) and lane_in_turn() is True:
+            # A restart claimed mid-turn can only complete as "already in a turn;
+            # no input sent", which spends the at-most-once claim without a
             # delivery. Wait for the release instead.
+            #
+            # A LAUNCH DUTY is not that case any more: its deliver phase is the
+            # component built to wait for the composer's arrow (600 s window,
+            # ~2 s polls), and since #897 a window that closes mid-turn holds the
+            # duty instead of spending it. Gating the claim here meant the wait
+            # never started, and because this gate returns "deferred" it also
+            # starved every item behind it: measured 2026-11-29 22:24:43Z -
+            # 22:30:37Z, every tick deferred #7251861405 and never reached the
+            # armed duty #7263199512.
             heartbeat(known, f"deferring #{cid}: `{parsed['thread']}` is in a turn",
                       current_evidence())
             return "deferred"
