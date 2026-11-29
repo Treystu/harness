@@ -3571,6 +3571,7 @@ class Dispatch:
         """
         deadline = time.monotonic() + max(1.0, float(wait_seconds))
         probes = 0
+        idle_reads = 0
         while True:
             # One step name: each probe overwrites the last frame, so a long
             # watch costs a constant amount of evidence, not a PNG per second.
@@ -3578,10 +3579,21 @@ class Dispatch:
             running = self.control_running(frame)
             probes += 1
             if running is False:
-                self.audit.append("verification", step_id="deliver-when-free-idle",
-                                  probes=probes,
-                                  source="the composer's send control paints its arrow")
-                break
+                idle_reads += 1
+                # One frame is not a window. Measured 2026-11-29 22:39:44Z on
+                # 08cb7f18: a 1 s sampler of the composer's cue read warm=0 on
+                # one frame between 1101 and 1231 - a mid-repaint blank, not an
+                # idle lane - and a single-frame read is what sent the 22:13:49Z
+                # attempt into a composer that was still mid-turn. Two reads
+                # running are the minimum that cannot be one repaint.
+                if idle_reads >= 2:
+                    self.audit.append("verification", step_id="deliver-when-free-idle",
+                                      probes=probes, consecutive=idle_reads,
+                                      source="the composer's send control paints its arrow "
+                                             "in two consecutive reads")
+                    break
+            else:
+                idle_reads = 0
             if time.monotonic() >= deadline:
                 if running is None:
                     # An unreadable control is neither an idle lane nor a failed
