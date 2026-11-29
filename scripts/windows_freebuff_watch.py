@@ -1516,7 +1516,7 @@ def arm_runner_execute(state_dir, item, cid, thread, reason):
     return armed
 
 
-def delivery_already_failed(out, state_dir, item):
+def delivery_already_failed(out, state_dir, item, *, since=None):
     """Did a previous attempt's deliver child leave a durable failure record?
 
     The child writes ``deliver/failure.json`` beside the frames it polls when
@@ -1524,15 +1524,75 @@ def delivery_already_failed(out, state_dir, item):
     that file for good once the claim is rotated. The per-claim runner.jsonl
     could not carry this: measured on c49b10d8, five rotated attempts held
     zero result records, so a scan of that log never armed the fallback.
+
+    ``since`` bounds the scan to failures recorded after that stamp. A runner
+    execution re-arms the duty instead of spending it (defect c.7258946387), so
+    an old failure must not keep re-authorising executions: only a delivery
+    that failed *after* the last execution is new evidence that the lane still
+    cannot take the duty.
     """
     for path in sorted((state_dir / "attempts").glob(f"{item}-*/deliver/failure.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(record, dict) and record.get("reason"):
-            return True
+        if not (isinstance(record, dict) and record.get("reason")):
+            continue
+        if since:
+            at = str(record.get("at") or "")
+            try:
+                if _parse_iso(at) <= _parse_iso(str(since)):
+                    continue
+            except (TypeError, ValueError):
+                if at <= str(since):
+                    continue
+        return True
     return False
+
+
+def duty_rearmed(state_dir, item):
+    """The re-arm record of a duty the runner has already executed, if any."""
+    try:
+        record = json.loads((state_dir / f"rearm-{item}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=None):
+    """Hand a runner-executed duty back to its lane instead of spending it.
+
+    Defect of record (#295 c.7258946387): the v3 duty was claimed in 9 s at
+    05:56, executed by the runner at 06:07, and the lane stopped minutes later
+    with nothing armed, because execution wrote a terminal receipt and the duty
+    was gone. An instruction run in the runner is a deferral with a receipt,
+    never a discharge: the duty is owed to the lane until a delivery lands
+    there or a named failure is filed.
+    """
+    executed_at = executed_at or _utc_stamp(datetime.now(timezone.utc))
+    rearmed = {
+        "dispatch": cid,
+        "thread": thread,
+        "state": "re-armed",
+        "awaiting": "lane-stop",
+        "delivery_pending": True,
+        "runner_executed_at": executed_at,
+        "rearmed_at": _utc_stamp(datetime.now(timezone.utc)),
+        "reason": str(reason)[:200],
+    }
+    _write_local(state_dir, f"rearm-{item}.json", rearmed)
+    checkpoint(f"rearm-{item}.json", rearmed)
+    (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
+    if claim:
+        (state_dir / claim).unlink(missing_ok=True)
+    return rearmed
+
+
+def duty_discharged(known, item):
+    """A duty is spent only by a verified delivery or a named failure filing."""
+    names = {str(name) for name in known or ()}
+    return any(name.startswith(f"delivered-{item}-") for name in names) or any(
+        name.startswith(f"failure-{item}-") for name in names)
 
 
 def execute_duty_in_runner(out, cid, thread, text, reason):
@@ -1611,6 +1671,11 @@ def claim_settled(known, item):
     2026-11-28 10:26 on #843), and a newer dispatch behind it never got a turn.
     """
     names = {str(name) for name in known or ()}
+    if f"rearm-{item}.json" in names:
+        # Executed by the runner, still owed to the lane: a re-arm is a
+        # deferral, not a discharge, so only a delivery or a named failure
+        # closes it (#295 c.7258946387).
+        return duty_discharged(names, item)
     if any(name.startswith(f"parked-{item}-") for name in names):
         # A park or a runner execution is terminal for this dispatch: the duty
         # is spent. Measured 2026-11-29 14:47 on 79a6ae22, an armed retry kept
@@ -2541,25 +2606,37 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # arrow, so an occupied lane can never spend the duty.
                 mission["phases"] = duty_phases(parsed)
                 mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
+            rearmed = duty_rearmed(state_dir, item)
             runner_executes = duty_runner_executes(marker) or (
                 parsed.get("kind") == "launch-duty"
-                and delivery_already_failed(out, state_dir, item))
+                and delivery_already_failed(out, state_dir, item,
+                                            since=rearmed.get("runner_executed_at")))
             if runner_executes:
                 record = execute_duty_in_runner(
                     out, cid, thread, mission["text"],
                     marker.get("last_error") or "the lane could not be reached")
-                status = f"executed by the runner ({record['reason'][:140]})"
-                (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
-                # Terminal receipt: the runner did the duty, so this dispatch is
-                # spent and the next scan must not claim it again.
-                spent = f"parked-{item}-{_utc_stamp(datetime.now(timezone.utc))}.json"
-                checkpoint(spent, {"dispatch": cid, "thread": thread,
-                                   "state": status, "executor": "runner",
-                                   "claimed_at": _utc_stamp(claimed_at)})
+                # Never a terminal receipt: the instruction ran, the duty did
+                # not reach the lane, so it re-arms for that lane's next stop
+                # (#295 c.7258946387 — v3 was spent here and nothing was armed
+                # when the lane stopped minutes later).
+                rearm_duty(state_dir, item, cid, thread, record["reason"],
+                           executed_at=record["executed_at"], claim=claim)
+                status = ("re-armed: the runner executed the instruction, delivery still "
+                          f"owed to `{thread}`; awaiting its next stop "
+                          f"({record['reason'][:120]})")
                 if isinstance(known, set):
-                    known.add(spent)
+                    known.add(f"rearm-{item}.json")
+                    known.discard(claim)
             else:
                 status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
+                if status == "verified running" and parsed.get("kind") == "launch-duty":
+                    # The only other way a duty is spent: RUNNING proven on the
+                    # lane itself.
+                    checkpoint(
+                        f"delivered-{item}-{_utc_stamp(datetime.now(timezone.utc))}.json",
+                        {"dispatch": cid, "thread": thread, "state": "delivered",
+                         "verified_at": _utc_stamp(datetime.now(timezone.utc)),
+                         "claimed_at": _utc_stamp(claimed_at)})
             if not runner_executes and status == "parked" and parsed.get("kind") == "launch-duty":
                 # The deliver phase never painted an idle control and never
                 # sent. Arm the runner in the SAME step that parks, so the next
