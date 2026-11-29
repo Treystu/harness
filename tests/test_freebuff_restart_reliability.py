@@ -419,6 +419,44 @@ class DutyHoldTests(unittest.TestCase):
             self.assertEqual(record["uuid"], "315608d2-1531-456b-918a-f7e97db56496")
 
 
+class DischargedPendingTests(unittest.TestCase):
+    """#882 Codex review c.4732347838: a delivered duty is not still owed.
+
+    The delivery writes a delivered-* receipt and leaves the re-arm marker in
+    place, so a scan that counted every marker kept the lane eligible for a
+    liveness restart on work that was already finished.
+    """
+
+    def test_a_delivered_duty_no_longer_marks_its_lane_as_owed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2", "state": "re-armed"}), encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {"315608d2": 1})
+            (state / "delivered-dyn-1-abc-20261129T220000Z.json").write_text(
+                "{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {})
+
+    def test_a_named_failure_also_spends_the_duty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "failure-dyn-1-abc-1.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {})
+
+    def test_an_owed_duty_on_another_lane_is_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "delivered-dyn-2-xyz-20261129T220000Z.json").write_text(
+                "{}", encoding="utf-8")
+            (state / "rearm-dyn-2-xyz.json").write_text(
+                json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {"315608d2": 1})
+
+
 class SessionOfRecordTests(unittest.TestCase):
     def test_a_verified_session_binds_on_the_happy_path(self):
         """The stored session and the live one agree: bind it, do not hold.
