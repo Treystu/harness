@@ -331,6 +331,94 @@ class DutyDischargeTests(unittest.TestCase):
                 state / item, state, item, since="2026-11-29T07:00:00Z"))
 
 
+class DutyHoldTests(unittest.TestCase):
+    """#295 item 4: a held duty reaches a TERMINAL held state.
+
+    Measured on #844 2026-11-29 17:48-18:14Z: the hold was re-claimed and
+    re-filed 6-9 times a minute for 26 minutes, and the only thing that stopped
+    it was oversight's revocation at 18:14:42Z. Two causes, both cured here: the
+    watch could not see its own receipts in the at-most-once check, and a hold
+    left no record that it had already been spoken for.
+    """
+
+    def test_a_repeated_hold_files_once_and_claims_nothing_after(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                _first, filed = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the requested session is already running",
+                    fingerprint="turn:already running", claim="claim-dyn-1-abc.json")
+                again, refiled = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the requested session is already running",
+                    fingerprint="turn:already running", claim="claim-dyn-1-abc.json")
+            self.assertTrue(filed)
+            self.assertFalse(refiled)
+            self.assertEqual(again["observed"], 2)
+            self.assertEqual(watch.duty_hold(state, "dyn-1-abc")["state"], "held")
+            self.assertFalse((state / "claim-dyn-1-abc.json").exists())
+
+    def test_a_changed_cause_is_a_new_filing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "no session",
+                                fingerprint="bind:no session of record")
+                _record, filed = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2", "already running",
+                    fingerprint="turn:already running")
+            self.assertTrue(filed)
+            self.assertEqual(watch.duty_hold(state, "dyn-1-abc")["fingerprint"],
+                             "turn:already running")
+
+    def test_a_lane_stop_releases_only_that_lanes_holds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "mid-turn",
+                                fingerprint="turn:already running")
+                watch.hold_duty(state, "dyn-2-xyz", 8, "9ecc3453", "mid-turn",
+                                fingerprint="turn:already running")
+            self.assertEqual(watch.clear_lane_holds(state, "315608d2"), ["dyn-1-abc"])
+            self.assertFalse(watch.duty_hold(state, "dyn-1-abc"))
+            self.assertTrue(watch.duty_hold(state, "dyn-2-xyz"))
+
+    def test_releasing_a_hold_makes_the_duty_claimable_again(self):
+        """The hold is terminal, not final: a stop or a rotation re-opens it."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "mid-turn",
+                                fingerprint="turn:already running")
+            self.assertEqual(watch.clear_duty_hold(state, "dyn-1-abc"), True)
+            self.assertTrue(watch.duty_rearmed(state, "dyn-1-abc"))
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_the_at_most_once_check_sees_the_watchs_own_receipts(self):
+        comments = [{"body": "Vision watch ack #7259935099 / `315608d2`: claimed "
+                             "2026-11-29T17:48:01Z (filed 2026-11-29T17:45:02Z); "
+                             "executing now."},
+                    {"body": "Vision watch result #7259935099 / `315608d2`: held: no "
+                             "session of record could be verified for this lane."}]
+        self.assertTrue(watch.filed_on_issue(comments, 7259935099))
+
+    def test_a_deferral_receipt_does_not_close_the_duty(self):
+        comments = [{"body": "Vision watch result #7259935099 / `315608d2`: held."}]
+        self.assertFalse(watch.filed_on_issue(comments, 7259935099, retry=True))
+
+    def test_session_of_record_survives_a_lost_registry_json(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "session-registry.json"
+            path.with_suffix(".jsonl").write_text(
+                json.dumps({"lane": "315608d2", "uuid": "315608d2-1531-456b-918a-f7e97db56496",
+                            "source": "local-storage-first-binding", "recorded_at":
+                            "2026-11-29T17:46:41Z"}) + "\n", encoding="utf-8")
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(path)}):
+                record = watch.session_of_record("315608d2")
+            self.assertEqual(record["uuid"], "315608d2-1531-456b-918a-f7e97db56496")
+
+
 class SessionOfRecordTests(unittest.TestCase):
     """#295 item 4: v2 executed against the retired session 315608d2 because a
     lane's identity was a static map. The registry is written from the app's own
