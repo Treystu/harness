@@ -15,9 +15,11 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -455,6 +457,60 @@ class DischargedPendingTests(unittest.TestCase):
             (state / "rearm-dyn-2-xyz.json").write_text(
                 json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
             self.assertEqual(watch.duty_lanes_pending(state), {"315608d2": 1})
+class SleepGuardTests(unittest.TestCase):
+    """E1/E4 (#295 c.7251869349): a wait over 30 s in a turn fails by name.
+
+    E4 asked for the interception surface to be verified before it was built. On
+    this host a shim at the head of PATH intercepts `sleep` from a fresh shell,
+    and ~/bin precedes /usr/bin, so the surface binds. The shim is a pass-through
+    unless the lane guard is set, so the owner's shells are untouched.
+    """
+
+    def _guard(self):
+        return Path(watch.__file__).resolve().parent / "windows_sleep_guard.sh"
+
+    @unittest.skipUnless(shutil.which("sh"), "the shim is a POSIX shell script")
+    def test_the_guard_caps_and_records_an_over_long_wait(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "sleep-violations.jsonl"
+            env = dict(os.environ, HARNESS_LANE_SLEEP_GUARD="1",
+                       HARNESS_SLEEP_CAP="1", HARNESS_SLEEP_VIOLATIONS=str(marker))
+            started = time.monotonic()
+            done = subprocess.run(["sh", str(self._guard()), "5"], env=env, timeout=20)
+            elapsed = time.monotonic() - started
+            self.assertEqual(done.returncode, 0)
+            self.assertLess(elapsed, 5, "the requested 5 s was not capped")
+            record = json.loads(marker.read_text(encoding="utf-8").strip())
+            self.assertEqual(record["requested"], 5)
+            self.assertEqual(record["capped"], 1)
+
+    @unittest.skipUnless(shutil.which("sh"), "the shim is a POSIX shell script")
+    def test_the_guard_is_a_pass_through_outside_a_lane(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "sleep-violations.jsonl"
+            env = dict(os.environ, HARNESS_SLEEP_VIOLATIONS=str(marker))
+            env.pop("HARNESS_LANE_SLEEP_GUARD", None)
+            done = subprocess.run(["sh", str(self._guard()), "0"], env=env, timeout=20)
+            self.assertEqual(done.returncode, 0)
+            self.assertFalse(marker.exists())
+
+    def test_a_violation_is_filed_once_not_every_tick(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "harness-freebuff-runner").mkdir()
+            (root / "harness-freebuff-runner" / "sleep-violations.jsonl").write_text(
+                json.dumps({"at": "2026-11-29T21:00:00Z", "requested": 180,
+                            "capped": 30, "form": "seconds"}) + "\n", encoding="utf-8")
+            known = set()
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), \
+                    patch.object(watch, "checkpoint"), \
+                    patch.object(watch, "issue_comment") as comment:
+                first = watch.poll_sleep_violations(known)
+                again = watch.poll_sleep_violations(known)
+            self.assertEqual(first, 1)
+            self.assertEqual(again, 0)
+            self.assertEqual(comment.call_count, 1)
+            self.assertIn("180", comment.call_args.args[0])
 
 
 class SessionOfRecordTests(unittest.TestCase):
