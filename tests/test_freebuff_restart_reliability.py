@@ -767,7 +767,7 @@ class DeliverWhenFreeTests(unittest.TestCase):
 
     def test_it_waits_through_busy_probes_then_prepares_and_sends(self):
         instance = self._dispatch()
-        states = iter([True, True, False])
+        states = iter([True, True, False, False])
         instance.control_running = lambda frame: next(states)
         calls = []
         instance.prepare_draft = lambda: calls.append("prepare")
@@ -775,6 +775,20 @@ class DeliverWhenFreeTests(unittest.TestCase):
         with patch("scripts.windows_freebuff_dispatch.time.sleep"):
             instance.deliver_when_free(wait_seconds=30, poll=0)
         self.assertEqual(calls, ["prepare", "send"])
+
+    def test_one_idle_frame_is_not_a_window(self):
+        """Measured 2026-11-29 22:39:44Z: a mid-repaint blank reads warm=0 between
+        two warm frames, and a single-frame read sent into a live turn."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch()
+            instance.output = Path(folder)
+            states = [True, False, True]
+            instance.control_running = lambda frame: states.pop(0) if states else True
+            instance.prepare_draft = Mock(side_effect=AssertionError("sent on one frame"))
+            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
+                    self.assertRaises(dispatch.LaneTurnBoundary):
+                instance.deliver_when_free(wait_seconds=0.01, poll=0)
+            instance.prepare_draft.assert_not_called()
 
     def test_an_unreadable_control_at_the_deadline_is_a_boundary_hold(self):
         """Measured 2026-11-29 22:14:56Z on b9a383cb: an unreadable control read
