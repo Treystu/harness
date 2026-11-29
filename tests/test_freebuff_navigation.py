@@ -1439,11 +1439,45 @@ class BusyLaneDeferralTests(unittest.TestCase):
         self.assertEqual(dispatch.lane_busy(Mock()),
                          (False, "the composer shows its ordinary prompt"))
 
-    def test_an_unlocatable_prompt_counts_as_busy_rather_than_as_an_idle_lane(self):
-        """Deferring is always safe; sending into an unknown composer is not."""
+    @staticmethod
+    def _control_frame(warm, size=(1800, 1131)):
+        """A composer frame whose send control is either the stop disc or the arrow."""
+        from PIL import Image
+        image = Image.new("RGB", size, (250, 248, 245))
+        for x in range(1162, 1197):
+            for y in range(1054, 1091):
+                image.putpixel((x, y), (230, 90, 40) if warm else (255, 255, 255))
+        if not warm:
+            # The idle arrow: a dark stem inside the control, which is what makes
+            # the surface a control rather than a blank rectangle.
+            for y in range(1060, 1085):
+                image.putpixel((1190, y), (18, 18, 18))
+        return image
+
+    def test_a_staged_draft_reads_the_stop_disc_as_a_running_lane(self):
+        """The placeholder is gone once the draft is staged, so the control answers.
+
+        Measured 2026-11-29 on the live window: the running turn paints a 34x36
+        orange disc at (1162,1054) with a dark square at its centre.
+        """
         dispatch = self._dispatch(tempfile.gettempdir(), None)
-        self.assertEqual(dispatch.lane_busy(Mock()),
-                         (True, "the composer's prompt line could not be located"))
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        self.assertEqual(dispatch.lane_busy(self._control_frame(True)),
+                         (True, "the send control shows the running turn's stop disc"))
+
+    def test_a_staged_draft_reads_the_arrow_as_a_released_lane(self):
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        self.assertEqual(dispatch.lane_busy(self._control_frame(False)),
+                         (False, "the send control shows its arrow"))
+
+    def test_a_flat_unreadable_control_counts_as_busy(self):
+        """Deferring is always safe; sending into an unknown composer is not."""
+        from PIL import Image
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        flat = Image.new("RGB", (1800, 1131), (255, 255, 255))
+        self.assertTrue(dispatch.lane_busy(flat)[0])
 
     def test_two_prompt_lines_are_ambiguous_and_count_as_busy(self):
         dispatch = object.__new__(Dispatch)

@@ -3416,20 +3416,56 @@ class Dispatch:
             return None
         return hits[0]
 
-    def lane_busy(self, frame, step="composer-prompt-band"):
-        """Whether this lane is mid-turn, read from the composer's own words.
+    def control_running(self, frame):
+        """Whether the send control paints the running turn's warm stop disc.
 
-        The app answers without any geometry: a running turn renders "Type a
-        message — added to the queue", an idle one its ordinary prompt. A prompt
-        line that cannot be located counts as busy, because deferring a restart
-        is always safe and sending into an unknown composer is not.
+        The app answers in colour: a running turn paints an orange disc with a
+        dark square at the composer's control position, an idle lane the arrow
+        control. Measured 2026-11-29 on the live window: the disc is
+        34x36 at (1162,1054) with the dark square at its centre, and 630 of the
+        derived region's pixels are warm even though the region clips it.
+        """
+        try:
+            region = self.send_region(frame)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
+            region = SEND_CONTROL
+        try:
+            red, _, blue = frame.crop(region).convert("RGB").split()
+        except (AttributeError, TypeError, ValueError):
+            return None
+        reds = list(red.get_flattened_data())
+        blues = list(blue.get_flattened_data())
+        warm = sum(1 for r, b in zip(reds, blues) if r - b >= 40 and r >= 120)
+        if warm >= 200:
+            return True
+        if len(set(reds)) <= 2 and len(set(blues)) <= 2:
+            # A flat surface is not a control at all: say so instead of reading
+            # the absence of orange as an idle arrow.
+            return None
+        return False
+
+    def lane_busy(self, frame, step="composer-prompt-band"):
+        """Whether this lane is mid-turn, read from the app's own signals.
+
+        With an empty composer the app answers in words: a running turn renders
+        "Type a message — added to the queue", an idle one its ordinary prompt.
+        Once the draft is staged the placeholder is gone by design, so the
+        control itself answers: a running turn paints the warm stop disc, an
+        idle lane the arrow. An unreadable control counts as busy, because
+        deferring a restart is always safe and sending into an unknown composer
+        is not.
         """
         hit = self.prompt_hit(frame, step)
-        if hit is None:
-            return True, "the composer's prompt line could not be located"
-        if "addedtothequeue" in self._norm(hit.get("text")):
-            return True, "the composer offers to queue"
-        return False, "the composer shows its ordinary prompt"
+        if hit is not None:
+            if "addedtothequeue" in self._norm(hit.get("text")):
+                return True, "the composer offers to queue"
+            return False, "the composer shows its ordinary prompt"
+        running = self.control_running(frame)
+        if running is None:
+            return True, "neither the prompt line nor the send control could be read"
+        if running:
+            return True, "the send control shows the running turn's stop disc"
+        return False, "the send control shows its arrow"
 
     def locate_placeholder(self, frame):
         """Find the composer's own prompt line and the row it sits on.
