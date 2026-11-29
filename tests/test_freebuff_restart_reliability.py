@@ -243,6 +243,61 @@ class RunnerExecutesDutyTests(unittest.TestCase):
             self.assertIn("clear-foreign-composer", written["reason"])
 
 
+class DutyDischargeTests(unittest.TestCase):
+    """#295 c.7258946387: v3 was claimed in 9 s, runner-executed at 06:07, and
+    the lane stopped minutes later with nothing armed. A duty is discharged by
+    delivery to its lane or by a named failure — never by the runner."""
+
+    def test_runner_execution_re_arms_instead_of_spending_the_duty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "retry-dyn-1-abc.json").write_text("{\"runner_execute\": true}", encoding="utf-8")
+            with patch.object(watch, "checkpoint"):
+                rearmed = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the lane never painted an idle send control",
+                    executed_at="2026-11-29T06:07:00Z", claim="claim-dyn-1-abc.json")
+            on_disk = json.loads((state / "rearm-dyn-1-abc.json").read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["state"], "re-armed")
+            self.assertEqual(on_disk["awaiting"], "lane-stop")
+            self.assertTrue(on_disk["delivery_pending"])
+            self.assertEqual(on_disk["runner_executed_at"], "2026-11-29T06:07:00Z")
+            self.assertFalse((state / "retry-dyn-1-abc.json").exists())
+            self.assertEqual(rearmed["dispatch"], 7)
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_a_re_armed_duty_is_discharged_by_verified_delivery(self):
+        known = {"rearm-dyn-1-abc.json",
+                 "delivered-dyn-1-abc-2026-11-29T15:00:00Z.json"}
+        self.assertTrue(watch.claim_settled(known, "dyn-1-abc"))
+        self.assertTrue(watch.duty_discharged(known, "dyn-1-abc"))
+        self.assertTrue(watch.duty_discharged({"failure-dyn-1-abc-1.json"}, "dyn-1-abc"))
+        self.assertFalse(watch.duty_discharged({"delivered-dyn-2-x.json"}, "dyn-1-abc"))
+
+    def test_a_second_runner_execution_needs_a_failure_after_the_last_one(self):
+        """Otherwise the old failure keeps re-authorising executions and the
+        79a6ae22 re-claim storm returns at a slower cadence."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            item = "dyn-1-abc"
+            old = state / "attempts" / f"{item}-20261129T060000" / "deliver"
+            old.mkdir(parents=True)
+            (old / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: idle control never painted",
+                "at": "2026-11-29T06:00:00+00:00"}), encoding="utf-8")
+            self.assertFalse(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T06:07:00Z"))
+            self.assertTrue(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T05:00:00Z"))
+            fresh = state / "attempts" / f"{item}-20261129T071500" / "deliver"
+            fresh.mkdir(parents=True)
+            (fresh / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: idle control never painted",
+                "at": "2026-11-29T07:15:00+00:00"}), encoding="utf-8")
+            self.assertTrue(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T07:00:00Z"))
+
+
 class CrossModuleImportTests(unittest.TestCase):
     def test_every_name_dispatch_imports_from_the_watch_exists(self):
         """b8601c27 11:49:11Z: 'cannot import name ISSUE' killed a delivery."""
