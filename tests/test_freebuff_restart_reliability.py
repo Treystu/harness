@@ -274,6 +274,22 @@ class DutyDischargeTests(unittest.TestCase):
         self.assertTrue(watch.duty_discharged({"failure-dyn-1-abc-1.json"}, "dyn-1-abc"))
         self.assertFalse(watch.duty_discharged({"delivered-dyn-2-x.json"}, "dyn-1-abc"))
 
+    def test_a_boundary_hold_never_arms_the_runner(self):
+        """The held duty stays owed to the lane; the fallback is for a lane that
+        cannot be read, never for one that was simply still working."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "retry-dyn-1-abc.json").write_text("{\"runner_execute\": true}", encoding="utf-8")
+            with patch.object(watch, "checkpoint"):
+                held = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver-when-free: the lane was still mid-turn at the turn boundary",
+                    claim="claim-dyn-1-abc.json", state="held")
+            self.assertEqual(held["state"], "held")
+            self.assertFalse(watch.duty_runner_executes(held))
+            self.assertFalse((state / "retry-dyn-1-abc.json").exists())
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
     def test_a_second_runner_execution_needs_a_failure_after_the_last_one(self):
         """Otherwise the old failure keeps re-authorising executions and the
         79a6ae22 re-claim storm returns at a slower cadence."""
@@ -425,11 +441,13 @@ class DeliverWhenFreeTests(unittest.TestCase):
             instance.deliver_when_free(wait_seconds=30, poll=0)
         self.assertEqual(calls, ["prepare", "send"])
 
-    def test_it_refuses_by_name_when_the_lane_never_frees(self):
+    def test_it_refuses_by_name_when_the_control_cannot_be_read(self):
+        """An unreadable control for a whole window is a real failure, not a
+        hold: a hold that can never end is a silent stall."""
         with tempfile.TemporaryDirectory() as folder:
             instance = self._dispatch()
             instance.output = Path(folder)
-            instance.control_running = lambda frame: True
+            instance.control_running = lambda frame: None
             with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
                     self.assertRaises(RuntimeError) as caught:
                 instance.deliver_when_free(wait_seconds=0.01, poll=0)
@@ -440,6 +458,24 @@ class DeliverWhenFreeTests(unittest.TestCase):
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertIn("never painted an idle send control", record["reason"])
             self.assertGreaterEqual(record["probes"], 1)
+
+    def test_a_window_that_closes_mid_turn_is_a_boundary_hold(self):
+        """#295 item 2: a busy lane never paints an idle control, so closing the
+        window inside its turn is a hold, not a delivery failure. The record
+        says so, and the type is what the watch holds on."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch()
+            instance.output = Path(folder)
+            instance.control_running = lambda frame: True
+            instance.prepare_draft = Mock(side_effect=AssertionError("sent mid-turn"))
+            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
+                    self.assertRaises(dispatch.LaneTurnBoundary) as caught:
+                instance.deliver_when_free(wait_seconds=0.01, poll=0)
+            self.assertIn("mid-turn at the turn boundary", str(caught.exception))
+            self.assertNotIn("never painted", str(caught.exception))
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["boundary"], "lane-mid-turn")
+            instance.prepare_draft.assert_not_called()
 
 
 class RetryMarkerTests(unittest.TestCase):

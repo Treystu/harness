@@ -1009,6 +1009,16 @@ def renderer_lost(error):
     return any(fragment in text for fragment in RENDERER_LOSS_MESSAGES)
 
 
+class LaneTurnBoundary(RuntimeError):
+    """The delivery window closed while the target lane was still mid-turn.
+
+    #295 c.7258946387 item 2: a busy lane never paints an idle send control, so
+    closing the window inside its turn proves nothing about delivery. This is a
+    hold, not a failure: the duty stays owed to the lane and fires at its next
+    stop. It must never be read as authority for a runner execution.
+    """
+
+
 class Deferred(RuntimeError):
     """The lane is not released yet: the restart must be retried, not parked.
 
@@ -3496,6 +3506,24 @@ class Dispatch:
             return None
         return False
 
+    def _write_deliver_failure(self, probes, wait_seconds, reason, *, boundary=None):
+        """Leave the durable per-item record the next claim reads.
+
+        Written beside the frames this phase polls: the claim rotates this
+        directory into attempts/ intact, so the evidence survives rotation even
+        though the per-claim runner.jsonl does not (measured c49b10d8).
+        """
+        output = getattr(self, "output", None)
+        try:
+            if output is not None:
+                (output / "failure.json").write_text(
+                    json.dumps({"reason": reason, "boundary": boundary,
+                                "probes": probes, "wait_seconds": wait_seconds,
+                                "at": datetime.now(timezone.utc).isoformat()},
+                               indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def deliver_when_free(self, wait_seconds=900, poll=1.0):
         """Hold the instruction and send it the instant the lane paints its arrow.
 
@@ -3521,21 +3549,22 @@ class Dispatch:
                                   source="the composer's send control paints its arrow")
                 break
             if time.monotonic() >= deadline:
-                # Durable, per-item failure record written by the child itself,
-                # beside the frames it polls: the claim rotates this directory
-                # into attempts/ intact, so the evidence survives rotation even
-                # though the per-claim runner.jsonl does not (measured c49b10d8).
-                output = getattr(self, "output", None)
-                try:
-                    if output is not None:
-                        (output / "failure.json").write_text(
-                            json.dumps({"reason": "deliver-when-free: the lane never "
-                                        "painted an idle send control",
-                                        "probes": probes, "wait_seconds": wait_seconds,
-                                        "at": datetime.now(timezone.utc).isoformat()},
-                                       indent=2, sort_keys=True) + "\n", encoding="utf-8")
-                except OSError:
-                    pass
+                if running is True:
+                    # A busy lane never paints an idle send control, so a window
+                    # that closes inside its turn proves nothing about delivery
+                    # (#295 item 2). This is a boundary hold: the duty stays
+                    # owed to the lane, never counted as a failed delivery and
+                    # never handed to the runner.
+                    self._write_deliver_failure(
+                        probes, wait_seconds,
+                        "deliver-when-free: the lane was still mid-turn at the turn boundary",
+                        boundary="lane-mid-turn")
+                    raise LaneTurnBoundary(
+                        "deliver-when-free: the lane was still mid-turn at the turn "
+                        f"boundary after {wait_seconds:g}s ({probes} probes)")
+                self._write_deliver_failure(
+                    probes, wait_seconds,
+                    "deliver-when-free: the lane never painted an idle send control")
                 raise RuntimeError(
                     "deliver-when-free: the lane never painted an idle send control "
                     f"within {wait_seconds:g}s ({probes} probes)")
