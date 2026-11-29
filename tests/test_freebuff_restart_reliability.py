@@ -188,6 +188,18 @@ class RetryMarkerTests(unittest.TestCase):
                 json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))["armed_at"],
                 "2026-11-29T10:15:40Z")
 
+    def test_a_finished_attempt_is_parked_so_the_next_one_starts_clean(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-1-abc"
+            (out / "search").mkdir(parents=True)
+            (out / "prompt.txt").write_text("steer", encoding="utf-8")
+            moved = watch._rotate_attempt(out, state, "dyn-1-abc")
+            self.assertIsNotNone(moved)
+            self.assertFalse(out.exists())
+            self.assertTrue((moved / "search").is_dir())
+            self.assertEqual((moved / "prompt.txt").read_text(encoding="utf-8"), "steer")
+
     def test_armed_from_the_ledger_even_when_the_local_copy_is_missing(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertTrue(watch._retry_armed(Path(folder), "dyn-1-abc",
