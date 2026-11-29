@@ -21,6 +21,7 @@ from .windows_freebuff_capture import FreeBuffWindow
 from .windows_focus import activate_exact
 from .windows_freebuff_dispatch import (
     CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
+    LaneTurnBoundary,
 )
 from .windows_notepad_window import WindowsWindowScreen
 from . import freebuff_queue
@@ -324,6 +325,20 @@ def phase_child_env(env=None):
     return child
 
 
+def phase_error(phase, message):
+    """The type a phase failure carries: a boundary is not a park.
+
+    The deliver child says "the lane was still mid-turn at the turn boundary"
+    when its window closed inside the lane's own turn. Read as a plain
+    RuntimeError that sentence became a park, and a park arms runner execution +
+    a claimable retry (#889 Codex review c.4732401948; measured 2026-11-29
+    22:14:56Z on b9a383cb: the retry re-claimed every ~10 s).
+    """
+    if "mid-turn at the turn boundary" in str(message):
+        return LaneTurnBoundary(f"{phase}: {message}")
+    return RuntimeError(f"{phase}: {message}")
+
+
 def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None,
                env=None):
     """Run each phase in its own trusted child, forwarding ``env`` to it (G7 uses
@@ -382,7 +397,16 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                 return False
             errors = stderr.strip().splitlines()
             message = detail[-1] if detail else errors[-1][:200] if errors else "driver exited unsuccessfully"
-            raise RuntimeError(f"{phase}: {message}")
+            error = phase_error(phase, message)
+            if isinstance(error, LaneTurnBoundary):
+                # The child said the window closed inside the lane's own turn.
+                # That is a boundary, not a park: carrying it as its own type is
+                # what keeps execute() from handing the duty to the runner and
+                # the watch from re-claiming it every tick (#889 Codex review
+                # c.4732401948; measured 22:14:56Z on b9a383cb).
+                audit.append("verification", step_id=f"{phase}-boundary", target=thread,
+                             state=message[:200])
+            raise error
         audit.append("verification", step_id=phase, target=thread, passed=True,
                      platform_state=platform_states[-1] if platform_states else None)
         if phase == "select":
@@ -535,6 +559,13 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         if bystander_needs_pair(t5_before):
             paired = observe_bystander(output, audit, "after")
             audit.append("verification", step_id="t5-pair", target=THREAD, passed=paired)
+    except LaneTurnBoundary as error:
+        # A delivery window that closed inside the lane's turn: the duty stays
+        # owed to the lane. Deferred, never parked, so no runner execution is
+        # armed for work the lane will take at its next stop.
+        state = f"deferred: {error}"
+        audit.append("verification", step_id="lane-turn-boundary", target=mission["thread"],
+                     state=str(error)[:200])
     except Deferred as error:
         # Not a park: the restart arrived while its lane was still in a turn and
         # the app said the text would be queued behind it. The watch retries on

@@ -3583,6 +3583,23 @@ class Dispatch:
                                   source="the composer's send control paints its arrow")
                 break
             if time.monotonic() >= deadline:
+                if running is None:
+                    # An unreadable control is neither an idle lane nor a failed
+                    # delivery: the frame could not be measured, and the lane
+                    # may well have been mid-turn. Deferring is always safe, so
+                    # this is the same boundary hold as a confirmed busy lane
+                    # (measured 2026-11-29 22:14:56Z on b9a383cb: reading it as
+                    # a delivery failure handed the duty to the runner, which
+                    # never discharges it, and the retry re-claimed every ~10 s).
+                    self._write_deliver_failure(
+                        probes, wait_seconds,
+                        "deliver-when-free: the send control could not be read "
+                        "at the turn boundary",
+                        boundary="lane-mid-turn")
+                    raise LaneTurnBoundary(
+                        "deliver-when-free: the lane was still mid-turn at the turn "
+                        f"boundary after {wait_seconds:g}s ({probes} probes, the send "
+                        "control could not be read)")
                 if running is True:
                     # A busy lane never paints an idle send control, so a window
                     # that closes inside its turn proves nothing about delivery
@@ -3596,12 +3613,11 @@ class Dispatch:
                     raise LaneTurnBoundary(
                         "deliver-when-free: the lane was still mid-turn at the turn "
                         f"boundary after {wait_seconds:g}s ({probes} probes)")
-                self._write_deliver_failure(
-                    probes, wait_seconds,
-                    "deliver-when-free: the lane never painted an idle send control")
-                raise RuntimeError(
-                    "deliver-when-free: the lane never painted an idle send control "
-                    f"within {wait_seconds:g}s ({probes} probes)")
+                # Every reading is now classified: False sends, True and None
+                # hold. A window can no longer end as a delivery failure here,
+                # because the only evidence it could rest on is a send that was
+                # attempted and did not verify - and that failure comes from the
+                # send path, not from this poll.
             time.sleep(poll)
         self.prepare_draft()
         self.send_draft()
@@ -4977,10 +4993,24 @@ class Dispatch:
 
     @staticmethod
     def stop_visible(frame):
+        """Whether the composer's control paints the running turn's warm square.
+
+        Measured 2026-11-29 22:18Z on the live window (1800x1131): the control
+        paints its orange square at (1145,1036)-(1179,1072), while the fixed
+        patch this used to read, (1501,1066)-(1513,1078), sits inside the
+        in-app browser pane - it was reading a CircleCI login page, so a lane
+        that was mid-turn read as idle. That misread is what made the watch
+        claim a duty mid-turn (22:14:52Z), fail the deliver window and arm the
+        runner every ~10 s. The cue is now read where the composer puts it.
+        """
         if frame.size != (1800, 1131):
             raise RuntimeError("unsupported frame geometry for the running-turn cue")
-        patch = frame.crop((1501, 1066, 1513, 1078)).convert("L")
-        return sum(value < 60 for value in patch.get_flattened_data()) >= 101
+        region = frame.crop((1080, 1010, 1240, 1090)).convert("RGB")
+        raw = region.tobytes()
+        warm = sum(1 for index in range(0, len(raw), 3)
+                   if raw[index] - raw[index + 2] >= 40
+                   and raw[index] >= 150 and raw[index + 1] < 140)
+        return warm >= 120
 
     def observe_running(self):
         if self.thread != THREAD:

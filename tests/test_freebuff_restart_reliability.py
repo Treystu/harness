@@ -682,23 +682,25 @@ class DeliverWhenFreeTests(unittest.TestCase):
             instance.deliver_when_free(wait_seconds=30, poll=0)
         self.assertEqual(calls, ["prepare", "send"])
 
-    def test_it_refuses_by_name_when_the_control_cannot_be_read(self):
-        """An unreadable control for a whole window is a real failure, not a
-        hold: a hold that can never end is a silent stall."""
+    def test_an_unreadable_control_at_the_deadline_is_a_boundary_hold(self):
+        """Measured 2026-11-29 22:14:56Z on b9a383cb: an unreadable control read
+        as a delivery failure, which handed the duty to the runner (never a
+        discharge) and re-claimed every ~10 s. Unreadable is not "not idle":
+        deferring is always safe, so it is the same boundary hold as a busy lane."""
         with tempfile.TemporaryDirectory() as folder:
             instance = self._dispatch()
             instance.output = Path(folder)
             instance.control_running = lambda frame: None
+            instance.prepare_draft = Mock(side_effect=AssertionError("sent unverified"))
             with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
-                    self.assertRaises(RuntimeError) as caught:
+                    self.assertRaises(dispatch.LaneTurnBoundary) as caught:
                 instance.deliver_when_free(wait_seconds=0.01, poll=0)
-            self.assertIn("never painted an idle send control", str(caught.exception))
-            # The child leaves the durable failure record itself, so the next
-            # claim can prove the delivery failed from state, not from a log
-            # that is truncated when that claim rotates the attempt.
+            self.assertIn("mid-turn at the turn boundary", str(caught.exception))
+            self.assertNotIn("never painted", str(caught.exception))
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
-            self.assertIn("never painted an idle send control", record["reason"])
-            self.assertGreaterEqual(record["probes"], 1)
+            self.assertEqual(record["boundary"], "lane-mid-turn")
+            self.assertIn("could not be read", record["reason"])
+            instance.prepare_draft.assert_not_called()
 
     def test_a_window_that_closes_mid_turn_is_a_boundary_hold(self):
         """#295 item 2: a busy lane never paints an idle control, so closing the
@@ -717,6 +719,46 @@ class DeliverWhenFreeTests(unittest.TestCase):
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertEqual(record["boundary"], "lane-mid-turn")
             instance.prepare_draft.assert_not_called()
+
+
+class StopCueTests(unittest.TestCase):
+    """Measured 2026-11-29 22:18Z: the running-turn cue is the composer's warm
+    square at (1145,1036)-(1179,1072); the old fixed patch sat inside the in-app
+    browser pane, so a live turn read as idle and the watch claimed mid-turn."""
+
+    def _frame(self, square=False):
+        from PIL import Image, ImageDraw
+        image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        if square:
+            ImageDraw.Draw(image).rectangle([1145, 1036, 1179, 1072], fill=(226, 98, 40))
+        return image
+
+    def test_a_running_turn_reads_as_busy(self):
+        self.assertTrue(dispatch.Dispatch.stop_visible(self._frame(square=True)))
+
+    def test_an_idle_composer_does_not(self):
+        self.assertFalse(dispatch.Dispatch.stop_visible(self._frame(square=False)))
+
+    def test_the_browser_pane_is_not_read_as_the_cue(self):
+        """The old patch was here: a dark web page at x>=1500 must not count."""
+        from PIL import Image, ImageDraw
+        image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        ImageDraw.Draw(image).rectangle([1495, 1060, 1530, 1090], fill=(20, 20, 20))
+        self.assertFalse(dispatch.Dispatch.stop_visible(image))
+
+
+class PhaseErrorTests(unittest.TestCase):
+    """#889 Codex review c.4732401948: the boundary must survive the runner."""
+
+    def test_a_mid_turn_window_keeps_its_own_type(self):
+        error = runner.phase_error(
+            "deliver", "deliver-when-free: the lane was still mid-turn at the turn boundary")
+        self.assertIsInstance(error, dispatch.LaneTurnBoundary)
+        self.assertIn("mid-turn", str(error))
+
+    def test_an_ordinary_failure_is_a_plain_runtime_error(self):
+        error = runner.phase_error("send", "the staged text did not verify")
+        self.assertIs(type(error), RuntimeError)
 
 
 class RetryMarkerTests(unittest.TestCase):
