@@ -176,6 +176,37 @@ class LaunchNoInputRetryTests(unittest.TestCase):
             self.assertTrue(watch._delivered(Path(folder)))
 
 
+class CrossModuleImportTests(unittest.TestCase):
+    def test_every_name_dispatch_imports_from_the_watch_exists(self):
+        """b8601c27 11:49:11Z: 'cannot import name ISSUE' killed a delivery."""
+        import re
+        source = Path(dispatch.__file__).read_text(encoding="utf-8")
+        for group in re.findall(r"from \.windows_freebuff_watch import ([^\n]+)", source):
+            for name in group.replace("(", "").replace(")", "").split(","):
+                name = name.strip()
+                if name:
+                    self.assertTrue(hasattr(watch, name), f"watch has no {name}")
+
+
+class StaleAttemptTests(unittest.TestCase):
+    def test_a_dead_claims_evidence_is_parked_before_the_next_claim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-1-abc"
+            (out / "deliver").mkdir(parents=True)
+            (out / "runner.jsonl").write_text("{}\n", encoding="utf-8")
+            parked = watch.stale_attempt(out, state, "dyn-1-abc")
+            self.assertIsNotNone(parked)
+            self.assertFalse(out.exists())
+            self.assertTrue((parked / "runner.jsonl").exists())
+
+    def test_a_clean_item_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-2-abc"
+            self.assertIsNone(watch.stale_attempt(out, state, "dyn-2-abc"))
+
+
 class RetryReadyTests(unittest.TestCase):
     def test_a_watch_only_attempt_goes_straight_back_to_watching(self):
         self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T11:00:00Z", "ready": True}))
