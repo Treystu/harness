@@ -1490,6 +1490,40 @@ class Dispatch:
             return xy, bounds
         return xy
 
+    def probe_liveness(self, probes=3, gap=0.4):
+        """Is this lane running a turn right now? The composer answers.
+
+        #295 item 3: repo stillness is not lane liveness. A stopped priority
+        lane with work still owed looks exactly like a quiet repository, so the
+        standing restart has to read the lane's own send control: a live turn
+        paints its stop disc, a stopped lane its arrow. An unreadable control is
+        reported as such and never counted as a stop, because restarting into an
+        unknown composer is worse than waiting a tick.
+        """
+        states = []
+        for _ in range(max(1, int(probes))):
+            frame = self.frame("lane-liveness")
+            states.append(self.control_running(frame))
+            if states[-1] is not None:
+                break
+            time.sleep(gap)
+        if any(state is True for state in states):
+            verdict = "running"
+        elif states and states[-1] is False:
+            verdict = "idle"
+        else:
+            verdict = "unreadable"
+        record = {"thread": self.thread, "state": verdict, "probes": len(states),
+                  "at": datetime.now(timezone.utc).isoformat()}
+        output = getattr(self, "output", None)
+        try:
+            if output is not None:
+                (output / "liveness.json").write_text(
+                    json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        return record
+
     def open_lane(self):
         frame = self.frame("before-focus")
         self.yes("identify-freebuff", frame,
@@ -5098,7 +5132,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
-                                           "send", "deliver", "steer-prepare", "steer-send", "observe-running",
+                                           "send", "deliver", "lane-liveness",
+                                           "steer-prepare", "steer-send", "observe-running",
                                            "vision-resume", "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
     parser.add_argument("--wait-seconds", type=float, default=900.0,
@@ -5181,6 +5216,8 @@ def main():
             dispatch.send_draft()
         elif args.phase == "deliver":
             dispatch.deliver_when_free(args.wait_seconds)
+        elif args.phase == "lane-liveness":
+            print(f"Platform state: lane-liveness {json.dumps(dispatch.probe_liveness())}")
         elif args.phase == "prepare":
             # The old refusal for SCMessenger's composer is gone: prepare now
             # proves the composer route and reads the draft back, and send
