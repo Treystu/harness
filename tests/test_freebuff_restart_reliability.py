@@ -9,6 +9,7 @@ The composer ruling (#295 c.7253161952) makes a foreign draft a Branch B event,
 never a park: valid text is sent as-is, anything else is relayed, cleared and
 replaced with the run's continuation text.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -291,6 +292,62 @@ class DutyPhasesTests(unittest.TestCase):
 
     def test_an_ordinary_restart_keeps_the_default_phases(self):
         self.assertIsNone(watch.duty_phases({"kind": "restart"}))
+
+
+class PinRefreshTests(unittest.TestCase):
+    """The tick that began on c49b10d8 kept executing that home while its 600 s
+    claims held watch.lock, so a home installed afterwards only took effect
+    when the process was killed by hand. A tick re-reads the pin instead."""
+
+    def _homes(self, folder, *shas):
+        homes = Path(folder) / "runtime"
+        for sha in shas:
+            (homes / sha[:12]).mkdir(parents=True, exist_ok=True)
+        return homes
+
+    def _pin_patches(self, folder, homes, sha, verified):
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.dict(
+            os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": str(homes / ("a" * 40)[:12])}))
+        stack.enter_context(patch.object(watch, "_driver_checkout", return_value=Path(folder)))
+        stack.enter_context(patch.object(watch, "_checkout_head", return_value=sha))
+        stack.enter_context(patch.object(
+            watch.driver_runtime_home, "read_pin", return_value={"sha": sha}))
+        stack.enter_context(patch.object(
+            watch.driver_runtime_home, "verify", return_value=verified))
+        return stack
+
+    def test_a_newly_installed_home_is_adopted_without_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old_sha, new_sha = "a" * 40, "b" * 40
+            homes = self._homes(folder, old_sha, new_sha)
+            with self._pin_patches(folder, homes, new_sha, (True, "")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(Path(old).name, old_sha[:12])
+                self.assertEqual(str(new), str(homes / new_sha[:12]))
+                self.assertEqual(adopted, new_sha[:12])
+                self.assertEqual(os.environ["HARNESS_DRIVER_RUNTIME_ROOT"],
+                                 str(homes / new_sha[:12]))
+            log = (Path(folder) / "pin-refresh.log").read_text(encoding="utf-8")
+            self.assertIn("adopted " + new_sha[:12], log)
+
+    def test_an_unverified_home_is_never_adopted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old_sha, new_sha = "a" * 40, "b" * 40
+            homes = self._homes(folder, old_sha, new_sha)
+            with self._pin_patches(folder, homes, new_sha, (False, "drift")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(str(old), str(new))
+                self.assertEqual(adopted, "")
+
+    def test_the_same_pin_is_not_re_adopted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sha = "a" * 40
+            homes = self._homes(folder, sha)
+            with self._pin_patches(folder, homes, sha, (True, "")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(str(old), str(new))
+                self.assertEqual(adopted, "")
 
 
 class DeliverWhenFreeTests(unittest.TestCase):
