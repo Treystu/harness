@@ -10,6 +10,7 @@ never a park: valid text is sent as-is, anything else is relayed, cleared and
 replaced with the run's continuation text.
 """
 import hashlib
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,6 +174,25 @@ class LaunchNoInputRetryTests(unittest.TestCase):
     def test_a_missing_audit_is_not_treated_as_a_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertTrue(watch._delivered(Path(folder)))
+
+
+class RetryMarkerTests(unittest.TestCase):
+    """The retry gate must agree with the checkpoint it reads."""
+
+    def test_armed_locally_when_the_marker_file_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            watch._write_local(state, "retry-dyn-1-abc.json", {"armed_at": "2026-11-29T10:15:40Z"})
+            self.assertTrue(watch._retry_armed(state, "dyn-1-abc", set()))
+            self.assertEqual(
+                json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))["armed_at"],
+                "2026-11-29T10:15:40Z")
+
+    def test_armed_from_the_ledger_even_when_the_local_copy_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(watch._retry_armed(Path(folder), "dyn-1-abc",
+                                               {"retry-dyn-1-abc.json"}))
+            self.assertFalse(watch._retry_armed(Path(folder), "dyn-1-abc", set()))
 
 
 class RegistryPinTests(unittest.TestCase):

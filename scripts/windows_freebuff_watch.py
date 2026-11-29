@@ -1363,6 +1363,25 @@ def episode_closed(comments, comment, parsed):
     return False
 
 
+def _write_local(state_dir, name, event):
+    """Mirror a checkpoint beside the runner's local state, atomically.
+
+    The durable ledger copy lives on GitHub, but the scan needs the armed-at
+    stamp without an extra API read on every tick, and a marker that exists in
+    only one of the two places is a gate that disagrees with itself.
+    """
+    path = state_dir / name
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(event), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _retry_armed(state_dir, item, known):
+    """Is a no-input attempt re-armed, locally or on the ledger?"""
+    name = f"retry-{item}.json"
+    return (state_dir / name).exists() or name in {str(n) for n in known or ()}
+
+
 def _delivered(out):
     """Did the runner's audit record an actual send?
 
@@ -2180,7 +2199,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # (advances 0.52, destructive 0.21, confidence 0.31), so retry
             # authority is oversight's to grant, not this code's to assume.
             continue
-        retry_armed = (state_dir / f"retry-{item}.json").exists()
+        retry_armed = _retry_armed(state_dir, item, known)
         if retry_armed:
             try:
                 armed_at = json.loads(
@@ -2303,9 +2322,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # The duty was claimed on a lane that was still turning, so no
                 # text reached it. Re-arm it instead of spending the claim.
                 status = "deferred: the lane was already in a turn; no input sent (retry armed)"
-                checkpoint(f"retry-{item}.json", {
-                    "dispatch": cid, "thread": thread,
-                    "armed_at": _utc_stamp(datetime.now(timezone.utc))})
+                armed = {"dispatch": cid, "thread": thread,
+                         "armed_at": _utc_stamp(datetime.now(timezone.utc))}
+                _write_local(state_dir, f"retry-{item}.json", armed)
+                checkpoint(f"retry-{item}.json", armed)
                 if isinstance(known, set):
                     known.add(f"retry-{item}.json")
                     known.discard(claim)
