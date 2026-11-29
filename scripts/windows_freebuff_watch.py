@@ -1176,6 +1176,90 @@ BURN_WINDOW_BANNER = re.compile("^" + _MD_PREFIX + r"BURN\s+WINDOW\s+DISPATCH\b"
 BURN_INLINE_ACTION = re.compile(r"(?:^|\s)Action\*{0,2}:\s*\S", re.I)
 
 
+FENCED_BLOCK = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.S | re.M)
+QUOTED_LINE = re.compile(r"^[ \t>*-]*[\"\u201c]([^\n\u201d]{3,})[\"\u201d][ \t]*$", re.M)
+
+
+def designated_text(body, instruction=None):
+    """The text this dispatch designates, or None when it designates none.
+
+    A dispatch that writes an instruction and then hands the runner text of its
+    own (a fenced block, or the quoted line that follows the instruction marker)
+    is executed with THAT text: custom oversight text is the primary claimable
+    shape. A quoted line that is only the registered continuation is not a
+    designation - that case still resolves the lane's own prompt, so the
+    carrier is never improvised from a dispatch quote.
+    """
+    start = instruction.end() if instruction is not None else 0
+    tail = body[start:]
+    newline = tail.find("\n")
+    line = tail if newline < 0 else tail[:newline]
+    rest = "" if newline < 0 else tail[newline + 1:]
+    # A fenced block is read as designated text only when the instruction line
+    # itself announces a block (it ends with a colon or says "exactly" / "send
+    # the"). Dispatches also fence EVIDENCE - configs, logs, JSON - and a fence
+    # that merely appears somewhere after an instruction must never become the
+    # text a lane receives.
+    if line.rstrip().endswith(":") or re.search(r"\bexactly\b|\bsend the\b", line, re.I):
+        fenced = FENCED_BLOCK.search(rest)
+        if fenced is not None:
+            text = fenced.group(2).strip("\n")
+            if text.strip() and text.strip() != CONTINUATION:
+                return text
+    # A quoted line is a designation when it opens the instruction's own reply
+    # (the first three non-empty lines), so a quote deeper in the prose - an
+    # excerpt of the defect, a log line - is not read as the text to send.
+    for candidate in [row for row in rest.splitlines() if row.strip()][:3]:
+        quoted = QUOTED_LINE.match(candidate)
+        if quoted is not None:
+            text = quoted.group(1).strip()
+            if text and text != CONTINUATION:
+                return text
+    return None
+
+
+def lane_prompt(thread, parsed):
+    """The text and standing flag for a claimed dispatch, or PromptMissing.
+
+    A dispatch that designates its own text is sent verbatim and is NOT a
+    standing restart: the lane's registered prompt is resolved only for the
+    continuation/staged-resume forms, where "continue in full" is the
+    instruction and the carrier is the lane's own registered text.
+    """
+    if parsed.get("mode") == "custom-text":
+        text = parsed["text"]
+        return ({"text": text,
+                 "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                 "file": None,
+                 "lane": SESSIONS[thread][0]}, False)
+    return standing_prompts.resolve(runtime_root(), SESSIONS[thread][0]), True
+
+
+REFUSAL_FILED = "refused-{}.json"
+
+
+def file_shape_refusal(known, cid, reason):
+    """File a refusal as a named defect the same cycle, once per dispatch.
+
+    A dispatch-shaped instruction the watch cannot read used to exist only as a
+    cause code in the heartbeat, where the oversight had to notice it. The same
+    cause is now posted once, by name, so a refusal is a filed defect and not a
+    silently dropped instruction; the checkpoint keeps it to one filing however
+    many ticks pass.
+    """
+    name = REFUSAL_FILED.format(cid)
+    if isinstance(known, set) and name in known:
+        return
+    checkpoint(name, {"dispatch": cid, "refused": reason})
+    if isinstance(known, set):
+        known.add(name)
+    issue_comment(
+        f"Vision watch refused dispatch #{cid}: {reason} - no input was sent. "
+        "Re-file the same instruction in a readable shape (a dispatch banner, an "
+        "instruction line, then the exact text to send) and it will be claimed. "
+        f"(refused {_utc_stamp(datetime.now(timezone.utc))})")
+
+
 def restart_dispatch(body):
     """Is this comment a restart dispatch, whatever banner the oversight used?
 
@@ -1418,17 +1502,6 @@ def parse_dynamic_dispatch(comment, now=None):
         instruction = BURN_INLINE_ACTION.search(body)
     if not (restart_dispatch(body) and instruction):
         return None
-    # The instruction may be wrapped mid-quote: 7122154514 writes
-    # '"continue in\nfull"'. Compare the flattened text so the required words
-    # survive a line break, while the digest stays over the comment as filed.
-    flat = re.sub(r"\s+", " ", body)
-    has_continuation = (f'"{CONTINUATION}"' in flat or f"'{CONTINUATION}'" in flat)
-    if has_continuation:
-        mode = "continuation"
-    elif STAGED_CARRIER_RESUME.search(flat):
-        mode = "staged-resume"
-    else:
-        return None
     created = comment.get("created_at")
     if created:
         created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
@@ -1443,7 +1516,34 @@ def parse_dynamic_dispatch(comment, now=None):
             "reason": "antigravity-adapter-not-calibrated",
             "filed_at": filed_at,
         }
+    # Custom oversight text is the PRIMARY claimable shape: when the dispatch
+    # designates text of its own (a fenced block or a quoted line after its
+    # instruction line), that text is what gets sent. The registered standing
+    # prompt is the timed BACKUP (the standing poll), never a replacement for an
+    # instruction the oversight actually wrote.
+    designated = designated_text(body, instruction)
     thread = _lane_thread_from_dispatch(body)
+    if designated is not None and thread and thread in SESSIONS:
+        return {
+            "kind": "restart",
+            "mode": "custom-text",
+            "comment_id": cid,
+            "thread": thread,
+            "text": designated,
+            "filed_at": filed_at,
+            "digest": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        }
+    # The instruction may be wrapped mid-quote: 7122154514 writes
+    # '"continue in\nfull"'. Compare the flattened text so the required words
+    # survive a line break, while the digest stays over the comment as filed.
+    flat = re.sub(r"\s+", " ", body)
+    has_continuation = (f'"{CONTINUATION}"' in flat or f"'{CONTINUATION}'" in flat)
+    if has_continuation:
+        mode = "continuation"
+    elif STAGED_CARRIER_RESUME.search(flat):
+        mode = "staged-resume"
+    else:
+        return None
     if not thread or thread not in SESSIONS:
         return None
     return {
@@ -1860,6 +1960,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 if retire_refusal(known, cid, reason):
                     continue
                 unclaimed[cid] = reason
+                file_shape_refusal(known, cid, reason)
             continue
         cid = parsed["comment_id"]
         if parsed["kind"] == "restart" and newest_restart.get(parsed["thread"]) != cid:
@@ -1937,7 +2038,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # before any input exists - never a bare "continue in full" improvised
         # in its place.
         try:
-            prompt = standing_prompts.resolve(runtime_root(), SESSIONS[thread][0])
+            prompt, standing = lane_prompt(thread, parsed)
         except standing_prompts.PromptMissing as error:
             parked_name = f"parked-{item}-{error.reason}.json"
             checkpoint(parked_name, {"dispatch": cid, "thread": thread, "lane": error.lane,
@@ -1986,7 +2087,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             mission = {
                 "thread": thread,
                 "dispatch": cid,
-                "standing": True,
+                "standing": standing,
                 "filed_at": parsed.get("filed_at") or "",
                 "phase_timeout": dynamic_phase_timeout(item),
                 "text": prompt["text"],

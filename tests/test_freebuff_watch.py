@@ -1047,6 +1047,8 @@ class FreebuffWatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp}), \
                  patch.object(watch, "api", return_value=comments), \
+                 patch.object(watch, "checkpoint", Mock()), \
+                 patch.object(watch, "issue_comment", Mock()), \
                  patch.object(watch, "execute", Mock()) as execute:
                 self.assertFalse(watch.poll_dynamic_dispatches(set(), now=now, unclaimed=unclaimed))
         self.assertEqual(unclaimed, {990021: "no-instruction"})
@@ -1125,6 +1127,105 @@ class FreebuffWatchTests(unittest.TestCase):
             self.assertEqual(write.call_args_list[2].args[0], "result-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[1]["prompt_sha256"],
                              hashlib.sha256(b"STEER SCMessenger\n").hexdigest())
+
+    def test_a_dispatch_that_designates_its_own_text_sends_that_text(self):
+        """Custom oversight text is the primary claimable shape.
+
+        The registered standing prompt is the timed BACKUP. A dispatch that
+        writes text of its own must be executed with that text - substituting
+        the carrier is the defect this test pins.
+        """
+        now = datetime(2026, 11, 24, 1, 0, tzinfo=timezone.utc)
+        custom = "Fix the flaky process-tree test.\nThen re-run the rail."
+        comments = [{
+            "id": 990010,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T00:50:00Z",
+            "body": ("RESTART DISPATCH - custom text for SCMessenger\n"
+                     "Lane: SCMessenger\n"
+                     "Action for the runner: send the block below, exactly:\n"
+                     "```\n" + custom + "\n```\n"),
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, watch.SESSIONS[watch.SCM_THREAD][0])
+            write = Mock()
+            execute = Mock(return_value=0)
+            resolve = Mock(side_effect=AssertionError(
+                "the standing prompt is the backup, never a replacement for designated text"))
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                 patch.object(watch, "api", return_value=comments), \
+                 patch.object(watch, "guard_approval", Mock()), \
+                 patch.object(watch, "desktop_idle", lambda: True), \
+                 patch.object(watch, "foreground_blocker", return_value=None), \
+                 patch.object(watch, "checkpoint", write), \
+                 patch.object(watch, "issue_comment", Mock()), \
+                 patch.object(watch, "advance_cursor", Mock()), \
+                 patch.object(watch.standing_prompts, "resolve", resolve), \
+                 runtime_present(), \
+                 patch.object(watch, "execute", execute):
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["text"], custom)
+        self.assertFalse(mission["standing"])
+        self.assertEqual(mission["prompt_sha256"], hashlib.sha256(custom.encode("utf-8")).hexdigest())
+        resolve.assert_not_called()
+
+    def test_a_quoted_carrier_is_not_a_designation(self):
+        """A quote that is only the continuation still resolves the lane's own
+        registered prompt - the carrier is never improvised from a dispatch quote."""
+        now = datetime(2026, 11, 24, 1, 0, tzinfo=timezone.utc)
+        parsed = watch.parse_dynamic_dispatch({
+            "id": 990011,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T00:50:00Z",
+            "body": ("RESTART DISPATCH - SCMessenger\n"
+                     "Lane: SCMessenger\n"
+                     'Action for the runner: "continue in full"'),
+        }, now=now)
+        self.assertEqual(parsed["mode"], "continuation")
+        self.assertEqual(parsed["text"], watch.CONTINUATION)
+
+    def test_an_evidence_fence_is_never_read_as_designated_text(self):
+        """Dispatches fence evidence too; only an announced block is text to send."""
+        now = datetime(2026, 11, 24, 1, 0, tzinfo=timezone.utc)
+        parsed = watch.parse_dynamic_dispatch({
+            "id": 990012,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T00:50:00Z",
+            "body": ("RESTART DISPATCH - SCMessenger\n"
+                     "Lane: SCMessenger\n"
+                     'Action for the runner: "continue in full"\n'
+                     "Evidence, for the record:\n"
+                     '```json\n{"verdict": "parked"}\n```\n'),
+        }, now=now)
+        self.assertEqual(parsed["mode"], "continuation")
+        self.assertEqual(parsed["text"], watch.CONTINUATION)
+
+    def test_a_refused_dispatch_files_itself_as_a_named_defect_once(self):
+        """A shape refusal is a filed defect the same cycle, not only a cause code."""
+        now = datetime(2026, 11, 24, 23, 0, tzinfo=timezone.utc)
+        comments = [{
+            "id": 990021,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T22:30:00Z",
+            "body": "RESTART DISPATCH - fleet sweep\nNo instruction line here.\n",
+        }]
+        unclaimed = {}
+        posted = Mock()
+        known = set()
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}), \
+                 patch.object(watch, "api", return_value=comments), \
+                 patch.object(watch, "checkpoint", Mock()), \
+                 patch.object(watch, "issue_comment", posted), \
+                 patch.object(watch, "execute", Mock()):
+                watch.poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed)
+                watch.poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed)
+        self.assertEqual(unclaimed, {990021: "no-instruction"})
+        self.assertEqual(posted.call_count, 1)
+        self.assertIn("990021", posted.call_args.args[0])
+        self.assertIn("no-instruction", posted.call_args.args[0])
 
     def test_a_claimed_dispatch_is_never_re_run_by_the_watch(self):
         """At-most-once under the cutover: after the Lane 1 claim parked at the
@@ -1227,6 +1328,8 @@ class FreebuffWatchTests(unittest.TestCase):
         with patch.dict("os.environ", {"LOCALAPPDATA": tempfile.gettempdir()}), \
              patch.object(watch, "api", return_value=[comment]), \
              patch.object(watch, "advance_cursor", Mock()), \
+             patch.object(watch, "checkpoint", Mock()), \
+             patch.object(watch, "issue_comment", Mock()), \
              patch.object(watch, "execute", Mock()) as execute:
             self.assertFalse(watch.poll_dynamic_dispatches(set(), now=now, unclaimed=unclaimed))
         execute.assert_not_called()
@@ -2367,7 +2470,8 @@ class DispatchRefusalTests(unittest.TestCase):
             with patch.object(watch, "api", return_value=[comment]):
                 with patch.object(watch, "advance_cursor", Mock()):
                     with patch.object(watch, "execute", Mock()):
-                        with patch.object(watch, "checkpoint", Mock()) as checkpoint:
+                        with patch.object(watch, "checkpoint", Mock()) as checkpoint, \
+                             patch.object(watch, "issue_comment", Mock()):
                             unclaimed = {}
                             watch.poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed)
                             self.assertEqual(unclaimed, {})
@@ -2390,7 +2494,8 @@ class DispatchRefusalTests(unittest.TestCase):
         with patch.dict("os.environ", {"LOCALAPPDATA": tempfile.gettempdir()}):
             with patch.object(watch, "api", return_value=[comment]):
                 with patch.object(watch, "advance_cursor", Mock()):
-                    with patch.object(watch, "checkpoint", Mock()):
+                    with patch.object(watch, "checkpoint", Mock()), \
+                         patch.object(watch, "issue_comment", Mock()):
                         unclaimed = {}
                         watch.poll_dynamic_dispatches(set(), now=now, unclaimed=unclaimed)
         self.assertEqual(unclaimed, {7224000000: "banner-names-no-restart"})
