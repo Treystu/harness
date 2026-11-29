@@ -293,13 +293,21 @@ class FreebuffNavigationTests(unittest.TestCase):
             dispatch.window.api.title_of.return_value = "C:\\Windows\\explorer.exe"
             self.assertFalse(dispatch.transient_holder(1))
 
-    def test_an_ended_turn_is_not_running_even_when_the_stop_glyph_flickers(self):
+    def test_the_running_turn_is_read_from_the_composers_own_words(self):
+        """The fixed stop patch read the browser pane once the column narrowed.
+
+        Measured 2026-11-28 on the live window: the compose row sits at
+        (434,932)-(782,952) and the in-app browser pane covers (1501,1066), so
+        the old cue answered "is this lane running" from the pane's pixels.
+        """
         dispatch = object.__new__(Dispatch)
-        dispatch.stop_visible = Mock(return_value=True)
-        dispatch.turn_ended_banner = Mock(return_value=True)
-        self.assertFalse(dispatch.turn_running(Mock()))
-        dispatch.turn_ended_banner.return_value = False
+        dispatch.audit = Mock()
+        dispatch.prompt_hit = Mock(return_value={"text": "Type a message — added to the queue",
+                                                 "box": (434, 932, 782, 952)})
         self.assertTrue(dispatch.turn_running(Mock()))
+        dispatch.prompt_hit.return_value = {"text": "Ask Freebuff... Use / for commands, @ for files",
+                                            "box": (434, 932, 782, 952)}
+        self.assertFalse(dispatch.turn_running(Mock()))
 
     def test_a_marker_is_released_only_by_a_pre_input_foreground_refusal(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1405,6 +1413,124 @@ class ComposerMachineTextGateTests(unittest.TestCase):
                     dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_not_called()
         self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
+
+class BusyLaneDeferralTests(unittest.TestCase):
+    """A standing restart waits for its lane; it never sends blind or parks."""
+
+    @staticmethod
+    def _dispatch(tmp, prompt, *, standing=True, scoped=False):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = dispatch_module.THREAD
+        dispatch.standing = standing
+        dispatch.scoped_input = scoped
+        dispatch.label = "Lane 1"
+        dispatch.text = "continue in full"
+        dispatch.output = Path(tmp)
+        dispatch.audit = Mock()
+        dispatch.prompt_hit = Mock(return_value=prompt)
+        return dispatch
+
+    def test_the_queue_wording_is_how_the_composer_says_the_lane_is_busy(self):
+        dispatch = self._dispatch(tempfile.gettempdir(), {"text": "Type a message — added to the queue"})
+        self.assertEqual(dispatch.lane_busy(Mock()),
+                         (True, "the composer offers to queue"))
+        dispatch.prompt_hit.return_value = {
+            "text": "Ask Freebuff... Use / for commands, @ for files"}
+        self.assertEqual(dispatch.lane_busy(Mock()),
+                         (False, "the composer shows its ordinary prompt"))
+
+    @staticmethod
+    def _control_frame(warm, size=(1800, 1131)):
+        """A composer frame whose send control is either the stop disc or the arrow."""
+        from PIL import Image
+        image = Image.new("RGB", size, (250, 248, 245))
+        for x in range(1162, 1197):
+            for y in range(1054, 1091):
+                image.putpixel((x, y), (230, 90, 40) if warm else (255, 255, 255))
+        if not warm:
+            # The idle arrow: a dark stem inside the control, which is what makes
+            # the surface a control rather than a blank rectangle.
+            for y in range(1060, 1085):
+                image.putpixel((1190, y), (18, 18, 18))
+        return image
+
+    def test_the_composer_band_stops_at_the_message_column(self):
+        """Measured 2026-11-29: across the full width the pane takes the OCR read."""
+        from PIL import Image
+        image = Image.new("RGB", (1800, 1131), (250, 248, 245))
+        for x in range(1251, 1800):
+            for y in range(0, 1131):
+                image.putpixel((x, y), (32, 32, 32))
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        self.assertEqual(dispatch.frame_composer_band(image)[2], 1251)
+
+    def test_a_staged_draft_reads_the_stop_disc_as_a_running_lane(self):
+        """The placeholder is gone once the draft is staged, so the control answers.
+
+        Measured 2026-11-29 on the live window: the running turn paints a 34x36
+        orange disc at (1162,1054) with a dark square at its centre.
+        """
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        self.assertEqual(dispatch.lane_busy(self._control_frame(True)),
+                         (True, "the send control shows the running turn's stop disc"))
+
+    def test_a_staged_draft_reads_the_arrow_as_a_released_lane(self):
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        self.assertEqual(dispatch.lane_busy(self._control_frame(False)),
+                         (False, "the send control shows its arrow"))
+
+    def test_a_flat_unreadable_control_counts_as_busy(self):
+        """Deferring is always safe; sending into an unknown composer is not."""
+        from PIL import Image
+        dispatch = self._dispatch(tempfile.gettempdir(), None)
+        dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+        flat = Image.new("RGB", (1800, 1131), (255, 255, 255))
+        self.assertTrue(dispatch.lane_busy(flat)[0])
+
+    def test_two_prompt_lines_are_ambiguous_and_count_as_busy(self):
+        """Two hits mean the band caught something that is not this composer."""
+        from PIL import Image
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.read_line_boxes = Mock(return_value=[
+            {"text": "Type a message - added to the queue", "box": (10, 10, 200, 30)},
+            {"text": "Ask Freebuff... Use / for commands, @ for files", "box": (10, 40, 200, 60)}])
+        dispatch.send_region = Mock(return_value=(0, 0, 10, 10))
+        frame = Image.new("RGB", (1800, 1131), (255, 255, 255))
+        self.assertIsNone(dispatch.prompt_hit(frame))
+        self.assertEqual(dispatch.lane_busy(frame),
+                         (True, "neither the prompt line nor the send control could be read"))
+
+    def test_a_busy_standing_restart_defers_with_no_input_and_a_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self._dispatch(tmp, {"text": "Type a message - added to the queue"})
+            dispatch.act = Mock()
+            with self.assertRaises(dispatch_module.Deferred):
+                dispatch.guard_lane_released(Mock(size=(1800, 1131)))
+            dispatch.act.assert_not_called()
+            marker = json.loads((Path(tmp) / "deferred-send.json").read_text(encoding="utf-8"))
+            self.assertEqual(marker["thread"], dispatch_module.THREAD)
+            self.assertEqual(marker["text"], "continue in full")
+            self.assertEqual(marker["reason"], "the composer offers to queue")
+
+    def test_a_busy_scoped_restart_still_refuses_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self._dispatch(tmp, {"text": "Type a message - added to the queue"},
+                                      standing=False, scoped=True)
+            with self.assertRaisesRegex(RuntimeError, "still in a turn"):
+                dispatch.guard_lane_released(Mock(size=(1800, 1131)))
+            self.assertFalse((Path(tmp) / "deferred-send.json").exists())
+
+    def test_a_released_lane_passes_the_guard_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self._dispatch(tmp, {
+                "text": "Ask Freebuff... Use / for commands, @ for files"})
+            dispatch.guard_lane_released(Mock())
+            self.assertFalse((Path(tmp) / "deferred-send.json").exists())
+
 
 class CaptureBudgetTests(unittest.TestCase):
     """A3 (2026-11-27, #684 c.7219862556): a slow frame is retaken, not parked."""
