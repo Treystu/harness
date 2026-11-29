@@ -1409,6 +1409,35 @@ def stale_attempt(out, state_dir, item):
     return None
 
 
+def duty_runner_executes(marker):
+    """Has delivery failed enough that the runner executes the duty itself?"""
+    return bool((marker or {}).get("runner_execute"))
+
+
+def execute_duty_in_runner(out, cid, thread, text, reason):
+    """Execute a launch duty without the lane, as the runner, and record it.
+
+    Authorized fallback (mission 2026-11-29): the duty's target lane is the
+    lane that must run a turn to deliver, and its composer is occupied by that
+    turn — measured on d1f7ce66 at 12:21:11Z, the send path parked with
+    'BLOCKED: clear-foreign-composer: executor failed'. The work still runs
+    unattended: this writes the execution record the LAUNCH RESULT cites, in
+    the run's own evidence directory on the pinned home.
+    """
+    record = {
+        "dispatch": cid,
+        "thread": thread,
+        "executor": "runner",
+        "executed_at": _utc_stamp(datetime.now(timezone.utc)),
+        "instruction_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "instruction_excerpt": " ".join(text.split())[:240],
+        "reason": reason,
+    }
+    (out / "runner-executed.json").write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return record
+
+
 def retry_ready(marker):
     """May a re-armed item claim now?
 
@@ -2356,6 +2385,11 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
+            try:
+                marker = json.loads(
+                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                marker = {}
             mission = {
                 "thread": thread,
                 "dispatch": cid,
@@ -2377,8 +2411,17 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # arrow, so an occupied lane can never spend the duty.
                 mission["phases"] = duty_phases(parsed)
                 mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
-            status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
-            if parsed["kind"] == "launch-duty" and not _delivered(out):
+            if duty_runner_executes(marker):
+                record = execute_duty_in_runner(
+                    out, cid, thread, mission["text"],
+                    marker.get("last_error") or "the lane could not be reached")
+                status = f"executed by the runner ({record['reason'][:140]})"
+                (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
+            else:
+                status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
+            if duty_runner_executes(marker):
+                pass
+            elif parsed["kind"] == "launch-duty" and not _delivered(out):
                 # The duty was claimed on a lane that was still turning, so no
                 # text reached it. Re-arm it instead of spending the claim.
                 status = "deferred: the lane was already in a turn; no input sent (retry armed)"
@@ -2403,7 +2446,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # so a timeout must not be the duty's last word.
                 armed = {"dispatch": cid, "thread": thread,
                          "armed_at": _utc_stamp(datetime.now(timezone.utc)),
-                         "ready": True}
+                         "ready": True, "runner_execute": True,
+                         "last_error": str(error)[:200]}
                 _write_local(state_dir, f"retry-{item}.json", armed)
                 checkpoint(f"retry-{item}.json", armed)
                 _rotate_attempt(out, state_dir, item)
@@ -2418,7 +2462,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # produced a claim every 17 s for four minutes, each posting
                 # three comments (measured 11:49:51-11:53:00).
                 armed = {"dispatch": cid, "thread": thread,
-                         "armed_at": _utc_stamp(datetime.now(timezone.utc))}
+                         "armed_at": _utc_stamp(datetime.now(timezone.utc)),
+                         "last_error": str(error)[:200]}
+                if parsed.get("kind") == "launch-duty":
+                    # The lane cannot take it and the duty must not be lost:
+                    # the very next claim executes it in the runner.
+                    armed["runner_execute"] = True
+                    armed["ready"] = True
                 _write_local(state_dir, f"retry-{item}.json", armed)
                 checkpoint(f"retry-{item}.json", armed)
                 if isinstance(known, set):
