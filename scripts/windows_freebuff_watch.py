@@ -1588,6 +1588,66 @@ def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=
         (state_dir / claim).unlink(missing_ok=True)
     return rearmed
 
+def duty_hold(state_dir, item):
+    """The terminal hold in force for a duty, if any."""
+    try:
+        record = json.loads((state_dir / f"hold-{item}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def hold_duty(state_dir, item, cid, thread, reason, *, fingerprint="", claim=None):
+    """Hold a duty terminally: one filing, then silence until its cause moves.
+
+    #295 item 4. A hold is a state, not an attempt, so repeating it is not news.
+    Measured on #844 2026-11-29 17:48-18:14Z: a held duty stayed claimable and
+    every tick re-claimed it and re-filed the ack plus the hold -- 6-9 comments
+    a minute for 26 minutes, stopped only when oversight revoked the duty by
+    name. ``fingerprint`` names the cause; the same cause is the same state and
+    files nothing. Returns ``(record, first)``.
+    """
+    now = _utc_stamp(datetime.now(timezone.utc))
+    existing = duty_hold(state_dir, item)
+    if existing and fingerprint and existing.get("fingerprint") == fingerprint:
+        existing["observed"] = int(existing.get("observed") or 1) + 1
+        existing["observed_at"] = now
+        _write_local(state_dir, f"hold-{item}.json", existing)
+        if claim:
+            (state_dir / claim).unlink(missing_ok=True)
+        return existing, False
+    rearmed = rearm_duty(state_dir, item, cid, thread, reason, claim=claim,
+                         state="held")
+    record = dict(rearmed)
+    record.update({"fingerprint": fingerprint or "unspecified", "held_at": now,
+                   "observed": 1, "filed": True})
+    _write_local(state_dir, f"hold-{item}.json", record)
+    checkpoint(f"hold-{item}.json", record)
+    return record, True
+
+
+def clear_duty_hold(state_dir, item):
+    """A hold stops when its cause moves, and the duty is claimable again."""
+    path = state_dir / f"hold-{item}.json"
+    if not path.exists():
+        return False
+    path.unlink(missing_ok=True)
+    return True
+
+
+def clear_lane_holds(state_dir, lane):
+    """Release every hold on a lane whose turn has ended."""
+    cleared = []
+    for path in sorted(state_dir.glob("hold-dyn-*.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(record, dict) and record.get("thread") == lane:
+            path.unlink(missing_ok=True)
+            cleared.append(path.stem[len("hold-"):])
+    return cleared
+
 
 def session_registry_path():
     """Where this host records each lane's current session of record."""
@@ -1602,9 +1662,28 @@ def session_of_record(lane):
     try:
         registry = json.loads(session_registry_path().read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
-        return {}
+        registry = {}
     entry = registry.get(str(lane)) if isinstance(registry, dict) else None
-    return entry if isinstance(entry, dict) else {}
+    if isinstance(entry, dict) and entry.get("uuid"):
+        return entry
+    # The ledger copy is append-only, the json is not: a lost or half-written
+    # json once left a bound lane reading as "no session of record" while its
+    # binding sat in the history, and the hold that followed churned #844 for
+    # 26 minutes. Read the history back before declaring a lane unbound.
+    history = session_registry_path().with_suffix(".jsonl")
+    try:
+        lines = history.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("lane") == str(lane)
+                and record.get("uuid")):
+            return record
+    return {}
 
 
 def record_session_of_record(lane, session_uuid, *, source, dispatch=None):
@@ -1656,7 +1735,10 @@ def bind_duty_session(lane, *, dispatch=None):
         record_session_of_record(lane, live, source="local-storage-first-binding", dispatch=dispatch)
         return live, f"bound to {live[:8]} from the app's own local evidence"
     if recorded and not live:
-        return recorded, f"re-verified against the registry as {recorded[:8]}"
+        # The app's own store could not be read this time; that is not evidence
+        # of rotation, but it is also not a verification. Say which it is.
+        return recorded, ("the app's local store could not be read this claim; "
+                          f"the registry's session {recorded[:8]} stands unchanged")
     return "", "no session of record could be verified for this lane"
 
 
@@ -1811,8 +1893,15 @@ def filed_on_issue(comments, dispatch_id, *, retry=False):
         # An armed retry means the earlier receipt names an attempt that typed
         # nothing; it does not make the duty spoken for.
         return False
+    # The watch's own receipts carry its name: "Vision watch ack #..." and
+    # "Vision watch result #...". Without the qualifier this predicate was blind
+    # to every one of them, so a duty that had already been acked and held read
+    # as unspoken-for and was re-claimed on every tick -- 6-9 comments a minute
+    # on #844 from 17:48 to 18:14Z on 2026-11-29. The revocation that finally
+    # stopped it was oversight's, not this check's.
     pattern = re.compile(
-        rf"Vision (?:restart )?(?:ack|result) #{dispatch_id}\b|#{dispatch_id}\b[^\n]*ack",
+        rf"Vision (?:watch )?(?:restart )?(?:ack|result) #{dispatch_id}\b"
+        rf"|#{dispatch_id}\b[^\n]*ack",
         re.I)
     return any(pattern.search(comment.get("body") or "") for comment in comments)
 
@@ -2522,6 +2611,25 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         probe = lane_liveness(lane, state_dir)
         if probe.get("state") != "idle":
             continue
+        # The lane stopped: the cause of every hold on it is gone, so the duties
+        # it owed become claimable now. The owed duty is the instruction that
+        # speaks for this lane, so the standing restart yields to it here rather
+        # than typing a second continuation over the same stop.
+        released = clear_lane_holds(state_dir, lane)
+        if released:
+            stamp = now.strftime("%Y%m%d-%H%M%S")
+            checkpoint(f"hold-released-{stamp}-{lane}.json", {
+                "rule": "standing-liveness", "thread": lane, "state": "released",
+                "released": released, "probe": probe.get("state"),
+                "reason": "the lane's turn ended; its held duties are owed again",
+            })
+            issue_comment(
+                f"Vision standing restart yielded `{lane}`: its turn ended and "
+                f"{len(released)} held duty(ies) are claimable again "
+                f"({', '.join(sorted(released))}). The duty speaks, not a second "
+                "continuation.")
+            return "released"
+        bucket = now.strftime("%Y%m%d-%H%M%S")
         require_driver_runtime()
         if not desktop_idle():
             return "deferred"
@@ -2637,6 +2745,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 comments, parsed.get("dispatch_id") or "",
                 filed_at=parsed.get("filed_at") or "",
                 duty_id=parsed.get("comment_id")):
+            # A revocation is a state change: it ends the hold as well as the
+            # duty, inside this same cycle.
+            clear_duty_hold(state_dir, f"dyn-{cid}-{parsed['thread']}")
             skipped_verdict(known, parsed, "the oversight revoked this duty by name")
             continue
         if parsed["kind"] in {"restart", "launch-duty"} and lane_in_turn() is True:
@@ -2659,7 +2770,17 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # (advances 0.52, destructive 0.21, confidence 0.31), so retry
             # authority is oversight's to grant, not this code's to assume.
             continue
-        retry_armed = _retry_armed(state_dir, item, known)
+        if duty_hold(state_dir, item):
+            # #295 item 4: a held duty is terminal until its cause moves. The
+            # hold has already filed once; claiming again would re-file the ack
+            # and the hold and send nothing. Cleared on a lane stop (the
+            # liveness poll), a session rotation, or a revocation (above).
+            continue
+        # A deferral receipt is not a delivery: the re-arm marker keeps the
+        # duty owed, so the at-most-once receipt check must not read it as
+        # spoken for.
+        retry_armed = _retry_armed(state_dir, item, known) or bool(
+            duty_rearmed(state_dir, item))
         if retry_armed:
             try:
                 marker = json.loads(
@@ -2763,6 +2884,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # Per claim, not only per process: a home installed while this tick
         # holds the lock must be the one the phase child executes.
         _old_root, _new_root, _adopted = refresh_runtime_pin(force=True)
+        # A repeat of a hold that is already filed is silence, not a filing.
+        silent = False
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
@@ -2802,6 +2925,12 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 if bound:
                     mission["session_of_record"] = bound
                     mission["session_verified_at"] = _utc_stamp(datetime.now(timezone.utc))
+                    # #295 item 2: the receipt names the session this claim bound,
+                    # so a duty can never be typed into a retired id unseen.
+                    issue_comment(
+                        f"Claim receipt #{cid} / `{thread}`: session of record "
+                        f"`{bound}` ({binding_detail}); deployed pin "
+                        f"`{(driver_runtime_home.read_pin(runtime_root()) or {}).get('sha') or 'unpinned'}`.")
             # The floor is the last execution, or the re-arm itself: a failure
             # older than either cannot re-authorise another execution.
             since = rearmed.get("runner_executed_at") or rearmed.get("rearmed_at")
@@ -2810,8 +2939,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 and delivery_already_failed(out, state_dir, item, since=since))
             if (not runner_executes and parsed.get("kind") == "launch-duty"
                     and not bound):
-                rearm_duty(state_dir, item, cid, thread, binding_detail,
-                           claim=claim, state="held")
+                _hold, first = hold_duty(state_dir, item, cid, thread, binding_detail,
+                                         fingerprint=f"bind:{binding_detail}",
+                                         claim=claim)
+                silent = not first
                 status = f"held: {binding_detail}"
                 if isinstance(known, set):
                     known.add(f"rearm-{item}.json")
@@ -2872,8 +3003,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # by the send path: the lane is mid-turn, so the delivery is
                 # owed, not failed (measured 2026-11-29 17:47:15Z on a2170461,
                 # where this exact block parked the v3 duty 33 s after claim).
-                rearm_duty(state_dir, item, cid, thread, str(error), claim=claim,
-                           state="held")
+                _hold, first = hold_duty(state_dir, item, cid, thread, str(error),
+                                         fingerprint=f"turn:{str(error)[:120]}",
+                                         claim=claim)
+                silent = not first
                 if isinstance(known, set):
                     known.add(f"rearm-{item}.json")
                     known.discard(claim)
@@ -2917,7 +3050,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     known.discard(claim)
                 (state_dir / claim).unlink(missing_ok=True)
                 status = f"parked after claim: {error} (retry armed)"
-            issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
+            if not silent:
+                issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
         finally:
             _clear_comments_etag()
         # Latency receipts (oversight 7157864331 rule 3): every verdict carries
@@ -2936,11 +3070,12 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                                  "prompt_sha256": prompt["sha256"], "prompt_file": prompt["file"]})
         if isinstance(known, set):
             known.add(result_name)
-        issue_comment(
-            f"Vision watch result #{cid} / `{thread}`: {status} "
-            f"(filed {parsed.get('filed_at') or 'unknown'}, claimed {_utc_stamp(claimed_at)}, "
-            f"completed {_utc_stamp(completed_at)}; pickup {pickup_text}, execution {execution_s}s).")
-        if parsed["kind"] == "launch-duty":
+        if not silent:
+            issue_comment(
+                f"Vision watch result #{cid} / `{thread}`: {status} "
+                f"(filed {parsed.get('filed_at') or 'unknown'}, claimed {_utc_stamp(claimed_at)}, "
+                f"completed {_utc_stamp(completed_at)}; pickup {pickup_text}, execution {execution_s}s).")
+        if parsed["kind"] == "launch-duty" and not silent:
             # The launch duty is the fleet's own work item: its result belongs
             # on the mission tracker, not only on the dispatch channel.
             pin = driver_runtime_home.read_pin(runtime_root()) or {}
