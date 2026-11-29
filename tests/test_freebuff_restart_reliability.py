@@ -420,6 +420,22 @@ class DutyHoldTests(unittest.TestCase):
 
 
 class SessionOfRecordTests(unittest.TestCase):
+    def test_a_verified_session_binds_on_the_happy_path(self):
+        """The stored session and the live one agree: bind it, do not hold.
+
+        Measured on f561ddc6 at 21:56:41Z: live and recorded were identical and
+        bind still answered "no session of record could be verified", because the
+        verified case had no branch and fell through to the final return.
+        """
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound, "aaaa1111-2222-3333-4444-555566667777")
+            self.assertIn("re-verified", detail)
+
     """#295 item 4: v2 executed against the retired session 315608d2 because a
     lane's identity was a static map. The registry is written from the app's own
     evidence and re-verified at every claim."""
