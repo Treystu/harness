@@ -587,9 +587,10 @@ def backend_for_model(model_id: str) -> str:
     as data so the table can report its coverage.
     """
     from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER,
+                         GROQ_PROVIDER, KILO_PROVIDER, META_PROVIDER,
                          is_cerebras_model_id, is_fireworks_model_path,
-                         is_groq_model_id, is_meta_model_id)
+                         is_groq_model_id, is_kilo_model_id,
+                         is_meta_model_id)
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("a model id is required to resolve a backend")
     if is_meta_model_id(model_id):
@@ -598,6 +599,8 @@ def backend_for_model(model_id: str) -> str:
         return GROQ_PROVIDER
     if is_cerebras_model_id(model_id):
         return CEREBRAS_PROVIDER
+    if is_kilo_model_id(model_id):
+        return KILO_PROVIDER
     if is_fireworks_model_path(model_id):
         return FIREWORKS_PROVIDER
     return OPENROUTER_BACKEND
@@ -610,11 +613,12 @@ def backend_registry() -> Dict[str, str]:
     special case. The key text is a pointer for diagnostics, never a value.
     """
     from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER)
+                         GROQ_PROVIDER, KILO_PROVIDER, META_PROVIDER)
     return {
         META_PROVIDER: "META_API_KEY/MUSE_API_KEY (~/.config/harness/meta.env)",
         GROQ_PROVIDER: "GROQ_API_KEY (~/.config/harness/groq.env)",
         CEREBRAS_PROVIDER: "CEREBRAS_API_KEY (~/.config/harness/cerebras.env)",
+        KILO_PROVIDER: "no key required (free gateway); optional KILO_API_KEY (~/.config/harness/kilo.env)",
         FIREWORKS_PROVIDER: "FIREWORKS_API_KEY (~/.config/harness/fireworks.env)",
         OPENROUTER_BACKEND: "OPENROUTER_API_KEY",
     }
