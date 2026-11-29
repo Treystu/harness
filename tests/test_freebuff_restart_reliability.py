@@ -9,7 +9,9 @@ The composer ruling (#295 c.7253161952) makes a foreign draft a Branch B event,
 never a park: valid text is sent as-is, anything else is relayed, cleared and
 replaced with the run's continuation text.
 """
+import hashlib
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +21,7 @@ from unittest.mock import Mock, patch
 
 from scripts import windows_freebuff_dispatch as dispatch
 from scripts import windows_freebuff_runner as runner
+from scripts import windows_freebuff_watch as watch
 
 
 class _FakeProcess:
@@ -82,6 +85,97 @@ class ComposerRulingTests(unittest.TestCase):
         self.assertIn('branch="B"', source)
         # The superseded preserve-and-send handoff is gone from the restart path.
         self.assertNotIn('step_id="foreign-staged-send-only"', source)
+
+
+LAUNCH_V2 = """DISPATCH ID: LAUNCH-24-7-2026-11-28-v2 (oversight, owner's order 2026-11-28 20:14 HST). Supersedes c.7251735393.
+INSTRUCTION: deliver to Lane 1 (lane-1.md), verbatim and in full, the text in the fenced block designated STEERING-24-7-LAUNCH; the block's opener is the next non-empty line after this instruction. No other fenced block anywhere is executable text.
+```
+STEERING-24-7-LAUNCH
+Standing duty, 24/7, no human touch.
+```
+"""
+
+
+def _owner_comment(body, cid=7251861405):
+    return {"id": cid, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-29T06:27:01Z", "body": body}
+
+
+class LaunchDutyGrammarTests(unittest.TestCase):
+    """G7-1: the oversight's standing duty is a claimable delivery."""
+
+    def test_v2_parses_as_a_launch_duty_for_lane_1(self):
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        parsed = watch.parse_dynamic_dispatch(_owner_comment(LAUNCH_V2), now=now)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["kind"], "launch-duty")
+        self.assertEqual(parsed["mode"], "custom-text")
+        self.assertEqual(parsed["thread"], watch.THREAD)
+        self.assertEqual(parsed["dispatch_id"], "LAUNCH-24-7-2026-11-28-v2")
+        self.assertTrue(parsed["text"].startswith("STEERING-24-7-LAUNCH"))
+        self.assertIn("no human touch", parsed["text"])
+
+    def test_an_instruction_without_the_announced_fence_is_not_executable(self):
+        body = "DISPATCH ID: LAUNCH-X\nINSTRUCTION: deliver to Lane 1 (lane-1.md) the block.\nEvidence below.\n```\nnot input\n```\n"
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_a_fence_without_an_instruction_line_is_not_a_duty(self):
+        body = "DISPATCH ID: LAUNCH-X\n```\nnot input\n```\n"
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_another_dispatch_id_is_not_a_launch_duty(self):
+        body = LAUNCH_V2.replace("DISPATCH ID: LAUNCH-24-7-2026-11-28-v2",
+                                 "DISPATCH ID: COMPOSER-RULING-2026-11-28")
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_a_revocation_that_names_the_duty_closes_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("REVOCATION: this revokes LAUNCH-24-7-2026-11-28-v2 by name.", 7259999999)]
+        self.assertTrue(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+    def test_a_revocation_that_does_not_name_the_duty_does_not_close_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("REVOCATION: some other duty, not this one.", 7259999999)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+
+class LaunchNoInputRetryTests(unittest.TestCase):
+    """A claim that typed nothing does not spend the duty."""
+
+    def test_a_no_input_audit_is_not_a_delivery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "runner.jsonl").write_text(
+                '{"event": "verification", "step_id": "already-running"}\n', encoding="utf-8")
+            self.assertFalse(watch._delivered(out))
+
+    def test_a_missing_audit_is_not_treated_as_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(watch._delivered(Path(folder)))
+
+
+class RegistryPinTests(unittest.TestCase):
+    """G7-2: the registry the pin reads carries every registered lane."""
+
+    def test_every_ledger_prompt_is_present_with_its_ledger_bytes(self):
+        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        expected = {
+            "lane-1.md": "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c",
+            "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
+        }
+        for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
+                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md"):
+            self.assertTrue((root / name).is_file(), name)
+        for name, digest in expected.items():
+            # Line endings are a platform fact: the blob is LF, a Windows
+            # checkout is CRLF. Compare the normalized bytes.
+            data = (root / name).read_bytes().replace(b"\r\n", b"\n")
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
 
 
 if __name__ == "__main__":
