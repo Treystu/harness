@@ -504,6 +504,92 @@ def runtime_root():
     return WORKTREE
 
 
+#: How long a resolved pin is trusted before the driver checkout is read again.
+PIN_REFRESH_SECONDS = 15.0
+_PIN_STATE = {"at": 0.0}
+
+
+def _driver_checkout():
+    """The checkout whose HEAD decides the pin, named by the control file."""
+    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
+    if raw:
+        try:
+            control = json.loads(Path(raw).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            control = {}
+        root = str(control.get("driver_root") or "").strip()
+        if root:
+            return Path(root)
+    return WORKTREE
+
+
+def _checkout_head(root):
+    try:
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def resolve_pinned_home(driver_root, current=None):
+    """The installed, verified home for the checkout's HEAD, or None.
+
+    The home is adopted only when it verifies: a half-copied home is not a pin.
+    """
+    sha = _checkout_head(driver_root)
+    if not sha:
+        return None
+    if current is not None and Path(current).name == sha[:12]:
+        return None
+    home = runtime_root().parent / sha[:12]
+    try:
+        if not home.is_dir():
+            return None
+        pin = driver_runtime_home.read_pin(home)
+        if not pin or not driver_runtime_home.verify(home, pin)[0]:
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return home
+
+
+def refresh_runtime_pin(force=True, now=None):
+    """Re-read the pin and adopt the home on disk; ``(old, new, sha)``.
+
+    A tick that began on an older pin must execute the home installed since,
+    without a restart and without waiting for the process to die: measured
+    2026-11-29, the tick that began on c49b10d8 kept running that home while its
+    600 s claims held watch.lock, so a home installed at 14:19 only took effect
+    when the process was killed by hand. Adoption is always a re-read of the
+    pin; the process keeps running and the phase child follows the new home.
+    """
+    current = runtime_root()
+    stamp = time.monotonic() if now is None else now
+    if not force and stamp - _PIN_STATE["at"] < PIN_REFRESH_SECONDS:
+        return current, current, ""
+    _PIN_STATE["at"] = stamp
+    home = resolve_pinned_home(_driver_checkout(), current)
+    if home is None:
+        return current, current, ""
+    os.environ["HARNESS_DRIVER_RUNTIME_ROOT"] = str(home)
+    _record_pin_adoption(current, home)
+    return current, home, home.name
+
+
+def _record_pin_adoption(old, new):
+    """Leave the adoption on a local surface, so a tick that changed home shows."""
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"adopted {Path(new).name} (was {Path(old).name}) "
+            "by re-reading the pin" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
 def _runtime_pin(root=None):
     try:
         return driver_runtime_home.read_pin(root or runtime_root())
@@ -2423,6 +2509,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             f"Vision watch ack #{cid} / `{thread}`: claimed {_utc_stamp(claimed_at)} "
             f"(filed {parsed.get('filed_at') or 'unknown'}); executing now.")
         out = state_dir / item
+        # Per claim, not only per process: a home installed while this tick
+        # holds the lock must be the one the phase child executes.
+        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True)
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
@@ -3095,6 +3184,7 @@ def main():
         checkpoint("owner-paused.json", {"dispatch": pause, "state": "owner-paused"})
         issue_comment(f"Vision watch ack {pause}. Paused before desktop input.")
         return
+    refresh_runtime_pin(force=True)  # tick time: the home on disk wins
     receipts = validate_receipts()
     if "armed.json" not in known:
         checkpoint("armed.json", {"dispatch": CUTOVER, "state": "staged", "next": CENSUS})
