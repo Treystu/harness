@@ -1559,7 +1559,8 @@ def duty_rearmed(state_dir, item):
     return record if isinstance(record, dict) else {}
 
 
-def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=None):
+def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=None,
+               state="re-armed"):
     """Hand a runner-executed duty back to its lane instead of spending it.
 
     Defect of record (#295 c.7258946387): the v3 duty was claimed in 9 s at
@@ -1573,7 +1574,7 @@ def rearm_duty(state_dir, item, cid, thread, reason, *, executed_at=None, claim=
     rearmed = {
         "dispatch": cid,
         "thread": thread,
-        "state": "re-armed",
+        "state": state,
         "awaiting": "lane-stop",
         "delivery_pending": True,
         "runner_executed_at": executed_at,
@@ -2607,10 +2608,12 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 mission["phases"] = duty_phases(parsed)
                 mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
             rearmed = duty_rearmed(state_dir, item)
+            # The floor is the last execution, or the re-arm itself: a failure
+            # older than either cannot re-authorise another execution.
+            since = rearmed.get("runner_executed_at") or rearmed.get("rearmed_at")
             runner_executes = duty_runner_executes(marker) or (
                 parsed.get("kind") == "launch-duty"
-                and delivery_already_failed(out, state_dir, item,
-                                            since=rearmed.get("runner_executed_at")))
+                and delivery_already_failed(out, state_dir, item, since=since))
             if runner_executes:
                 record = execute_duty_in_runner(
                     out, cid, thread, mission["text"],
@@ -2657,7 +2660,20 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             issue_comment(f"Vision watch desktop interlock #{cid} / `{thread}`. {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
-            if parsed.get("kind") == "launch-duty" and "deliver-when-free" in str(error):
+            if (parsed.get("kind") == "launch-duty"
+                    and "mid-turn at the turn boundary" in str(error)):
+                # #295 item 2: the window closed inside the lane's own turn, so
+                # nothing is proven about delivery. Hold it and fire at the next
+                # stop; never call it a failure and never hand it to the runner.
+                rearm_duty(state_dir, item, cid, thread, str(error), claim=claim,
+                           state="held")
+                if isinstance(known, set):
+                    known.add(f"rearm-{item}.json")
+                    known.discard(claim)
+                status = ("held at the turn boundary: the lane was still mid-turn when "
+                          "this window closed; the duty stays owed and fires at its "
+                          "next stop")
+            elif parsed.get("kind") == "launch-duty" and "deliver-when-free" in str(error):
                 # The lane stayed occupied for the whole watch window. Hand the
                 # duty back instead of spending the claim; the next tick watches
                 # again. Measured need: the first deliver phase can only watch,
