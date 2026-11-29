@@ -135,6 +135,54 @@ def _acquire_lock():
     return handle
 
 
+#: A tick may hold the lock for its longest legitimate phase budget (780 s plus
+#: setup). Past this, a holder is not slow, it is dead in place.
+LOCK_BOUND_SECONDS = 20 * 60
+
+
+def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SECONDS) -> bool:
+    """Whether the holder recorded in the lock file has outlived the bound."""
+    parts = str(stamp or "").split()
+    if len(parts) != 2:
+        return False
+    try:
+        pid = int(parts[0])
+        held = datetime.strptime(parts[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return pid > 0 and (now - held).total_seconds() > bound_seconds
+
+
+def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
+    """Terminate a lock holder that outlived the bound, so no tick starves.
+
+    Measured 2026-11-29: the 22:06:29Z tick hung holding watch.lock and every
+    tick for the next 16 minutes logged "skipped" - four in a row, with a new
+    pin installed at 22:21 that no tick could adopt. A lock that outlives the
+    longest legitimate phase budget is not busy, and waiting for a human to
+    kill it by PID is not a bound.
+    """
+    try:
+        raw = LOCK_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    if not lock_expired(raw, datetime.now(timezone.utc), bound_seconds):
+        return ""
+    try:
+        pid = int(str(raw).split()[0])
+    except (IndexError, ValueError):
+        return ""
+    try:
+        subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                       capture_output=True, timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                       check=False)
+    except (OSError, subprocess.SubprocessError):
+        return f"lock holder pid={pid} outlived the bound and could not be terminated"
+    return (f"lock holder pid={pid} outlived the {bound_seconds / 60:g} min bound "
+            "and was terminated")
+
+
 def _release_lock(handle) -> None:
     if handle is None:
         return
@@ -292,6 +340,11 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
 
 def run_tick(*, force: bool = False, echo: bool = False) -> int:
     lock = _acquire_lock()
+    if lock is None:
+        expired = _expire_lock()
+        if expired:
+            _append_log(f"[{_utc_now()}] {expired}")
+            lock = _acquire_lock()
     if lock is None:
         msg = f"[{_utc_now()}] skipped: another watch tick already holds {LOCK_PATH}"
         _append_log(msg)
