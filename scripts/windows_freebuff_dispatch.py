@@ -611,6 +611,22 @@ def composer_empty_reading(reading):
     return False, text, None
 
 
+def restart_composer_action(route, standing):
+    """The owner's two-branch composer ruling for a restart (c.7253161952).
+
+    Branch A: the composer holds text valid for this lane (``staged``) - it is
+    sent as-is; the continuation is not typed over it. Branch B: any other text
+    at a restart is relayed verbatim, cleared, and replaced with the run's
+    continuation text, and the restart still fires. A one-shot (non-standing)
+    run keeps the preserve/refuse behaviour: the ruling governs restarts.
+    """
+    if route == "staged":
+        return "send-as-is"
+    if route == "foreign" and standing:
+        return "replace-and-send"
+    return "refuse"
+
+
 def boot_marker(now=None):
     """The current boot's identity, to the second, or None when unknown (G8).
 
@@ -4717,27 +4733,38 @@ class Dispatch:
                         left, top, right, bottom = COMPOSER_TEXT
                         point = [(left + right) // 2, (top + bottom) // 2]
                     route = "placeholder"
+                if route == "foreign" and restart_composer_action(
+                        route, getattr(self, "standing", False)) == "replace-and-send":
+                    # OWNER RULING 2026-11-28 22:31 HST (#295 c.7253161952):
+                    # pre-existing composer text never blocks a restart. Branch
+                    # A (route == "staged", this lane's valid text) sends as-is
+                    # above; anything else is Branch B: relay the text VERBATIM
+                    # into the restart log, clear the composer, type the run's
+                    # continuation text (the registered standing prompt for a
+                    # fallback restart), and send. The branch is recorded every
+                    # time, so this park class cannot recur.
+                    relayed = self.relay_composer_text(written, frame)
+                    left, top, right, bottom = COMPOSER_TEXT
+                    self.act("focus-foreign-composer", CLICK,
+                             {"control": f"{self.label} composer",
+                              "point": [round((left + right) / 2), round((top + bottom) / 2)],
+                              "size": list(frame.size)})
+                    time.sleep(0.2)
+                    self.clear_composer("clear-foreign-composer",
+                                        {"control": f"{self.label} composer"})
+                    self.audit.append(
+                        "verification", step_id="composer-foreign-replaced",
+                        branch="B", relayed=relayed[:120],
+                        replacement=self._norm(self.text)[:120],
+                        source="owner ruling c.7253161952: text never blocks a restart")
+                    try:
+                        point = self.locate_exact_text(
+                            "locate-empty-placeholder", frame, placeholder,
+                            (646, 950, 1260, 1014))
+                    except RuntimeError:
+                        point = [round((left + right) / 2), round((top + bottom) / 2)]
+                    route = "placeholder"
                 if route == "foreign":
-                    if has_arrow and getattr(self, "standing", False):
-                        # Standing Rule 7183684276: preserve foreign staged text without overwriting;
-                        # hand off to send phase as Send-only once verified identity + pixels hold.
-                        marker_path = self._foreign_staged_marker()
-                        if marker_path is not None:
-                            composer_sha = hashlib.sha256(frame.crop(COMPOSER).tobytes()).hexdigest()
-                            excerpt = self._norm(" ".join(written))[:120]
-                            marker_path.parent.mkdir(parents=True, exist_ok=True)
-                            marker_path.write_text(json.dumps({
-                                "thread": self.thread,
-                                "composer_sha256": composer_sha,
-                                "excerpt": excerpt,
-                            }) + "\n", encoding="utf-8")
-                            self.audit.append(
-                                "verification", step_id="foreign-staged-send-only",
-                                composer_sha256=composer_sha, excerpt=excerpt,
-                                source="standing-rule-7183684276",
-                            )
-                            print("Platform state: foreign-staged-send-only")
-                            return
                     raise RuntimeError(
                         "composer-route: the composer holds a foreign draft, not "
                         f"{self.text!r}; not typing over it "
