@@ -1635,6 +1635,45 @@ def clear_duty_hold(state_dir, item):
     return True
 
 
+def poll_sleep_violations(known, *, limit=3):
+    """File every capped in-turn wait once, from the guard's own marker.
+
+    E1/E4 (#295 c.7251869349). The shim at ``~/bin/sleep`` caps and records; the
+    watch files the record, so the violation reaches the ledger even when the
+    lane that committed it never mentions it. Distinct records only: the same
+    line is one filing, not one per tick.
+    """
+    root = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TMPDIR") or "/tmp")
+    path = root / "harness-freebuff-runner" / "sleep-violations.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    names = known if isinstance(known, set) else set()
+    filed = 0
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        digest = hashlib.sha256(line.encode()).hexdigest()[:16]
+        name = f"sleep-violation-{digest}.json"
+        if name in names:
+            continue
+        if filed >= limit:
+            break
+        checkpoint(name, dict(record, rule="sleep-guard", cap=30, state="violation"))
+        names.add(name)
+        issue_comment(
+            f"Vision sleep-guard: a wait of {record.get('requested')}s was capped at "
+            f"30s at {record.get('at')} (E1/E4, #295 c.7251869349). Named here so the "
+            "turn cannot pass in silence.")
+        filed += 1
+    return filed
+
+
 def clear_lane_holds(state_dir, lane):
     """Release every hold on a lane whose turn has ended."""
     cleared = []
@@ -3192,6 +3231,14 @@ def run_burn(receipts, known, cancelled=()):
             report_claim_fault(known, error)
             return
         if liveness_outcome:
+            return
+        # E1/E4 (#295 c.7251869349): a wait over 30 s inside a turn is a named
+        # violation, not a style choice. The guard shim records it; this files it
+        # once, so the receipt exists on the ledger without the lane noticing.
+        try:
+            poll_sleep_violations(known)
+        except (OSError, RuntimeError) as error:
+            report_claim_fault(known, error)
             return
         evidence = current_evidence()
         problems = canary(evidence or {})
