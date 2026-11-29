@@ -1395,10 +1395,30 @@ def _rotate_attempt(out, state_dir, item):
         return None
 
 
+def retry_ready(marker):
+    """May a re-armed item claim now?
+
+    A marker with ``ready`` came from a claim that only watched an occupied
+    lane, so there is nothing to back off from. Otherwise the cooldown is
+    measured from ``armed_at``.
+    """
+    if marker.get("ready"):
+        return True
+    armed_at = marker.get("armed_at") or ""
+    if not armed_at:
+        return True
+    return (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() >= RETRY_COOLDOWN_SECONDS
+
+
 def _retry_armed(state_dir, item, known):
     """Is a no-input attempt re-armed, locally or on the ledger?"""
     name = f"retry-{item}.json"
     return (state_dir / name).exists() or name in {str(n) for n in known or ()}
+
+
+def duty_phases(parsed):
+    """The phases a claim runs; a launch duty is one queue-until-free send."""
+    return ("deliver",) if parsed.get("kind") == "launch-duty" else None
 
 
 def _delivered(out):
@@ -2221,10 +2241,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         retry_armed = _retry_armed(state_dir, item, known)
         if retry_armed:
             try:
-                armed_at = json.loads(
-                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8")
-                ).get("armed_at") or ""
-                if armed_at and (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() < RETRY_COOLDOWN_SECONDS:
+                marker = json.loads(
+                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
+                if not retry_ready(marker):
                     continue
             except (OSError, ValueError, TypeError):
                 pass
@@ -2336,6 +2355,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             }
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
+            if duty_phases(parsed):
+                # Queue-until-free (measured on edc04343: three claims, all
+                # swallowed as already-running). The deliver phase holds this
+                # instruction and sends it the instant the lane paints its idle
+                # arrow, so an occupied lane can never spend the duty.
+                mission["phases"] = duty_phases(parsed)
+                mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
             status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
             if parsed["kind"] == "launch-duty" and not _delivered(out):
                 # The duty was claimed on a lane that was still turning, so no
@@ -2355,7 +2381,24 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             issue_comment(f"Vision watch desktop interlock #{cid} / `{thread}`. {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
-            status = f"parked after claim: {error}"
+            if parsed.get("kind") == "launch-duty" and "deliver-when-free" in str(error):
+                # The lane stayed occupied for the whole watch window. Hand the
+                # duty back instead of spending the claim; the next tick watches
+                # again. Measured need: the first deliver phase can only watch,
+                # so a timeout must not be the duty's last word.
+                armed = {"dispatch": cid, "thread": thread,
+                         "armed_at": _utc_stamp(datetime.now(timezone.utc)),
+                         "ready": True}
+                _write_local(state_dir, f"retry-{item}.json", armed)
+                checkpoint(f"retry-{item}.json", armed)
+                _rotate_attempt(out, state_dir, item)
+                if isinstance(known, set):
+                    known.add(f"retry-{item}.json")
+                    known.discard(claim)
+                (state_dir / claim).unlink(missing_ok=True)
+                status = f"deferred: {error} (retry armed)"
+            else:
+                status = f"parked after claim: {error}"
             issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
         finally:
             _clear_comments_etag()
