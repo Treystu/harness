@@ -4316,7 +4316,8 @@ class Dispatch:
         """
         if params.get("control") != f"{self.label} composer":
             raise RuntimeError("the clear request names another control")
-        if not self.renderer_alive(self.composer_renderer):
+        if (not getattr(self, "composer_renderer", None)
+                or not self.renderer_alive(self.composer_renderer)):
             self.composer_renderer = self.reacquire_renderer("composer")
         hit = self.composer_renderer
         reacquired = False
@@ -4750,11 +4751,16 @@ class Dispatch:
                               "point": [round((left + right) / 2), round((top + bottom) / 2)],
                               "size": list(frame.size)})
                     time.sleep(0.2)
-                    self.clear_composer("clear-foreign-composer",
-                                        {"control": f"{self.label} composer"})
+                    # The clear rides the same executor route the machine-text
+                    # branch proved: the focus click above binds the renderer,
+                    # and CLEAR runs the G6 focus/delete/read-back there. Calling
+                    # clear_composer() directly had no renderer to post to when
+                    # nothing had clicked yet (CI test run, 2026-11-29).
+                    self.act("clear-foreign-composer", CLEAR,
+                             {"control": f"{self.label} composer"})
                     self.audit.append(
                         "verification", step_id="composer-foreign-replaced",
-                        branch="B", relayed=relayed[:120],
+                        branch="B", relayed=str(relayed)[:120],
                         replacement=self._norm(self.text)[:120],
                         source="owner ruling c.7253161952: text never blocks a restart")
                     try:

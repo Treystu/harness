@@ -1404,8 +1404,24 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("composer-route-empty", steps)
 
-    def test_an_unrecognised_draft_still_parks_without_any_input(self):
+    def test_an_unrecognised_draft_at_a_restart_is_replaced_not_parked(self):
+        """Owner ruling c.7253161952: text never blocks a restart (Branch B)."""
         dispatch = self._dispatch(["owner module with an owner test"])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
+                       return_value=False):
+                dispatch.prepare_draft()
+        dispatch.relay_composer_text.assert_called_once()
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
+                         ["focus-foreign-composer", "clear-foreign-composer",
+                          "focus-verified-composer", "type-continuation"])
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("composer-foreign-replaced", steps)
+
+    def test_an_unrecognised_draft_on_a_one_shot_dispatch_still_parks(self):
+        """The ruling governs restarts; a one-shot run keeps preserve/refuse."""
+        dispatch = self._dispatch(["owner module with an owner test"])
+        dispatch.standing = False
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
                        return_value=False):

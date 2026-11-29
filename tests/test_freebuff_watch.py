@@ -2299,7 +2299,6 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
         d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
         d2.relay_composer_text = Mock(return_value="investigatep1calibrationdraftindetail")
-        d2.clear_composer = Mock()
         d2.act = Mock()
         d2.verify_draft = Mock()
         arrow_frame = _ArrowFrame()
@@ -2308,10 +2307,9 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         with patch.object(dispatch.time, "sleep"):
             d2.prepare_draft()
         d2.relay_composer_text.assert_called_once()
-        d2.clear_composer.assert_called_once()
         self.assertEqual([c.args[0] for c in d2.act.call_args_list],
-                         ["focus-foreign-composer", "focus-verified-composer",
-                          "type-continuation"])
+                         ["focus-foreign-composer", "clear-foreign-composer",
+                          "focus-verified-composer", "type-continuation"])
         branches = [c.kwargs.get("branch") for c in d2.audit.append.call_args_list
                     if c.kwargs.get("step_id") == "composer-foreign-replaced"]
         self.assertEqual(branches, ["B"])
