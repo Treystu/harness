@@ -1491,13 +1491,18 @@ class BusyLaneDeferralTests(unittest.TestCase):
         self.assertTrue(dispatch.lane_busy(flat)[0])
 
     def test_two_prompt_lines_are_ambiguous_and_count_as_busy(self):
+        """Two hits mean the band caught something that is not this composer."""
+        from PIL import Image
         dispatch = object.__new__(Dispatch)
         dispatch.audit = Mock()
         dispatch.read_line_boxes = Mock(return_value=[
             {"text": "Type a message - added to the queue", "box": (10, 10, 200, 30)},
             {"text": "Ask Freebuff... Use / for commands, @ for files", "box": (10, 40, 200, 60)}])
-        self.assertIsNone(dispatch.prompt_hit(Mock(size=(1800, 1131))))
-        self.assertTrue(dispatch.lane_busy(Mock(size=(1800, 1131)))[0])
+        dispatch.send_region = Mock(return_value=(0, 0, 10, 10))
+        frame = Image.new("RGB", (1800, 1131), (255, 255, 255))
+        self.assertIsNone(dispatch.prompt_hit(frame))
+        self.assertEqual(dispatch.lane_busy(frame),
+                         (True, "neither the prompt line nor the send control could be read"))
 
     def test_a_busy_standing_restart_defers_with_no_input_and_a_marker(self):
         with tempfile.TemporaryDirectory() as tmp:

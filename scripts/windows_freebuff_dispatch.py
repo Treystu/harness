@@ -3449,11 +3449,15 @@ class Dispatch:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
             region = SEND_CONTROL
         try:
-            red, _, blue = frame.crop(region).convert("RGB").split()
+            # tobytes(), not get_flattened_data(): the hermetic suite's py3.9
+            # environment carries a Pillow without that accessor (measured
+            # 2026-11-29, ci/circleci: hermetic suite ubuntu-22.04 py3.9: three
+            # AttributeErrors, all in this function).
+            raw = frame.crop(region).convert("RGB").tobytes()
         except (AttributeError, TypeError, ValueError):
             return None
-        reds = list(red.get_flattened_data())
-        blues = list(blue.get_flattened_data())
+        reds = raw[0::3]
+        blues = raw[2::3]
         warm = sum(1 for r, b in zip(reds, blues) if r - b >= 40 and r >= 120)
         if warm >= 200:
             return True
