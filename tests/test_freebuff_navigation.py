@@ -1615,6 +1615,57 @@ class TierPrecheckTests(unittest.TestCase):
                                                        "box": (1307, 300, 1600, 320)}])
         self.assertIsNone(dispatch.locate_placeholder(Mock(size=(1800, 1131))))
 
+    def _image_with_column(self, edge_x, size=(1800, 400)):
+        from PIL import Image
+        image = Image.new("RGB", size, (250, 248, 245))
+        for x in range(edge_x, size[0]):
+            for y in range(size[1]):
+                image.putpixel((x, y), (32, 32, 32))
+        return image
+
+    def test_the_message_column_edge_is_read_from_the_frame(self):
+        self.assertEqual(dispatch_module.message_column_right(self._image_with_column(1251)), 1251)
+
+    def test_a_flat_frame_keeps_the_whole_width_as_the_column(self):
+        from PIL import Image
+        flat = Image.new("RGB", (1800, 400), (250, 248, 245))
+        self.assertEqual(dispatch_module.message_column_right(flat), 1800)
+
+    def test_the_send_control_region_reproduces_the_measured_constant(self):
+        """Column 1551 and the stored clutter reproduce SEND_CONTROL itself."""
+        self.assertEqual(dispatch_module.send_control_region(1551, (925, 1040, 1185, 1080)),
+                         (1480, 1028, 1535, 1085))
+
+    def test_send_region_falls_back_to_the_stored_control_without_a_chip(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.locate_chip = Mock(return_value=None)
+        self.assertEqual(dispatch.send_region(Mock(size=(1800, 1131))),
+                         dispatch_module.SEND_CONTROL)
+
+    def test_send_region_follows_the_located_control_row(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.locate_chip = Mock(return_value=("DeepSeek V4.1 Flash Efficient",
+                                                  (474, 1064, 706, 1080)))
+        frame = self._image_with_column(1251, size=(1800, 1131))
+        self.assertEqual(dispatch.send_region(frame), (1180, 1052, 1235, 1109))
+
+    def test_the_staged_draft_is_located_when_the_send_phase_has_no_row(self):
+        """Send runs in its own process: the row is measured again, not assumed."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.text = "continue in full"
+        dispatch.read_line_boxes = Mock(return_value=[
+            {"text": "DeepSeek V4.1 Flash Efficient v", "box": (474, 1064, 706, 1080)},
+            {"text": "continue in full", "box": (434, 942, 620, 962)}])
+        dispatch.saw_text = Mock(return_value=True)
+        dispatch.yes = Mock()
+        dispatch.phase = "send"
+        dispatch.verify_draft(Mock(size=(1800, 1131)))
+        self.assertEqual(dispatch.composer_text_region, (422, 928, 1040, 996))
+        self.assertEqual(dispatch.saw_text.call_args.args[2], (422, 928, 1040, 996))
+
     def test_verify_draft_reads_the_row_the_prompt_line_measured(self):
         """The draft lands on the prompt's row, not in a stored rectangle."""
         dispatch = object.__new__(Dispatch)
