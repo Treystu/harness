@@ -1734,6 +1734,14 @@ def bind_duty_session(lane, *, dispatch=None):
     if live and not recorded:
         record_session_of_record(lane, live, source="local-storage-first-binding", dispatch=dispatch)
         return live, f"bound to {live[:8]} from the app's own local evidence"
+    if live and recorded:
+        # The verified case: the app's own store and the registry agree. Without
+        # this branch the function fell through to the final return, so a
+        # perfectly bound lane reported "no session of record could be verified"
+        # and every claim held (#295 item 2; measured 2026-11-29 21:56:41Z on
+        # f561ddc6, and again at 17:53Z with a claim every 15 s on #844).
+        return live, (f"re-verified {live[:8]}: the app's own store and the "
+                      "registry agree")
     if recorded and not live:
         # The app's own store could not be read this time; that is not evidence
         # of rotation, but it is also not a verification. Say which it is.
