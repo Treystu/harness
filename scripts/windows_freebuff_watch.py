@@ -2972,8 +2972,29 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     known.add(f"rearm-{item}.json")
                     known.discard(claim)
             else:
-                status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
-                if status == "verified running" and parsed.get("kind") == "launch-duty":
+                outcome = {}
+                made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
+                status = outcome.get("state") or ("parked" if made else "verified running")
+                if parsed.get("kind") == "launch-duty" and status.startswith("deferred"):
+                    # A deliver window that closed inside the lane's own turn is a
+                    # boundary, not a failed delivery: hold it terminally so the
+                    # duty stays owed and fires at the lane's next stop. Measured
+                    # 2026-11-29 22:11:16-22:15:14Z on b9a383cb: the boundary was
+                    # read as a park, the runner executed the instruction, and the
+                    # claimable retry re-claimed every ~10 s (ack + receipt +
+                    # result per cycle) - a storm with runner execution standing
+                    # in for delivery, which never discharges a duty.
+                    _hold, first = hold_duty(state_dir, item, cid, thread, status,
+                                             fingerprint=f"turn:deliver:{status[:100]}",
+                                             claim=claim)
+                    silent = not first
+                    status = ("held at the turn boundary: the deliver window closed with "
+                              "the lane mid-turn; the duty stays owed and fires at its "
+                              "next stop")
+                    if isinstance(known, set):
+                        known.add(f"hold-{item}.json")
+                        known.discard(claim)
+                elif status == "verified running" and parsed.get("kind") == "launch-duty":
                     # The only other way a duty is spent: RUNNING proven on the
                     # lane itself.
                     checkpoint(
