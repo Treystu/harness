@@ -2863,10 +2863,15 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
             if (parsed.get("kind") == "launch-duty"
-                    and "mid-turn at the turn boundary" in str(error)):
+                    and ("mid-turn at the turn boundary" in str(error)
+                         or "already running" in str(error))):
                 # #295 item 2: the window closed inside the lane's own turn, so
                 # nothing is proven about delivery. Hold it and fire at the next
                 # stop; never call it a failure and never hand it to the runner.
+                # "already running; no restart input" is the same condition read
+                # by the send path: the lane is mid-turn, so the delivery is
+                # owed, not failed (measured 2026-11-29 17:47:15Z on a2170461,
+                # where this exact block parked the v3 duty 33 s after claim).
                 rearm_duty(state_dir, item, cid, thread, str(error), claim=claim,
                            state="held")
                 if isinstance(known, set):

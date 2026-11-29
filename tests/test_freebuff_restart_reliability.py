@@ -290,6 +290,23 @@ class DutyDischargeTests(unittest.TestCase):
             self.assertFalse((state / "retry-dyn-1-abc.json").exists())
             self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
 
+    def test_the_send_paths_already_running_block_is_a_hold_not_a_failure(self):
+        """Measured a2170461 17:47:15Z: the v3 duty was claimed cold and the send
+        path answered 'the requested session is already running; no restart
+        input' 33 s later, which parked it. That message IS the mid-turn case."""
+        self.assertIn("already running",
+                      "deliver: BLOCKED: the requested session is already running; "
+                      "no restart input")
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                held = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: BLOCKED: the requested session is already running; "
+                    "no restart input", claim="claim-dyn-1-abc.json", state="held")
+            self.assertEqual(held["state"], "held")
+            self.assertFalse(watch.duty_runner_executes(held))
+
     def test_a_second_runner_execution_needs_a_failure_after_the_last_one(self):
         """Otherwise the old failure keeps re-authorising executions and the
         79a6ae22 re-claim storm returns at a slower cadence."""
