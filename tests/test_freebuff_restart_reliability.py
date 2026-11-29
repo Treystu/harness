@@ -222,6 +222,14 @@ class RunnerExecutesDutyTests(unittest.TestCase):
             self.assertTrue(on_disk["runner_execute"])
             self.assertIn("idle send control", on_disk["last_error"])
 
+    def test_a_spent_duty_is_not_claimed_again_even_with_an_armed_retry(self):
+        """79a6ae22 14:47:13-14:47:44Z: the armed retry kept the executed duty
+        claimable, so eight claims each re-ran it and posted a LAUNCH RESULT."""
+        known = {"retry-dyn-1-abc.json",
+                 "parked-dyn-1-abc-2026-11-29T144713Z.json"}
+        self.assertTrue(watch.claim_settled(known, "dyn-1-abc"))
+        self.assertFalse(watch.claim_settled({"retry-dyn-1-abc.json"}, "dyn-1-abc"))
+
     def test_the_execution_record_names_the_instruction_and_the_sha_reason(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)

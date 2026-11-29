@@ -1525,13 +1525,19 @@ def claim_settled(known, item):
     2026-11-28 10:26 on #843), and a newer dispatch behind it never got a turn.
     """
     names = {str(name) for name in known or ()}
+    if any(name.startswith(f"parked-{item}-") for name in names):
+        # A park or a runner execution is terminal for this dispatch: the duty
+        # is spent. Measured 2026-11-29 14:47 on 79a6ae22, an armed retry kept
+        # the item claimable after the runner had executed it, so every claim
+        # re-executed and posted another LAUNCH RESULT (eight in 40 s).
+        return True
     if f"retry-{item}.json" in names:
         # A retry is armed only for a proven no-input attempt: the receipt
         # exists, the delivery does not.
         return False
     if f"claim-{item}.json" in names:
         return True
-    return any(name.startswith(f"parked-{item}-") for name in names)
+    return False
 
 
 def filed_on_issue(comments, dispatch_id, *, retry=False):
@@ -2455,6 +2461,14 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     marker.get("last_error") or "the lane could not be reached")
                 status = f"executed by the runner ({record['reason'][:140]})"
                 (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
+                # Terminal receipt: the runner did the duty, so this dispatch is
+                # spent and the next scan must not claim it again.
+                spent = f"parked-{item}-{_utc_stamp(datetime.now(timezone.utc))}.json"
+                checkpoint(spent, {"dispatch": cid, "thread": thread,
+                                   "state": status, "executor": "runner",
+                                   "claimed_at": _utc_stamp(claimed_at)})
+                if isinstance(known, set):
+                    known.add(spent)
             else:
                 status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
             if not runner_executes and status == "parked" and parsed.get("kind") == "launch-duty":
