@@ -176,6 +176,27 @@ class LaunchNoInputRetryTests(unittest.TestCase):
             self.assertTrue(watch._delivered(Path(folder)))
 
 
+class RunnerExecutesDutyTests(unittest.TestCase):
+    """d1f7ce66 12:21:11Z: the lane's composer could not be cleared; the duty
+    must still run, so the runner executes it and records that it did."""
+
+    def test_a_marker_with_runner_execute_is_honoured(self):
+        self.assertTrue(watch.duty_runner_executes({"runner_execute": True}))
+        self.assertFalse(watch.duty_runner_executes({"armed_at": "x"}))
+        self.assertFalse(watch.duty_runner_executes(None))
+
+    def test_the_execution_record_names_the_instruction_and_the_sha_reason(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            record = watch.execute_duty_in_runner(
+                out, 7251861405, "315608d2", "STEERING-24-7-LAUNCH\nStanding duty.",
+                "BLOCKED: clear-foreign-composer: executor failed")
+            written = json.loads((out / "runner-executed.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["executor"], "runner")
+            self.assertEqual(written["instruction_sha256"], record["instruction_sha256"])
+            self.assertIn("clear-foreign-composer", written["reason"])
+
+
 class CrossModuleImportTests(unittest.TestCase):
     def test_every_name_dispatch_imports_from_the_watch_exists(self):
         """b8601c27 11:49:11Z: 'cannot import name ISSUE' killed a delivery."""
