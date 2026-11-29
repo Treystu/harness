@@ -137,6 +137,22 @@ class LaunchDutyGrammarTests(unittest.TestCase):
         self.assertTrue(watch.launch_duty_revoked(
             comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
 
+    def test_a_duty_never_revokes_itself(self):
+        # v2's first line describes its own revocation mechanism beside its own
+        # ID; the first pinned tick read that as a revocation (#844 c.7254035472).
+        comments = [_owner_comment(LAUNCH_V2)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2",
+            filed_at="2026-11-29T06:27:01Z", duty_id=7251861405))
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+    def test_a_revocation_mention_mid_line_does_not_close_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("Sweep: LAUNCH-24-7-2026-11-28-v2 was revoked, per the ruling.", 7259999998)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
     def test_a_revocation_that_does_not_name_the_duty_does_not_close_it(self):
         comments = [_owner_comment(LAUNCH_V2)] + [
             _owner_comment("REVOCATION: some other duty, not this one.", 7259999999)]
