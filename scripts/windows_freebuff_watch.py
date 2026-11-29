@@ -1176,6 +1176,111 @@ BURN_WINDOW_BANNER = re.compile("^" + _MD_PREFIX + r"BURN\s+WINDOW\s+DISPATCH\b"
 BURN_INLINE_ACTION = re.compile(r"(?:^|\s)Action\*{0,2}:\s*\S", re.I)
 
 
+FENCE_OPEN = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*$")
+# Only an explicit block designation may reach a fence. "exactly" is NOT one:
+# a dispatch that says `send exactly "continue in full"` and later fences its
+# evidence (config, log, JSON) must never be executed with that evidence as its
+# prompt. Measured 2026-11-29 (Codex P1 on #871): `exactly` plus a later
+# "Evidence (configuration, not instructions)" fence returned the JSON as text.
+BLOCK_DESIGNATION = re.compile(
+    r"\b(?:send|type|enter|deliver)\s+the\s+(?:block|text|fence[d]?\s+block)\s+below\b"
+    r"|\bthe\s+(?:fenced\s+)?block\s+below\b"
+    r"|\bfenced\s+block\b",
+    re.I)
+QUOTED_INLINE = re.compile(r"[\"\u201c]([^\n\u201d]{3,})[\"\u201d]")
+
+
+def designated_text(body, instruction=None):
+    """The text this dispatch designates, or None when it designates none.
+
+    Two forms only, both bound to the instruction line itself:
+
+    * an inline quote on that line (``send exactly "fix the flaky test"``), and
+    * an announced block whose opener is the very next non-empty line
+      (``send the block below:`` then a fence).
+
+    A fence that appears anywhere else is evidence, never input. A quote that is
+    only the registered continuation is not a designation either - that case
+    still resolves the lane's own prompt, so the carrier is never improvised
+    from a dispatch quote.
+    """
+    if instruction is None:
+        return None
+    tail = body[instruction.end():]
+    newline = tail.find("\n")
+    line = tail if newline < 0 else tail[:newline]
+    rest = "" if newline < 0 else tail[newline + 1:]
+    inline = QUOTED_INLINE.search(line)
+    if inline is not None:
+        text = inline.group(1).strip()
+        return None if (not text or text == CONTINUATION) else text
+    if not (line.rstrip().endswith(":") or BLOCK_DESIGNATION.search(line)):
+        return None
+    lines = rest.splitlines()
+    opener = next((index for index, row in enumerate(lines) if row.strip()), None)
+    if opener is None:
+        return None
+    opening = FENCE_OPEN.match(lines[opener])
+    if opening is None:
+        return None
+    marker = opening.group(1)
+    body_lines = []
+    for row in lines[opener + 1:]:
+        if row.strip().startswith(marker[:3]) and row.strip().strip(marker[0]) == "":
+            text = "\n".join(body_lines).strip("\n")
+            return None if (not text.strip() or text.strip() == CONTINUATION) else text
+        body_lines.append(row)
+    return None
+
+
+def lane_prompt(thread, parsed):
+    """The text and standing flag for a claimed dispatch, or PromptMissing.
+
+    A dispatch that designates its own text is sent verbatim and is NOT a
+    standing restart: the lane's registered prompt is resolved only for the
+    continuation/staged-resume forms, where "continue in full" is the
+    instruction and the carrier is the lane's own registered text.
+    """
+    if parsed.get("mode") == "custom-text":
+        text = parsed["text"]
+        # Provenance is not the safety flag. A dispatch that designates its own
+        # text is still an UNATTENDED restart: it keeps the standing guards
+        # (approval read, desktop-idle hold, foreground reclaim after a verified
+        # foreground) so owner activity mid-execution holds instead of being
+        # typed over. Only the text source differs, and it is recorded as such.
+        return ({"text": text,
+                 "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                 "file": None,
+                 "lane": SESSIONS[thread][0],
+                 "source": "dispatch"}, True)
+    return standing_prompts.resolve(runtime_root(), SESSIONS[thread][0]), True
+
+
+REFUSAL_FILED = "refused-{}.json"
+
+
+def file_shape_refusal(known, cid, reason):
+    """File a refusal as a named defect the same cycle, once per dispatch.
+
+    A dispatch-shaped instruction the watch cannot read used to exist only as a
+    cause code in the heartbeat, where the oversight had to notice it. The same
+    cause is now posted once, by name, so a refusal is a filed defect and not a
+    silently dropped instruction; the checkpoint keeps it to one filing however
+    many ticks pass.
+    """
+    name = REFUSAL_FILED.format(cid)
+    if isinstance(known, set) and name in known:
+        return
+    checkpoint(name, {"dispatch": cid, "refused": reason})
+    if isinstance(known, set):
+        known.add(name)
+    issue_comment(
+        f"Vision watch refused dispatch #{cid}: {reason} - no input was sent. "
+        "Re-file the same instruction in a readable shape (a dispatch banner, an "
+        "instruction line, then the exact text to send) and it will be claimed. "
+        f"(refused {_utc_stamp(datetime.now(timezone.utc))})")
+
+
 def restart_dispatch(body):
     """Is this comment a restart dispatch, whatever banner the oversight used?
 
@@ -1418,17 +1523,6 @@ def parse_dynamic_dispatch(comment, now=None):
         instruction = BURN_INLINE_ACTION.search(body)
     if not (restart_dispatch(body) and instruction):
         return None
-    # The instruction may be wrapped mid-quote: 7122154514 writes
-    # '"continue in\nfull"'. Compare the flattened text so the required words
-    # survive a line break, while the digest stays over the comment as filed.
-    flat = re.sub(r"\s+", " ", body)
-    has_continuation = (f'"{CONTINUATION}"' in flat or f"'{CONTINUATION}'" in flat)
-    if has_continuation:
-        mode = "continuation"
-    elif STAGED_CARRIER_RESUME.search(flat):
-        mode = "staged-resume"
-    else:
-        return None
     created = comment.get("created_at")
     if created:
         created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
@@ -1443,7 +1537,34 @@ def parse_dynamic_dispatch(comment, now=None):
             "reason": "antigravity-adapter-not-calibrated",
             "filed_at": filed_at,
         }
+    # Custom oversight text is the PRIMARY claimable shape: when the dispatch
+    # designates text of its own (a fenced block or a quoted line after its
+    # instruction line), that text is what gets sent. The registered standing
+    # prompt is the timed BACKUP (the standing poll), never a replacement for an
+    # instruction the oversight actually wrote.
+    designated = designated_text(body, instruction)
     thread = _lane_thread_from_dispatch(body)
+    if designated is not None and thread and thread in SESSIONS:
+        return {
+            "kind": "restart",
+            "mode": "custom-text",
+            "comment_id": cid,
+            "thread": thread,
+            "text": designated,
+            "filed_at": filed_at,
+            "digest": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        }
+    # The instruction may be wrapped mid-quote: 7122154514 writes
+    # '"continue in\nfull"'. Compare the flattened text so the required words
+    # survive a line break, while the digest stays over the comment as filed.
+    flat = re.sub(r"\s+", " ", body)
+    has_continuation = (f'"{CONTINUATION}"' in flat or f"'{CONTINUATION}'" in flat)
+    if has_continuation:
+        mode = "continuation"
+    elif STAGED_CARRIER_RESUME.search(flat):
+        mode = "staged-resume"
+    else:
+        return None
     if not thread or thread not in SESSIONS:
         return None
     return {
@@ -1860,6 +1981,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 if retire_refusal(known, cid, reason):
                     continue
                 unclaimed[cid] = reason
+                file_shape_refusal(known, cid, reason)
             continue
         cid = parsed["comment_id"]
         if parsed["kind"] == "restart" and newest_restart.get(parsed["thread"]) != cid:
@@ -1937,7 +2059,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # before any input exists - never a bare "continue in full" improvised
         # in its place.
         try:
-            prompt = standing_prompts.resolve(runtime_root(), SESSIONS[thread][0])
+            prompt, standing = lane_prompt(thread, parsed)
         except standing_prompts.PromptMissing as error:
             parked_name = f"parked-{item}-{error.reason}.json"
             checkpoint(parked_name, {"dispatch": cid, "thread": thread, "lane": error.lane,
@@ -1986,13 +2108,14 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             mission = {
                 "thread": thread,
                 "dispatch": cid,
-                "standing": True,
+                "standing": standing,
                 "filed_at": parsed.get("filed_at") or "",
                 "phase_timeout": dynamic_phase_timeout(item),
                 "text": prompt["text"],
                 "prompt_sha256": prompt["sha256"],
                 "prompt_file": prompt["file"],
                 "prompt_lane": prompt["lane"],
+                "prompt_source": prompt.get("source") or "registry",
             }
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
