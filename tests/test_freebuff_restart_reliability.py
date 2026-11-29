@@ -185,16 +185,42 @@ class RunnerExecutesDutyTests(unittest.TestCase):
         self.assertFalse(watch.duty_runner_executes({"armed_at": "x"}))
         self.assertFalse(watch.duty_runner_executes(None))
 
-    def test_a_previous_deliver_failure_is_recognised_from_its_own_audit(self):
+    def test_a_previous_deliver_failure_is_recognised_from_its_durable_record(self):
+        """c49b10d8: the per-claim runner.jsonl held no result, so the scan saw
+        nothing. The child's own deliver/failure.json survives rotation."""
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
-            parked = state / "attempts" / "dyn-1-abc-20261129T1252"
+            parked = state / "attempts" / "dyn-1-abc-20261129T1252" / "deliver"
             parked.mkdir(parents=True)
-            (parked / "runner.jsonl").write_text(
-                '{"step_id": "result", "state": "parked: deliver: BLOCKED: deliver-when-free: "}\n',
+            (parked / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: the lane never painted an idle send control",
+                "probes": 600, "wait_seconds": 600, "at": "2026-11-29T12:52:50+00:00"}),
                 encoding="utf-8")
             self.assertTrue(watch.delivery_already_failed(state / "dyn-1-abc", state, "dyn-1-abc"))
             self.assertFalse(watch.delivery_already_failed(state / "dyn-2", state, "dyn-2"))
+
+    def test_a_per_claim_runner_log_alone_never_arms_the_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            parked = state / "attempts" / "dyn-1-abc-20261129T1303"
+            parked.mkdir(parents=True)
+            (parked / "runner.jsonl").write_text(
+                '{"kind":"result","state":"parked: deliver: BLOCKED"}\n', encoding="utf-8")
+            self.assertFalse(watch.delivery_already_failed(state / "dyn-1-abc", state, "dyn-1-abc"))
+
+    def test_the_park_step_arms_the_runner_in_the_same_step(self):
+        """c49b10d8 13:23:50Z: the timeout parked without a marker, so the next
+        claim watched the lane again. Arming happens where the park happens."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                armed = watch.arm_runner_execute(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the lane never painted an idle send control")
+            on_disk = json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))
+            self.assertTrue(watch.duty_runner_executes(armed))
+            self.assertTrue(on_disk["runner_execute"])
+            self.assertIn("idle send control", on_disk["last_error"])
 
     def test_the_execution_record_names_the_instruction_and_the_sha_reason(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -280,12 +306,20 @@ class DeliverWhenFreeTests(unittest.TestCase):
         self.assertEqual(calls, ["prepare", "send"])
 
     def test_it_refuses_by_name_when_the_lane_never_frees(self):
-        instance = self._dispatch()
-        instance.control_running = lambda frame: True
-        with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
-                self.assertRaises(RuntimeError) as caught:
-            instance.deliver_when_free(wait_seconds=0.01, poll=0)
-        self.assertIn("never painted an idle send control", str(caught.exception))
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch()
+            instance.output = Path(folder)
+            instance.control_running = lambda frame: True
+            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
+                    self.assertRaises(RuntimeError) as caught:
+                instance.deliver_when_free(wait_seconds=0.01, poll=0)
+            self.assertIn("never painted an idle send control", str(caught.exception))
+            # The child leaves the durable failure record itself, so the next
+            # claim can prove the delivery failed from state, not from a log
+            # that is truncated when that claim rotates the attempt.
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertIn("never painted an idle send control", record["reason"])
+            self.assertGreaterEqual(record["probes"], 1)
 
 
 class RetryMarkerTests(unittest.TestCase):
