@@ -2227,7 +2227,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             self.assertFalse(watch.report_claim_fault(known, RuntimeError("boom")))
         self.assertEqual(known, set())
 
-    def test_empty_autocomplete_tab_ghost_vs_real_foreign_staged_send_only(self):
+    def test_empty_autocomplete_tab_ghost_vs_real_foreign_draft_replaced(self):
         dim_img = Image.new("RGB", (1800, 1131), (40, 40, 40)) if hasattr(Image.new("RGB", (10, 10)), "paste") else None
         if dim_img is not None:
             self.assertFalse(dispatch.has_send_arrow_outline(dim_img))
@@ -2279,62 +2279,41 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
 
-        # 2. Genuine foreign staged draft (bright white Send circle present + standing=True) -> Send-only, no typing.
-        with tempfile.TemporaryDirectory() as tmp:
-            out_dir = Path(tmp) / "prepare"
-            out_dir.mkdir()
-            d2 = object.__new__(Dispatch)
-            d2.recovering = False
-            d2.scoped_input = True
-            d2.standing = True
-            d2.thread = dispatch.THREAD
-            d2.label = "Lane 1"
-            d2.project = "Harness"
-            d2.text = dispatch.CONTINUATION
-            d2.output = out_dir
-            d2.audit = Mock()
-            d2.reestablish_if_reloaded = Mock(return_value=False)
-            d2.verify_lane = Mock()
-            d2.verify_tier = Mock(return_value="paid")
-            d2.turn_running = Mock(return_value=False)
-            # Two idle reads before the click (the guard and the pre-send
-            # re-read), then the app's own queue wording after it.
-            d2.lane_busy = Mock(side_effect=[
-                (False, "the composer shows its ordinary prompt"),
-                (False, "the composer shows its ordinary prompt"),
-                (True, "the composer offers to queue")])
-            d2.locate_placeholder = Mock(return_value=None)
-            d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
-            d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
-            d2.act = Mock()
-            arrow_frame = _ArrowFrame()
-            d2.settle_view = Mock(return_value=arrow_frame)
+        # 2. Genuine foreign draft at a restart (owner ruling c.7253161952):
+        # Branch B - relay verbatim, clear, replace with the continuation, and
+        # continue to send. The old preserve-and-send-only handoff is gone.
+        d2 = object.__new__(Dispatch)
+        d2.recovering = False
+        d2.scoped_input = True
+        d2.standing = True
+        d2.thread = dispatch.THREAD
+        d2.label = "Lane 1"
+        d2.project = "Harness"
+        d2.text = dispatch.CONTINUATION
+        d2.audit = Mock()
+        d2.reestablish_if_reloaded = Mock(return_value=False)
+        d2.verify_lane = Mock()
+        d2.verify_tier = Mock(return_value="paid")
+        d2.turn_running = Mock(return_value=False)
+        d2.locate_placeholder = Mock(return_value=None)
+        d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
+        d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
+        d2.relay_composer_text = Mock(return_value="investigatep1calibrationdraftindetail")
+        d2.act = Mock()
+        d2.verify_draft = Mock()
+        arrow_frame = _ArrowFrame()
+        d2.settle_view = Mock(return_value=arrow_frame)
+        d2.frame = Mock(return_value=arrow_frame)
+        with patch.object(dispatch.time, "sleep"):
             d2.prepare_draft()
-            d2.act.assert_not_called()
-            marker = Path(tmp) / "foreign-staged-send-only.json"
-            self.assertTrue(marker.is_file())
-
-            # send_draft honors foreign-staged-send-only.json without demanding 'continue in full'.
-            d2.output = Path(tmp) / "send"
-            d2.output.mkdir()
-            d2.phase = "send"
-            d2.allow_navigation = True
-            d2.post_send = False
-            d2.routes = Mock(return_value=[f"freebuff://chat/{dispatch.THREAD}-full"])
-            d2.require_foreground = Mock(return_value=1)
-            d2.stop_visible = Mock(side_effect=[False, True])
-            d2.locate_exact_text = Mock(return_value=[700, 980])
-            d2.working_banner = Mock(return_value="3s")
-            d2.reestablish_if_reloaded = Mock(return_value=False)
-            d2.frame = Mock(return_value=arrow_frame)
-            d2.read_lines = Mock(return_value=["Investigate P1 calibration draft in detail"])
-            d2.yes = Mock()
-            d2.act = Mock()
-            with patch.object(dispatch.time, "sleep"):
-                d2.send_draft()
-            send_call = d2.act.call_args_list[-1]
-            self.assertEqual(send_call.args[0], "send-once")
-            self.assertIn("foreign staged draft preserved", send_call.args[2]["control"])
+        d2.relay_composer_text.assert_called_once()
+        self.assertEqual([c.args[0] for c in d2.act.call_args_list],
+                         ["focus-foreign-composer", "clear-foreign-composer",
+                          "focus-verified-composer", "type-continuation"])
+        branches = [c.kwargs.get("branch") for c in d2.audit.append.call_args_list
+                    if c.kwargs.get("step_id") == "composer-foreign-replaced"]
+        self.assertEqual(branches, ["B"])
+        d2.verify_draft.assert_called_once()
 
     def test_poll_dynamic_dispatches_routes_antigravity_when_calibrated(self):
         now = datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)

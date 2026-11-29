@@ -305,11 +305,30 @@ def _platform_state_lines(stdout):
     return [line.strip() for line in (stdout or "").splitlines() if line.strip().startswith("Platform state:")]
 
 
+def phase_child_env(env=None):
+    """Environment for a phase child, with the runtime home on the module path.
+
+    F10: the helper imports ``scripts.windows_freebuff_dispatch`` with ``-m``.
+    The watch is launched by Task Scheduler, whose cwd is not the runtime home,
+    so the import failed with "No module named 'scripts'" and the restart parked
+    before any input (standing-20261129-061753-315608d2). The home is placed on
+    PYTHONPATH per child, so a phase can never be decided by the caller's cwd.
+    """
+    root = str(Path(__file__).resolve().parent.parent)
+    child = {**os.environ, **(env or {})}
+    parts = [part for part in str(child.get("PYTHONPATH") or "").split(os.pathsep)
+             if part]
+    if root not in parts:
+        parts.insert(0, root)
+    child["PYTHONPATH"] = os.pathsep.join(parts)
+    return child
+
+
 def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None,
                env=None):
     """Run each phase in its own trusted child, forwarding ``env`` to it (G7 uses
     this to hand the declared launch identity to the launch phase)."""
-    child_env = {**os.environ, **(env or {})} if env else None
+    child_env = phase_child_env(env)
     for phase in phases:
         budget = _phase_deadline(phase, timeout)
         audit.append("verification", step_id=f"phase-budget-{phase}", seconds=budget)
@@ -319,7 +338,8 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                    "-Evidence", str(output / phase), *(["-Standing"] if standing else []),
                    *(["-TextFile", str(text_file)] if text_file else [])]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   env=child_env, **_hidden_subprocess_kwargs())
+                                   env=child_env, cwd=str(Path(__file__).resolve().parent.parent),
+                                   **_hidden_subprocess_kwargs())
         try:
             stdout, stderr = process.communicate(timeout=budget)
         except subprocess.TimeoutExpired as cause:
