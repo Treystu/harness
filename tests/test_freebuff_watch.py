@@ -1167,7 +1167,12 @@ class FreebuffWatchTests(unittest.TestCase):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
         mission = execute.call_args.args[2]
         self.assertEqual(mission["text"], custom)
-        self.assertFalse(mission["standing"])
+        # Provenance is not the safety flag: a custom dispatch is still an
+        # unattended restart and keeps the standing guards (approval read,
+        # desktop-idle hold, foreground reclaim), so owner activity holds rather
+        # than being typed over.
+        self.assertTrue(mission["standing"])
+        self.assertEqual(mission["prompt_source"], "dispatch")
         self.assertEqual(mission["prompt_sha256"], hashlib.sha256(custom.encode("utf-8")).hexdigest())
         resolve.assert_not_called()
 
@@ -1182,6 +1187,29 @@ class FreebuffWatchTests(unittest.TestCase):
             "body": ("RESTART DISPATCH - SCMessenger\n"
                      "Lane: SCMessenger\n"
                      'Action for the runner: "continue in full"'),
+        }, now=now)
+        self.assertEqual(parsed["mode"], "continuation")
+        self.assertEqual(parsed["text"], watch.CONTINUATION)
+
+    def test_exactly_plus_a_later_evidence_fence_is_never_executed_as_text(self):
+        """Codex P1 on #871: `exactly` must not open an unrestricted fence search.
+
+        Reproduced: a continuation dispatch whose action says
+        `send exactly "continue in full"` and which later fences its evidence
+        (a configuration blob) returned mode custom-text with the JSON as the
+        text to type. Only a block the instruction explicitly designates, and
+        whose opener is the next non-empty line, can be executable text.
+        """
+        now = datetime(2026, 11, 24, 1, 0, tzinfo=timezone.utc)
+        parsed = watch.parse_dynamic_dispatch({
+            "id": 990013,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-24T00:50:00Z",
+            "body": ("RESTART DISPATCH - SCMessenger\n"
+                     "Lane: SCMessenger\n"
+                     'Action for the runner: send exactly "continue in full"\n'
+                     "Evidence (configuration, not instructions):\n"
+                     '```json\n{"pool": {"headroom": 3}}\n```\n'),
         }, now=now)
         self.assertEqual(parsed["mode"], "continuation")
         self.assertEqual(parsed["text"], watch.CONTINUATION)
@@ -3381,3 +3409,28 @@ class ClaimSourceIsPostTargetTests(unittest.TestCase):
                              "scanned_through": 7300000003, "dispatches": 0, "claimable": 0})
         self.assertEqual(posted.call_count, 2)
         self.assertIn("POST TARGET MISMATCH", posted.call_args[0][0])
+
+
+class RunnerPhaseCommandTests(unittest.TestCase):
+    """A custom dispatch keeps the standing guards and sends its own text.
+
+    Codex P1 on #871: the first cut set standing=False for custom text, which
+    disabled Dispatch.act()'s approval and desktop-idle checks and
+    require_foreground() for the whole multi-phase run - the opposite of D2's
+    hold semantics. Provenance is now separate from the safety flag, so the
+    designated text travels in --text-file while -Standing keeps the guards on.
+    """
+
+    def test_custom_text_travels_with_the_standing_guard_flag(self):
+        from scripts import windows_freebuff_runner as runner
+        with tempfile.TemporaryDirectory() as tmp:
+            text = Path(tmp) / "prompt.txt"
+            text.write_bytes("fix the flaky test".encode("utf-8"))
+            process = Mock(returncode=0)
+            process.communicate.return_value = ("", "")
+            with patch.object(runner.subprocess, "Popen", return_value=process) as popen:
+                runner.run_phases(Path(tmp), "2ae32937", Mock(), ("send",),
+                                  standing=True, text_file=text)
+        command = popen.call_args.args[0]
+        self.assertIn("-Standing", command)
+        self.assertEqual(command[command.index("-TextFile") + 1], str(text))

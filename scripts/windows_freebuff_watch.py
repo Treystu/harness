@@ -1176,45 +1176,60 @@ BURN_WINDOW_BANNER = re.compile("^" + _MD_PREFIX + r"BURN\s+WINDOW\s+DISPATCH\b"
 BURN_INLINE_ACTION = re.compile(r"(?:^|\s)Action\*{0,2}:\s*\S", re.I)
 
 
-FENCED_BLOCK = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.S | re.M)
-QUOTED_LINE = re.compile(r"^[ \t>*-]*[\"\u201c]([^\n\u201d]{3,})[\"\u201d][ \t]*$", re.M)
+FENCE_OPEN = re.compile(r"^[ \t]*(```+|~~~+)[^\n]*$")
+# Only an explicit block designation may reach a fence. "exactly" is NOT one:
+# a dispatch that says `send exactly "continue in full"` and later fences its
+# evidence (config, log, JSON) must never be executed with that evidence as its
+# prompt. Measured 2026-11-29 (Codex P1 on #871): `exactly` plus a later
+# "Evidence (configuration, not instructions)" fence returned the JSON as text.
+BLOCK_DESIGNATION = re.compile(
+    r"\b(?:send|type|enter|deliver)\s+the\s+(?:block|text|fence[d]?\s+block)\s+below\b"
+    r"|\bthe\s+(?:fenced\s+)?block\s+below\b"
+    r"|\bfenced\s+block\b",
+    re.I)
+QUOTED_INLINE = re.compile(r"[\"\u201c]([^\n\u201d]{3,})[\"\u201d]")
 
 
 def designated_text(body, instruction=None):
     """The text this dispatch designates, or None when it designates none.
 
-    A dispatch that writes an instruction and then hands the runner text of its
-    own (a fenced block, or the quoted line that follows the instruction marker)
-    is executed with THAT text: custom oversight text is the primary claimable
-    shape. A quoted line that is only the registered continuation is not a
-    designation - that case still resolves the lane's own prompt, so the
-    carrier is never improvised from a dispatch quote.
+    Two forms only, both bound to the instruction line itself:
+
+    * an inline quote on that line (``send exactly "fix the flaky test"``), and
+    * an announced block whose opener is the very next non-empty line
+      (``send the block below:`` then a fence).
+
+    A fence that appears anywhere else is evidence, never input. A quote that is
+    only the registered continuation is not a designation either - that case
+    still resolves the lane's own prompt, so the carrier is never improvised
+    from a dispatch quote.
     """
-    start = instruction.end() if instruction is not None else 0
-    tail = body[start:]
+    if instruction is None:
+        return None
+    tail = body[instruction.end():]
     newline = tail.find("\n")
     line = tail if newline < 0 else tail[:newline]
     rest = "" if newline < 0 else tail[newline + 1:]
-    # A fenced block is read as designated text only when the instruction line
-    # itself announces a block (it ends with a colon or says "exactly" / "send
-    # the"). Dispatches also fence EVIDENCE - configs, logs, JSON - and a fence
-    # that merely appears somewhere after an instruction must never become the
-    # text a lane receives.
-    if line.rstrip().endswith(":") or re.search(r"\bexactly\b|\bsend the\b", line, re.I):
-        fenced = FENCED_BLOCK.search(rest)
-        if fenced is not None:
-            text = fenced.group(2).strip("\n")
-            if text.strip() and text.strip() != CONTINUATION:
-                return text
-    # A quoted line is a designation when it opens the instruction's own reply
-    # (the first three non-empty lines), so a quote deeper in the prose - an
-    # excerpt of the defect, a log line - is not read as the text to send.
-    for candidate in [row for row in rest.splitlines() if row.strip()][:3]:
-        quoted = QUOTED_LINE.match(candidate)
-        if quoted is not None:
-            text = quoted.group(1).strip()
-            if text and text != CONTINUATION:
-                return text
+    inline = QUOTED_INLINE.search(line)
+    if inline is not None:
+        text = inline.group(1).strip()
+        return None if (not text or text == CONTINUATION) else text
+    if not (line.rstrip().endswith(":") or BLOCK_DESIGNATION.search(line)):
+        return None
+    lines = rest.splitlines()
+    opener = next((index for index, row in enumerate(lines) if row.strip()), None)
+    if opener is None:
+        return None
+    opening = FENCE_OPEN.match(lines[opener])
+    if opening is None:
+        return None
+    marker = opening.group(1)
+    body_lines = []
+    for row in lines[opener + 1:]:
+        if row.strip().startswith(marker[:3]) and row.strip().strip(marker[0]) == "":
+            text = "\n".join(body_lines).strip("\n")
+            return None if (not text.strip() or text.strip() == CONTINUATION) else text
+        body_lines.append(row)
     return None
 
 
@@ -1228,10 +1243,16 @@ def lane_prompt(thread, parsed):
     """
     if parsed.get("mode") == "custom-text":
         text = parsed["text"]
+        # Provenance is not the safety flag. A dispatch that designates its own
+        # text is still an UNATTENDED restart: it keeps the standing guards
+        # (approval read, desktop-idle hold, foreground reclaim after a verified
+        # foreground) so owner activity mid-execution holds instead of being
+        # typed over. Only the text source differs, and it is recorded as such.
         return ({"text": text,
                  "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                  "file": None,
-                 "lane": SESSIONS[thread][0]}, False)
+                 "lane": SESSIONS[thread][0],
+                 "source": "dispatch"}, True)
     return standing_prompts.resolve(runtime_root(), SESSIONS[thread][0]), True
 
 
@@ -2094,6 +2115,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 "prompt_sha256": prompt["sha256"],
                 "prompt_file": prompt["file"],
                 "prompt_lane": prompt["lane"],
+                "prompt_source": prompt.get("source") or "registry",
             }
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
