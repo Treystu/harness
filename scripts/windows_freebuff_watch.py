@@ -1751,7 +1751,15 @@ def bind_duty_session(lane, *, dispatch=None):
 
 
 def duty_lanes_pending(state_dir):
-    """Lanes with a duty still owed, from the durable markers alone."""
+    """Lanes with a duty still owed, from the durable markers alone.
+
+    A delivered duty keeps its re-arm marker (the receipt is the evidence), so
+    counting every marker made the liveness poll treat finished work as owed and
+    restart a quiet lane for it (#882 Codex review c.4732347838). The discharge
+    receipts are the same ones ``duty_discharged`` reads, so the two agree.
+    """
+    receipts = {path.name for path in state_dir.iterdir()
+                if path.name.startswith(("delivered-", "failure-"))} if state_dir.is_dir() else set()
     lanes = {}
     for pattern in ("rearm-*.json", "retry-*.json"):
         for path in sorted(state_dir.glob(pattern)):
@@ -1760,8 +1768,12 @@ def duty_lanes_pending(state_dir):
             except (OSError, ValueError, TypeError):
                 continue
             lane = str((record or {}).get("thread") or "")
-            if lane:
-                lanes[lane] = lanes.get(lane, 0) + 1
+            if not lane:
+                continue
+            item = path.stem.split("-", 1)[1] if "-" in path.stem else path.stem
+            if duty_discharged(receipts, item):
+                continue
+            lanes[lane] = lanes.get(lane, 0) + 1
     return lanes
 
 
