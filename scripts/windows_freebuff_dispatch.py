@@ -763,6 +763,46 @@ def composer_band(size):
             width, height)
 
 
+def message_column_right(frame, *, floor=40.0, dominance=3.0, search=(0.45, 0.98)):
+    """The message column's own right edge, read from the captured frame.
+
+    The in-app browser pane is a vertical boundary: measured 2026-11-29, the
+    strongest column edge in the right half scored 105.7 while the next did
+    18.9. When no edge is that dominant - a window with the pane closed - the
+    frame's own width is the column, which is the stored layout's assumption.
+    """
+    from PIL import ImageChops, ImageStat
+
+    width, height = frame.size
+    gray = frame.convert("L")
+    band = gray.crop((0, int(height * 0.10), width, int(height * 0.90)))
+    scores = []
+    for x in range(max(1, int(width * search[0])), int(width * search[1])):
+        before = band.crop((x - 1, 0, x, band.height))
+        after = band.crop((x, 0, x + 1, band.height))
+        scores.append((ImageStat.Stat(ImageChops.difference(before, after)).mean[0], x))
+    if not scores:
+        return width
+    top_score, top_x = max(scores)
+    competing = [score for score, x in scores if abs(x - top_x) > 3]
+    if top_score < floor:
+        return width
+    if competing and top_score < dominance * max(competing):
+        return width
+    return top_x
+
+
+def send_control_region(column_right, chip_box, *, inset=16, span=71, rise=12, depth=45):
+    """The Send control's region: the end of the composer's control row.
+
+    Reconstructing it this way reproduces the measured constant on the layout
+    the stored regions were read from: column 1551 -> (1480, 1048, 1535, 1105)
+    against SEND_CONTROL's (1480, 1043, 1535, 1100).
+    """
+    return (column_right - span, chip_box[1] - rise,
+            column_right - inset, chip_box[1] + depth)
+
+
 def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34)):
     """The composer's text row, grown from its prompt line's own box."""
     left, top, right, bottom = box
@@ -3346,12 +3386,14 @@ class Dispatch:
         prompt's own center, so the click lands in the editor this lane shows
         instead of at the center of a rectangle measured on another layout.
         """
-        band = composer_band(frame.size)
         try:
+            band = composer_band(frame.size)
             lines = self.read_line_boxes("composer-prompt-band", frame, band)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
-            self.audit.append("escalation", step_id="composer-prompt-failed",
-                              reason=str(error)[:200])
+            audit = getattr(self, "audit", None)
+            if audit is not None:
+                audit.append("escalation", step_id="composer-prompt-failed",
+                             reason=str(error)[:200])
             return None
         labels = [label for label in (self._norm(known) for known in COMPOSER_PLACEHOLDERS)
                   if label]
@@ -3959,13 +4001,63 @@ class Dispatch:
             return True
         return SequenceMatcher(None, target, reading).ratio() >= 0.9
 
+    def locate_staged_text(self, frame):
+        """Find this lane's own draft line, and the row it sits on.
+
+        Returns ``(point, region)`` or None. Send runs in its own child process,
+        so the row prepare measured is not in scope there; it is measured again
+        from the frame rather than assumed from a stored strip that may be
+        reading another pane (measured 2026-11-29: that strip read
+        'loginwithbitbuclskills' while the draft sat in the composer).
+        """
+        wanted = self._norm(self.text)
+        if not wanted:
+            return None
+        try:
+            band = composer_band(frame.size)
+            lines = self.read_line_boxes("composer-staged-band", frame, band)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+            audit = getattr(self, "audit", None)
+            if audit is not None:
+                audit.append("escalation", step_id="composer-staged-failed",
+                             reason=str(error)[:200])
+            return None
+        hits = [line for line in lines if wanted in self._norm(line.get("text"))]
+        self.audit.append("extraction", step_id="composer-staged-band", band=list(band),
+                          hits=[line["text"][:60] for line in hits][:4])
+        if len(hits) != 1:
+            return None
+        box = hits[0]["box"]
+        point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
+        region = composer_text_region(box, frame.size)
+        self.audit.append("verification", step_id="composer-staged-located",
+                          box=list(box), region=list(region))
+        return point, region
+
+    def send_region(self, frame):
+        """The Send control's own region on this frame, or the stored one."""
+        located = self.locate_chip(frame)
+        if located is None:
+            return SEND_CONTROL
+        region = send_control_region(message_column_right(frame), located[1])
+        self.audit.append("verification", step_id="send-control-region",
+                          region=list(region), source="the composer's control row")
+        return region
+
     def verify_draft(self, frame):
         pointer = self.text == DISK_POINTER
         region = (644, 949, 1528, 1039) if pointer else (640, 925, 1540, 1045)
         if not pointer:
             # The row the prompt line was measured on is where this draft lands;
             # the stored rectangle assumes a layout this window may not have.
-            region = getattr(self, "composer_text_region", None) or region
+            region = getattr(self, "composer_text_region", None)
+            if region is None:
+                located = self.locate_staged_text(frame)
+                if located is not None:
+                    _, region = located
+                    self.composer_text_region = region
+            if region is None:
+                region = (640, 925, 1540, 1045)
         if pointer:
             self.locate_exact_text("read-exact-draft", frame, self.text, region, whole=True)
         elif not self.saw_text("read-exact-draft", frame, region, self.text):
@@ -4195,7 +4287,7 @@ class Dispatch:
             frame = self.verify_draft(frame)
         if self.scoped_input and not pointer and self.turn_running(frame):
             raise RuntimeError("the requested session resumed before send; no restart input")
-        region = (1439, 1040, 1487, 1105) if pointer else SEND_CONTROL
+        region = (1439, 1040, 1487, 1105) if pointer else self.send_region(frame)
         # The arrow's own pixels answer this, and they answer it exactly: the
         # outline is located in the send control's own region. Asking a model
         # first parked a staged, identity-verified draft on a 0.31 guess
@@ -4231,7 +4323,10 @@ class Dispatch:
             self.verify_session_identity()
         if self.standing:
             fresh = self.frame("pre-send-readback")
-            if (not composer_unchanged(frame.crop(COMPOSER), fresh.crop(COMPOSER))
+            # Compare the row the draft was verified on, not the whole card: an
+            # in-app pane animating inside COMPOSER is not the composer changing.
+            box = getattr(self, "composer_text_region", None) or COMPOSER
+            if (not composer_unchanged(frame.crop(box), fresh.crop(box))
                     or (not pointer and self.turn_running(fresh))):
                 raise RuntimeError("composer changed between verification and send")
         age = time.monotonic() - observed_at
