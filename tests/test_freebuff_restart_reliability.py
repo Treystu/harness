@@ -185,6 +185,17 @@ class RunnerExecutesDutyTests(unittest.TestCase):
         self.assertFalse(watch.duty_runner_executes({"armed_at": "x"}))
         self.assertFalse(watch.duty_runner_executes(None))
 
+    def test_a_previous_deliver_failure_is_recognised_from_its_own_audit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            parked = state / "attempts" / "dyn-1-abc-20261129T1252"
+            parked.mkdir(parents=True)
+            (parked / "runner.jsonl").write_text(
+                '{"step_id": "result", "state": "parked: deliver: BLOCKED: deliver-when-free: "}\n',
+                encoding="utf-8")
+            self.assertTrue(watch.delivery_already_failed(state / "dyn-1-abc", state, "dyn-1-abc"))
+            self.assertFalse(watch.delivery_already_failed(state / "dyn-2", state, "dyn-2"))
+
     def test_the_execution_record_names_the_instruction_and_the_sha_reason(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)

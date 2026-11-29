@@ -1414,6 +1414,26 @@ def duty_runner_executes(marker):
     return bool((marker or {}).get("runner_execute"))
 
 
+def delivery_already_failed(out, state_dir, item):
+    """Did a previous attempt's own audit record a delivery failure?
+
+    The deliver timeout reached the runner as a plain park on 68650b52
+    (`parked: deliver: BLOCKED: deliver-when-free: the lane never painted an
+    idle send control`), so the failure path never armed the fallback. The
+    evidence that it failed is in the attempt's own runner.jsonl, which the
+    next claim parks under attempts/ before it starts.
+    """
+    for path in sorted((state_dir / "attempts").glob(f"{item}-*/runner.jsonl"))[-3:]:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if '"step_id": "result"' in text and "deliver" in text and (
+                "BLOCKED" in text or "ImportError" in text or "FileExistsError" in text):
+            return True
+    return False
+
+
 def execute_duty_in_runner(out, cid, thread, text, reason):
     """Execute a launch duty without the lane, as the runner, and record it.
 
@@ -2411,7 +2431,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 # arrow, so an occupied lane can never spend the duty.
                 mission["phases"] = duty_phases(parsed)
                 mission["phase_timeout"] = max(int(mission.get("phase_timeout") or 0), 780)
-            if duty_runner_executes(marker):
+            runner_executes = duty_runner_executes(marker) or (
+                parsed.get("kind") == "launch-duty"
+                and delivery_already_failed(out, state_dir, item))
+            if runner_executes:
                 record = execute_duty_in_runner(
                     out, cid, thread, mission["text"],
                     marker.get("last_error") or "the lane could not be reached")
@@ -2419,7 +2442,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 (state_dir / f"retry-{item}.json").unlink(missing_ok=True)
             else:
                 status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
-            if duty_runner_executes(marker):
+            if runner_executes:
                 pass
             elif parsed["kind"] == "launch-duty" and not _delivered(out):
                 # The duty was claimed on a lane that was still turning, so no
