@@ -666,6 +666,111 @@ def tier_verdict(reading):
     return "paid"
 
 
+# A4 cure (2026-11-29, #295): the chip BOX is a layout fact, not an install
+# fact. Measured on the live window: the box calibrated on 2026-11-27
+# (925,1048,1185,1088) read "" while the chip sat at (470,1040,645,1065) - the
+# in-app browser pane had narrowed the message column, so the composer's whole
+# control row moved left. A stored rectangle cannot survive that, and parking
+# forever on an empty box is not a tier reading. A blank box now searches the
+# row the chip lives on: the model selector and the scope selector are the one
+# pair of adjacent chevron controls at the bottom of the window, and the model
+# selector is the left one.
+CHEVRON_TOKENS = frozenset({"v", "▾", "⌄", "▼", "∨"})
+CHIP_FOOTER = (0.0, 0.84, 1.0, 1.0)  # fractions of the captured window
+CHIP_MAX_GAP = 80  # px allowed between the paired controls on one row
+
+
+def footer_band(size):
+    """The band holding the composer's control row, in frame coordinates."""
+    width, height = size
+    left, top, right, bottom = CHIP_FOOTER
+    return (round(width * left), round(height * top),
+            round(width * right), round(height * bottom))
+
+
+def split_chevrons(text):
+    """Return (label, count): the text before a row's first chevron, and how
+    many chevrons the row carries. OCR sometimes merges the selector pair into
+    one line, so the count - not the last token - is what proves the shape."""
+    tokens = str(text or "").split()
+    chevrons = [index for index, token in enumerate(tokens)
+                if token.casefold() in CHEVRON_TOKENS]
+    if not chevrons:
+        return " ".join(tokens), 0
+    return " ".join(tokens[:chevrons[0]]), len(chevrons)
+
+
+def padded_box(box, size, pad=4):
+    """Grow a located box by a small margin so the next read is not clipped."""
+    left, top, right, bottom = box
+    width, height = size
+    return (max(0, left - pad), max(0, top - pad),
+            min(width, right + pad), min(height, bottom + pad))
+
+
+def same_control_row(left, right):
+    """Do two boxes share one control row and sit close enough to be a pair?"""
+    l1, t1, r1, b1 = left
+    l2, t2, r2, b2 = right
+    overlap = min(b1, b2) - max(t1, t2)
+    shortest = min(b1 - t1, b2 - t2)
+    if shortest <= 0 or overlap < 0.5 * shortest:
+        return False
+    gap = l2 - r1 if l2 >= r1 else l1 - r2
+    return abs(gap) <= CHIP_MAX_GAP
+
+
+def chip_control(lines):
+    """Pick the model chip out of the composer's control row.
+
+    Returns ``(label, box, route)`` or None. A row with one chevron control is
+    some other selector; a row with three is not this composer; two controls
+    far apart are not a pair. Only the measured shape of this app's composer
+    - the model selector immediately left of the scope selector - is accepted,
+    because a loose pick could read any UI text as a "paid" tier and let a free
+    lane through, which is the one failure A4 exists to prevent.
+    """
+    controls = []
+    for line in lines:
+        label, chevrons = split_chevrons(line.get("text"))
+        if chevrons:
+            controls.append(dict(line, label=label, chevrons=chevrons))
+    merged = [control for control in controls if control["chevrons"] > 1]
+    if len(controls) == 1 and len(merged) == 1:
+        # OCR merged the selectors into one line: the chip is its left half, and
+        # the second chevron is the proof that a second control is on the row.
+        return merged[0]["label"], merged[0]["box"], "merged-control-row"
+    if len(controls) != 2:
+        return None
+    chip, scope = sorted(controls, key=lambda control: control["box"][0])
+    if not same_control_row(chip["box"], scope["box"]):
+        return None
+    return chip["label"], chip["box"], "adjacent-control-row"
+
+
+# Same cure, same reason (measured 2026-11-29): the stored composer rectangles
+# (640,925,1540,1045) read the in-app browser pane's login notice once that pane
+# narrowed the message column, and the placeholder crop missed the prompt's own
+# first words. The composer is found by its prompt line instead, and the text
+# region is grown from the row that line was measured on.
+COMPOSER_BAND = (0.10, 0.74)  # fractions of the window: x start, y start
+
+
+def composer_band(size):
+    """The band a composer's prompt line lives in, in frame coordinates."""
+    width, height = size
+    return (round(width * COMPOSER_BAND[0]), round(height * COMPOSER_BAND[1]),
+            width, height)
+
+
+def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34)):
+    """The composer's text row, grown from its prompt line's own box."""
+    left, top, right, bottom = box
+    width, height = size
+    return (max(0, left - pad[0]), max(0, top - pad[1]),
+            min(width, right + grow_right), min(height, bottom + pad[3]))
+
+
 CHIP_CALIBRATION = Path.home() / ".harness" / "driver-watch" / "model-chip.json"
 
 
@@ -896,6 +1001,8 @@ class Dispatch:
         # re-acquired from the same geometry instead of guessing again (G3).
         self.composer_point = None
         self.composer_size = None
+        #: The composer's text row, measured from its prompt line this run.
+        self.composer_text_region = None
         self.search_point = None
         self.search_size = None
         self.allow_navigation = False
@@ -3176,7 +3283,25 @@ class Dispatch:
         reading = " ".join(lines)
         verdict = tier_verdict(reading)
         self.audit.append("verification", step_id="tier-checked", verdict=verdict,
-                          reading=reading[:80])
+                          reading=reading[:80], region=list(region))
+        note = ""
+        if verdict == "unknown" and not reading.strip():
+            # A4 cure: an empty box is the calibration's age, not the lane's
+            # tier. The chip is somewhere on this frame; read it where it is.
+            found = self.locate_chip(frame)
+            if found is None:
+                note = ("; the composer's control row was searched and held no "
+                        "unambiguous model chip")
+            else:
+                reading, box = found
+                verdict = tier_verdict(reading)
+                self.audit.append("verification", step_id="tier-checked-located",
+                                  verdict=verdict, reading=reading[:80], box=list(box))
+                if verdict != "unknown":
+                    # The box that produced a proven reading IS the calibration:
+                    # recording it turns this observation into the next tick's
+                    # fast path instead of another search.
+                    self.record_chip_calibration(box, reading, frame)
         if verdict == "free":
             raise RuntimeError(
                 "tier-unverified: the target session reads as the free tier "
@@ -3184,8 +3309,87 @@ class Dispatch:
         if verdict != "paid":
             raise RuntimeError(
                 "tier-unverified: the model chip read carries no recognizable tier "
-                f"({reading[:80]!r}); refusing to restart a lane whose tier is unknown")
+                f"({reading[:80]!r}){note}; refusing to restart a lane whose tier is unknown")
         return verdict
+
+    def locate_chip(self, frame):
+        """Find the model chip on the composer's control row, on this frame.
+
+        Returns ``(reading, box)`` or None. Never raises: a search that cannot
+        run is not a tier reading, so the gate still refuses by name rather
+        than presenting a broken search as an answer.
+        """
+        band = footer_band(frame.size)
+        try:
+            lines = self.read_line_boxes("tier-chip-locate", frame, band)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+            self.audit.append("escalation", step_id="chip-locate-failed",
+                              reason=str(error)[:200])
+            return None
+        self.audit.append("extraction", step_id="chip-locate-band", band=list(band),
+                          lines=[line["text"][:60] for line in lines][:12])
+        found = chip_control(lines)
+        if found is None:
+            return None
+        reading, box, route = found
+        self.audit.append("verification", step_id="chip-located", source=route,
+                          box=list(box), reading=reading[:80])
+        return reading, box
+
+    def locate_placeholder(self, frame):
+        """Find the composer's own prompt line and the row it sits on.
+
+        Returns ``(point, region)`` or None. Matching is by containment because
+        the app prints variants ("Type a message - added to the queue") that no
+        fixed label equals; exactly one hit is required, since two would mean
+        the band caught something that is not this composer. The point is the
+        prompt's own center, so the click lands in the editor this lane shows
+        instead of at the center of a rectangle measured on another layout.
+        """
+        band = composer_band(frame.size)
+        try:
+            lines = self.read_line_boxes("composer-prompt-band", frame, band)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+            self.audit.append("escalation", step_id="composer-prompt-failed",
+                              reason=str(error)[:200])
+            return None
+        labels = [label for label in (self._norm(known) for known in COMPOSER_PLACEHOLDERS)
+                  if label]
+        hits = [line for line in lines
+                if any(label in self._norm(line.get("text")) for label in labels)]
+        self.audit.append("extraction", step_id="composer-prompt-band", band=list(band),
+                          lines=len(lines), hits=[line["text"][:60] for line in hits][:4])
+        if len(hits) != 1:
+            return None
+        box = hits[0]["box"]
+        point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
+        region = composer_text_region(box, frame.size)
+        self.audit.append("verification", step_id="composer-prompt-located",
+                          box=list(box), region=list(region))
+        return point, region
+
+    def record_chip_calibration(self, box, reading, frame):
+        """Record the box a proven reading came from as the install's chip box.
+
+        `_calibrated_chip_box` reads this file, so a layout that moved is cured
+        for every later tick by the run that measured it. A write that fails is
+        named in the audit and never blocks the reading itself.
+        """
+        payload = {"region": [int(part) for part in padded_box(box, frame.size)],
+                   "reads": reading[:80],
+                   "measured": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                   "window": list(frame.size),
+                   "source": f"{self.output.name}/tier-chip-locate-band.png"}
+        try:
+            CHIP_CALIBRATION.parent.mkdir(parents=True, exist_ok=True)
+            CHIP_CALIBRATION.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        except OSError as error:
+            self.audit.append("escalation", step_id="chip-calibration-write",
+                              reason=str(error)[:200])
+            return False
+        self.audit.append("verification", step_id="chip-calibration",
+                          box=list(box), window=list(frame.size))
+        return True
 
     def reveal_lane_row(self, pages=4, step="reveal-lane"):
         """Bring the lane's own row into view so its selection can be read.
@@ -3711,6 +3915,38 @@ class Dispatch:
         return [(line.get("text") or "").strip()
                 for line in json.loads(result.stdout).get("lines") or []]
 
+    def read_line_boxes(self, step, frame, region, scale=2):
+        """OCR one crop and keep each line's own box, in frame coordinates.
+
+        `read_lines` answers what a fixed crop says. A search has to answer
+        where the text is, so the box must come back with the words instead of
+        being guessed from a rectangle stored days earlier.
+        """
+        left, top, right, bottom = region
+        crop = frame.crop(region)
+        crop = crop.resize((crop.width * scale, crop.height * scale))
+        path = (self.output / f"{step}-band.png").resolve()
+        self.image_ops.invert(self.image_ops.grayscale(crop)).save(path)
+        result = osal.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File",
+                           str(Path(__file__).with_name("windows_ocr_exact.ps1")),
+                           "-Path", str(path), "-ReadLines"], timeout=10)
+        if not result.ok:
+            raise RuntimeError(f"{step}: the control row could not be read")
+        lines = []
+        for line in json.loads(result.stdout).get("lines") or []:
+            words = [word for word in (line.get("words") or [])
+                     if isinstance(word.get("x"), (int, float))]
+            if not words:
+                continue
+            lines.append({
+                "text": (line.get("text") or "").strip(),
+                "box": (left + round(min(word["x"] for word in words) / scale),
+                        top + round(min(word["y"] for word in words) / scale),
+                        left + round(max(word["x"] + word.get("w", 0) for word in words) / scale),
+                        top + round(max(word["y"] + word.get("h", 0) for word in words) / scale)),
+            })
+        return lines
+
     def saw_text(self, step, frame, region, wanted):
         """Is this text on screen, allowing the slips the OCR engine makes?"""
         lines = self.read_lines(step, frame, region)
@@ -3726,6 +3962,10 @@ class Dispatch:
     def verify_draft(self, frame):
         pointer = self.text == DISK_POINTER
         region = (644, 949, 1528, 1039) if pointer else (640, 925, 1540, 1045)
+        if not pointer:
+            # The row the prompt line was measured on is where this draft lands;
+            # the stored rectangle assumes a layout this window may not have.
+            region = getattr(self, "composer_text_region", None) or region
         if pointer:
             self.locate_exact_text("read-exact-draft", frame, self.text, region, whole=True)
         elif not self.saw_text("read-exact-draft", frame, region, self.text):
@@ -4142,13 +4382,14 @@ class Dispatch:
         # a 0.53 'stop' guess on a composer the OCR could read outright).
         point = None
         placeholder = "Ask Freebuff... Use / for commands, @ for files"
-        try:
-            point = self.locate_exact_text("locate-empty-placeholder", frame, placeholder,
-                                           (646, 950, 1260, 1014))
+        located = self.locate_placeholder(frame)
+        if located is not None:
+            point, self.composer_text_region = located
+            self._placeholder_confirmed = True
             route = "placeholder"
             self.audit.append("verification", step_id="composer-placeholder-ocr",
-                              source="exact OCR, not a model choice")
-        except RuntimeError:
+                              source="the composer's own prompt line")
+        else:
             banner_lines = self.read_lines("composer-expired-banner", frame, EXPIRED_BANNER_REGION)
             staged_lines = self.read_lines("composer-staged-mission", frame, (640, 745, 1530, 1048))
             if expired_with_staged_mission(banner_lines, staged_lines):
