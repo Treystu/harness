@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -653,6 +654,36 @@ def desktop_idle():
         return True
     elapsed = (ctypes.windll.kernel32.GetTickCount() - status.dwTime) & 0xffffffff
     return elapsed >= 60_000
+
+
+def lane_in_turn():
+    """Is the lane mid-turn (the composer's stop disc), idle, or unreadable?
+
+    Measured on the standing restart path: a claim taken while the lane is
+    still turning can only complete as "already in a turn; no input sent", and
+    the at-most-once claim is then spent without a delivery. Reading the cue
+    before claiming keeps a duty waiting without spending the claim. ``None``
+    means the window could not be read; the caller keeps its old behaviour
+    rather than treating unknown as busy forever.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        from PIL import Image
+        from .windows_freebuff_capture import FreeBuffWindow, capture_window_png
+        from .windows_freebuff_dispatch import Dispatch
+
+        window = FreeBuffWindow(settle=2.0)
+        path = Path(tempfile.gettempdir()) / f"harness-lane-busy-{os.getpid()}.png"
+        try:
+            capture_window_png(window.handle, path)
+            with Image.open(path) as image:
+                return Dispatch.stop_visible(image.convert("RGB"))
+        finally:
+            path.unlink(missing_ok=True)
+    except Exception as error:
+        print(f"lane-in-turn read failed: {type(error).__name__}: {error}")
+        return None
 
 
 def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD_LIMIT_SECONDS,
@@ -1332,6 +1363,21 @@ def episode_closed(comments, comment, parsed):
     return False
 
 
+def _delivered(out):
+    """Did the runner's audit record an actual send?
+
+    The runner's already-running step is the one proven no-input outcome: the
+    session's identity was verified and its turn was still open, so nothing was
+    typed. An absent or unreadable audit is not evidence of failure, so it
+    counts as delivered and is never retried blindly.
+    """
+    try:
+        with open(out / "runner.jsonl", encoding="utf-8") as fh:
+            return not any("\"already-running\"" in line for line in fh)
+    except OSError:
+        return True
+
+
 def claim_settled(known, item):
     """Has this dispatch already been claimed, parked or resulted?
 
@@ -1343,12 +1389,16 @@ def claim_settled(known, item):
     2026-11-28 10:26 on #843), and a newer dispatch behind it never got a turn.
     """
     names = {str(name) for name in known or ()}
+    if f"retry-{item}.json" in names:
+        # A retry is armed only for a proven no-input attempt: the receipt
+        # exists, the delivery does not.
+        return False
     if f"claim-{item}.json" in names:
         return True
     return any(name.startswith(f"parked-{item}-") for name in names)
 
 
-def filed_on_issue(comments, dispatch_id):
+def filed_on_issue(comments, dispatch_id, *, retry=False):
     """Has this dispatch already been acked or resulted on the issue?
 
     Dispatches are executed by more than one channel (the runner alone under the
@@ -1359,6 +1409,10 @@ def filed_on_issue(comments, dispatch_id):
     already-executed restart - measured on #684: the SCMessenger restart
     7117989632 was acked at 7119856718 and its leg was later ruled closed.
     """
+    if retry:
+        # An armed retry means the earlier receipt names an attempt that typed
+        # nothing; it does not make the duty spoken for.
+        return False
     pattern = re.compile(
         rf"Vision (?:restart )?(?:ack|result) #{dispatch_id}\b|#{dispatch_id}\b[^\n]*ack",
         re.I)
@@ -1404,6 +1458,90 @@ def launch_dispatch(comment, now=None):
         **fields,
         "missing": [label for key, label in LAUNCH_FIELDS if not fields[key]],
     }
+
+
+LAUNCH_DUTY_BANNER = re.compile(
+    "^" + _MD_PREFIX + r"DISPATCH\s+ID:\s*LAUNCH[- ]", re.I)
+#: The oversight's standing duties write their instruction as ``INSTRUCTION:``.
+#: It is an anchor ONLY for the launch-duty parser below: an ordinary restart
+#: still needs the Action forms, so this widening cannot make an unrelated
+#: filing claimable.
+LAUNCH_INSTRUCTION = re.compile(
+    "^" + _MD_PREFIX + r"INSTRUCTION\s*:", re.I | re.M)
+#: Registry file stems that name a lane the watch can address.
+REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD}
+REVOCATION = re.compile(r"\brevok\w*", re.I)
+#: A proven no-input attempt is re-armed, not retried on every tick: the lane
+#: stays busy for as long as a turn runs, and a 2-minute retry loop would be
+#: the polling storm in another form.
+RETRY_COOLDOWN_SECONDS = 600
+
+
+def _dispatch_id(body):
+    match = re.match("\ufeff?" + _MD_PREFIX + r"DISPATCH\s+ID:\s*([^\s(]+)", body, re.I)
+    return match.group(1).rstrip(".,;:") if match else ""
+
+
+def _launch_duty_lane(body, instruction):
+    """The lane a duty names on its instruction line, e.g. ``(lane-1.md)``."""
+    tail = body[instruction.end():]
+    line = tail.splitlines()[0] if tail.splitlines() else ""
+    for stem, thread in REGISTRY_STEMS.items():
+        if re.search(rf"\b{re.escape(stem)}\.md\b", line, re.I):
+            return thread
+    for alias, thread in LANE_ALIASES:
+        if re.search(rf"\b{re.escape(alias)}\b", line, re.I):
+            return thread
+    if (thread := _lane_thread_from_dispatch(body)) is not None:
+        return thread
+    return None
+
+
+def launch_duty_revoked(comments, dispatch_id, *, filed_at=""):
+    """Has a later oversight comment revoked this duty by naming it?"""
+    if not dispatch_id:
+        return False
+    for comment in comments:
+        if not owner(comment):
+            continue
+        if (comment.get("created_at") or "") < (filed_at or ""):
+            continue
+        body = _comment_body(comment)
+        if dispatch_id in body and REVOCATION.search(body):
+            return True
+    return False
+
+
+def launch_duty(comment, now=None):
+    """Read the oversight's standing launch duty as a claimable delivery.
+
+    LAUNCH-24-7 v2 writes ``DISPATCH ID: LAUNCH-...``, then ``INSTRUCTION:
+    deliver to Lane 1 (lane-1.md), verbatim and in full, the text in the fenced
+    block ...``, then the block. Neither its banner nor its instruction matched
+    the restart grammar, so the duty that is meant to make the fleet
+    self-driving was filed as ``no-instruction`` on every heartbeat. It is its
+    own kind: a duty is not an episode restart, so a newer restart for the same
+    lane does not supersede it.
+    """
+    if not owner(comment):
+        return None
+    body = _comment_body(comment).strip()
+    if not LAUNCH_DUTY_BANNER.match(body):
+        return None
+    instruction = LAUNCH_INSTRUCTION.search(body)
+    if instruction is None:
+        return None
+    text = designated_text(body, instruction)
+    if not text:
+        return None
+    thread = _launch_duty_lane(body, instruction)
+    if thread not in SESSIONS:
+        return None
+    return {"kind": "launch-duty", "mode": "custom-text",
+            "comment_id": comment.get("id"), "thread": thread, "text": text,
+            "dispatch_id": _dispatch_id(body),
+            "filed_at": comment.get("created_at") or "",
+            "digest": hashlib.sha256(body.encode("utf-8")).hexdigest()}
 
 
 def _claim_launch(parsed, known, state_dir):
@@ -1510,6 +1648,9 @@ def parse_dynamic_dispatch(comment, now=None):
             "filed_at": filed_at,
             "digest": digest,
         }
+    duty = launch_duty(comment, now=now)
+    if duty is not None:
+        return duty
     launch = launch_dispatch(comment, now=now)
     if launch is not None:
         return launch
@@ -2000,6 +2141,18 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # still treated Lane 1 restarts as claimable.
             skipped_verdict(known, parsed, "the operator cancelled this lane at the control surface")
             continue
+        if parsed["kind"] == "launch-duty" and launch_duty_revoked(
+                comments, parsed.get("dispatch_id") or "",
+                filed_at=parsed.get("filed_at") or ""):
+            skipped_verdict(known, parsed, "the oversight revoked this duty by name")
+            continue
+        if parsed["kind"] in {"restart", "launch-duty"} and lane_in_turn() is True:
+            # A claim taken mid-turn can only complete as "already in a turn; no
+            # input sent", which spends the at-most-once claim without a
+            # delivery. Wait for the release instead.
+            heartbeat(known, f"deferring #{cid}: `{parsed['thread']}` is in a turn",
+                      current_evidence())
+            return "deferred"
         if parsed["kind"] == "launch":
             if _claim_launch(parsed, known, state_dir):
                 return True
@@ -2013,7 +2166,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # (advances 0.52, destructive 0.21, confidence 0.31), so retry
             # authority is oversight's to grant, not this code's to assume.
             continue
-        if parsed["kind"] == "restart" and filed_on_issue(comments, cid):
+        retry_armed = (state_dir / f"retry-{item}.json").exists()
+        if retry_armed:
+            try:
+                armed_at = json.loads(
+                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8")
+                ).get("armed_at") or ""
+                if armed_at and (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() < RETRY_COOLDOWN_SECONDS:
+                    continue
+            except (OSError, ValueError, TypeError):
+                pass
+        if (parsed["kind"] == "restart" and filed_on_issue(comments, cid)) or (
+                parsed["kind"] == "launch-duty"
+                and filed_on_issue(comments, cid, retry=retry_armed)):
             # Already executed through another channel: claim nothing, send
             # nothing, and file no duplicate verdict.
             continue
@@ -2120,6 +2285,17 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
             status = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
+            if parsed["kind"] == "launch-duty" and not _delivered(out):
+                # The duty was claimed on a lane that was still turning, so no
+                # text reached it. Re-arm it instead of spending the claim.
+                status = "deferred: the lane was already in a turn; no input sent (retry armed)"
+                checkpoint(f"retry-{item}.json", {
+                    "dispatch": cid, "thread": thread,
+                    "armed_at": _utc_stamp(datetime.now(timezone.utc))})
+                if isinstance(known, set):
+                    known.add(f"retry-{item}.json")
+                    known.discard(claim)
+                (state_dir / claim).unlink(missing_ok=True)
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": cid, "thread": thread, "state": str(error)})
             issue_comment(f"Vision watch desktop interlock #{cid} / `{thread}`. {error}")
@@ -2149,6 +2325,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             f"Vision watch result #{cid} / `{thread}`: {status} "
             f"(filed {parsed.get('filed_at') or 'unknown'}, claimed {_utc_stamp(claimed_at)}, "
             f"completed {_utc_stamp(completed_at)}; pickup {pickup_text}, execution {execution_s}s).")
+        if parsed["kind"] == "launch-duty":
+            # The launch duty is the fleet's own work item: its result belongs
+            # on the mission tracker, not only on the dispatch channel.
+            pin = driver_runtime_home.read_pin(runtime_root()) or {}
+            api("repos/Treystu/harness/issues/295/comments", method="POST",
+                body={"body": (
+                    f"Vision LAUNCH RESULT #{cid} `{parsed.get('dispatch_id') or ''}` / "
+                    f"`{thread}`: {status}. Deployed SHA `{pin.get('sha') or 'unpinned'}` "
+                    f"(runtime home `{runtime_root().name}`). filed "
+                    f"{parsed.get('filed_at') or 'unknown'}, claimed "
+                    f"{_utc_stamp(claimed_at)}, completed {_utc_stamp(completed_at)}; "
+                    f"pickup {pickup_text}, execution {execution_s}s. Attested by the "
+                    "runtime home's own claim/result checkpoints and runner.jsonl.")})
         return True
     return False
 
