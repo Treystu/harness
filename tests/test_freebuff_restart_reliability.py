@@ -314,6 +314,126 @@ class DutyDischargeTests(unittest.TestCase):
                 state / item, state, item, since="2026-11-29T07:00:00Z"))
 
 
+class SessionOfRecordTests(unittest.TestCase):
+    """#295 item 4: v2 executed against the retired session 315608d2 because a
+    lane's identity was a static map. The registry is written from the app's own
+    evidence and re-verified at every claim."""
+
+    def _registry(self, folder):
+        return patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(Path(folder) / "reg.json")})
+
+    def test_the_first_binding_is_recorded_from_local_evidence(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid",
+                             return_value="aaaa1111-2222-3333-4444-555566667777"):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "aaaa1111-2222-3333-4444-555566667777")
+            self.assertIn("local evidence", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"], bound)
+            self.assertEqual(watch.session_of_record("315608d2")["source"],
+                             "local-storage-first-binding")
+
+    def test_a_rotated_session_holds_the_duty_instead_of_binding_it(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="bbbb9999-2222-3333-4444-555566667777"):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound, "")
+            self.assertIn("rotated", detail)
+            self.assertIn("aaaa1111 -> bbbb9999", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"][:8], "bbbb9999")
+
+    def test_a_stable_session_binds_from_the_registry_when_storage_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid", return_value=None):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound[:8], "aaaa1111")
+            self.assertIn("registry", detail)
+
+    def test_no_session_evidence_anywhere_holds_rather_than_guesses(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid", return_value=None):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "")
+            self.assertIn("no session of record", detail)
+
+
+class LaneLivenessRestartTests(unittest.TestCase):
+    """#295 item 3: repo stillness is not lane liveness. A stopped lane with a
+    duty still owed restarts in place, with no dispatch filed."""
+
+    def test_pending_duties_are_counted_per_lane_from_durable_markers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-2-def.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-3-ghi.json").write_text(
+                json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
+            (state / "parked-dyn-4-jkl-x.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state),
+                             {"315608d2": 2, "9ecc3453": 1})
+
+    def test_an_unreadable_composer_is_never_a_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "run_phases", side_effect=RuntimeError("no window")):
+                self.assertEqual(watch.lane_liveness("315608d2", state)["state"],
+                                 "unreadable")
+
+    def test_a_stopped_lane_with_a_duty_fires_the_standing_restart_and_names_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "require_driver_runtime"), \
+                    patch.object(watch, "desktop_idle", return_value=True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "guard_approval"), \
+                    patch.object(watch, "execute", return_value=True) as fired, \
+                    patch.object(watch, "heartbeat") as beat, \
+                    patch.object(watch, "checkpoint"), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "current_evidence", return_value={}):
+                outcome = watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]})
+            self.assertTrue(outcome)
+            fired.assert_called_once()
+            self.assertEqual(fired.call_args[0][2]["thread"], "315608d2")
+            self.assertTrue(fired.call_args[0][2]["skip_pre_ack"])
+            message = beat.call_args[0][1]
+            self.assertIn("standing restart fired", message)
+            self.assertIn("315608d2", message)
+            self.assertIn("no dispatch filed", message)
+
+    def test_a_running_lane_never_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "running"}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "execute") as fired:
+                self.assertFalse(watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]}))
+            fired.assert_not_called()
+
+
 class CrossModuleImportTests(unittest.TestCase):
     def test_every_name_dispatch_imports_from_the_watch_exists(self):
         """b8601c27 11:49:11Z: 'cannot import name ISSUE' killed a delivery."""
