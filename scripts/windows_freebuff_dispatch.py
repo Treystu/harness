@@ -4311,7 +4311,13 @@ class Dispatch:
         steer. The filing is a precondition of the clear, so a failed relay
         raises and the lane parks rather than typing.
         """
-        from .windows_freebuff_watch import ISSUE, issue_comment
+        # Import the module, not names: 'ISSUE' was imported here for months
+        # without existing on the watch, and the first run that reached this
+        # relay died with ImportError 36 s after the lane went idle (measured
+        # b8601c27, 11:49:11Z). A missing optional constant is not a reason to
+        # abandon a run that has already read the owner's text.
+        from . import windows_freebuff_watch as watch_module
+        issue_comment = watch_module.issue_comment
 
         reading = " ".join(written)
         excerpt = self._norm(reading)[:400]
@@ -4326,7 +4332,8 @@ class Dispatch:
             "If this was the owner's draft, say so here: the text is preserved in "
             "this comment, and A1 parks on anything that reads as a person's writing.")
         self.audit.append("verification", step_id="composer-text-relayed", sha256=sha,
-                          excerpt=excerpt[:120], issue=ISSUE,
+                          excerpt=excerpt[:120],
+                          issue=getattr(watch_module, "ISSUE", None),
                           source="relay-before-clear")
         return excerpt
 
@@ -5063,7 +5070,9 @@ def main():
     key = os.environ.pop("TYPESAFE_API_KEY", "")
     if not key:
         parser.error("the trusted child needs the existing TypeSafe key")
-    args.evidence.mkdir()
+    # A phase re-run inside one claim must not park on its own evidence dir
+    # (measured b8601c27 11:50:19: FileExistsError on '.../deliver').
+    args.evidence.mkdir(parents=True, exist_ok=True)
     dispatch = Dispatch(args.evidence, key, thread=args.thread, scoped_input=args.scoped_input,
                         standing=args.standing)
     if args.text_file:

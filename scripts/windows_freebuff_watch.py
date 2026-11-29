@@ -1395,6 +1395,20 @@ def _rotate_attempt(out, state_dir, item):
         return None
 
 
+def stale_attempt(out, state_dir, item):
+    """Park a previous claim's evidence so the new claim starts clean.
+
+    A claim that died without a result leaves its phase directories behind, and
+    the next claim's child creates them exclusively: measured on b8601c27
+    (11:50:16 and 11:50:33), two claims parked instantly with FileExistsError on
+    '.../deliver' because the 11:46 claim never wrote a result. The evidence is
+    parked under attempts/, never deleted.
+    """
+    if (out / "runner.jsonl").exists():
+        return _rotate_attempt(out, state_dir, item)
+    return None
+
+
 def retry_ready(marker):
     """May a re-armed item claim now?
 
@@ -2340,6 +2354,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             f"(filed {parsed.get('filed_at') or 'unknown'}); executing now.")
         out = state_dir / item
         try:
+            stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
             mission = {
                 "thread": thread,
@@ -2398,7 +2413,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 (state_dir / claim).unlink(missing_ok=True)
                 status = f"deferred: {error} (retry armed)"
             else:
-                status = f"parked after claim: {error}"
+                # A failed claim must back off: without a marker the next scan
+                # finds the claim file gone and claims again, which on b8601c27
+                # produced a claim every 17 s for four minutes, each posting
+                # three comments (measured 11:49:51-11:53:00).
+                armed = {"dispatch": cid, "thread": thread,
+                         "armed_at": _utc_stamp(datetime.now(timezone.utc))}
+                _write_local(state_dir, f"retry-{item}.json", armed)
+                checkpoint(f"retry-{item}.json", armed)
+                if isinstance(known, set):
+                    known.add(f"retry-{item}.json")
+                    known.discard(claim)
+                (state_dir / claim).unlink(missing_ok=True)
+                status = f"parked after claim: {error} (retry armed)"
             issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
         finally:
             _clear_comments_etag()
