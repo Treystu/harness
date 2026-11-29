@@ -3389,6 +3389,22 @@ class Dispatch:
                           box=list(box), reading=reading[:80])
         return reading, box
 
+    def frame_composer_band(self, frame):
+        """The composer's band clipped to the message column's own edge.
+
+        Measured 2026-11-29 on the live window: the composer's line reads at 3x
+        only when the crop stops at the column edge (1251). Across the full
+        width the in-app browser pane's login card takes the OCR engine's
+        attention and the composer text is never returned at all, which is the
+        same pane that read as 'loginwithbitbuclskills' for the draft.
+        """
+        left, top, right, bottom = composer_band(frame.size)
+        try:
+            edge = message_column_right(frame)
+        except (AttributeError, TypeError, ValueError):
+            edge = right
+        return (left, top, min(right, edge), bottom)
+
     def prompt_hit(self, frame, step="composer-prompt-band"):
         """The composer's own prompt line, or None unless it is exactly one hit.
 
@@ -3398,8 +3414,11 @@ class Dispatch:
         not this composer.
         """
         try:
-            band = composer_band(frame.size)
-            lines = self.read_line_boxes(step, frame, band)
+            band = self.frame_composer_band(frame)
+            # 3x, not 2x: measured 2026-11-29 on the live window, the composer's
+            # own line reads as 'continue in ful(' at 3x and not at all at 2x,
+            # and a placeholder that is not read parks the prepare phase.
+            lines = self.read_line_boxes(step, frame, band, scale=3)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
             audit = getattr(self, "audit", None)
             if audit is not None:
@@ -4088,8 +4107,10 @@ class Dispatch:
         if not wanted:
             return None
         try:
-            band = composer_band(frame.size)
-            lines = self.read_line_boxes("composer-staged-band", frame, band)
+            band = self.frame_composer_band(frame)
+            # Same measurement as prompt_hit: the draft line is read at 3x in a
+            # band that stops at the message column.
+            lines = self.read_line_boxes("composer-staged-band", frame, band, scale=3)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
             audit = getattr(self, "audit", None)
             if audit is not None:

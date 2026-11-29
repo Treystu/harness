@@ -1454,6 +1454,17 @@ class BusyLaneDeferralTests(unittest.TestCase):
                 image.putpixel((1190, y), (18, 18, 18))
         return image
 
+    def test_the_composer_band_stops_at_the_message_column(self):
+        """Measured 2026-11-29: across the full width the pane takes the OCR read."""
+        from PIL import Image
+        image = Image.new("RGB", (1800, 1131), (250, 248, 245))
+        for x in range(1251, 1800):
+            for y in range(0, 1131):
+                image.putpixel((x, y), (32, 32, 32))
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        self.assertEqual(dispatch.frame_composer_band(image)[2], 1251)
+
     def test_a_staged_draft_reads_the_stop_disc_as_a_running_lane(self):
         """The placeholder is gone once the draft is staged, so the control answers.
 
