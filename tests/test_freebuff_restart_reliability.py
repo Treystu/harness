@@ -804,6 +804,10 @@ class DeliverWhenFreeTests(unittest.TestCase):
         from PIL import Image
         blank = Image.new("RGB", (1800, 1131), (252, 250, 248))
         instance.frame = lambda step: blank
+        # The own-draft probe reads an empty input band: nothing of this
+        # dispatch's is in the editor on these fixtures.
+        instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
+        instance.read_lines = Mock(return_value=[])
         return instance
 
     def test_a_mid_turn_surface_never_prepares_or_sends(self):

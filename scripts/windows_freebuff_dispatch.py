@@ -4065,6 +4065,14 @@ class Dispatch:
         surface it cannot verify ends in a terminal named fault, not a retry.
         """
         budget = min(float(wait_seconds), DELIVER_BOUNDARY_SECONDS)
+        # A previous attempt of this same duty can leave its typed prompt in the
+        # editor when it parks after drafting. That draft is ours, not a foreign
+        # one: adopt (clear) it, or every later attempt refuses FOREIGN_TEXT.
+        try:
+            self.adopt_own_draft()
+        except (RuntimeError, OSError) as error:
+            self.audit.append("escalation", step_id="own-draft-check-failed",
+                              reason=str(error)[:200])
         receipt = self.surface_preflight(budget=budget, poll=poll,
                                          await_boundary=True,
                                          accept_queue=queue_when_busy)
@@ -4076,9 +4084,51 @@ class Dispatch:
                 self.queue_submit()
             else:
                 self.send_draft()
+        except RuntimeError:
+            # Leave the lane as it was found: a typed draft that failed its own
+            # verification is cleared by name rather than left blocking the next
+            # attempt (measured 10:22Z on 80951801: duty -03's draft made duty
+            # -04 refuse it as FOREIGN_TEXT).
+            try:
+                self.clear_own_draft()
+            except (RuntimeError, OSError) as error:
+                self.audit.append("escalation", step_id="own-draft-cleanup-failed",
+                                  reason=str(error)[:200])
+            raise
         finally:
             self.require_empty_surface = False
             self.queue_ok = False
+
+    def own_draft_visible(self, frame=None):
+        """Does the input hold a window of this dispatch's own approved text?"""
+        try:
+            frame = frame if frame is not None else self.frame("own-draft-check")
+            band = self.input_text_region(frame, "own-draft-input")
+            reading = self._norm(" ".join(self.read_lines("own-draft", frame, band)))
+        except (RuntimeError, OSError):
+            return False
+        target = self._norm(getattr(self, "text", ""))
+        if not reading or len(reading) < 40 or not target:
+            return False
+        if reading in target:
+            return True
+        if len(target) > len(reading):
+            return SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9
+        return False
+
+    def clear_own_draft(self):
+        """Clear a draft this dispatch typed, after verifying it is ours."""
+        if not self.own_draft_visible():
+            return False
+        self.audit.append("verification", step_id="own-draft-adopted",
+                          source="a window of the approved text in the input")
+        self.clear_composer("own-draft-clear",
+                            {"control": f"{getattr(self, 'label', 'lane')} composer"})
+        return True
+
+    def adopt_own_draft(self):
+        """Resume a delivery whose own earlier attempt left its draft behind."""
+        return self.clear_own_draft()
 
     def queue_submit(self, step="queue-submit"):
         """Submit the staged prompt into a running turn with the Return key.
