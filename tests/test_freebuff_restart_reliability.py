@@ -750,6 +750,8 @@ class PinRefreshTests(unittest.TestCase):
         stack.enter_context(patch.object(watch, "_driver_checkout", return_value=Path(folder)))
         stack.enter_context(patch.object(watch, "_checkout_head", return_value=sha))
         stack.enter_context(patch.object(
+            watch, "_head_reachable_from_origin_main", return_value=True))
+        stack.enter_context(patch.object(
             watch.driver_runtime_home, "read_pin", return_value={"sha": sha}))
         stack.enter_context(patch.object(
             watch.driver_runtime_home, "verify", return_value=verified))
@@ -786,6 +788,53 @@ class PinRefreshTests(unittest.TestCase):
                 old, new, adopted = watch.refresh_runtime_pin(force=True)
                 self.assertEqual(str(old), str(new))
                 self.assertEqual(adopted, "")
+
+    def test_an_unmerged_head_is_refused_by_name_and_never_adopted(self):
+        """R13 (#295): the checkout was left on `aa7c3ada` and adoption pinned
+        that unmerged commit for ~18 minutes. A verified home is not enough: the
+        commit must be on origin/main, and the refusal names itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            old_sha, new_sha = "a" * 40, "b" * 40
+            homes = self._homes(folder, old_sha, new_sha)
+            with self._pin_patches(folder, homes, new_sha, (True, "")):
+                with patch.object(watch, "_head_reachable_from_origin_main",
+                                  return_value=False):
+                    old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(str(old), str(new))
+                self.assertEqual(adopted, "")
+                self.assertNotEqual(os.environ["HARNESS_DRIVER_RUNTIME_ROOT"],
+                                    str(homes / new_sha[:12]))
+            log = (Path(folder) / "pin-refresh.log").read_text(encoding="utf-8")
+            self.assertIn("refused " + new_sha[:12], log)
+            self.assertIn("not reachable from origin/main", log)
+
+    def test_reachability_is_read_from_git_not_assumed(self):
+        """The gate is `git merge-base --is-ancestor`, so a merged pin adopts
+        and an unmerged HEAD does not, on a real repository."""
+        import shutil
+        import subprocess
+
+        if shutil.which("git") is None:
+            self.skipTest("deps: git is required to read reachability")
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder) / "checkout"
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            identity = ("-c", "user.email=ci@example.invalid", "-c", "user.name=ci")
+            git(*identity, "commit", "-q", "--allow-empty", "-m", "merged")
+            merged = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", merged)
+            git(*identity, "commit", "-q", "--allow-empty", "-m", "unmerged")
+            unmerged = git("rev-parse", "HEAD")
+            self.assertTrue(watch._head_reachable_from_origin_main(repo, merged))
+            # The re-test after the targeted fetch also fails: a temp repo has
+            # no reachable remote, so the unmerged commit stays refused.
+            self.assertFalse(watch._head_reachable_from_origin_main(repo, unmerged))
 
 
 class DeliverWhenFreeTests(unittest.TestCase):
