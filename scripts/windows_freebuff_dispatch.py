@@ -9,6 +9,7 @@ import json
 import os
 import re
 import time
+import traceback
 from difflib import SequenceMatcher
 from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
@@ -215,6 +216,26 @@ SURFACE_COMPOSER_ROW = (640, 950, 1265, 1035)
 #: wrong read instead of being reported as foreign composer text.
 PANE_BLEED_MARKERS = ("bitbucket", "logingithub", "loggingin", "recaptcha",
                       "saasagreement", "privacy policy")
+#: Copy that only the client's own Sponsored card carries (R1, #295
+#: c.7265897201). The owner identified "Log in with Bitbl Skills..." as an ad
+#: rendered directly above the composer: a read that captures it is a MISREAD
+#: of the ad surface, not a foreign draft in the input, and select-all+delete
+#: can never clear it. Rotating copy means no marker list can enumerate the
+#: ads - which is why the cure is the anchored read - so this list only names
+#: the class when a contaminated sample still reaches the classifier.
+AD_SURFACE_MARKERS = ("bitbl", "sponsored", "advertisement", "promoted")
+#: The input band is derived from an anchor the app itself draws - its prompt
+#: line, or failing that its control row - and never grows above that anchor:
+#: the Sponsored card sits directly above the composer, so an upward-growing
+#: band re-admits the ad copy this read exists to exclude.
+INPUT_BAND_PAD = (12, 6, 12, 24)
+INPUT_BAND_GROW_RIGHT = 420
+#: A control-row anchor puts the input band this far above the control's top,
+#: measured on the 2026-11-30 capture (text row 950-1035, control row from
+#: 1043). It is the fallback for a composer whose own prompt line is hidden by
+#: a draft, never the primary read.
+INPUT_ROW_HEIGHT = 93
+INPUT_ROW_GAP = 8
 #: Text the app itself prints while a turn runs.
 RUNNING_TEXT_MARKERS = ("stopmission", "workingfor")
 UI_PROBE_BUDGET_SECONDS = 20.0
@@ -735,12 +756,18 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
             control = "absent"
     squashed = squash_text(text)
     pane = [marker for marker in PANE_BLEED_MARKERS if squash_text(marker) in squashed]
+    ad = [marker for marker in AD_SURFACE_MARKERS if squash_text(marker) in squashed]
     running_text = [marker for marker in RUNNING_TEXT_MARKERS if marker in squashed]
     placeholder = next(
         (entry for entry in COMPOSER_PLACEHOLDERS
          if squash_text(entry)[:18] and squash_text(entry)[:18] in squashed), None)
     if pane:
         composer = "pane-bleed"
+    elif ad:
+        # The client's ad surface, not the input: its copy rotates, so a
+        # delivery must never be refused as FOREIGN_TEXT for it (R1,
+        # #295 c.7265897201).
+        composer = "ad-surface"
     elif running_text:
         composer = "lane-running"
     elif placeholder is not None or not squashed:
@@ -748,7 +775,8 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
     else:
         composer = "occupied"
     return {"control": control, "warm": warm, "composer": composer,
-            "placeholder": placeholder, "pane": pane, "running_text": running_text,
+            "placeholder": placeholder, "pane": pane, "ad": ad,
+            "running_text": running_text,
             "text": str(text or "")[:240], "sha256": digest,
             "size": list(frame.size)}
 
@@ -961,12 +989,58 @@ def send_control_region(column_right, chip_box, *, inset=16, span=71, rise=12, d
             column_right - inset, chip_box[1] + depth)
 
 
-def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34)):
-    """The composer's text row, grown from its prompt line's own box."""
+def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34),
+                         card_right=COMPOSER_CARD_RIGHT):
+    """The composer's text row, grown from its prompt line's own box.
+
+    The right edge stops at the composer card's own edge: the adjacent pane and
+    the client's ad slot live outside it, and a strip that crosses the edge is
+    what read 'loginwithbitbuclskills' as composer text (R1, #295 c.7265897201).
+    """
     left, top, right, bottom = box
     width, height = size
     return (max(0, left - pad[0]), max(0, top - pad[1]),
-            min(width, right + grow_right), min(height, bottom + pad[3]))
+            min(width, card_right, right + grow_right), min(height, bottom + pad[3]))
+
+
+def clip_to_card(region, card_right=COMPOSER_CARD_RIGHT):
+    """A stored rectangle, clipped to the composer card's own right edge.
+
+    Used only where no semantic anchor could be read: even then the sample can
+    never reach the pane or the ad column (R1, #295 c.7265897201).
+    """
+    left, top, right, bottom = region
+    return (left, top, min(right, card_right), bottom)
+
+
+def input_band_from_anchor(box, size, *, card_right=COMPOSER_CARD_RIGHT,
+                           grow_right=INPUT_BAND_GROW_RIGHT, pad=INPUT_BAND_PAD):
+    """The input element's own band, anchored on something the app draws.
+
+    ``box`` is the anchor's own box - the composer's prompt line when it is
+    readable, otherwise its control row. The band never starts above the
+    anchor: the client's Sponsored card is rendered directly above the
+    composer, so any band that grows upward samples the ad instead of the input
+    (R1, #295 c.7265897201).
+    """
+    left, top, right, bottom = box
+    width, height = size
+    return (max(0, left - pad[0]), max(0, top - pad[1]),
+            min(width, card_right, right + grow_right), min(height, bottom + pad[3]))
+
+
+def input_row_band(control_box, size, *, card_right=COMPOSER_CARD_RIGHT,
+                   height=INPUT_ROW_HEIGHT, gap=INPUT_ROW_GAP):
+    """The input band derived from the composer's control row.
+
+    The fallback anchor for a composer whose own prompt line is hidden by a
+    draft: the control row is drawn by the app, sits inside the card, and is
+    below the Sponsored card, so the band it derives still isolates the input.
+    """
+    width, _height = size
+    bottom = max(0, int(control_box[1]) - gap)
+    top = max(0, bottom - height)
+    return (max(0, COMPOSER[0]), top, min(width, card_right), bottom)
 
 
 CHIP_CALIBRATION = Path.home() / ".harness" / "driver-watch" / "model-chip.json"
@@ -1174,8 +1248,13 @@ class UIUnreadable(RuntimeError):
     recorded with it, so the duty is held by name instead of retried.
     """
 
-    def __init__(self, check, detail, observed=None, budget=None):
+    def __init__(self, check, detail, observed=None, budget=None, refusal_class=""):
         self.check = str(check)
+        #: The taxonomy the owner ordered on #295 c.7265897201: AD_SURFACE (a
+        #: sample contaminated by the client's ad copy), FOREIGN_TEXT (a real
+        #: draft in the input), LOGIN_WALL (kept as a class), plus the surface
+        #: states that are neither.
+        self.refusal_class = str(refusal_class)
         self.observed = dict(observed or {})
         self.budget = budget
         super().__init__(f"ui-unreadable: {self.check}: {detail}")
@@ -3594,8 +3673,12 @@ class Dispatch:
         run is not a tier reading, so the gate still refuses by name rather
         than presenting a broken search as an answer.
         """
-        band = footer_band(frame.size)
         try:
+            # A frame without a size (a stub, or a window that closed) is not a
+            # tier reading: the failure is caught below, never raised as a crash
+            # out of the locator (R1's control-row fallback asks this during a
+            # delivery read).
+            band = footer_band(frame.size)
             lines = self.read_line_boxes("tier-chip-locate", frame, band)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
             self.audit.append("escalation", step_id="chip-locate-failed",
@@ -3717,15 +3800,73 @@ class Dispatch:
         except OSError:
             pass
 
-    def _surface_fault(self, check, reading, probes, budget, detail):
-        record = {"fault": "UI_UNREADABLE", "check": check, "detail": detail,
+    def _surface_fault(self, check, reading, probes, budget, detail,
+                       refusal_class=""):
+        record = {"fault": "UI_UNREADABLE", "check": check,
+                  # The refusal taxonomy is the owner's (#295 c.7265897201): a
+                  # contaminated sample is AD_SURFACE, a real draft in the input
+                  # is FOREIGN_TEXT, and neither is inferred from the other.
+                  "refusal_class": refusal_class, "detail": detail,
                   "probes": probes, "budget_seconds": budget,
                   "observed": reading,
                   "at": datetime.now(timezone.utc).isoformat()}
         self._surface_record("failure.json", record)
         self.audit.append("verification", step_id="ui-unreadable", check=check,
-                          probes=probes, observed=reading)
-        return UIUnreadable(check, detail, reading, budget)
+                          refusal_class=refusal_class, probes=probes,
+                          observed=reading)
+        return UIUnreadable(check, detail, reading, budget,
+                            refusal_class=refusal_class)
+
+    def locate_input_band(self, frame, step="composer-input-locate"):
+        """Locate the composer's input element and return its own band (R1).
+
+        Semantic first: the composer's rendered prompt line is the app saying
+        where its input is, and the band derived from it stops at the card's
+        edge and never reaches above the line. A draft hides the prompt, so the
+        fallback anchor is the composer's own control row - also drawn by the
+        app, also below the Sponsored card. When neither anchor can be read the
+        read is refused by name: the stored rectangle is never a substitute,
+        because a rectangle read off one layout is exactly what sampled the ad
+        (measured 2026-11-29/30; #295 c.7265897201).
+
+        Returns ``(band, source)``; raises ``UIUnreadable('input-unlocated')``.
+        """
+        hit = self.prompt_hit(frame, step=f"{step}-prompt")
+        if hit is not None:
+            band = input_band_from_anchor(hit["box"], frame.size)
+            source = "prompt-line"
+        else:
+            chip = self.locate_chip(frame)
+            if chip is None:
+                raise UIUnreadable(
+                    "input-unlocated",
+                    "the composer's input element could not be located: neither its "
+                    "prompt line nor its control row was readable on this frame, so "
+                    "the input was not read and no stored rectangle was used",
+                    refusal_class="MISREAD")
+            band = input_row_band(chip[1], frame.size)
+            source = "control-row"
+        self.audit.append("verification", step_id="composer-input-located",
+                          band=list(band), source=source)
+        return band, source
+
+    def input_text_region(self, frame, step="composer-input"):
+        """The input's band on this frame, card-clipped when it cannot be located.
+
+        The fallback can never cross the card's right edge, so an unlocated
+        layout still cannot sample the pane or the ad slot; the escalation is
+        recorded so the miss is named rather than silent.
+        """
+        try:
+            region, source = self.locate_input_band(frame, step=step)
+        except UIUnreadable as error:
+            region, source = clip_to_card(COMPOSER_TEXT), "unlocated"
+            self.audit.append("escalation", step_id=f"{step}-unlocated",
+                              reason=str(error)[:200])
+        self.composer_text_region = region
+        self.audit.append("verification", step_id=f"{step}-band",
+                          band=list(region), source=source)
+        return region
 
     def measure_surface(self, frame):
         """One surface read: control state, column-clipped composer text, digest.
@@ -3737,12 +3878,22 @@ class Dispatch:
         the clear then refused. The card-right cap makes that read impossible
         even when the column edge cannot be detected.
         """
-        # The composer's own row, not the message area above it. Measured
-        # 2026-11-30 on the 00:50:41Z capture: composer_band started at y=837,
-        # so the tail of the previous message ("Stop mission", the sent prompt)
-        # read as composer text and a stale draft read as a running lane.
-        left, top, right, bottom = SURFACE_COMPOSER_ROW
-        band = (left, top, min(right, COMPOSER_CARD_RIGHT), bottom)
+        # The composer's own row, not the message area above it, and not a
+        # stored rectangle: measured 2026-11-30 on the 00:50:41Z capture,
+        # composer_band started at y=837 and the tail of the previous message
+        # read as composer text; the fixed row then sampled the client's
+        # Sponsored card on a layout it had not been measured on (R1, #295
+        # c.7265897201). The band is now derived from the input's own anchor.
+        locate_error = ""
+        try:
+            band, band_source = self.locate_input_band(frame)
+            input_located = True
+        except UIUnreadable as error:
+            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW), "unlocated"
+            input_located = False
+            locate_error = str(error)[:200]
+            self.audit.append("escalation", step_id="surface-input-unlocated",
+                              reason=locate_error)
         crop = frame.crop(band).convert("RGB")
         digest = hashlib.sha256(crop.tobytes()).hexdigest()
         try:
@@ -3756,6 +3907,9 @@ class Dispatch:
         control = "absent" if running is None else ("running" if running else "arrow")
         reading = surface_reading(frame, text, digest=digest, control=control)
         reading["band"] = list(band)
+        reading["band_source"] = band_source
+        reading["input_located"] = input_located
+        reading["locate_error"] = locate_error
         reading["ocr_error"] = error
         return reading
 
@@ -3801,17 +3955,39 @@ class Dispatch:
                     "lane-in-turn", reading, probes, budget,
                     "the lane is still in a turn: the composer's control paints the "
                     f"running state (warm={reading['warm']}) and the app prints a running "
-                    "marker; a delivery cannot be verified from this surface")
+                    "marker; a delivery cannot be verified from this surface",
+                    refusal_class="IN_TURN")
+            if reading.get("input_located") is False:
+                raise self._surface_fault(
+                    "input-unlocated", reading, probes, budget,
+                    "the composer's input element could not be located on this "
+                    "frame, so the read was refused instead of sampling a stored "
+                    "rectangle that includes the client's ad slot",
+                    refusal_class="MISREAD")
             if reading["composer"] == "occupied":
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
                     "the composer holds text before delivery "
-                    f"({reading['text'][:120]!r})")
+                    f"({reading['text'][:120]!r})",
+                    refusal_class="FOREIGN_TEXT")
             if reading["composer"] == "pane-bleed":
                 raise self._surface_fault(
                     "pane-bleed", reading, probes, budget,
                     "the composer band read text that only the adjacent browser pane "
-                    f"carries ({', '.join(reading['pane'])}); the composer was not read")
+                    f"carries ({', '.join(reading['pane'])}); the composer was not read",
+                    refusal_class="PANEL_BLEED")
+            if reading["composer"] == "ad-surface":
+                # A read that captures the client's Sponsored card is a MISREAD
+                # of the ad surface, never FOREIGN_TEXT: select-all+delete acts
+                # on the real input and can never clear rotating ad copy, so
+                # filing it as a draft parked every delivery (R1, #295
+                # c.7265897201).
+                raise self._surface_fault(
+                    "AD_SURFACE", reading, probes, budget,
+                    "the composer read captured the client's ad surface "
+                    f"({', '.join(reading.get('ad') or [])}); this is a MISREAD of the "
+                    "ad slot, not text in the input element",
+                    refusal_class="AD_SURFACE")
             if (previous is not None and reading["control"] == "arrow"
                     and reading["composer"] == "empty"
                     and previous["control"] == "arrow"
@@ -3834,16 +4010,20 @@ class Dispatch:
                         "lane-in-turn", reading, probes, budget,
                         "the lane was still in a turn when the delivery window "
                         f"expired (warm={reading['warm']}, waited {budget:.0f}s); the "
-                        "duty stays owed and is re-armed for the boundary")
+                        "duty stays owed and is re-armed for the boundary",
+                        refusal_class="IN_TURN")
                 if reading["control"] != "arrow":
                     check = "send-control-unreadable"
                     detail = ("the composer's send control is not a readable arrow "
                               f"(warm={reading['warm']})")
+                    refusal_class = "UNREADABLE_CONTROL"
                 else:
                     check = "surface-unstable"
                     detail = ("the composer row changed between reads; an empty surface "
                               "did not repeat")
-                raise self._surface_fault(check, reading, probes, budget, detail)
+                    refusal_class = "UNSTABLE"
+                raise self._surface_fault(check, reading, probes, budget, detail,
+                                          refusal_class=refusal_class)
             time.sleep(poll)
 
     def deliver_when_free(self, wait_seconds=UI_PROBE_BUDGET_SECONDS,
@@ -4336,8 +4516,11 @@ class Dispatch:
                         "the draft is preserved and nothing was sent")
         if not self.text:
             return False
-        if not self.saw_text("send-identity-draft", self.frame("send-identity"),
-                             COMPOSER_TEXT, self.text):
+        identity_frame = self.frame("send-identity")
+        if not self.saw_text(
+                "send-identity-draft", identity_frame,
+                self.input_text_region(identity_frame, "send-identity-input"),
+                self.text):
             return False
         self.require_foreground()
         self.audit.append("escalation", step_id="identity-on-draft",
@@ -4735,10 +4918,16 @@ class Dispatch:
     def _clear_readback(self, step):
         """Read the composer's own text band and classify it as empty or not."""
         frame = self.frame(step)
-        lines = self.read_lines(f"{step}-text", frame, COMPOSER_TEXT)
+        # R1: the clear's read-back is the input's own band, never a stored
+        # rectangle that can include the client's sponsored card - a read that
+        # captured the ad could never be cleared, so "the machine text survived
+        # the clear" was unfalsifiable (measured 2026-11-30, #295 c.7265897201).
+        region = self.input_text_region(frame, f"{step}-input")
+        lines = self.read_lines(f"{step}-text", frame, region)
         empty, reading, matched = composer_empty_reading(lines)
         self.audit.append("extraction", step_id=step, empty=empty,
-                          readback=reading[:120], matched_placeholder=matched)
+                          readback=reading[:120], matched_placeholder=matched,
+                          band=list(region))
         return empty, reading, matched
 
     def _dismiss_with_keys(self, hwnd):
@@ -4818,7 +5007,9 @@ class Dispatch:
             if foreign_data.get("thread") != self.thread:
                 raise RuntimeError("foreign-staged-send-only marker belongs to another thread")
             placeholder = "Ask Freebuff... Use / for commands, @ for files"
-            written = self.read_lines("send-foreign-draft", frame, COMPOSER_TEXT)
+            written = self.read_lines(
+                "send-foreign-draft", frame,
+                self.input_text_region(frame, "send-foreign-input"))
             if self.composer_written_route(written, placeholder) != "foreign":
                 raise RuntimeError("the preserved foreign staged draft was not verified at send")
             self.audit.append("verification", step_id="verify-foreign-staged-send-only",
@@ -5018,15 +5209,22 @@ class Dispatch:
         point = None
         placeholder = "Ask Freebuff... Use / for commands, @ for files"
         located = self.locate_placeholder(frame)
+        # R1: the input's own band, anchored on the app's prompt line when it is
+        # readable and on its control row when a draft hides it. The stored
+        # rectangle is only ever the card-clipped fallback, never the read.
+        input_region = clip_to_card(COMPOSER_TEXT)
         if located is not None:
             point, self.composer_text_region = located
+            input_region = self.composer_text_region
             self._placeholder_confirmed = True
             route = "placeholder"
             self.audit.append("verification", step_id="composer-placeholder-ocr",
                               source="the composer's own prompt line")
         else:
+            input_region = self.input_text_region(frame, "composer-input")
             banner_lines = self.read_lines("composer-expired-banner", frame, EXPIRED_BANNER_REGION)
-            staged_lines = self.read_lines("composer-staged-mission", frame, (640, 745, 1530, 1048))
+            staged_lines = self.read_lines("composer-staged-mission", frame,
+                                           clip_to_card((640, 745, 1530, 1048)))
             if expired_with_staged_mission(banner_lines, staged_lines):
                 self.audit.append("verification", step_id="composer-expired-staged-mission",
                                   source="exact OCR, not a model choice")
@@ -5038,7 +5236,7 @@ class Dispatch:
                 self.audit.append("verification", step_id="restart-path-resumed",
                                   state=self.resume_outcome)
                 return
-            written = self.read_lines("composer-written", frame, COMPOSER_TEXT)
+            written = self.read_lines("composer-written", frame, input_region)
             route = self.composer_written_route(written, placeholder)
             if route is None:
                 # Nothing in the composer and the composer showing its own
@@ -5088,7 +5286,7 @@ class Dispatch:
                     # composer renderer is no longer available" immediately
                     # before the clear). Focus it exactly as the typing route
                     # does, then clear.
-                    left, top, right, bottom = COMPOSER_TEXT
+                    left, top, right, bottom = input_region
                     self.act("focus-machine-composer", CLICK,
                              {"control": f"{self.label} composer",
                               "point": [round((left + right) / 2), round((top + bottom) / 2)],
@@ -5099,7 +5297,7 @@ class Dispatch:
                     time.sleep(1.0)
                     frame = self.frame("lane1-composer-cleared")
                     leftover = self.read_lines("composer-cleared-readback", frame,
-                                               COMPOSER_TEXT)
+                                               input_region)
                     # Emptiness, not text class: an empty composer shows its own
                     # placeholder, which the machine-text rule also labels
                     # - that is how a cleared composer was read as "survived".
@@ -5117,7 +5315,7 @@ class Dispatch:
                             "locate-empty-placeholder", frame, placeholder,
                             (646, 950, 1260, 1014))
                     except RuntimeError:
-                        left, top, right, bottom = COMPOSER_TEXT
+                        left, top, right, bottom = input_region
                         point = [(left + right) // 2, (top + bottom) // 2]
                     route = "placeholder"
                 if route == "foreign" and restart_composer_action(
@@ -5131,7 +5329,7 @@ class Dispatch:
                     # fallback restart), and send. The branch is recorded every
                     # time, so this park class cannot recur.
                     relayed = self.relay_composer_text(written, frame)
-                    left, top, right, bottom = COMPOSER_TEXT
+                    left, top, right, bottom = input_region
                     self.act("focus-foreign-composer", CLICK,
                              {"control": f"{self.label} composer",
                               "point": [round((left + right) / 2), round((top + bottom) / 2)],
@@ -5191,9 +5389,9 @@ class Dispatch:
                                   source="the composer's own placeholder")
                 try:
                     point = self.locate_exact_text("locate-empty-placeholder", frame,
-                                                   self.text, COMPOSER_TEXT)
+                                                   self.text, input_region)
                 except RuntimeError:
-                    left, top, right, bottom = COMPOSER_TEXT
+                    left, top, right, bottom = input_region
                     point = [round((left + right) / 2), round((top + bottom) / 2)]
             else:
                 self.yes("verify-empty-editor", frame,
@@ -5522,6 +5720,18 @@ def main():
         dispatch.audit.append("escalation", step_id="dispatch", reason=str(error))
         print(f"BLOCKED: {error}")
         return 1
+    except Exception as error:  # noqa: BLE001 - the named-exit cure (R5)
+        # Measured 2026-11-30T01:17:26Z on 43e747e0: the deliver child exited
+        # nonzero with empty stdout and stderr, so the class could only be
+        # recorded as "driver exited unsuccessfully". Any exception outside the
+        # handled tuple used to leave exactly that silence. It is now named on
+        # stdout, so the boundary reports a class even when stderr is dropped.
+        reason = f"uncaught {type(error).__name__}: {error}"
+        dispatch.audit.append("escalation", step_id="dispatch-uncaught",
+                              reason=reason[:400])
+        traceback.print_exc()
+        print(f"BLOCKED: {reason}")
+        return 2
     print(json.dumps(dispatch.audit.verify().to_dict()))
     return 0
 
