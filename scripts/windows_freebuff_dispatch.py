@@ -3676,12 +3676,12 @@ class Dispatch:
         the clear then refused. The card-right cap makes that read impossible
         even when the column edge cannot be detected.
         """
-        left, top, right, bottom = composer_band(frame.size)
-        try:
-            edge = message_column_right(frame)
-        except (AttributeError, TypeError, ValueError):
-            edge = right
-        band = (left, top, min(right, edge, COMPOSER_CARD_RIGHT), min(bottom, 1060))
+        # The composer's own row, not the message area above it. Measured
+        # 2026-11-30 on the 00:50:41Z capture: composer_band started at y=837,
+        # so the tail of the previous message ("Stop mission", the sent prompt)
+        # read as composer text and a stale draft read as a running lane.
+        left, top, right, bottom = SURFACE_COMPOSER_ROW
+        band = (left, top, min(right, COMPOSER_CARD_RIGHT), bottom)
         crop = frame.crop(band).convert("RGB")
         digest = hashlib.sha256(crop.tobytes()).hexdigest()
         try:
