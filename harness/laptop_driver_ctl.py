@@ -29,7 +29,10 @@ DEFAULT_PYTHON = r"C:\Python314\python.exe"
 _WATCH_HIDDEN_VBS = """' Launch the Harness Laptop Driver Watch silently with no console window.
 ' Scheduled as: wscript.exe //B //Nologo "{watch_dir}\\watch-hidden.vbs"
 Set sh = CreateObject("WScript.Shell")
-sh.Run "\"\"\"{pythonw}\"\" \"\"{watch_dir}\\run-watch.py\"\"\"", 0, False
+Dim q, cmd
+q = Chr(34)
+cmd = q & "{pythonw}" & q & " " & q & "{watch_dir}\\run-watch.py" & q
+sh.Run cmd, 0, False
 """
 
 _DRIVER_CTL_CMD = """@echo off
@@ -132,6 +135,54 @@ def _acquire_lock():
     return handle
 
 
+#: A tick may hold the lock for its longest legitimate phase budget (780 s plus
+#: setup). Past this, a holder is not slow, it is dead in place.
+LOCK_BOUND_SECONDS = 20 * 60
+
+
+def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SECONDS) -> bool:
+    """Whether the holder recorded in the lock file has outlived the bound."""
+    parts = str(stamp or "").split()
+    if len(parts) != 2:
+        return False
+    try:
+        pid = int(parts[0])
+        held = datetime.strptime(parts[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return pid > 0 and (now - held).total_seconds() > bound_seconds
+
+
+def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
+    """Terminate a lock holder that outlived the bound, so no tick starves.
+
+    Measured 2026-11-29: the 22:06:29Z tick hung holding watch.lock and every
+    tick for the next 16 minutes logged "skipped" - four in a row, with a new
+    pin installed at 22:21 that no tick could adopt. A lock that outlives the
+    longest legitimate phase budget is not busy, and waiting for a human to
+    kill it by PID is not a bound.
+    """
+    try:
+        raw = LOCK_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    if not lock_expired(raw, datetime.now(timezone.utc), bound_seconds):
+        return ""
+    try:
+        pid = int(str(raw).split()[0])
+    except (IndexError, ValueError):
+        return ""
+    try:
+        subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                       capture_output=True, timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                       check=False)
+    except (OSError, subprocess.SubprocessError):
+        return f"lock holder pid={pid} outlived the bound and could not be terminated"
+    return (f"lock holder pid={pid} outlived the {bound_seconds / 60:g} min bound "
+            "and was terminated")
+
+
 def _release_lock(handle) -> None:
     if handle is None:
         return
@@ -217,15 +268,46 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     if module is None:
         return (driver_root, "unavailable",
                 "driver checkout carries no scripts/driver_runtime_home.py", sha)
+    # G13: the standing-prompt registry is pinned INTO the home, so the claim
+    # path reads a lane's continuation from these bytes and a registration
+    # change takes effect without a new driver commit.
+    raw_registry = os.environ.get("HARNESS_DRIVER_REGISTRY_DIR", "").strip()
+    registry = (Path(raw_registry) if raw_registry
+                else Path(driver_root) / "dispatch" / "laptop-driver" / "standing-prompts")
+    registry_arg = registry if registry.is_dir() else None
     home = home_root / sha[:12]
     try:
         pin = module.read_pin(home)
         if pin and module.verify(home, pin)[0]:
+            if registry_arg is not None:
+                pin = module.refresh_registry(home, registry_arg)
             return str(home), "pinned", "", str(pin.get("sha") or sha)
-        pin = module.install(Path(driver_root), home, sha=sha)
+        pin = module.install(Path(driver_root), home, sha=sha, registry=registry_arg)
     except Exception as exc:
         return driver_root, "unavailable", f"{type(exc).__name__}: {exc}", sha
     return str(home), "pinned", "", str(pin.get("sha") or sha)
+
+
+def _dispatch_issue(control: dict) -> str:
+    """The queue the driver is actually posting to, for alerts too.
+
+    ``control.json`` keeps the id that was live at install time; the queue file
+    is what the runner and the watch read, and it moves when #684's ceiling is
+    hit or oversight designates a successor. An alert sent to the install-time
+    id would answer 403 exactly when a failure needs reporting.
+    """
+    raw = os.environ.get("HARNESS_FREEBUFF_QUEUE_STATE", "").strip()
+    target = Path(raw) if raw else Path.home() / ".harness" / "driver-watch" / "queue.json"
+    try:
+        current = int(json.loads(target.read_text(encoding="utf-8")).get("current"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        current = 0
+    if current > 0:
+        return str(current)
+    # No state file and no explicit id: there is no live queue to alert on, and
+    # an alert aimed at a retired queue is a comment nobody can post. The caller
+    # skips the alert and logs that it could not name a queue.
+    return str(control.get("dispatch_issue") or "")
 
 
 def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures: int) -> bool:
@@ -234,7 +316,10 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
     if not control.get("alert_on_failure", True):
         return False
     repo = str(control.get("repo") or "Treystu/harness")
-    issue = str(control.get("dispatch_issue") or 684)
+    issue = _dispatch_issue(control)
+    if not issue:
+        _append_log("failure alert skipped: no live dispatch queue is known")
+        return False
     msg = (
         f"Vision watch service failure alert (self-heal monitor): "
         f"exit_code={exit_code}, consecutive_failures={failures}, "
@@ -255,6 +340,11 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
 
 def run_tick(*, force: bool = False, echo: bool = False) -> int:
     lock = _acquire_lock()
+    if lock is None:
+        expired = _expire_lock()
+        if expired:
+            _append_log(f"[{_utc_now()}] {expired}")
+            lock = _acquire_lock()
     if lock is None:
         msg = f"[{_utc_now()}] skipped: another watch tick already holds {LOCK_PATH}"
         _append_log(msg)
@@ -460,6 +550,33 @@ exit $LASTEXITCODE
 """
 
 
+#: The queue file the driver writes (``scripts/freebuff_queue.py``); ctl reads
+#: that file instead of keeping a queue number of its own.
+QUEUE_STATE_PATH = Path.home() / ".harness" / "driver-watch" / "queue.json"
+#: The queue every dispatch predates any state file; only a missing file uses it.
+LEGACY_DISPATCH_ISSUE = 684
+
+
+def dispatch_issue(control: dict) -> str:
+    """The live dispatch queue: one file, read by the runner, the watch and ctl.
+
+    #684 became comment-capped (GitHub's 2,500 ceiling), so a hardcoded id here
+    would keep pointing ctl's status and alerts at a queue that cannot accept a
+    comment. An explicit ``dispatch_issue`` in control.json still wins when no
+    state file exists yet.
+    """
+    raw = os.environ.get("HARNESS_FREEBUFF_QUEUE_STATE", "").strip()
+    target = Path(raw) if raw else QUEUE_STATE_PATH
+    try:
+        current = int(json.loads(target.read_text(encoding="utf-8")).get("current"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        current = 0
+    if current:
+        return str(current)
+    from scripts import freebuff_queue
+    return str(control.get("dispatch_issue") or freebuff_queue.DEFAULT_QUEUE)
+
+
 def watch_dir() -> Path:
     override = os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip()
     if override:
@@ -593,7 +710,7 @@ def driver_watch_status() -> dict:
         "python": DEFAULT_PYTHONW,
         "driver_root": DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": 684,
+        "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
     }
     ctl = _read_json(control_path(), default_ctl)
@@ -618,6 +735,7 @@ def driver_watch_status() -> dict:
         "runtime_home": tick.get("runtime_home") or "",
         "runtime_state": tick.get("runtime_state") or "unknown",
         "runtime_detail": tick.get("runtime_detail") or "",
+        "dispatch_issue": int(dispatch_issue(ctl)),
         "last_error": tick.get("last_error") or "",
         "control_file": str(control_path()),
         "log_tail": _log_tail(),
@@ -637,7 +755,7 @@ def driver_watch_control(action: str, *, driver_root: str | None = None, by: str
         "python": DEFAULT_PYTHONW,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": 684,
+        "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
     })
     if driver_root:
@@ -678,7 +796,7 @@ def install_laptop_watch(
         "python": pythonw,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": 684,
+        "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
         "updated_at": _utc_now(),
         "updated_by": "install",
@@ -687,6 +805,12 @@ def install_laptop_watch(
         ctl["driver_root"] = driver_root
         ctl["updated_at"] = _utc_now()
         ctl["updated_by"] = "install"
+    # A control.json written before the queue rolled over keeps its old
+    # dispatch_issue forever, because the defaults above only seed a new file.
+    # Measured 2026-11-28: the live queue was #844 while control.json still said
+    # 684, the capped issue, so any consumer that reads the field instead of the
+    # queue file targets a queue that cannot accept a comment.
+    ctl["dispatch_issue"] = int(dispatch_issue(ctl))
     _atomic_write_json(control_path(), ctl)
     task_registered = _register_watch_task(vbs)
     return {
