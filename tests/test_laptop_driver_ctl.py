@@ -472,7 +472,13 @@ class WedgedTickReapTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.watch = Path(self.tmp) / "driver-watch"
         self.watch.mkdir(parents=True, exist_ok=True)
-        patcher = patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": str(self.watch)})
+        # The log follows the watch dir too: a subprocess write into the live
+        # ~/.harness/logs/driver-watch.log put a fake "skipped" line against a
+        # temp lock into the production log at 08:38:16Z, which then read like
+        # a real wedge during RCA.
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "driver-watch.log")})
         patcher.start()
         self.addCleanup(patcher.stop)
 
