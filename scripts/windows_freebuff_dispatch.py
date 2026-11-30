@@ -230,12 +230,15 @@ AD_SURFACE_MARKERS = ("bitbl", "sponsored", "advertisement", "promoted")
 #: band re-admits the ad copy this read exists to exclude.
 INPUT_BAND_PAD = (12, 6, 12, 24)
 INPUT_BAND_GROW_RIGHT = 420
-#: A control-row anchor puts the input band this far above the control's top,
-#: measured on the 2026-11-30 capture (text row 950-1035, control row from
-#: 1043). It is the fallback for a composer whose own prompt line is hidden by
-#: a draft, never the primary read.
-INPUT_ROW_HEIGHT = 93
-INPUT_ROW_GAP = 8
+#: A control-row anchor puts the input band this far above the control's top.
+#: Measured on the live 2026-11-30 window (pin 0d89c20c, 1800x1131): transcript
+#: tail at y=868-881, toolbar labels ("Mission Skills") at 1020-1030, model chip
+#: at 1064-1078. A band that ran down to the chip read the toolbar's own
+#: "Skills" as composer text, so an idle composer would have refused as
+#: occupied; a band above the transcript reads the sent prompt instead. The
+#: fallback band is therefore 900-1010: the input's text row only.
+INPUT_ROW_HEIGHT = 110
+INPUT_ROW_GAP = 54
 #: Text the app itself prints while a turn runs.
 RUNNING_TEXT_MARKERS = ("stopmission", "workingfor")
 UI_PROBE_BUDGET_SECONDS = 20.0

@@ -1034,8 +1034,8 @@ class FilingCircuitBreakerTests(unittest.TestCase):
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self._env = patch.dict(os.environ, {"LOCALAPPDATA": self._tmp.name},
-                               clear=False)
+        self._env = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": self._tmp.name}, clear=False)
         self._env.start()
 
     def tearDown(self):
@@ -1049,8 +1049,7 @@ class FilingCircuitBreakerTests(unittest.TestCase):
             watch.issue_comment("the same filing")
             watch.issue_comment("the same filing")
         self.assertEqual(post.call_count, 1)
-        suppressed = Path(self._tmp.name, "harness-freebuff-runner",
-                          "filed-suppressed.jsonl")
+        suppressed = Path(self._tmp.name, "filed-suppressed.jsonl")
         self.assertTrue(suppressed.exists())
 
     def test_a_distinct_filing_still_posts(self):
