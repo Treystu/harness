@@ -1,4 +1,4 @@
-param([string]$Python, [string]$Thread, [string]$Phase, [string]$Evidence, [switch]$Standing, [string]$TextFile = '', [double]$WaitSeconds = 0)
+param([string]$Python, [string]$Thread, [string]$Phase, [string]$Evidence, [switch]$Standing, [string]$TextFile = '', [double]$WaitSeconds = 0, [switch]$QueueWhenBusy)
 $ErrorActionPreference = 'Stop'
 $wrapper = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex/bin/typesafe-credential.ps1'
 if ($Phase -eq 'project-census') {
@@ -12,6 +12,7 @@ if ($Phase -eq 'project-census') {
     if ($Standing) { $arguments += '--standing' }
     if ($TextFile) { $arguments += @('--text-file', $TextFile) }
     if ($WaitSeconds -gt 0) { $arguments += @('--wait-seconds', $WaitSeconds) }
+    if ($QueueWhenBusy) { $arguments += '--queue-when-busy' }
 }
 & $wrapper -Action Run -TrustedChild -FilePath $Python -ArgumentList $arguments
 exit $LASTEXITCODE

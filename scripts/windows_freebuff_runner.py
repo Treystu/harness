@@ -438,7 +438,8 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                    str(helper), "-Python", sys.executable, "-Thread", thread, "-Phase", phase,
                    "-Evidence", str(output / phase), *(["-Standing"] if standing else []),
                    *(["-TextFile", str(text_file)] if text_file else []),
-                   *(["-WaitSeconds", str(max(30.0, budget - 180.0))] if phase == "deliver" else [])]
+                   *(["-WaitSeconds", str(max(30.0, budget - 180.0))] if phase == "deliver" else []),
+                   *(["-QueueWhenBusy"] if phase == "deliver" else [])]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    env=child_env, cwd=str(Path(__file__).resolve().parent.parent),
                                    **_hidden_subprocess_kwargs())

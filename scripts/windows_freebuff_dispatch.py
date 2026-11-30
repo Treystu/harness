@@ -3917,7 +3917,8 @@ class Dispatch:
         return reading
 
     def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
-                          poll=UI_PROBE_INTERVAL_SECONDS, await_boundary=False):
+                          poll=UI_PROBE_INTERVAL_SECONDS, await_boundary=False,
+                          accept_queue=False):
         """A verified-empty composer, a readable send arrow, bounded in time.
 
         Accepts only when the composer's own row is empty inside the card's
@@ -3936,6 +3937,17 @@ class Dispatch:
         stays decisive, and the accept condition is unchanged: the send still
         requires the arrow, an empty row and a row that repeats. Nothing is ever
         sent from an unverified surface, and the wait is still bounded.
+
+        ``accept_queue`` is the queue half of that same receipt. Measured
+        2026-11-30 09:33Z on efca1b38: a lane in one long turn refused every
+        launch duty (``lane-in-turn``, warm=1231, waited 300 s) and the duty
+        re-armed forever, because waiting was the only path implemented. When
+        the composer is verifiably empty inside the card's column, the control
+        paints the running state, and that row repeats byte for byte, the app
+        is in its queue state - text typed now is held for the lane's own
+        boundary. That state is accepted as a queue surface (the send is the
+        Return key, never a click on the stop disc), and every other running
+        surface still waits or refuses exactly as before.
         """
         deadline = time.monotonic() + max(0.5, float(budget))
         probes = 0
@@ -3991,6 +4003,20 @@ class Dispatch:
                     f"({', '.join(reading.get('ad') or [])}); this is a MISREAD of the "
                     "ad slot, not text in the input element",
                     refusal_class="AD_SURFACE")
+            if (accept_queue and previous is not None
+                    and reading["control"] == "running"
+                    and reading["composer"] == "empty"
+                    and previous["control"] == "running"
+                    and previous["composer"] == "empty"
+                    and previous["row_sha256"] == reading["row_sha256"]):
+                receipt = {"state": "surface-verified-queue", "probes": probes,
+                           "budget_seconds": budget, "reading": reading,
+                           "at": datetime.now(timezone.utc).isoformat()}
+                self._surface_record("surface-receipt.json", receipt)
+                self.audit.append("verification", step_id="surface-verified-queue",
+                                  probes=probes, warm=reading["warm"],
+                                  placeholder=reading.get("placeholder"))
+                return receipt
             if (previous is not None and reading["control"] == "arrow"
                     and reading["composer"] == "empty"
                     and previous["control"] == "arrow"
@@ -4030,7 +4056,7 @@ class Dispatch:
             time.sleep(poll)
 
     def deliver_when_free(self, wait_seconds=UI_PROBE_BUDGET_SECONDS,
-                          poll=UI_PROBE_INTERVAL_SECONDS):
+                          poll=UI_PROBE_INTERVAL_SECONDS, queue_when_busy=False):
         """Verify the surface, then prepare and send inside that same process.
 
         The old phase polled for an idle arrow for up to 780 s and treated two
@@ -4039,13 +4065,68 @@ class Dispatch:
         surface it cannot verify ends in a terminal named fault, not a retry.
         """
         budget = min(float(wait_seconds), DELIVER_BOUNDARY_SECONDS)
-        self.surface_preflight(budget=budget, poll=poll, await_boundary=True)
+        receipt = self.surface_preflight(budget=budget, poll=poll,
+                                         await_boundary=True,
+                                         accept_queue=queue_when_busy)
         self.require_empty_surface = True
+        self.queue_ok = (receipt or {}).get("state") == "surface-verified-queue"
         try:
             self.prepare_draft()
-            self.send_draft()
+            if self.queue_ok:
+                self.queue_submit()
+            else:
+                self.send_draft()
         finally:
             self.require_empty_surface = False
+            self.queue_ok = False
+
+    def queue_submit(self, step="queue-submit"):
+        """Submit the staged prompt into a running turn with the Return key.
+
+        The authorised queue-until-free channel (#295 c.7264792576) needs a send
+        that does not wait for the arrow. The send control at that moment is the
+        stop disc, so a click there would end the lane's turn: the submission is
+        the Return key, and the composer's own keyboard channel is already the
+        one this driver proved on this renderer. Accepted only when the composer
+        reads empty again and the control still shows the turn running, so a
+        refused submit leaves no draft behind - it is cleared and named instead.
+        """
+        frame = self.frame(f"{step}-before")
+        reading = self.measure_surface(frame)
+        if reading.get("composer") != "occupied":
+            raise self._surface_fault(
+                "queue-draft-missing", reading, 1, 0.0,
+                "the staged prompt was not in the composer at queue submit "
+                f"(composer={reading.get('composer')!r})",
+                refusal_class="MISREAD")
+        keyboard = osal._WindowsInputApi()
+        keyboard.type_text("\n")
+        deadline = time.monotonic() + 8.0
+        last = reading
+        probes = 1
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            frame = self.frame(f"{step}-verify")
+            last = self.measure_surface(frame)
+            probes += 1
+            if last.get("composer") == "empty" and last.get("control") == "running":
+                self.audit.append("verification", step_id=step, state="queued",
+                                  probes=probes, warm=last.get("warm"),
+                                  at=datetime.now(timezone.utc).isoformat())
+                return {"state": "queued", "probes": probes,
+                        "at": datetime.now(timezone.utc).isoformat()}
+        try:
+            self.clear_composer("queue-submit-clear",
+                                {"control": f"{getattr(self, 'label', 'lane')} composer"})
+        except (RuntimeError, OSError) as error:
+            self.audit.append("escalation", step_id=f"{step}-clear-failed",
+                              reason=str(error)[:200])
+        raise self._surface_fault(
+            "queue-refused", last, probes, 8.0,
+            "the app did not accept the queued send: the composer still held "
+            f"text after Return (composer={last.get('composer')!r}, "
+            f"control={last.get('control')!r}); the draft was cleared",
+            refusal_class="IN_TURN")
 
     def lane_busy(self, frame, step="composer-prompt-band"):
         """Whether this lane is mid-turn, read from the app's own signals.
@@ -5203,7 +5284,11 @@ class Dispatch:
         # A4: the tier is checked on the verified lane, before any input, so a
         # restart can never land on the free pool.
         self.verify_tier(frame)
-        if self.scoped_input and self.turn_running(frame):
+        if (self.scoped_input and self.turn_running(frame)
+                and not getattr(self, "queue_ok", False)):
+            # The queue channel is the one case where a running turn is the
+            # target rather than the obstacle: the verified queue surface has
+            # already established that typed text is held for the boundary.
             raise RuntimeError("the requested session is already running; no restart input")
         # Primary-source cues before the model: a live stop control means the
         # lane is mid-turn (no restart input), and the placeholder's own glyphs
@@ -5622,6 +5707,9 @@ def main():
                         default="open")
     parser.add_argument("--wait-seconds", type=float, default=900.0,
                         help="deliver: how long to watch for the lane's idle send control")
+    parser.add_argument("--queue-when-busy", action="store_true",
+                        help="deliver: submit into a verified running turn with Return "
+                             "(the queue-until-free channel) when the boundary does not come")
     parser.add_argument("--thread", default=THREAD)
     parser.add_argument("--scoped-input", action="store_true")
     parser.add_argument("--standing", action="store_true")
@@ -5699,7 +5787,8 @@ def main():
             dispatch.goal = "Steer the running verified Disk Audit session to the pinned D-007 artifact."
             dispatch.send_draft()
         elif args.phase == "deliver":
-            dispatch.deliver_when_free(args.wait_seconds)
+            dispatch.deliver_when_free(args.wait_seconds,
+                                       queue_when_busy=args.queue_when_busy)
         elif args.phase == "lane-liveness":
             print(f"Platform state: lane-liveness {json.dumps(dispatch.probe_liveness())}")
         elif args.phase == "prepare":
