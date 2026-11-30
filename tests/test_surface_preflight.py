@@ -341,6 +341,22 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.clear_own_draft()
             instance.clear_composer.assert_called_once()
 
+    def test_a_previous_dutys_nonce_marks_its_leftover_draft_as_ours(self):
+        """Measured 11:02Z on 033f0843: duty -03's draft read back garbled past
+        any run test, but its nonce survived, and it is this channel's draft."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = "DELIVERY-PROOF e4b8a1c6-033f0843 - post exactly one comment"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                '8f2c61-07c3d979Post exactly one 1: 12:41", "timer read ling else in '
+                "the repository for this duty and do not open a PR."])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
             first = frame_with_warm(219)
