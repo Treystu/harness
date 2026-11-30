@@ -46,7 +46,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import errno
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,9 +109,87 @@ def platform_name():
     return f"unknown:{sys.platform}"
 
 
+#: How long one audit-sidecar lock may be waited for before the wait is named
+#: as a failure, in seconds. The critical sections holding it are a whole-chain
+#: read, a verify and an fsync'd append; on a loaded machine that is seconds.
+#: ``msvcrt.LK_LOCK`` waits only ten (10 x 1 s) and then raises
+#: ``OSError: [Errno 36] Resource deadlock avoided`` - measured 2026-11-28: a
+#: held lock made an append die after 9.1 s while three spawned appenders
+#: raced one audit file, so one child exited 1 and the concurrent-append test
+#: read ``[0, 1, 0]``. A single LK_LOCK is not a lock wait under load.
+AUDIT_LOCK_TIMEOUT_SECONDS = 120.0
+
+#: First poll interval for the byte lock, doubled per miss up to a cap. Short
+#: enough that an uncontended append pays almost nothing for the retry shape.
+AUDIT_LOCK_POLL_SECONDS = 0.005
+AUDIT_LOCK_POLL_MAX_SECONDS = 0.05
+
+#: What Windows reports while another process holds the byte lock: EACCES when
+#: the range is locked, EDEADLK when the OS decides the wait would not progress.
+_AUDIT_LOCK_CONTENTION = frozenset({13, 36})
+
+
+#: What POSIX ``flock`` reports when another process holds the lock.
+_POSIX_LOCK_CONTENTION = frozenset(
+    {errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)})
+
+
+def _wait_for_lock(acquire, lock_path, timeout, contention):
+    """Call ``acquire`` until it succeeds, ``contention`` or the deadline says so.
+
+    Polling rather than blocking is what makes the wait long on Windows (where
+    ``LK_LOCK`` stops after ten one-second attempts) and bounded on POSIX (where
+    a blocking ``flock`` would wait forever). A wait that really does outlast
+    the deadline fails with the lock, the timeout and the last OS error in the
+    message instead of a bare ``Errno 36``. The clock is ``perf_counter`` on
+    purpose: tests mock ``time.monotonic`` to pin product budgets, and the lock
+    wait must not consume their scripted readings.
+    """
+    deadline = time.perf_counter() + timeout
+    delay = AUDIT_LOCK_POLL_SECONDS
+    while True:
+        try:
+            acquire()
+            return
+        except OSError as exc:
+            if exc.errno not in contention:
+                raise
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                raise OsalError(
+                    f"audit lock {lock_path} stayed held for {timeout:.1f}s; "
+                    f"refusing to append without the lock (last error: {exc})"
+                ) from exc
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, AUDIT_LOCK_POLL_MAX_SECONDS)
+
+
+def _lock_windows(handle, lock_path, timeout):
+    """Take the Windows byte lock, waiting rather than sampling ten times."""
+    import msvcrt
+
+    def acquire():
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    _wait_for_lock(acquire, lock_path, timeout, _AUDIT_LOCK_CONTENTION)
+
+
+def _lock_posix(handle, lock_path, timeout):
+    """Take the POSIX advisory lock with the same bounded wait."""
+    import fcntl
+    _wait_for_lock(
+        lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB),
+        lock_path, timeout, _POSIX_LOCK_CONTENTION)
+
+
 @contextmanager
-def audit_path_lock(path):
+def audit_path_lock(path, timeout=None):
     """Lock one audit path across threads and processes.
+
+    ``timeout`` bounds the lock wait on every platform, so a held sidecar is a
+    named failure rather than a silent one on Windows or an unbounded stall on
+    POSIX.
 
     All reads that establish an audit snapshot and writes based on that
     snapshot use the same persistent sidecar lock. The sidecar is not removed
@@ -131,18 +211,22 @@ def audit_path_lock(path):
         os.makedirs(directory, exist_ok=True)
 
     with thread_lock:
+        # The sidecar is never seeded and never removed. Seeding it was a race:
+        # two appenders could both find it empty and write byte 0, and the
+        # loser's write landed on the byte the winner had just locked - measured
+        # 2026-11-28 as `handle.flush()` raising `PermissionError: [Errno 13]` in
+        # a spawned appender that exited 1. The byte bought nothing:
+        # ``msvcrt.locking`` locks byte 0 of an empty file perfectly well, and
+        # POSIX ``flock`` needs no byte at all.
         with open(lock_path, "a+b") as handle:
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"\0")
-                handle.flush()
             handle.seek(0)
 
             platform = platform_name()
             if platform == "windows":
                 import msvcrt
 
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                _lock_windows(handle, lock_path,
+                              AUDIT_LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
                 try:
                     yield
                 finally:
@@ -151,7 +235,8 @@ def audit_path_lock(path):
             elif platform in ("linux", "darwin"):
                 import fcntl
 
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                _lock_posix(handle, lock_path,
+                            AUDIT_LOCK_TIMEOUT_SECONDS if timeout is None else timeout)
                 try:
                     yield
                 finally:
@@ -1967,6 +2052,41 @@ def _bind_input_events(*, ctypes_module=None):
     return ctypes, user32, POINT, (INPUT, KEYBDINPUT, _INPUTUNION)
 
 
+VK_RETURN = 0x0D
+
+
+def type_units(text):
+    """Split literal text into Unicode characters and explicit key presses.
+
+    Pure so the rule is testable on any host: a newline becomes a Return press, a
+    CRLF pair is one Return, any other C0 control is refused by name rather than
+    typed as a character the editor will not act on, and a character above the
+    BMP is emitted as the two UTF-16 units the batch needs.
+    """
+    if not isinstance(text, str) or not text:
+        raise OsalError(f"typing needs a non-empty string, got {text!r}")
+    units = []
+    for character in text.replace("\r\n", "\n"):
+        if character == "\n":
+            units.append(("key", (VK_RETURN,)))
+            continue
+        unit = ord(character)
+        if unit < 0x20 or unit == 0x7F:
+            raise OsalError(
+                f"control character {character!r} is refused rather than typed; "
+                "only a newline is interpreted")
+        if unit > 0xFFFF:
+            # A character above the BMP is two UTF-16 code units. The pair is
+            # emitted together in one atomic batch, so the character arrives
+            # whole rather than as half a surrogate pair (#683 finding 21).
+            encoded = character.encode("utf-16-le")
+            units.append(("unicode", encoded[0] | (encoded[1] << 8)))
+            units.append(("unicode", encoded[2] | (encoded[3] << 8)))
+            continue
+        units.append(("unicode", unit))
+    return units
+
+
 class _WindowsInputApi:
     """The input half of the native backend: geometry and synthetic events.
 
@@ -2011,7 +2131,20 @@ class _WindowsInputApi:
         self._user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
     def type_text(self, text):
-        """Type one literal string as one atomic ``SendInput`` batch."""
+        """Type one literal string as one atomic ``SendInput`` batch.
+
+        A newline is emitted as an actual Return key press, not as Unicode U+000A:
+        the launch mission of record is 2972 bytes of prose whose paragraphs only
+        survive if the composer receives line breaks, and a Unicode control
+        character reaches Chromium as text the editor never breaks on. Every
+        other C0 control is refused before the first event, so a mission cannot be
+        half-typed by a character the keyboard cannot express.
+
+        The whole string is one ``SendInput`` batch because ``keybd_event`` takes
+        the character in a ``BYTE`` and cannot carry text above U+00FF (#683
+        finding 21) - and because a refusal halfway through a batch would leave
+        half the text typed.
+        """
         if not isinstance(text, str) or not text:
             raise OsalError(f"typing needs a non-empty string, got {text!r}")
         send_input = getattr(self._user32, "SendInput", None)
@@ -2019,29 +2152,26 @@ class _WindowsInputApi:
             raise OsalError(
                 "the Windows SendInput entry point is unavailable; literal "
                 "text cannot be typed without it")
-        # UTF-16 code units, not code points: Windows injects one record per
-        # unit, and a character above the BMP is two units (a surrogate
-        # pair). Building the whole array first is what makes the batch
-        # atomic -- a refusal halfway would leave half the text typed.
-        encoded = text.encode("utf-16-le")
-        units = [encoded[i] | (encoded[i + 1] << 8)
-                 for i in range(0, len(encoded), 2)]
-        records = (self._INPUT * (len(units) * 2))()
-        for index, unit in enumerate(units):
-            records[index * 2] = self._INPUT(
+        specs = []
+        for kind, value in type_units(text):
+            if kind == "key":
+                for code in value:
+                    specs.append((int(code), 0))
+                for code in reversed(value):
+                    specs.append((int(code), KEYEVENTF_KEYUP))
+                continue
+            specs.append((int(value), KEYEVENTF_UNICODE))
+            specs.append((int(value), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        records = (self._INPUT * len(specs))()
+        for index, (unit, flags) in enumerate(specs):
+            records[index] = self._INPUT(
                 type=INPUT_KEYBOARD,
-                u=self._INPUTUNION(ki=self._KEYBDINPUT(
-                    0, unit, KEYEVENTF_UNICODE, 0, None)))
-            records[index * 2 + 1] = self._INPUT(
-                type=INPUT_KEYBOARD,
-                u=self._INPUTUNION(ki=self._KEYBDINPUT(
-                    0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, None)))
-        sent = send_input(len(records), records,
-                          self._ctypes.sizeof(self._INPUT))
+                u=self._INPUTUNION(ki=self._KEYBDINPUT(0, unit, flags, 0, None)))
+        sent = send_input(len(records), records, self._ctypes.sizeof(self._INPUT))
         if sent != len(records):
             raise OsalError(
-                f"SendInput accepted {sent} of {len(records)} unicode input "
-                "records; the text was not typed atomically")
+                f"SendInput accepted {sent} of {len(records)} input records; "
+                "the text was not typed atomically")
 
     def key(self, codes):
         """Press the codes in order and release them in reverse."""

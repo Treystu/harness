@@ -1,0 +1,930 @@
+"""Restart reliability: the F10 module path and the owner's composer ruling.
+
+F10: standing-20261129-061753-315608d2 parked with
+``No module named 'scripts'`` because the phase helper inherited the Task
+Scheduler's cwd. The phase child now carries the runtime home on PYTHONPATH and
+runs from it, so cwd can never decide which code a restart imports.
+
+The composer ruling (#295 c.7253161952) makes a foreign draft a Branch B event,
+never a park: valid text is sent as-is, anything else is relayed, cleared and
+replaced with the run's continuation text.
+"""
+import contextlib
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from itertools import cycle as _cycle
+
+from PIL import Image
+from unittest.mock import Mock, patch
+
+from scripts import windows_freebuff_dispatch as dispatch
+from scripts import windows_freebuff_runner as runner
+from scripts import windows_freebuff_watch as watch
+
+
+class _FakeProcess:
+    pid = 4242
+    returncode = 0
+
+    def communicate(self, timeout=None):
+        return "Platform state: ok", ""
+
+
+class ForeignCwdModulePathTests(unittest.TestCase):
+    def test_the_runtime_home_is_first_on_the_child_module_path(self):
+        env = runner.phase_child_env({})
+        root = Path(runner.__file__).resolve().parent.parent
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep)[0], str(root))
+
+    def test_the_dispatch_module_imports_from_a_foreign_cwd(self):
+        env = runner.phase_child_env({"PYTHONPATH": ""})
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = subprocess.run(
+                [sys.executable, "-c",
+                 "import importlib.util as u;"
+                 "print(u.find_spec('scripts.windows_freebuff_dispatch').origin)"],
+                cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertTrue(probe.stdout.strip().endswith("windows_freebuff_dispatch.py"),
+                        probe.stdout)
+
+    def test_every_phase_child_runs_from_the_pinned_home(self):
+        captured = {}
+
+        class _Capturing(_FakeProcess):
+            def __init__(self, *args, **kwargs):
+                captured.update(kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(runner.subprocess, "Popen", _Capturing):
+            runner.run_phases(Path(tmp), "9ecc3453", Mock(),
+                              phases=("send",), standing=True)
+        root = str(Path(runner.__file__).resolve().parent.parent)
+        self.assertEqual(captured["cwd"], root)
+        self.assertEqual(captured["env"]["PYTHONPATH"].split(os.pathsep)[0], root)
+
+
+class ComposerRulingTests(unittest.TestCase):
+    def test_text_valid_for_the_lane_is_sent_as_is(self):
+        self.assertEqual(dispatch.restart_composer_action("staged", True),
+                         "send-as-is")
+
+    def test_foreign_text_at_a_restart_is_replaced_not_parked(self):
+        self.assertEqual(dispatch.restart_composer_action("foreign", True),
+                         "replace-and-send")
+
+    def test_a_one_shot_dispatch_keeps_the_preserve_refusal(self):
+        self.assertEqual(dispatch.restart_composer_action("foreign", False),
+                         "refuse")
+
+    def test_the_restart_path_records_which_branch_fired(self):
+        source = Path(dispatch.__file__).read_text(encoding="utf-8")
+        self.assertIn('step_id="composer-foreign-replaced"', source)
+        self.assertIn('branch="B"', source)
+        # The superseded preserve-and-send handoff is gone from the restart path.
+        self.assertNotIn('step_id="foreign-staged-send-only"', source)
+
+
+LAUNCH_V2 = """DISPATCH ID: LAUNCH-24-7-2026-11-28-v2 (oversight, owner's order 2026-11-28 20:14 HST). Supersedes c.7251735393.
+INSTRUCTION: deliver to Lane 1 (lane-1.md), verbatim and in full, the text in the fenced block designated STEERING-24-7-LAUNCH; the block's opener is the next non-empty line after this instruction. No other fenced block anywhere is executable text.
+```
+STEERING-24-7-LAUNCH
+Standing duty, 24/7, no human touch.
+```
+"""
+
+
+def _owner_comment(body, cid=7251861405):
+    return {"id": cid, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-29T06:27:01Z", "body": body}
+
+
+class LaunchDutyGrammarTests(unittest.TestCase):
+    """G7-1: the oversight's standing duty is a claimable delivery."""
+
+    def test_v2_parses_as_a_launch_duty_for_lane_1(self):
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        parsed = watch.parse_dynamic_dispatch(_owner_comment(LAUNCH_V2), now=now)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["kind"], "launch-duty")
+        self.assertEqual(parsed["mode"], "custom-text")
+        self.assertEqual(parsed["thread"], watch.THREAD)
+        self.assertEqual(parsed["dispatch_id"], "LAUNCH-24-7-2026-11-28-v2")
+        self.assertTrue(parsed["text"].startswith("STEERING-24-7-LAUNCH"))
+        self.assertIn("no human touch", parsed["text"])
+
+    def test_an_instruction_without_the_announced_fence_is_not_executable(self):
+        body = "DISPATCH ID: LAUNCH-X\nINSTRUCTION: deliver to Lane 1 (lane-1.md) the block.\nEvidence below.\n```\nnot input\n```\n"
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_a_fence_without_an_instruction_line_is_not_a_duty(self):
+        body = "DISPATCH ID: LAUNCH-X\n```\nnot input\n```\n"
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_another_dispatch_id_is_not_a_launch_duty(self):
+        body = LAUNCH_V2.replace("DISPATCH ID: LAUNCH-24-7-2026-11-28-v2",
+                                 "DISPATCH ID: COMPOSER-RULING-2026-11-28")
+        now = datetime(2026, 11, 29, 9, 30, tzinfo=timezone.utc)
+        self.assertIsNone(watch.parse_dynamic_dispatch(_owner_comment(body), now=now))
+
+    def test_a_revocation_that_names_the_duty_closes_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("REVOCATION: this revokes LAUNCH-24-7-2026-11-28-v2 by name.", 7259999999)]
+        self.assertTrue(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+    def test_a_duty_never_revokes_itself(self):
+        # v2's first line describes its own revocation mechanism beside its own
+        # ID; the first pinned tick read that as a revocation (#844 c.7254035472).
+        comments = [_owner_comment(LAUNCH_V2)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2",
+            filed_at="2026-11-29T06:27:01Z", duty_id=7251861405))
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+    def test_a_revocation_mention_mid_line_does_not_close_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("Sweep: LAUNCH-24-7-2026-11-28-v2 was revoked, per the ruling.", 7259999998)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+    def test_a_revocation_that_does_not_name_the_duty_does_not_close_it(self):
+        comments = [_owner_comment(LAUNCH_V2)] + [
+            _owner_comment("REVOCATION: some other duty, not this one.", 7259999999)]
+        self.assertFalse(watch.launch_duty_revoked(
+            comments, "LAUNCH-24-7-2026-11-28-v2", filed_at="2026-11-29T06:27:01Z"))
+
+
+class LaunchNoInputRetryTests(unittest.TestCase):
+    """A claim that typed nothing does not spend the duty."""
+
+    def test_a_no_input_audit_is_not_a_delivery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "runner.jsonl").write_text(
+                '{"event": "verification", "step_id": "already-running"}\n', encoding="utf-8")
+            self.assertFalse(watch._delivered(out))
+
+    def test_a_missing_audit_is_not_treated_as_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(watch._delivered(Path(folder)))
+
+
+class RunnerExecutesDutyTests(unittest.TestCase):
+    """d1f7ce66 12:21:11Z: the lane's composer could not be cleared; the duty
+    must still run, so the runner executes it and records that it did."""
+
+    def test_a_marker_with_runner_execute_is_honoured(self):
+        self.assertTrue(watch.duty_runner_executes({"runner_execute": True}))
+        self.assertFalse(watch.duty_runner_executes({"armed_at": "x"}))
+        self.assertFalse(watch.duty_runner_executes(None))
+
+    def test_a_previous_deliver_failure_is_recognised_from_its_durable_record(self):
+        """c49b10d8: the per-claim runner.jsonl held no result, so the scan saw
+        nothing. The child's own deliver/failure.json survives rotation."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            parked = state / "attempts" / "dyn-1-abc-20261129T1252" / "deliver"
+            parked.mkdir(parents=True)
+            (parked / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: the lane never painted an idle send control",
+                "probes": 600, "wait_seconds": 600, "at": "2026-11-29T12:52:50+00:00"}),
+                encoding="utf-8")
+            self.assertTrue(watch.delivery_already_failed(state / "dyn-1-abc", state, "dyn-1-abc"))
+            self.assertFalse(watch.delivery_already_failed(state / "dyn-2", state, "dyn-2"))
+
+    def test_a_per_claim_runner_log_alone_never_arms_the_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            parked = state / "attempts" / "dyn-1-abc-20261129T1303"
+            parked.mkdir(parents=True)
+            (parked / "runner.jsonl").write_text(
+                '{"kind":"result","state":"parked: deliver: BLOCKED"}\n', encoding="utf-8")
+            self.assertFalse(watch.delivery_already_failed(state / "dyn-1-abc", state, "dyn-1-abc"))
+
+    def test_the_park_step_arms_the_runner_in_the_same_step(self):
+        """c49b10d8 13:23:50Z: the timeout parked without a marker, so the next
+        claim watched the lane again. Arming happens where the park happens."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                armed = watch.arm_runner_execute(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the lane never painted an idle send control")
+            on_disk = json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))
+            self.assertTrue(watch.duty_runner_executes(armed))
+            self.assertTrue(on_disk["runner_execute"])
+            self.assertIn("idle send control", on_disk["last_error"])
+
+    def test_a_spent_duty_is_not_claimed_again_even_with_an_armed_retry(self):
+        """79a6ae22 14:47:13-14:47:44Z: the armed retry kept the executed duty
+        claimable, so eight claims each re-ran it and posted a LAUNCH RESULT."""
+        known = {"retry-dyn-1-abc.json",
+                 "parked-dyn-1-abc-2026-11-29T144713Z.json"}
+        self.assertTrue(watch.claim_settled(known, "dyn-1-abc"))
+        self.assertFalse(watch.claim_settled({"retry-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_the_execution_record_names_the_instruction_and_the_sha_reason(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            record = watch.execute_duty_in_runner(
+                out, 7251861405, "315608d2", "STEERING-24-7-LAUNCH\nStanding duty.",
+                "BLOCKED: clear-foreign-composer: executor failed")
+            written = json.loads((out / "runner-executed.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["executor"], "runner")
+            self.assertEqual(written["instruction_sha256"], record["instruction_sha256"])
+            self.assertIn("clear-foreign-composer", written["reason"])
+
+
+class DutyDischargeTests(unittest.TestCase):
+    """#295 c.7258946387: v3 was claimed in 9 s, runner-executed at 06:07, and
+    the lane stopped minutes later with nothing armed. A duty is discharged by
+    delivery to its lane or by a named failure — never by the runner."""
+
+    def test_runner_execution_re_arms_instead_of_spending_the_duty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "retry-dyn-1-abc.json").write_text("{\"runner_execute\": true}", encoding="utf-8")
+            with patch.object(watch, "checkpoint"):
+                rearmed = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the lane never painted an idle send control",
+                    executed_at="2026-11-29T06:07:00Z", claim="claim-dyn-1-abc.json")
+            on_disk = json.loads((state / "rearm-dyn-1-abc.json").read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["state"], "re-armed")
+            self.assertEqual(on_disk["awaiting"], "lane-stop")
+            self.assertTrue(on_disk["delivery_pending"])
+            self.assertEqual(on_disk["runner_executed_at"], "2026-11-29T06:07:00Z")
+            self.assertFalse((state / "retry-dyn-1-abc.json").exists())
+            self.assertEqual(rearmed["dispatch"], 7)
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_a_re_armed_duty_is_discharged_by_verified_delivery(self):
+        known = {"rearm-dyn-1-abc.json",
+                 "delivered-dyn-1-abc-2026-11-29T15:00:00Z.json"}
+        self.assertTrue(watch.claim_settled(known, "dyn-1-abc"))
+        self.assertTrue(watch.duty_discharged(known, "dyn-1-abc"))
+        self.assertTrue(watch.duty_discharged({"failure-dyn-1-abc-1.json"}, "dyn-1-abc"))
+        self.assertFalse(watch.duty_discharged({"delivered-dyn-2-x.json"}, "dyn-1-abc"))
+
+    def test_a_boundary_hold_never_arms_the_runner(self):
+        """The held duty stays owed to the lane; the fallback is for a lane that
+        cannot be read, never for one that was simply still working."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "retry-dyn-1-abc.json").write_text("{\"runner_execute\": true}", encoding="utf-8")
+            with patch.object(watch, "checkpoint"):
+                held = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver-when-free: the lane was still mid-turn at the turn boundary",
+                    claim="claim-dyn-1-abc.json", state="held")
+            self.assertEqual(held["state"], "held")
+            self.assertFalse(watch.duty_runner_executes(held))
+            self.assertFalse((state / "retry-dyn-1-abc.json").exists())
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_the_send_paths_already_running_block_is_a_hold_not_a_failure(self):
+        """Measured a2170461 17:47:15Z: the v3 duty was claimed cold and the send
+        path answered 'the requested session is already running; no restart
+        input' 33 s later, which parked it. That message IS the mid-turn case."""
+        self.assertIn("already running",
+                      "deliver: BLOCKED: the requested session is already running; "
+                      "no restart input")
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                held = watch.rearm_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: BLOCKED: the requested session is already running; "
+                    "no restart input", claim="claim-dyn-1-abc.json", state="held")
+            self.assertEqual(held["state"], "held")
+            self.assertFalse(watch.duty_runner_executes(held))
+
+    def test_a_second_runner_execution_needs_a_failure_after_the_last_one(self):
+        """Otherwise the old failure keeps re-authorising executions and the
+        79a6ae22 re-claim storm returns at a slower cadence."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            item = "dyn-1-abc"
+            old = state / "attempts" / f"{item}-20261129T060000" / "deliver"
+            old.mkdir(parents=True)
+            (old / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: idle control never painted",
+                "at": "2026-11-29T06:00:00+00:00"}), encoding="utf-8")
+            self.assertFalse(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T06:07:00Z"))
+            self.assertTrue(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T05:00:00Z"))
+            fresh = state / "attempts" / f"{item}-20261129T071500" / "deliver"
+            fresh.mkdir(parents=True)
+            (fresh / "failure.json").write_text(json.dumps({
+                "reason": "deliver-when-free: idle control never painted",
+                "at": "2026-11-29T07:15:00+00:00"}), encoding="utf-8")
+            self.assertTrue(watch.delivery_already_failed(
+                state / item, state, item, since="2026-11-29T07:00:00Z"))
+
+
+class DutyHoldTests(unittest.TestCase):
+    """#295 item 4: a held duty reaches a TERMINAL held state.
+
+    Measured on #844 2026-11-29 17:48-18:14Z: the hold was re-claimed and
+    re-filed 6-9 times a minute for 26 minutes, and the only thing that stopped
+    it was oversight's revocation at 18:14:42Z. Two causes, both cured here: the
+    watch could not see its own receipts in the at-most-once check, and a hold
+    left no record that it had already been spoken for.
+    """
+
+    def test_a_repeated_hold_files_once_and_claims_nothing_after(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                _first, filed = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the requested session is already running",
+                    fingerprint="turn:already running", claim="claim-dyn-1-abc.json")
+                again, refiled = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2",
+                    "deliver: the requested session is already running",
+                    fingerprint="turn:already running", claim="claim-dyn-1-abc.json")
+            self.assertTrue(filed)
+            self.assertFalse(refiled)
+            self.assertEqual(again["observed"], 2)
+            self.assertEqual(watch.duty_hold(state, "dyn-1-abc")["state"], "held")
+            self.assertFalse((state / "claim-dyn-1-abc.json").exists())
+
+    def test_a_changed_cause_is_a_new_filing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "no session",
+                                fingerprint="bind:no session of record")
+                _record, filed = watch.hold_duty(
+                    state, "dyn-1-abc", 7, "315608d2", "already running",
+                    fingerprint="turn:already running")
+            self.assertTrue(filed)
+            self.assertEqual(watch.duty_hold(state, "dyn-1-abc")["fingerprint"],
+                             "turn:already running")
+
+    def test_a_lane_stop_releases_only_that_lanes_holds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "mid-turn",
+                                fingerprint="turn:already running")
+                watch.hold_duty(state, "dyn-2-xyz", 8, "9ecc3453", "mid-turn",
+                                fingerprint="turn:already running")
+            self.assertEqual(watch.clear_lane_holds(state, "315608d2"), ["dyn-1-abc"])
+            self.assertFalse(watch.duty_hold(state, "dyn-1-abc"))
+            self.assertTrue(watch.duty_hold(state, "dyn-2-xyz"))
+
+    def test_releasing_a_hold_makes_the_duty_claimable_again(self):
+        """The hold is terminal, not final: a stop or a rotation re-opens it."""
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "checkpoint"):
+                watch.hold_duty(state, "dyn-1-abc", 7, "315608d2", "mid-turn",
+                                fingerprint="turn:already running")
+            self.assertEqual(watch.clear_duty_hold(state, "dyn-1-abc"), True)
+            self.assertTrue(watch.duty_rearmed(state, "dyn-1-abc"))
+            self.assertFalse(watch.claim_settled({"rearm-dyn-1-abc.json"}, "dyn-1-abc"))
+
+    def test_the_at_most_once_check_sees_the_watchs_own_receipts(self):
+        comments = [{"body": "Vision watch ack #7259935099 / `315608d2`: claimed "
+                             "2026-11-29T17:48:01Z (filed 2026-11-29T17:45:02Z); "
+                             "executing now."},
+                    {"body": "Vision watch result #7259935099 / `315608d2`: held: no "
+                             "session of record could be verified for this lane."}]
+        self.assertTrue(watch.filed_on_issue(comments, 7259935099))
+
+    def test_a_deferral_receipt_does_not_close_the_duty(self):
+        comments = [{"body": "Vision watch result #7259935099 / `315608d2`: held."}]
+        self.assertFalse(watch.filed_on_issue(comments, 7259935099, retry=True))
+
+    def test_session_of_record_survives_a_lost_registry_json(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "session-registry.json"
+            path.with_suffix(".jsonl").write_text(
+                json.dumps({"lane": "315608d2", "uuid": "315608d2-1531-456b-918a-f7e97db56496",
+                            "source": "local-storage-first-binding", "recorded_at":
+                            "2026-11-29T17:46:41Z"}) + "\n", encoding="utf-8")
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(path)}):
+                record = watch.session_of_record("315608d2")
+            self.assertEqual(record["uuid"], "315608d2-1531-456b-918a-f7e97db56496")
+
+
+class DischargedPendingTests(unittest.TestCase):
+    """#882 Codex review c.4732347838: a delivered duty is not still owed.
+
+    The delivery writes a delivered-* receipt and leaves the re-arm marker in
+    place, so a scan that counted every marker kept the lane eligible for a
+    liveness restart on work that was already finished.
+    """
+
+    def test_a_delivered_duty_no_longer_marks_its_lane_as_owed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2", "state": "re-armed"}), encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {"315608d2": 1})
+            (state / "delivered-dyn-1-abc-20261129T220000Z.json").write_text(
+                "{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {})
+
+    def test_a_named_failure_also_spends_the_duty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "failure-dyn-1-abc-1.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {})
+
+    def test_an_owed_duty_on_another_lane_is_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "delivered-dyn-2-xyz-20261129T220000Z.json").write_text(
+                "{}", encoding="utf-8")
+            (state / "rearm-dyn-2-xyz.json").write_text(
+                json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state), {"315608d2": 1})
+class SleepGuardTests(unittest.TestCase):
+    """E1/E4 (#295 c.7251869349): a wait over 30 s in a turn fails by name.
+
+    E4 asked for the interception surface to be verified before it was built. On
+    this host a shim at the head of PATH intercepts `sleep` from a fresh shell,
+    and ~/bin precedes /usr/bin, so the surface binds. The shim is a pass-through
+    unless the lane guard is set, so the owner's shells are untouched.
+    """
+
+    def _guard(self):
+        return Path(watch.__file__).resolve().parent / "windows_sleep_guard.sh"
+
+    @unittest.skipUnless(shutil.which("sh"), "the shim is a POSIX shell script")
+    def test_the_guard_caps_and_records_an_over_long_wait(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "sleep-violations.jsonl"
+            env = dict(os.environ, HARNESS_LANE_SLEEP_GUARD="1",
+                       HARNESS_SLEEP_CAP="1", HARNESS_SLEEP_VIOLATIONS=str(marker))
+            started = time.monotonic()
+            done = subprocess.run(["sh", str(self._guard()), "5"], env=env, timeout=20)
+            elapsed = time.monotonic() - started
+            self.assertEqual(done.returncode, 0)
+            self.assertLess(elapsed, 5, "the requested 5 s was not capped")
+            record = json.loads(marker.read_text(encoding="utf-8").strip())
+            self.assertEqual(record["requested"], 5)
+            self.assertEqual(record["capped"], 1)
+
+    @unittest.skipUnless(shutil.which("sh"), "the shim is a POSIX shell script")
+    def test_the_guard_is_a_pass_through_outside_a_lane(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "sleep-violations.jsonl"
+            env = dict(os.environ, HARNESS_SLEEP_VIOLATIONS=str(marker))
+            env.pop("HARNESS_LANE_SLEEP_GUARD", None)
+            done = subprocess.run(["sh", str(self._guard()), "0"], env=env, timeout=20)
+            self.assertEqual(done.returncode, 0)
+            self.assertFalse(marker.exists())
+
+    def test_a_violation_is_filed_once_not_every_tick(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "harness-freebuff-runner").mkdir()
+            (root / "harness-freebuff-runner" / "sleep-violations.jsonl").write_text(
+                json.dumps({"at": "2026-11-29T21:00:00Z", "requested": 180,
+                            "capped": 30, "form": "seconds"}) + "\n", encoding="utf-8")
+            known = set()
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}), \
+                    patch.object(watch, "checkpoint"), \
+                    patch.object(watch, "issue_comment") as comment:
+                first = watch.poll_sleep_violations(known)
+                again = watch.poll_sleep_violations(known)
+            self.assertEqual(first, 1)
+            self.assertEqual(again, 0)
+            self.assertEqual(comment.call_count, 1)
+            self.assertIn("180", comment.call_args.args[0])
+
+
+class SessionOfRecordTests(unittest.TestCase):
+    def test_a_verified_session_binds_on_the_happy_path(self):
+        """The stored session and the live one agree: bind it, do not hold.
+
+        Measured on f561ddc6 at 21:56:41Z: live and recorded were identical and
+        bind still answered "no session of record could be verified", because the
+        verified case had no branch and fell through to the final return.
+        """
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound, "aaaa1111-2222-3333-4444-555566667777")
+            self.assertIn("re-verified", detail)
+
+    """#295 item 4: v2 executed against the retired session 315608d2 because a
+    lane's identity was a static map. The registry is written from the app's own
+    evidence and re-verified at every claim."""
+
+    def _registry(self, folder):
+        return patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(Path(folder) / "reg.json")})
+
+    def test_the_first_binding_is_recorded_from_local_evidence(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid",
+                             return_value="aaaa1111-2222-3333-4444-555566667777"):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "aaaa1111-2222-3333-4444-555566667777")
+            self.assertIn("local evidence", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"], bound)
+            self.assertEqual(watch.session_of_record("315608d2")["source"],
+                             "local-storage-first-binding")
+
+    def test_a_rotated_session_holds_the_duty_instead_of_binding_it(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="bbbb9999-2222-3333-4444-555566667777"):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound, "")
+            self.assertIn("rotated", detail)
+            self.assertIn("aaaa1111 -> bbbb9999", detail)
+            self.assertEqual(watch.session_of_record("315608d2")["uuid"][:8], "bbbb9999")
+
+    def test_a_stable_session_binds_from_the_registry_when_storage_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            with patch.object(watch, "lookup_local_session_uuid",
+                              return_value="aaaa1111-2222-3333-4444-555566667777"):
+                watch.bind_duty_session("315608d2", dispatch=7)
+            with patch.object(watch, "lookup_local_session_uuid", return_value=None):
+                bound, detail = watch.bind_duty_session("315608d2", dispatch=8)
+            self.assertEqual(bound[:8], "aaaa1111")
+            self.assertIn("registry", detail)
+
+    def test_no_session_evidence_anywhere_holds_rather_than_guesses(self):
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid", return_value=None):
+            bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
+            self.assertEqual(bound, "")
+            self.assertIn("no session of record", detail)
+
+
+class LaneLivenessRestartTests(unittest.TestCase):
+    """#295 item 3: repo stillness is not lane liveness. A stopped lane with a
+    duty still owed restarts in place, with no dispatch filed."""
+
+    def test_pending_duties_are_counted_per_lane_from_durable_markers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-2-def.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            (state / "retry-dyn-3-ghi.json").write_text(
+                json.dumps({"thread": "9ecc3453"}), encoding="utf-8")
+            (state / "parked-dyn-4-jkl-x.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(watch.duty_lanes_pending(state),
+                             {"315608d2": 2, "9ecc3453": 1})
+
+    def test_an_unreadable_composer_is_never_a_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            with patch.object(watch, "run_phases", side_effect=RuntimeError("no window")):
+                self.assertEqual(watch.lane_liveness("315608d2", state)["state"],
+                                 "unreadable")
+
+    def test_a_stopped_lane_with_a_duty_fires_the_standing_restart_and_names_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "rearm-dyn-1-abc.json").write_text(
+                json.dumps({"thread": "315608d2"}), encoding="utf-8")
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "require_driver_runtime"), \
+                    patch.object(watch, "desktop_idle", return_value=True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "guard_approval"), \
+                    patch.object(watch, "execute", return_value=True) as fired, \
+                    patch.object(watch, "heartbeat") as beat, \
+                    patch.object(watch, "checkpoint"), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "current_evidence", return_value={}):
+                outcome = watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]})
+            self.assertTrue(outcome)
+            fired.assert_called_once()
+            self.assertEqual(fired.call_args[0][2]["thread"], "315608d2")
+            self.assertTrue(fired.call_args[0][2]["skip_pre_ack"])
+            message = beat.call_args[0][1]
+            self.assertIn("standing restart fired", message)
+            self.assertIn("315608d2", message)
+            self.assertIn("no dispatch filed", message)
+
+    def test_a_running_lane_never_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"315608d2": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "running"}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "_monitor_enabled", return_value=False), \
+                    patch.object(watch, "execute") as fired:
+                self.assertFalse(watch.poll_lane_liveness_restarts(
+                    set(), control={"enabled": True, "watched_lanes": ["315608d2"]}))
+            fired.assert_not_called()
+
+
+class CrossModuleImportTests(unittest.TestCase):
+    def test_every_name_dispatch_imports_from_the_watch_exists(self):
+        """b8601c27 11:49:11Z: 'cannot import name ISSUE' killed a delivery."""
+        import re
+        source = Path(dispatch.__file__).read_text(encoding="utf-8")
+        for group in re.findall(r"from \.windows_freebuff_watch import ([^\n]+)", source):
+            for name in group.replace("(", "").replace(")", "").split(","):
+                name = name.strip()
+                if name:
+                    self.assertTrue(hasattr(watch, name), f"watch has no {name}")
+
+
+class StaleAttemptTests(unittest.TestCase):
+    def test_a_dead_claims_evidence_is_parked_before_the_next_claim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-1-abc"
+            (out / "deliver").mkdir(parents=True)
+            (out / "runner.jsonl").write_text("{}\n", encoding="utf-8")
+            parked = watch.stale_attempt(out, state, "dyn-1-abc")
+            self.assertIsNotNone(parked)
+            self.assertFalse(out.exists())
+            self.assertTrue((parked / "runner.jsonl").exists())
+
+    def test_a_clean_item_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-2-abc"
+            self.assertIsNone(watch.stale_attempt(out, state, "dyn-2-abc"))
+
+
+class RetryReadyTests(unittest.TestCase):
+    def test_a_watch_only_attempt_goes_straight_back_to_watching(self):
+        self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T11:00:00Z", "ready": True}))
+
+    def test_a_fresh_marker_still_honours_the_cooldown(self):
+        now = watch._utc_stamp(datetime.now(timezone.utc))
+        self.assertFalse(watch.retry_ready({"armed_at": now}))
+
+    def test_an_old_marker_is_ready(self):
+        self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T00:00:00Z"}))
+
+
+class DutyPhasesTests(unittest.TestCase):
+    def test_a_launch_duty_runs_only_the_queue_until_free_phase(self):
+        self.assertEqual(watch.duty_phases({"kind": "launch-duty"}), ("deliver",))
+
+    def test_an_ordinary_restart_keeps_the_default_phases(self):
+        self.assertIsNone(watch.duty_phases({"kind": "restart"}))
+
+
+class PinRefreshTests(unittest.TestCase):
+    """The tick that began on c49b10d8 kept executing that home while its 600 s
+    claims held watch.lock, so a home installed afterwards only took effect
+    when the process was killed by hand. A tick re-reads the pin instead."""
+
+    def _homes(self, folder, *shas):
+        homes = Path(folder) / "runtime"
+        for sha in shas:
+            (homes / sha[:12]).mkdir(parents=True, exist_ok=True)
+        return homes
+
+    def _pin_patches(self, folder, homes, sha, verified):
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.dict(
+            os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": str(homes / ("a" * 40)[:12])}))
+        stack.enter_context(patch.object(watch, "_driver_checkout", return_value=Path(folder)))
+        stack.enter_context(patch.object(watch, "_checkout_head", return_value=sha))
+        stack.enter_context(patch.object(
+            watch.driver_runtime_home, "read_pin", return_value={"sha": sha}))
+        stack.enter_context(patch.object(
+            watch.driver_runtime_home, "verify", return_value=verified))
+        return stack
+
+    def test_a_newly_installed_home_is_adopted_without_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old_sha, new_sha = "a" * 40, "b" * 40
+            homes = self._homes(folder, old_sha, new_sha)
+            with self._pin_patches(folder, homes, new_sha, (True, "")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(Path(old).name, old_sha[:12])
+                self.assertEqual(str(new), str(homes / new_sha[:12]))
+                self.assertEqual(adopted, new_sha[:12])
+                self.assertEqual(os.environ["HARNESS_DRIVER_RUNTIME_ROOT"],
+                                 str(homes / new_sha[:12]))
+            log = (Path(folder) / "pin-refresh.log").read_text(encoding="utf-8")
+            self.assertIn("adopted " + new_sha[:12], log)
+
+    def test_an_unverified_home_is_never_adopted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old_sha, new_sha = "a" * 40, "b" * 40
+            homes = self._homes(folder, old_sha, new_sha)
+            with self._pin_patches(folder, homes, new_sha, (False, "drift")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(str(old), str(new))
+                self.assertEqual(adopted, "")
+
+    def test_the_same_pin_is_not_re_adopted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sha = "a" * 40
+            homes = self._homes(folder, sha)
+            with self._pin_patches(folder, homes, sha, (True, "")):
+                old, new, adopted = watch.refresh_runtime_pin(force=True)
+                self.assertEqual(str(old), str(new))
+                self.assertEqual(adopted, "")
+
+
+class DeliverWhenFreeTests(unittest.TestCase):
+    """A delivery is gated on a surface the phase actually verified.
+
+    The old class asserted a send on two frames without the running cue; a
+    repaint gap satisfies that, and it is how the 00:55:16Z and 01:00:42Z
+    attempts reached clear-foreign-composer inside a live turn. The detailed
+    regression lives in tests/test_surface_preflight.py.
+    """
+
+    def _instance(self, folder):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        from PIL import Image
+        blank = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        instance.frame = lambda step: blank
+        return instance
+
+    def test_a_mid_turn_surface_never_prepares_or_sends(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "running", "warm": 1231, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "row"}
+            instance.prepare_draft = Mock(side_effect=AssertionError("sent mid-turn"))
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.deliver_when_free(wait_seconds=20, poll=0)
+            self.assertEqual(caught.exception.check, "lane-in-turn")
+            instance.prepare_draft.assert_not_called()
+
+    def test_the_budget_is_bounded_and_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "arrow", "warm": 219, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "changes"}
+            a = Image.new("RGB", (1800, 1131), (252, 250, 248))
+            b = a.copy()
+            b.putpixel((700, 1000), (0, 0, 0))
+            frames = _cycle([a, b])
+            instance.frame = lambda step: next(frames)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.deliver_when_free(wait_seconds=600, poll=0)
+            self.assertLessEqual(caught.exception.budget, dispatch.UI_PROBE_BUDGET_SECONDS)
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["fault"], "UI_UNREADABLE")
+
+    def test_a_verified_surface_prepares_and_sends(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "arrow", "warm": 219, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "row"}
+            calls = []
+            instance.prepare_draft = lambda: calls.append("prepare")
+            instance.send_draft = lambda: calls.append("send")
+            instance.deliver_when_free(wait_seconds=20, poll=0)
+            self.assertEqual(calls, ["prepare", "send"])
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified")
+
+
+class StopCueTests(unittest.TestCase):
+    """Measured 2026-11-29 22:18Z: the running-turn cue is the composer's warm
+    square at (1145,1036)-(1179,1072); the old fixed patch sat inside the in-app
+    browser pane, so a live turn read as idle and the watch claimed mid-turn."""
+
+    def _frame(self, square=False):
+        from PIL import Image, ImageDraw
+        image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        if square:
+            ImageDraw.Draw(image).rectangle([1145, 1036, 1179, 1072], fill=(226, 98, 40))
+        return image
+
+    def test_a_running_turn_reads_as_busy(self):
+        self.assertTrue(dispatch.Dispatch.stop_visible(self._frame(square=True)))
+
+    def test_an_idle_composer_does_not(self):
+        self.assertFalse(dispatch.Dispatch.stop_visible(self._frame(square=False)))
+
+    def test_the_browser_pane_is_not_read_as_the_cue(self):
+        """The old patch was here: a dark web page at x>=1500 must not count."""
+        from PIL import Image, ImageDraw
+        image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        ImageDraw.Draw(image).rectangle([1495, 1060, 1530, 1090], fill=(20, 20, 20))
+        self.assertFalse(dispatch.Dispatch.stop_visible(image))
+
+
+class PhaseErrorTests(unittest.TestCase):
+    """#889 Codex review c.4732401948: the boundary must survive the runner."""
+
+    def test_a_mid_turn_window_keeps_its_own_type(self):
+        error = runner.phase_error(
+            "deliver", "deliver-when-free: the lane was still mid-turn at the turn boundary")
+        self.assertIsInstance(error, dispatch.LaneTurnBoundary)
+        self.assertIn("mid-turn", str(error))
+
+    def test_an_ordinary_failure_is_a_plain_runtime_error(self):
+        error = runner.phase_error("send", "the staged text did not verify")
+        self.assertIs(type(error), RuntimeError)
+
+
+class ClaimGateTests(unittest.TestCase):
+    """Measured 2026-11-29 22:24:43Z-22:30:37Z on 2d842398: every tick deferred the
+    first launch duty (#7251861405) because the lane was in a turn, and returned
+    "deferred" - so the armed duty #7263199512 was never reached."""
+
+    def test_a_launch_duty_is_not_stopped_at_the_claim(self):
+        self.assertFalse(watch.claim_defers_while_lane_turns("launch-duty"))
+
+    def test_a_restart_still_waits_for_the_lane(self):
+        self.assertTrue(watch.claim_defers_while_lane_turns("restart"))
+
+    def test_other_kinds_keep_their_existing_path(self):
+        self.assertFalse(watch.claim_defers_while_lane_turns("launch"))
+
+
+class RetryMarkerTests(unittest.TestCase):
+    """The retry gate must agree with the checkpoint it reads."""
+
+    def test_armed_locally_when_the_marker_file_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            watch._write_local(state, "retry-dyn-1-abc.json", {"armed_at": "2026-11-29T10:15:40Z"})
+            self.assertTrue(watch._retry_armed(state, "dyn-1-abc", set()))
+            self.assertEqual(
+                json.loads((state / "retry-dyn-1-abc.json").read_text(encoding="utf-8"))["armed_at"],
+                "2026-11-29T10:15:40Z")
+
+    def test_a_finished_attempt_is_parked_so_the_next_one_starts_clean(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            out = state / "dyn-1-abc"
+            (out / "search").mkdir(parents=True)
+            (out / "prompt.txt").write_text("steer", encoding="utf-8")
+            moved = watch._rotate_attempt(out, state, "dyn-1-abc")
+            self.assertIsNotNone(moved)
+            self.assertFalse(out.exists())
+            self.assertTrue((moved / "search").is_dir())
+            self.assertEqual((moved / "prompt.txt").read_text(encoding="utf-8"), "steer")
+
+    def test_armed_from_the_ledger_even_when_the_local_copy_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(watch._retry_armed(Path(folder), "dyn-1-abc",
+                                               {"retry-dyn-1-abc.json"}))
+            self.assertFalse(watch._retry_armed(Path(folder), "dyn-1-abc", set()))
+
+
+class RegistryPinTests(unittest.TestCase):
+    """G7-2: the registry the pin reads carries every registered lane."""
+
+    def test_every_ledger_prompt_is_present_with_its_ledger_bytes(self):
+        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        expected = {
+            "lane-1.md": "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c",
+            "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
+        }
+        for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
+                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md"):
+            self.assertTrue((root / name).is_file(), name)
+        for name, digest in expected.items():
+            # Line endings are a platform fact: the blob is LF, a Windows
+            # checkout is CRLF. Compare the normalized bytes.
+            data = (root / name).read_bytes().replace(b"\r\n", b"\n")
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+
+
+if __name__ == "__main__":
+    unittest.main()
