@@ -281,8 +281,13 @@ class AdSurfaceIsolationTests(unittest.TestCase):
         self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
 
     def test_the_control_row_anchor_also_sits_below_the_ad(self):
-        band = dispatch.input_row_band((660, 1043, 820, 1075), (1800, 1131))
-        self.assertGreater(band[1], AD_ROW[3])
+        # Live geometry on 0d89c20c: the chip sits at y=1064 under a toolbar at
+        # 1020-1030, so the band stops above the toolbar and below the ad.
+        band = dispatch.input_row_band((660, 1064, 820, 1078), (1800, 1131))
+        self.assertEqual(band[1], 900)
+        self.assertEqual(band[3], 1010)
+        # The band starts at the ad row's bottom edge: no ad pixel is inside it.
+        self.assertGreaterEqual(band[1], AD_ROW[3])
         self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
         self.assertLess(band[0], 660)
 
