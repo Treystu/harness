@@ -4760,6 +4760,22 @@ class Dispatch:
             return False
         if target in reading:
             return True
+        # A long dispatch scrolls the editor: the visible window is the caret's
+        # own tail, not the whole prompt. Measured 10:10Z on 07c3d979: the draft
+        # held the approved prompt (the read began mid-sentence at "at least 20
+        # seconds apart") and a whole-text ratio refused it, parking a delivered
+        # duty. A visible window that sits inside the approved text, or matches
+        # its own tail, is the same proof at the size the editor actually shows.
+        if len(reading) >= 40 and reading in target:
+            self.audit.append("verification", step_id=f"{step}-window",
+                              chars=len(reading), source="a window of the approved text")
+            return True
+        if len(reading) >= 40 and len(target) > len(reading):
+            tail = target[-len(reading):]
+            if SequenceMatcher(None, tail, reading).ratio() >= 0.9:
+                self.audit.append("verification", step_id=f"{step}-tail-window",
+                                  chars=len(reading), source="the approved text's own tail")
+                return True
         return SequenceMatcher(None, target, reading).ratio() >= 0.9
 
     def locate_staged_text(self, frame):

@@ -281,6 +281,20 @@ class PreflightRefusalTests(unittest.TestCase):
                  if call.args and call.args[0] == "focus-verified-composer"]
         self.assertEqual(focus[0].args[2]["point"], [700, 950])
 
+    def test_a_scrolled_draft_is_read_by_its_visible_window(self):
+        """Measured 10:10Z on 07c3d979: the editor held the prompt and showed its
+        tail; the whole-text ratio refused it and parked a delivered duty."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 4a8f2c61 - post exactly one comment on issue 295 "
+                "in Treystu/harness and put two timer reads taken at least 20 "
+                "seconds apart each quoting the session remaining value")
+        visible = "at least 20 seconds apart each quoting the session remaining value"
+        instance.read_lines = Mock(return_value=[visible])
+        self.assertTrue(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+        instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
+        self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
             first = frame_with_warm(219)
