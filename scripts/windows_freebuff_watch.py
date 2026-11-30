@@ -2019,7 +2019,7 @@ def launch_dispatch(comment, now=None):
 
 
 LAUNCH_DUTY_BANNER = re.compile(
-    "^" + _MD_PREFIX + r"DISPATCH\s+ID:\s*LAUNCH[- ]", re.I)
+    "^" + _MD_PREFIX + r"DISPATCH\s+ID:\s*LAUNCH[- ]", re.I | re.M)
 #: The oversight's standing duties write their instruction as ``INSTRUCTION:``.
 #: It is an anchor ONLY for the launch-duty parser below: an ordinary restart
 #: still needs the Action forms, so this widening cannot make an unrelated
@@ -2042,7 +2042,8 @@ RETRY_COOLDOWN_SECONDS = 600
 
 
 def _dispatch_id(body):
-    match = re.match("\ufeff?" + _MD_PREFIX + r"DISPATCH\s+ID:\s*([^\s(]+)", body, re.I)
+    match = re.search("^" + _MD_PREFIX + r"DISPATCH\s+ID:\s*([^\s(]+)",
+                      body, re.I | re.M)
     return match.group(1).rstrip(".,;:") if match else ""
 
 
@@ -2097,7 +2098,7 @@ def launch_duty(comment, now=None):
     if not owner(comment):
         return None
     body = _comment_body(comment).strip()
-    if not LAUNCH_DUTY_BANNER.match(body):
+    if not LAUNCH_DUTY_BANNER.search(body):
         return None
     instruction = LAUNCH_INSTRUCTION.search(body)
     if instruction is None:
@@ -2315,6 +2316,24 @@ def refusal_reason(comment, *, now=None):
         created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
         if now - created_at > timedelta(hours=24):
             return "stale-beyond-24h"
+    # The launch classes are tested first because parse_dynamic_dispatch
+    # tests them first. Until 2026-11-30 this function tested only the
+    # restart grammar, so a launch duty that failed on one line was named
+    # with a restart cause: oversight's R2 was reported "no-instruction"
+    # while it carried an INSTRUCTION line and failed on the designation
+    # rule. A refusal that names the wrong rule is a defect of its own.
+    if launch_duty(comment, now=now) is not None:
+        return "unclassified"
+    launch = launch_dispatch(comment, now=now)
+    if launch and launch.get("missing"):
+        return "launch-shape-refused"
+    if LAUNCH_DUTY_BANNER.search(body):
+        instruction = LAUNCH_INSTRUCTION.search(body)
+        if instruction is None:
+            return "no-instruction"
+        if designated_text(body, instruction) is None:
+            return "no-designation"
+        return "no-lane"
     if not restart_dispatch(body):
         return "banner-names-no-restart"
     instruction = RUNNER_ACTION.search(body)
