@@ -65,6 +65,15 @@ WATCH_DIR = Path(os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip() or (Path
 CONTROL_PATH = WATCH_DIR / "control.json"
 STATUS_PATH = WATCH_DIR / "status.json"
 LOCK_PATH = WATCH_DIR / "watch.lock"
+#: The holder's own heartbeat, written OUTSIDE the lock. Measured 2026-11-30:
+#: the wedged tick's lock file could not be read at all (the holder's byte lock
+#: answers OSError), so the reap saw "no stamp" and did nothing for 53 minutes
+#: while 23 ticks logged "skipped". The heartbeat is the evidence that outlives
+#: the holder's hang.
+TICK_PATH = WATCH_DIR / "watch-tick.json"
+SKIP_PATH = WATCH_DIR / "watch-skips.json"
+#: The envelope the tick itself enforces, inside the hard lock bound so a slow
+#: tick names itself before the reaper has to.
 _RAW_LOG = os.environ.get("HARNESS_DRIVER_LOG_PATH", "").strip()
 LOG_PATH = Path(_RAW_LOG) if _RAW_LOG else (Path.home() / ".harness" / "logs" / "driver-watch.log")
 LOG_DIR = LOG_PATH.parent
@@ -132,12 +141,22 @@ def _acquire_lock():
     handle.truncate()
     handle.write(f"{os.getpid()} {_utc_now()}\\n")
     handle.flush()
+    _atomic_write_json(TICK_PATH, {
+        "pid": os.getpid(),
+        "started_at": _utc_now(),
+        "state": "running",
+        "step": "acquired",
+        "envelope_seconds": TICK_ENVELOPE_SECONDS,
+    })
     return handle
 
 
 #: A tick may hold the lock for its longest legitimate phase budget (780 s plus
 #: setup). Past this, a holder is not slow, it is dead in place.
 LOCK_BOUND_SECONDS = 20 * 60
+#: The tick's own envelope, inside the hard bound so a slow tick names itself
+#: before the reaper has to. The watch checks it between steps.
+TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1020") or 1020)
 
 
 def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SECONDS) -> bool:
@@ -153,34 +172,82 @@ def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SE
     return pid > 0 and (now - held).total_seconds() > bound_seconds
 
 
+def _holder_stamp() -> tuple[str, str]:
+    """``("pid stamp", source)`` for the tick holding the lock, or ``("", "")``.
+
+    Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes and
+    the lock file could not be read at all (the holder's byte lock answers
+    OSError), so the reap saw "no stamp" and returned "" - 23 consecutive ticks
+    logged "skipped" while the driver was dead and reported healthy. The
+    heartbeat is written outside the lock, so this evidence survives the hang.
+    """
+    try:
+        record = json.loads(TICK_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    if isinstance(record, dict) and record.get("pid") and record.get("started_at"):
+        return f"{record['pid']} {record['started_at']}", "heartbeat"
+    try:
+        raw = LOCK_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        raw = ""
+    return raw, ("lock-file" if raw else "")
+
+
+def _stamp_age_seconds(stamp: str, now: datetime | None = None) -> int:
+    """How long the holder has been running, or -1 when unreadable."""
+    parts = str(stamp or "").split()
+    if len(parts) != 2:
+        return -1
+    try:
+        held = datetime.strptime(parts[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return -1
+    return max(0, int(((now or datetime.now(timezone.utc)) - held).total_seconds()))
+
+
 def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
-    """Terminate a lock holder that outlived the bound, so no tick starves.
+    """Reap a lock holder that outlived the bound, and name it as dead.
 
     Measured 2026-11-29: the 22:06:29Z tick hung holding watch.lock and every
     tick for the next 16 minutes logged "skipped" - four in a row, with a new
-    pin installed at 22:21 that no tick could adopt. A lock that outlives the
-    longest legitimate phase budget is not busy, and waiting for a human to
-    kill it by PID is not a bound.
+    pin installed at 22:21 that no tick could adopt. Measured again
+    2026-11-30: the 02:42:28Z tick hung for 53 minutes, 23 ticks logged
+    "skipped", ``consecutive_failures`` stayed 0, and the reap could not read
+    the locked file. A lock that outlives the longest legitimate phase budget
+    is not busy, and waiting for a human to kill it by PID is not a bound.
     """
-    try:
-        raw = LOCK_PATH.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    if not lock_expired(raw, datetime.now(timezone.utc), bound_seconds):
+    stamp, source = _holder_stamp()
+    if not stamp or not lock_expired(stamp, datetime.now(timezone.utc), bound_seconds):
         return ""
     try:
-        pid = int(str(raw).split()[0])
+        pid = int(str(stamp).split()[0])
     except (IndexError, ValueError):
         return ""
+    started = str(stamp).split()[1]
+    age = _stamp_age_seconds(stamp)
     try:
         subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
                        capture_output=True, timeout=20,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                        check=False)
     except (OSError, subprocess.SubprocessError):
-        return f"lock holder pid={pid} outlived the bound and could not be terminated"
-    return (f"lock holder pid={pid} outlived the {bound_seconds / 60:g} min bound "
-            "and was terminated")
+        return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
+                f"{bound_seconds / 60:g} min, evidence from the {source}) and could not "
+                "be terminated")
+    evidence = {
+        "state": "tick-wedged",
+        "pid": pid,
+        "started_at": started,
+        "age_seconds": age,
+        "bound_seconds": int(bound_seconds),
+        "source": source,
+        "at": _utc_now(),
+    }
+    _atomic_write_json(WATCH_DIR / f"tick-reaped-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{pid}.json",
+                       evidence)
+    return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
+            f"{bound_seconds / 60:g} min, evidence from the {source}); reaped")
 
 
 def _release_lock(handle) -> None:
@@ -339,18 +406,49 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
 
 
 def run_tick(*, force: bool = False, echo: bool = False) -> int:
+    control = _read_control()
     lock = _acquire_lock()
     if lock is None:
         expired = _expire_lock()
         if expired:
             _append_log(f"[{_utc_now()}] {expired}")
+            # R8: a reaped tick is a named failure, counted and alerted - not a
+            # log line nobody reads while status.json still says healthy.
+            prior_after = _read_status()
+            failures = int(prior_after.get("consecutive_failures") or 0) + 1
+            _atomic_write_json(STATUS_PATH, {
+                "state": "error",
+                "enabled": bool(control.get("enabled", False)),
+                "paused": bool(control.get("paused", False)),
+                "driver_root": str(control.get("driver_root") or DEFAULT_DRIVER_ROOT),
+                "head_sha": "",
+                "pid": os.getpid(),
+                "last_run": _utc_now(),
+                "exit_code": 3,
+                "last_error": expired,
+                "consecutive_failures": failures,
+                "alerted_failure": _emit_failure_alert(control, 3, expired, failures),
+            })
             lock = _acquire_lock()
     if lock is None:
         msg = f"[{_utc_now()}] skipped: another watch tick already holds {LOCK_PATH}"
         _append_log(msg)
+        stamp, source = _holder_stamp()
+        # A skip is not health: it is recorded where it can still be read while
+        # the holder's own status.json is the one that is stuck.
+        prior_skip = _read_status()
+        _atomic_write_json(SKIP_PATH, {
+            "skipped_ticks": int(prior_skip.get("skipped_ticks") or 0) + 1,
+            "last_skip": _utc_now(),
+            "lock_holder": stamp,
+            "lock_source": source,
+            "lock_age_seconds": _stamp_age_seconds(stamp),
+            "bound_seconds": int(LOCK_BOUND_SECONDS),
+        })
         if echo:
             print(msg)
         return 0
+    os.environ.setdefault("HARNESS_DRIVER_TICK_ENVELOPE", str(int(TICK_ENVELOPE_SECONDS)))
     prior = _read_status()
     prev_cwd = os.getcwd()
     try:
@@ -526,6 +624,17 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
         try:
             os.chdir(prev_cwd)
         except OSError:
+            pass
+        # Before the lock is released, so a new holder's heartbeat is never
+        # overwritten by this tick's parting write.
+        try:
+            _atomic_write_json(TICK_PATH, {
+                "pid": os.getpid(),
+                "started_at": "",
+                "state": "finished",
+                "at": _utc_now(),
+            })
+        except Exception:
             pass
         _release_lock(lock)
 

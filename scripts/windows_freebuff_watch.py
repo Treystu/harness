@@ -19,6 +19,7 @@ from pathlib import Path
 from driver_core.audit import AuditLog
 
 from . import driver_runtime_home
+from . import driver_state_store
 from . import freebuff_queue
 from . import standing_prompts
 from .windows_freebuff_dispatch import (
@@ -32,6 +33,28 @@ from .windows_freebuff_runner import (
     approved, execute, post_queue_comment, run_phases,
 )
 api = _DEFAULT_RUNNER_API
+
+# -- R8: the tick has an envelope ------------------------------------------
+# Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with no
+# state written and ``consecutive_failures`` still 0, so a dead driver looked
+# healthy. A step that runs past this envelope is a named failure, never health.
+TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1200") or 1200)
+TICK_STARTED = time.monotonic()
+
+
+class TickEnvelopeExceeded(RuntimeError):
+    """A tick that ran past its envelope: reported, never silently healthy."""
+
+
+def tick_envelope(step):
+    """Seconds into this tick, or a named refusal once the envelope is spent."""
+    elapsed = time.monotonic() - TICK_STARTED
+    if elapsed <= TICK_ENVELOPE_SECONDS:
+        return elapsed
+    raise TickEnvelopeExceeded(
+        f"step={step} ran {elapsed:.0f}s past the {TICK_ENVELOPE_SECONDS:.0f}s tick "
+        "envelope; the tick is abandoned and the lock released")
+
 
 CUTOVER = 7093801996
 CENSUS = 7093745521
@@ -740,6 +763,100 @@ def desktop_idle():
         return True
     elapsed = (ctypes.windll.kernel32.GetTickCount() - status.dwTime) & 0xffffffff
     return elapsed >= 60_000
+
+
+# -- R3: the C1 store is the claim authority -------------------------------
+# Measured 2026-11-30: the store existed but no live path imported it, so a
+# duty filed terminally could be claimed again by the next tick and two
+# channels could take the same duty (census: restart 11 acks/10 parks, watch 16
+# acks/8 parks for the same dispatches). Every claim below now passes the gate.
+def _claim_store():
+    """The C1 store, or ``None`` when it cannot be opened under this pin."""
+    try:
+        return driver_state_store.Store()
+    except (driver_state_store.StateStampMissing, OSError, ValueError):
+        return None
+
+
+def _store_refusal(item, reason):
+    """Record a store refusal once per state. Returns True the first time."""
+    try:
+        state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
+    except KeyError:
+        return False
+    name = f"store-refused-{item}.json"
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    prior = {}
+    try:
+        prior = json.loads((state_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        prior = {}
+    if isinstance(prior, dict) and prior.get("reason") == reason:
+        prior["observed"] = int(prior.get("observed") or 1) + 1
+        prior["observed_at"] = _utc_stamp(datetime.now(timezone.utc))
+        _write_local(state_dir, name, prior)
+        return False
+    _write_local(state_dir, name, {
+        "item": item, "reason": reason, "observed": 1,
+        "at": _utc_stamp(datetime.now(timezone.utc))})
+    return True
+
+
+def store_claim(item, cid, thread, *, store=None):
+    """Take the duty's lease in the store. Returns ``(ok, reason, first, store)``.
+
+    A terminal HELD and a live lease held by another claimant are refusals by
+    name and spend nothing. A store that cannot be opened refuses too: an
+    unknown lease state is never read as a free one, because that is exactly
+    how two claimants appear.
+    """
+    store = store or _claim_store()
+    if store is None:
+        reason = "store-unavailable: the deployed pin could not be stamped"
+        return False, reason, _store_refusal(item, reason), None
+    try:
+        driver_state_store.ClaimGate(store).acquire(item, dispatch=cid, thread=thread)
+    except driver_state_store.ClaimRefused as error:
+        reason = str(error)
+        return False, reason, _store_refusal(item, reason), store
+    except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError) as error:
+        reason = f"store-error: {type(error).__name__}: {error}"
+        return False, reason, _store_refusal(item, reason), None
+    try:
+        (Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner" /
+         f"store-refused-{item}.json").unlink(missing_ok=True)
+    except (OSError, KeyError):
+        pass
+    return True, "", False, store
+
+
+def store_hold_fingerprint(state_dir, item):
+    """The cause the live hold recorded, so the store names the same cause."""
+    try:
+        record = json.loads((state_dir / f"hold-{item}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return "unspecified"
+    return str((record or {}).get("fingerprint") or "unspecified")
+
+
+def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
+                  state_dir=None, reason=""):
+    """Write the duty's outcome: terminal hold, or a receipt and a released lease."""
+    if store is None:
+        return None
+    gate = driver_state_store.ClaimGate(store)
+    try:
+        if verdict == "held":
+            fingerprint = store_hold_fingerprint(state_dir, item) if state_dir else "unspecified"
+            return gate.hold(item, reason or detail, fingerprint=fingerprint,
+                             dispatch=cid, thread=thread)
+        return gate.discharge(item, verdict, dispatch=cid, thread=thread,
+                              detail=detail)
+    except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def lane_in_turn():
@@ -1623,6 +1740,16 @@ def hold_duty(state_dir, item, cid, thread, reason, *, fingerprint="", claim=Non
                    "observed": 1, "filed": True})
     _write_local(state_dir, f"hold-{item}.json", record)
     checkpoint(f"hold-{item}.json", record)
+    # R3: the same cause in the store, so a terminal hold binds the claim gate
+    # instead of existing only as a marker file the next scan may not read.
+    store = _claim_store()
+    if store is not None:
+        try:
+            driver_state_store.ClaimGate(store).hold(
+                item, reason, fingerprint=record["fingerprint"],
+                dispatch=cid, thread=thread)
+        except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+            pass
     return record, True
 
 
@@ -1632,6 +1759,12 @@ def clear_duty_hold(state_dir, item):
     if not path.exists():
         return False
     path.unlink(missing_ok=True)
+    store = _claim_store()
+    if store is not None:
+        try:
+            store.release_hold(item)
+        except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+            pass
     return True
 
 
@@ -1719,6 +1852,12 @@ def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
         item = path.stem[len("hold-"):]
         path.unlink(missing_ok=True)
         released.append(item)
+        store = _claim_store()
+        if store is not None:
+            try:
+                store.release_hold(item)
+            except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+                pass
         # Local evidence only: the release is not news on the ledger (the duty's
         # own claim and result filings are), and a per-release post is the very
         # filing churn #295 item 4 exists to stop.
@@ -2215,6 +2354,12 @@ def _claim_launch(parsed, known, state_dir):
         heartbeat(known, "waiting for owner desktop idle before launching a lane", current_evidence())
         return False
     guard_approval()
+    claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, slug)
+    if not claimed_ok:
+        if refusal_first:
+            issue_comment(f"Vision watch #{cid} / launch `{project}` not claimed: "
+                          f"{claimed_why}. No input was sent.")
+        return False
     checkpoint(f"claim-{item}.json",
                {"dispatch": cid, "project": project, "sha256": parsed["digest"]})
     if isinstance(known, set):
@@ -2866,6 +3011,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
     claimable = 0
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
     for comment in comments:
+        # R8: a scan that stops advancing inside this loop is the wedge the log
+        # showed as 23 silent skips; the envelope names it instead.
+        tick_envelope(f"claim-scan-{comment.get('id')}")
         parsed = parse_dynamic_dispatch(comment, now=now)
         if not parsed:
             body = _comment_body(comment)
@@ -3031,6 +3179,15 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
             return "deferred"
+        # R3: the store's lease is the claim. A terminal HELD or another
+        # claimant's live lease refuses here, before the claim file exists.
+        claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
+        if not claimed_ok:
+            if refusal_first:
+                issue_comment(
+                    f"Vision watch #{cid} / `{thread}` not claimed: {claimed_why}. "
+                    "No input was sent; the duty's state is in the C1 store.")
+            continue
         checkpoint(claim, {"dispatch": cid, "thread": thread, "sha256": parsed["digest"]})
         if isinstance(known, set):
             known.add(claim)
@@ -3267,6 +3424,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         pickup_s = max(0, int((claimed_at - _parse_iso(parsed["filed_at"])).total_seconds())) if parsed.get("filed_at") else None
         execution_s = max(0, int((completed_at - claimed_at).total_seconds()))
         pickup_text = f"{pickup_s}s" if pickup_s is not None else "unknown"
+        # R3: every claim's outcome reaches the store, so the live path carries
+        # the duty's own history instead of leaving it in marker files alone.
+        store_outcome(lease, item,
+                      "delivered" if status == "verified running"
+                      else ("held" if status.startswith("held") else "failed"),
+                      cid=cid, thread=thread, detail=status, state_dir=state_dir,
+                      reason=status)
         result_name = f"result-{item}.json"
         checkpoint(result_name, {"dispatch": cid, "thread": thread, "state": status,
                                  "filed_at": parsed.get("filed_at") or None,
@@ -3305,6 +3469,7 @@ def run_burn(receipts, known, cancelled=()):
         unclaimed = {}
         drained = 0
         while drained < 20:
+            tick_envelope(f"burn-drain-{drained}")
             unclaimed.clear()
             try:
                 claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed, cancelled=cancelled)
@@ -3409,6 +3574,13 @@ def run_burn(receipts, known, cancelled=()):
         # A create-only remote claim is the at-most-once boundary, including crashes.
         authorization = receipts.get(dispatch_id, source)
         claim_digest = hashlib.sha256(authorization["body"].encode()).hexdigest() if dispatch_id != BURNDOWN else digest
+        claimed_ok, claimed_why, refusal_first, lease = store_claim(item, dispatch_id, thread)
+        if not claimed_ok:
+            if refusal_first:
+                issue_comment(
+                    f"Vision watch #{dispatch_id} / `{thread}` not claimed: {claimed_why}. "
+                    "No input was sent; the duty's state is in the C1 store.")
+            continue
         checkpoint(claim, {"dispatch": dispatch_id, "queue": BURN_QUEUE, "thread": thread, "sha256": claim_digest})
         out = state_dir / item
         try:
@@ -3418,6 +3590,9 @@ def run_burn(receipts, known, cancelled=()):
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
+            store_outcome(lease, item,
+                          "delivered" if status == "verified running" else "failed",
+                          cid=dispatch_id, thread=thread, detail=status)
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
@@ -3820,6 +3995,7 @@ def main():
         report_refusal(head_refusal_detail())
         return
     known = checkpoints()
+    tick_envelope("ledger-read")
     # G8: the post-boot self-check rides the ledger read this tick already made,
     # so a reboot is recorded on the first tick that got as far as the queue,
     # and the check costs no extra request.
