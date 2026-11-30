@@ -1674,6 +1674,64 @@ def poll_sleep_violations(known, *, limit=3):
     return filed
 
 
+def hold_is_turn_class(record):
+    """Is this hold the lane's own turn, which ends by itself at a boundary?
+
+    A turn is a state with a known transition, not an unverifiable surface: the
+    deliver channel is authorised (#295 c.7264792576) to wait for it, and the
+    lane ending its turn removes the cause. Every other fingerprint names a
+    surface this driver cannot verify, and those stay terminal holds.
+    """
+    fingerprint = str((record or {}).get("fingerprint") or "")
+    return fingerprint.startswith(("ui-unreadable:lane-in-turn", "turn:"))
+
+
+#: Distinct from ``None``: ``None`` means "the probe could not read the lane",
+#: which is not a boundary, while this sentinel means "probe it now".
+_UNPROBED = object()
+
+
+def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
+    """Release every turn-class hold whose lane is no longer mid-turn.
+
+    R2's live instance (#844 c.7267614626): `dyn-7266893401` was claimed at
+    02:20:58Z, held lane-in-turn, and the lane stopped at 02:29:11Z with the
+    duty undelivered. The hold was only ever released by the liveness poll,
+    which ran after the claim drain and only for `watched_lanes`, so a held duty
+    waited for a tick that had to catch an idle probe in a seconds-long
+    inter-turn gap - and a held duty is skipped by every later claim scan. A
+    turn-class hold therefore releases here, at the claim scan, in the same
+    tick, so the duty can be claimed into the deliver window that waits for the
+    boundary. Returns the released items.
+    """
+    probe = lane_in_turn() if lane_state is _UNPROBED else lane_state
+    if probe is not False:
+        # Unknown or still turning: the cause is not gone, so the hold stands.
+        return []
+    released = []
+    for path in sorted(state_dir.glob("hold-dyn-*.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(record, dict) or not hold_is_turn_class(record):
+            continue
+        item = path.stem[len("hold-"):]
+        path.unlink(missing_ok=True)
+        released.append(item)
+        # Local evidence only: the release is not news on the ledger (the duty's
+        # own claim and result filings are), and a per-release post is the very
+        # filing churn #295 item 4 exists to stop.
+        _write_local(state_dir, f"released-{item}.json", {
+            "rule": "turn-boundary", "thread": record.get("thread"),
+            "state": "released", "fingerprint": record.get("fingerprint"),
+            "dispatch": record.get("dispatch"),
+            "at": _utc_stamp(datetime.now(timezone.utc)),
+            "reason": "the lane's turn ended; its held duty is claimable now",
+        })
+    return released
+
+
 def clear_lane_holds(state_dir, lane):
     """Release every hold on a lane whose turn has ended."""
     cleared = []
@@ -2685,7 +2743,12 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     pending = duty_lanes_pending(state_dir)
     if not pending:
         return False
-    watched = tuple(ctrl.get("watched_lanes") or (THREAD,))
+    # Every lane with a duty still owed is watched for its boundary, not only
+    # the configured list: a hold on a lane outside `watched_lanes` could never
+    # be released (measured 2026-11-30: 0d7e2f37, 918dad1a, 2ae32937 and
+    # f90f01e9 all carried holds this release path could not reach).
+    watched = tuple(ctrl.get("watched_lanes") or (THREAD,)) + tuple(
+        lane for lane in pending if lane not in (ctrl.get("watched_lanes") or (THREAD,)))
     state = _load_monitor_state() if _monitor_enabled() else {}
     fired = state.get("liveness_restarts") if isinstance(state.get("liveness_restarts"), dict) else {}
     for lane, owed in sorted(pending.items()):
@@ -2869,11 +2932,18 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # (advances 0.52, destructive 0.21, confidence 0.31), so retry
             # authority is oversight's to grant, not this code's to assume.
             continue
-        if duty_hold(state_dir, item):
+        hold = duty_hold(state_dir, item)
+        if hold and hold_is_turn_class(hold) and release_turn_holds(state_dir):
+            # The lane's turn ended: the hold's cause is gone, and the duty is
+            # claimable in this same tick - a held duty discharges at the
+            # boundary, never at some later tick that happens to catch it.
+            hold = {}
+        if hold:
             # #295 item 4: a held duty is terminal until its cause moves. The
             # hold has already filed once; claiming again would re-file the ack
-            # and the hold and send nothing. Cleared on a lane stop (the
-            # liveness poll), a session rotation, or a revocation (above).
+            # and the hold and send nothing. A turn-class hold moves at the
+            # boundary (above); an unverifiable surface moves by a rotation, a
+            # release at the control surface, or a revocation (above).
             continue
         # A deferral receipt is not a delivery: the re-arm marker keeps the
         # duty owed, so the at-most-once receipt check must not read it as
