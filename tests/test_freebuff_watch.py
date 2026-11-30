@@ -1,6 +1,6 @@
 """Tests for the FreeBuff watch, runner, and SCM project census."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -3496,6 +3496,79 @@ class TurnHoldBoundaryTests(unittest.TestCase):
             {"fingerprint": "turn:deliver: the window closed"}))
         self.assertFalse(watch.hold_is_turn_class({"fingerprint": "unspecified"}))
         self.assertFalse(watch.hold_is_turn_class({}))
+
+
+class TurnHoldExpiryTests(unittest.TestCase):
+    """A turn-class hold cannot outlive its bound in silence (#295 STATUS 42).
+
+    Measured 2026-11-30 04:22Z-08:08Z: `dyn-7268601318`, `dyn-7270028906` and
+    `dyn-7270029324` sat held with ``attempts: 0`` while every tick read
+    ``state: active`` and the heartbeat reported zero claimable. The lane never
+    stopped painting a turn (warm=1231), so the boundary probe never answered
+    False and the hold was eternal.
+    """
+
+    def _held(self, folder, item, *, age_seconds=3600, dispatch=7270028906,
+              thread="2ae32937"):
+        now = datetime.now(timezone.utc)
+        held_at = (now - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        record = {"dispatch": dispatch, "thread": thread, "state": "held",
+                  "delivery_pending": True,
+                  "fingerprint": "ui-unreadable:lane-in-turn",
+                  "attempts": 0, "cap": 5, "held_at": held_at,
+                  "observed": 2, "at": held_at}
+        state_dir = Path(folder)
+        (state_dir / f"hold-{item}.json").write_text(json.dumps(record), encoding="utf-8")
+        return state_dir, record
+
+    def test_an_old_turn_hold_is_released_while_the_lane_paints_a_turn(self):
+        from scripts import windows_freebuff_watch as watch
+        item = "dyn-7270028906-2ae32937"
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir, _ = self._held(tmp, item)
+            with patch.object(watch, "checkpoints", return_value=set()), \
+                    patch.object(watch, "issue_comment") as posted, \
+                    patch.object(watch, "checkpoint"):
+                released = watch.release_turn_holds(state_dir, lane_state=True)
+            self.assertEqual(released, [item])
+            self.assertFalse((state_dir / f"hold-{item}.json").exists())
+            marker = json.loads((state_dir / f"released-{item}.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(marker["rule"], "turn-hold-expired")
+            self.assertTrue((state_dir / f"hold-expired-{item}-1.json").exists())
+            self.assertTrue((state_dir / f"rearm-{item}.json").exists())
+            self.assertEqual(posted.call_count, 1)
+
+    def test_a_young_turn_hold_still_stands_while_the_lane_turns(self):
+        from scripts import windows_freebuff_watch as watch
+        item = "dyn-7270028906-2ae32937"
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir, _ = self._held(tmp, item, age_seconds=60)
+            self.assertEqual(watch.release_turn_holds(state_dir, lane_state=True), [])
+            self.assertTrue((state_dir / f"hold-{item}.json").exists())
+
+    def test_an_unreadable_stamp_is_never_treated_as_expired(self):
+        from scripts import windows_freebuff_watch as watch
+        self.assertIsNone(watch.turn_hold_age_seconds({}))
+        self.assertIsNone(watch.turn_hold_age_seconds({"held_at": "not-a-stamp"}))
+
+    def test_the_last_allowed_expiry_spends_the_duty_as_a_named_failure(self):
+        from scripts import windows_freebuff_watch as watch
+        item = "dyn-7270028906-2ae32937"
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir, _ = self._held(tmp, item)
+            for n in range(1, watch.HOLD_EXPIRY_REARMS + 1):
+                (state_dir / f"hold-expired-{item}-{n}.json").write_text(
+                    json.dumps({"attempt": n}), encoding="utf-8")
+            with patch.object(watch, "checkpoints", return_value=set()), \
+                    patch.object(watch, "issue_comment") as posted, \
+                    patch.object(watch, "checkpoint") as recorded:
+                released = watch.release_turn_holds(state_dir, lane_state=True)
+            self.assertEqual(released, [item])
+            self.assertFalse((state_dir / f"rearm-{item}.json").exists())
+            names = [call.args[0] for call in recorded.call_args_list]
+            self.assertIn(f"parked-{item}-hold-expired.json", names)
+            self.assertIn("NAMED FAILURE", posted.call_args.args[0])
 
 
 class StoreClaimGateWiringTests(unittest.TestCase):
