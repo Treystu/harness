@@ -4108,12 +4108,24 @@ class Dispatch:
         except (RuntimeError, OSError):
             return False
         target = self._norm(getattr(self, "text", ""))
-        if not reading or len(reading) < 40 or not target:
+        if not reading or len(reading) < 30 or not target:
             return False
         if reading in target:
             return True
-        if len(target) > len(reading):
-            return SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9
+        if len(target) > len(reading) and \
+                SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9:
+            return True
+        # The editor's own OCR drops words inside a long draft, so a whole
+        # window never matches exactly: measured 10:36Z on a5316adb, the visible
+        # line read "each quoting the \"Session session shows" for the approved
+        # "each quoting the \"Session remaining\" value your session ...". A
+        # shared run of 30 normalised characters is unique to this dispatch and
+        # is the same evidence at the fidelity the read actually has.
+        match = SequenceMatcher(None, target, reading).find_longest_match(
+            0, len(target), 0, len(reading))
+        if match.size >= 30:
+            self.audit.append("verification", step_id="own-draft-run", chars=match.size)
+            return True
         return False
 
     def clear_own_draft(self):

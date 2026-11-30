@@ -318,6 +318,23 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.clear_own_draft()
             instance.clear_composer.assert_not_called()
 
+    def test_the_editors_own_word_drops_still_identify_our_draft(self):
+        """Measured 10:36Z on a5316adb: the OCR dropped three words and the exact
+        window test missed the draft it had typed itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = ("DELIVERY-PROOF c73e5f10 - post exactly one comment on "
+                             "issue 295; two timer reads at least 20 seconds apart, "
+                             "each quoting the \"Session remaining\" value your "
+                             "session shows (for example: timer read 1: 12:41)")
+            instance.clear_composer = Mock()
+            instance.read_lines = Mock(return_value=[
+                'at least 20 seconds apart, each quoting the "Session session shows '
+                '(for example: "timer read 1: 12:41", "timer read 2: g'])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
             first = frame_with_warm(219)
