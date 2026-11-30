@@ -223,7 +223,12 @@ PANE_BLEED_MARKERS = ("bitbucket", "logingithub", "loggingin", "recaptcha",
 #: can never clear it. Rotating copy means no marker list can enumerate the
 #: ads - which is why the cure is the anchored read - so this list only names
 #: the class when a contaminated sample still reaches the classifier.
-AD_SURFACE_MARKERS = ("bitbl", "sponsored", "advertisement", "promoted")
+#: "promoted" left this list 2026-11-30 (R19): the re-pin run's decisive read
+#: (dyn-7287174198) was the lane's own status prose - "...keep the readines
+#: on the promoted state" - and the single word filed the delivery as an ad.
+#: The card's measured copy carries bitbl/sponsored; "promoted" is ordinary
+#: prose in this fleet's work product and is not ad evidence.
+AD_SURFACE_MARKERS = ("bitbl", "sponsored", "advertisement")
 #: The input band is derived from an anchor the app itself draws - its prompt
 #: line, or failing that its control row - and never grows above that anchor:
 #: the Sponsored card sits directly above the composer, so an upward-growing
@@ -3987,6 +3992,22 @@ class Dispatch:
                     "rectangle that includes the client's ad slot",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
+                if reading.get("band_source") == "control-row":
+                    # R19 (#295): the control-row band is a fixed strip, not
+                    # the input's own line - it can hold the transcript's tail
+                    # (measured 2026-11-30, dyn-7287174198: the lane's own
+                    # status prose). Text sampled through it cannot be
+                    # attributed to the input, so it files as a MISREAD, the
+                    # retry class, never as a foreign draft: parking the
+                    # delivery on unattributed prose starved the fleet, and
+                    # clearing against it acts on a composer that is empty.
+                    raise self._surface_fault(
+                        "control-row-unattributed", reading, probes, budget,
+                        "the control-row strip read text that cannot be "
+                        "attributed to the input "
+                        f"({reading['text'][:120]!r}); the composer's own "
+                        "line was not isolated, so the composer was not read",
+                        refusal_class="MISREAD")
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
                     "the composer holds text before delivery "
