@@ -752,6 +752,54 @@ class RefusalTaxonomyTests(unittest.TestCase):
                 (Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertEqual(record["refusal_class"], "FOREIGN_TEXT")
 
+    # R19 (#295): the measured 2026-11-30 re-pin read (run dyn-7287174198):
+    # the control-row band [630,900,1265,1010] read Lane 1's own conversation
+    # prose - a status sentence about a promotion gate - and the single word
+    # "promoted" filed the delivery as AD_SURFACE. The Sponsored card's
+    # measured copy is "Log in with Bitbl Skills Sponsored"; "promoted" is
+    # ordinary prose in this fleet's work product, not ad evidence.
+    MEASURED_PROSE = (
+        "vision PASS on rendered surfaces + scope flush items closed or "
+        "promote when met, verify live on production, keep the readines "
+        "on the promoted state.")
+
+    def test_promoted_prose_is_not_an_ad_surface(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), self.MEASURED_PROSE)
+        self.assertEqual(reading["ad"], [])
+        self.assertEqual(reading["composer"], "occupied")
+
+    def test_control_row_prose_files_as_misread_not_foreign_text(self):
+        # The control-row strip is a fixed band, not the input's own line:
+        # text sampled through it cannot be attributed to the input, so it
+        # files as a MISREAD (the retry class), never as a foreign draft.
+        reading = dispatch.surface_reading(frame_with_warm(219), self.MEASURED_PROSE)
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        reading["band_source"] = "control-row"
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "control-row-unattributed")
+            self.assertEqual(caught.exception.refusal_class, "MISREAD")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "MISREAD")
+
+    def test_prompt_line_occupied_still_files_as_foreign_text(self):
+        # The prompt-line band IS the input's own line: text read through it
+        # is attributable, and the FOREIGN_TEXT protection is unchanged.
+        reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        reading["band_source"] = "prompt-line"
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+
 
 if __name__ == "__main__":
     unittest.main()
