@@ -3432,3 +3432,67 @@ class RunnerPhaseCommandTests(unittest.TestCase):
         command = popen.call_args.args[0]
         self.assertIn("-Standing", command)
         self.assertEqual(command[command.index("-TextFile") + 1], str(text))
+
+
+class TurnHoldBoundaryTests(unittest.TestCase):
+    """R2's live instance (#844 c.7267614626): a held duty discharges at a boundary.
+
+    Measured 2026-11-30: `dyn-7266893401` was claimed at 02:20:58Z, held
+    lane-in-turn, and the lane stopped at 02:29:11Z with the duty undelivered.
+    A held duty was skipped by every later claim scan and releasable only by a
+    liveness poll that ran after the claim drain, for `watched_lanes` only, on a
+    probe that had to catch an idle surface in a seconds-long inter-turn gap.
+    """
+
+    TURN_HOLD = {
+        "dispatch": 7266893401, "thread": "315608d2", "state": "held",
+        "delivery_pending": True, "fingerprint": "ui-unreadable:lane-in-turn",
+        "attempts": 1, "cap": 5,
+    }
+
+    def _state(self, folder, records):
+        state_dir = Path(folder)
+        for item, record in records.items():
+            (state_dir / f"hold-{item}.json").write_text(
+                json.dumps(record), encoding="utf-8")
+        return state_dir
+
+    def test_a_turn_hold_is_released_when_the_lane_stopped(self):
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp:
+            item = "dyn-7266893401-315608d2"
+            state_dir = self._state(tmp, {item: self.TURN_HOLD})
+            released = watch.release_turn_holds(state_dir, lane_state=False)
+            self.assertEqual(released, [item])
+            self.assertFalse((state_dir / f"hold-{item}.json").exists())
+            marker = json.loads((state_dir / f"released-{item}.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(marker["rule"], "turn-boundary")
+            self.assertEqual(marker["fingerprint"], "ui-unreadable:lane-in-turn")
+
+    def test_a_turn_hold_stands_while_the_lane_turns_or_is_unreadable(self):
+        from scripts import windows_freebuff_watch as watch
+        for probe in (True, None):
+            with tempfile.TemporaryDirectory() as tmp:
+                item = "dyn-7266893401-315608d2"
+                state_dir = self._state(tmp, {item: self.TURN_HOLD})
+                self.assertEqual(watch.release_turn_holds(state_dir, lane_state=probe), [])
+                self.assertTrue((state_dir / f"hold-{item}.json").exists())
+
+    def test_an_unverifiable_surface_hold_survives_a_boundary(self):
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp:
+            item = "dyn-7266941551-2ae32937"
+            record = dict(self.TURN_HOLD, thread="2ae32937", dispatch=7266941551,
+                          fingerprint="bind:no session of record")
+            state_dir = self._state(tmp, {item: record})
+            self.assertEqual(watch.release_turn_holds(state_dir, lane_state=False), [])
+            self.assertTrue((state_dir / f"hold-{item}.json").exists())
+
+    def test_the_two_cause_classes_are_told_apart(self):
+        from scripts import windows_freebuff_watch as watch
+        self.assertTrue(watch.hold_is_turn_class(self.TURN_HOLD))
+        self.assertTrue(watch.hold_is_turn_class(
+            {"fingerprint": "turn:deliver: the window closed"}))
+        self.assertFalse(watch.hold_is_turn_class({"fingerprint": "unspecified"}))
+        self.assertFalse(watch.hold_is_turn_class({}))

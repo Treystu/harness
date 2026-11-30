@@ -137,6 +137,60 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(receipt["state"], "surface-verified")
             self.assertEqual(receipt["reading"]["control"], "arrow")
 
+    def _turn(self):
+        """A running turn with the composer row blank (no pane text in the band)."""
+        reading = dispatch.surface_reading(frame_with_warm(1231), "")
+        reading["row_sha256"] = "row"
+        return reading
+
+    def test_a_launch_duty_waits_the_turn_out_and_sends_at_the_boundary(self):
+        """The gate receipt on #295 (c.7264792576) authorises this wait.
+
+        `deliver_when_free` used to clamp its window to the 20 s probe budget and
+        refuse the first `running` read, so the duty never reached the boundary
+        (every attempt: probes 1, 3 s). Waiting is not accepting: the send still
+        needs the arrow, an empty row and a row that repeats.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(
+                folder, [self._turn(), self._turn(),
+                         self._arrow(), self._arrow()])
+            instance.prepare_draft = Mock()
+            instance.send_draft = Mock()
+            instance.deliver_when_free(wait_seconds=5, poll=0)
+            instance.prepare_draft.assert_called_once()
+            instance.send_draft.assert_called_once()
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified")
+            self.assertEqual(receipt["probes"], 4)
+            self.assertEqual(receipt["reading"]["control"], "arrow")
+
+    def test_the_boundary_wait_is_bounded_and_never_accepts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.5, poll=0, await_boundary=True)
+            self.assertEqual(caught.exception.check, "lane-in-turn")
+            instance.prepare_draft.assert_not_called()
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["fault"], "UI_UNREADABLE")
+            self.assertEqual(record["check"], "lane-in-turn")
+            # It waited the turn out rather than refusing the first read.
+            self.assertGreater(record["probes"], 1)
+
+    def test_a_launch_duty_still_refuses_an_occupied_composer_at_once(self):
+        """Only the turn is waited out; every other refusal stays decisive."""
+        with tempfile.TemporaryDirectory() as folder:
+            reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+            reading["row_sha256"] = "row"
+            instance = self._instance(folder, [reading])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=5.0, poll=0, await_boundary=True)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["probes"], 1)
+
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
             first = frame_with_warm(219)

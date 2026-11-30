@@ -778,18 +778,38 @@ class DeliverWhenFreeTests(unittest.TestCase):
         return instance
 
     def test_a_mid_turn_surface_never_prepares_or_sends(self):
+        """Waiting for the boundary never becomes permission to send unverified."""
         with tempfile.TemporaryDirectory() as folder:
             instance = self._instance(folder)
             instance.measure_surface = lambda frame: {
                 "control": "running", "warm": 1231, "composer": "empty",
                 "text": "", "pane": [], "row_sha256": "row"}
             instance.prepare_draft = Mock(side_effect=AssertionError("sent mid-turn"))
+            instance.send_draft = Mock(side_effect=AssertionError("sent mid-turn"))
             with self.assertRaises(dispatch.UIUnreadable) as caught:
-                instance.deliver_when_free(wait_seconds=20, poll=0)
+                instance.deliver_when_free(wait_seconds=0.05, poll=0)
             self.assertEqual(caught.exception.check, "lane-in-turn")
             instance.prepare_draft.assert_not_called()
+            instance.send_draft.assert_not_called()
 
-    def test_the_budget_is_bounded_and_named(self):
+    def test_the_deliver_window_is_the_boundary_wait(self):
+        """#844 c.7267614626: the window, not the 20 s probe budget, is clamped.
+
+        The clamp to `UI_PROBE_BUDGET_SECONDS` is what left every attempt at
+        `probes: 1`, `budget_seconds: 20.0`: the one channel that can reach a
+        turn boundary made a single 3 s read.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            seen = {}
+            instance.surface_preflight = lambda **kwargs: seen.update(kwargs)
+            instance.prepare_draft = Mock()
+            instance.send_draft = Mock()
+            instance.deliver_when_free(wait_seconds=900, poll=0)
+            self.assertEqual(seen["budget"], dispatch.DELIVER_BOUNDARY_SECONDS)
+            self.assertTrue(seen["await_boundary"])
+
+    def test_a_stability_fault_is_still_bounded_and_named(self):
         with tempfile.TemporaryDirectory() as folder:
             instance = self._instance(folder)
             instance.measure_surface = lambda frame: {
@@ -801,10 +821,11 @@ class DeliverWhenFreeTests(unittest.TestCase):
             frames = _cycle([a, b])
             instance.frame = lambda step: next(frames)
             with self.assertRaises(dispatch.UIUnreadable) as caught:
-                instance.deliver_when_free(wait_seconds=600, poll=0)
-            self.assertLessEqual(caught.exception.budget, dispatch.UI_PROBE_BUDGET_SECONDS)
+                instance.deliver_when_free(wait_seconds=0.05, poll=0)
+            self.assertLessEqual(caught.exception.budget, dispatch.DELIVER_BOUNDARY_SECONDS)
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertEqual(record["fault"], "UI_UNREADABLE")
+            self.assertEqual(record["check"], "surface-unstable")
 
     def test_a_verified_surface_prepares_and_sends(self):
         with tempfile.TemporaryDirectory() as folder:

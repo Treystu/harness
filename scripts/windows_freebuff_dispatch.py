@@ -193,6 +193,15 @@ PANE_BLEED_MARKERS = ("bitbucket", "logingithub", "loggingin", "recaptcha",
 #: Text the app itself prints while a turn runs.
 RUNNING_TEXT_MARKERS = ("stopmission", "workingfor")
 UI_PROBE_BUDGET_SECONDS = 20.0
+#: How long a deliver window may wait for the lane's own boundary to arrive.
+#: Measured 2026-11-30 (R2, #844 c.7267614626): `deliver_when_free` clamped the
+#: claim's 780-900 s window to the 20 s probe budget, so its one channel for
+#: reaching a turn boundary made a single 3 s read and refused (every attempt:
+#: ``probes: 1``, ``budget_seconds: 20.0``, ``warm: 1231``). A duty then held
+#: forever, because a hold is skipped by every later claim scan. The window is
+#: the boundary wait; the probe budget stays the stability budget for a surface
+#: that is already readable.
+DELIVER_BOUNDARY_SECONDS = 300.0
 UI_PROBE_INTERVAL_SECONDS = 0.5
 UI_MIN_STABLE_READS = 2
 QUEUE_PLACEHOLDER = "Type a message — added to the queue"
@@ -3726,7 +3735,7 @@ class Dispatch:
         return reading
 
     def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
-                          poll=UI_PROBE_INTERVAL_SECONDS):
+                          poll=UI_PROBE_INTERVAL_SECONDS, await_boundary=False):
         """A verified-empty composer, a readable send arrow, bounded in time.
 
         Accepts only when the composer's own row is empty inside the card's
@@ -3736,6 +3745,15 @@ class Dispatch:
         failure ends in a terminal UIUnreadable within ``budget`` - the check
         that failed and what the surface showed travel with it. Never a
         minutes-long retry.
+
+        ``await_boundary`` is for a launch duty's deliver channel, which the
+        gate receipt on #295 (c.7264792576) authorises to wait for the lane's
+        own boundary: a lane in a turn is a surface with a known transition, not
+        an unverifiable one, so that single state is waited out until ``budget``
+        expires instead of being refused on the first probe. Every other refusal
+        stays decisive, and the accept condition is unchanged: the send still
+        requires the arrow, an empty row and a row that repeats. Nothing is ever
+        sent from an unverified surface, and the wait is still bounded.
         """
         deadline = time.monotonic() + max(0.5, float(budget))
         probes = 0
@@ -3752,7 +3770,8 @@ class Dispatch:
             # text. There is nothing to wait for and nothing a retry improves,
             # so each refusal is named now. Only an absent control or a row
             # that will not repeat spends the budget.
-            if reading["control"] == "running" or reading["composer"] == "lane-running":
+            if (reading["control"] == "running" or reading["composer"] == "lane-running") \
+                    and not await_boundary:
                 raise self._surface_fault(
                     "lane-in-turn", reading, probes, budget,
                     "the lane is still in a turn: the composer's control paints the "
@@ -3783,6 +3802,14 @@ class Dispatch:
                 return receipt
             previous = reading
             if time.monotonic() >= deadline:
+                if reading["control"] == "running" or reading["composer"] == "lane-running":
+                    # The authorised boundary wait expired with the lane still
+                    # turning: bounded and named, never an accept.
+                    raise self._surface_fault(
+                        "lane-in-turn", reading, probes, budget,
+                        "the lane was still in a turn when the delivery window "
+                        f"expired (warm={reading['warm']}, waited {budget:.0f}s); the "
+                        "duty stays owed and is re-armed for the boundary")
                 if reading["control"] != "arrow":
                     check = "send-control-unreadable"
                     detail = ("the composer's send control is not a readable arrow "
@@ -3803,8 +3830,8 @@ class Dispatch:
         window is now a preflight that must pass on its own evidence, and a
         surface it cannot verify ends in a terminal named fault, not a retry.
         """
-        budget = min(float(wait_seconds), UI_PROBE_BUDGET_SECONDS)
-        self.surface_preflight(budget=budget, poll=poll)
+        budget = min(float(wait_seconds), DELIVER_BOUNDARY_SECONDS)
+        self.surface_preflight(budget=budget, poll=poll, await_boundary=True)
         self.require_empty_surface = True
         try:
             self.prepare_draft()
