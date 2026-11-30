@@ -659,16 +659,31 @@ def control_warm(frame):
 
 
 def control_state(frame):
-    """``(state, warm)`` for the composer's control: running, arrow or absent."""
+    """``(state, warm)`` for the composer's control: running, arrow or absent.
+
+    Measured 2026-11-30: the running turn paints 1231 warm pixels in the
+    control region, the idle arrow 219. A region that carries neither colour but
+    is not flat still holds a control - the arrow is drawn dark on light, so its
+    own glyph is what is left once the disc is gone. Only a flat region is no
+    control at all, and that is never read as idle.
+    """
     warm = control_warm(frame)
     if warm >= SURFACE_RUNNING_WARM:
         return "running", warm
     if warm >= SURFACE_ARROW_MIN_WARM:
         return "arrow", warm
-    return "absent", warm
+    try:
+        raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
+    except (AttributeError, TypeError, ValueError):
+        return "absent", warm
+    reds = raw[0::3]
+    blues = raw[2::3]
+    if len(set(reds)) <= 2 and len(set(blues)) <= 2:
+        return "absent", warm
+    return "arrow", warm
 
 
-def surface_reading(frame, text, *, warm=None, digest=""):
+def surface_reading(frame, text, *, warm=None, digest="", control=None):
     """Classify one surface read. Pure: the OCR text is the only content input.
 
     ``control`` is the composer's own control (running disc vs send arrow),
@@ -677,12 +692,13 @@ def surface_reading(frame, text, *, warm=None, digest=""):
     edge, and the only safe answer is to refuse by name.
     """
     warm = control_warm(frame) if warm is None else int(warm)
-    if warm >= SURFACE_RUNNING_WARM:
-        control = "running"
-    elif warm >= SURFACE_ARROW_MIN_WARM:
-        control = "arrow"
-    else:
-        control = "absent"
+    if control is None:
+        if warm >= SURFACE_RUNNING_WARM:
+            control = "running"
+        elif warm >= SURFACE_ARROW_MIN_WARM:
+            control = "arrow"
+        else:
+            control = "absent"
     squashed = squash_text(text)
     pane = [marker for marker in PANE_BLEED_MARKERS if squash_text(marker) in squashed]
     running_text = [marker for marker in RUNNING_TEXT_MARKERS if marker in squashed]
@@ -3611,12 +3627,23 @@ class Dispatch:
         """Whether the composer's control paints the running turn.
 
         Measured 2026-11-30 on the two captured mid-turn surfaces: 1231 warm
-        pixels while the turn runs, 219 on an idle send arrow. The old rule
-        counted 120, so the arrow read as a running turn - and the composer's
-        control is also where the arrow has to be read before a send, so the
-        same measurement answers both questions. ``None`` means the region
-        carries neither state (flat, wrong geometry) and is never "idle".
+        pixels in the control region while the turn runs, 219 on an idle send
+        arrow. The old rule counted 120, so the arrow read as a running turn -
+        and the composer's control is also where the arrow has to be read before
+        a send, so the same measurement answers both questions. ``None`` means
+        the control row could not be located or the region carries no control at
+        all (flat, wrong geometry) and is never "idle": the stored rectangle
+        sits inside the in-app browser pane on the layouts measured since
+        2026-11-28, so answering "idle" there would aim a click at the pane.
         """
+        try:
+            located = self.locate_chip(frame)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
+            located = None
+        if located is None:
+            self.audit.append("escalation", step_id="send-control-unmeasurable",
+                              reason="the composer's control row could not be located")
+            return None
         state, warm = control_state(frame)
         if state == "running":
             return True
@@ -3691,7 +3718,9 @@ class Dispatch:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
             text, error = "", str(exc)[:200]
             self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
-        reading = surface_reading(frame, text, digest=digest)
+        running = self.control_running(frame)
+        control = "absent" if running is None else ("running" if running else "arrow")
+        reading = surface_reading(frame, text, digest=digest, control=control)
         reading["band"] = list(band)
         reading["ocr_error"] = error
         return reading
