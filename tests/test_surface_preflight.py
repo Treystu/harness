@@ -97,6 +97,10 @@ class PreflightRefusalTests(unittest.TestCase):
         instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
         instance.prepare_draft = Mock(side_effect=AssertionError("prepared on a bad surface"))
         instance.send_draft = Mock(side_effect=AssertionError("sent on a bad surface"))
+        # No leftover draft on these surfaces: the own-draft probe reads an
+        # empty input band and finds nothing of its own to adopt.
+        instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
+        instance.read_lines = Mock(return_value=[])
         return instance
 
     def _running(self):
@@ -294,6 +298,25 @@ class PreflightRefusalTests(unittest.TestCase):
         self.assertTrue(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
         instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
         self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+
+    def test_a_leftover_own_draft_is_cleared_and_a_foreign_one_is_not(self):
+        """Measured 10:22Z on 80951801: duty -03's parked draft made duty -04
+        refuse FOREIGN_TEXT. A window of the approved text is our own draft."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = ("DELIVERY-PROOF 9d1c7e02 - post exactly one comment on "
+                             "issue 295 in Treystu/harness and put two timer reads")
+            instance.clear_composer = Mock()
+            instance.read_lines = Mock(return_value=[
+                "post exactly one comment on issue 295 in Treystu/harness and put two"])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+            instance.clear_composer.reset_mock()
+            instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
+            self.assertFalse(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_not_called()
 
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
