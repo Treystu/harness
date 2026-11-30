@@ -1858,6 +1858,34 @@ def hold_is_turn_class(record):
 #: which is not a boundary, while this sentinel means "probe it now".
 _UNPROBED = object()
 
+#: A turn-class hold may not outlive this bound. Measured 2026-11-30
+#: 04:22Z-08:08Z: three held duties (the pin-stamp proof, SCM Lane A, Workspace
+#: Audit) sat with ``attempts: 0`` and ``mirror: pending`` while every tick read
+#: ``state: active`` and the heartbeat reported zero claimable. The only release
+#: test was the app's *foreground* composer, and one abandoned turn paints it
+#: forever, so the hold was eternal and silent. A hold older than this is
+#: re-armed with a filing; after HOLD_EXPIRY_REARMS of those it is a named
+#: terminal failure instead of a duty that waits without end.
+TURN_HOLD_MAX_AGE_SECONDS = 1800
+HOLD_EXPIRY_REARMS = 3
+
+
+def turn_hold_age_seconds(record, *, now=None):
+    """How long a turn-class hold has stood, or ``None`` when it cannot be aged.
+
+    A record without a readable ``held_at`` is not aged rather than guessed at:
+    the release-on-boundary path still applies to it, and a missing stamp must
+    never turn into an immediate expiry.
+    """
+    held_at = str((record or {}).get("held_at") or "")
+    if not held_at:
+        return None
+    try:
+        held = _parse_iso(held_at)
+    except (TypeError, ValueError):
+        return None
+    return ((now or datetime.now(timezone.utc)) - held).total_seconds()
+
 
 def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
     """Release every turn-class hold whose lane is no longer mid-turn.
@@ -1871,11 +1899,16 @@ def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
     turn-class hold therefore releases here, at the claim scan, in the same
     tick, so the duty can be claimed into the deliver window that waits for the
     boundary. Returns the released items.
+
+    A hold whose lane keeps painting a turn cannot wait forever (R2's second
+    live instance, #295 STATUS 42): a turn the lane has stopped living in still
+    paints the composer, so the boundary probe never answers False and three
+    duties sat undelivered for hours while every tick read green. A hold older
+    than ``TURN_HOLD_MAX_AGE_SECONDS`` is therefore released here too, re-armed
+    with a filing, and after ``HOLD_EXPIRY_REARMS`` of those it becomes a named
+    terminal failure (``_expire_turn_hold``).
     """
     probe = lane_in_turn() if lane_state is _UNPROBED else lane_state
-    if probe is not False:
-        # Unknown or still turning: the cause is not gone, so the hold stands.
-        return []
     released = []
     for path in sorted(state_dir.glob("hold-dyn-*.json")):
         try:
@@ -1885,6 +1918,14 @@ def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
         if not isinstance(record, dict) or not hold_is_turn_class(record):
             continue
         item = path.stem[len("hold-"):]
+        age = turn_hold_age_seconds(record)
+        boundary = probe is False
+        expired = (not boundary and age is not None
+                   and age >= TURN_HOLD_MAX_AGE_SECONDS)
+        if not boundary and not expired:
+            # Unknown or still turning and the hold is young: the cause is not
+            # gone, so the hold stands.
+            continue
         path.unlink(missing_ok=True)
         released.append(item)
         store = _claim_store()
@@ -1893,17 +1934,73 @@ def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
                 store.release_hold(item)
             except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
                 pass
-        # Local evidence only: the release is not news on the ledger (the duty's
-        # own claim and result filings are), and a per-release post is the very
-        # filing churn #295 item 4 exists to stop.
+        # Local evidence: a release is not news on the ledger (the duty's own
+        # claim and result filings are), and a per-release post is the very
+        # filing churn #295 item 4 exists to stop. An expiry is news, and it is
+        # filed by _expire_turn_hold.
         _write_local(state_dir, f"released-{item}.json", {
-            "rule": "turn-boundary", "thread": record.get("thread"),
+            "rule": "turn-boundary" if boundary else "turn-hold-expired",
+            "thread": record.get("thread"),
             "state": "released", "fingerprint": record.get("fingerprint"),
             "dispatch": record.get("dispatch"),
+            "hold_age_seconds": int(age) if age is not None else None,
             "at": _utc_stamp(datetime.now(timezone.utc)),
-            "reason": "the lane's turn ended; its held duty is claimable now",
+            "reason": ("the lane's turn ended; its held duty is claimable now"
+                       if boundary else
+                       "the hold outlived its bound; the duty is owed again"),
         })
+        if expired:
+            _expire_turn_hold(state_dir, item, record, age)
     return released
+
+
+def _expire_turn_hold(state_dir, item, record, age):
+    """A hold that outlived its bound: re-arm with a filing, then name it.
+
+    The bound exists because silence is the failure. Every expiry is filed on
+    the queue issue (one comment per expiry, never per tick), the duty is handed
+    back to its lane, and the third expiry spends it as a named terminal
+    failure - a parked record the claim scan treats as terminal - so an
+    undeliverable duty stops consuming ticks and says so in words.
+    """
+    known = checkpoints()
+    prior = len({name for name in known
+                 if str(name).startswith(f"hold-expired-{item}-")})
+    prior += len(list(state_dir.glob(f"hold-expired-{item}-*.json")))
+    attempt = prior + 1
+    cid = record.get("dispatch")
+    thread = record.get("thread")
+    stamp = _utc_stamp(datetime.now(timezone.utc))
+    detail = {
+        "rule": "turn-hold-expired", "item": item, "dispatch": cid,
+        "thread": thread, "fingerprint": record.get("fingerprint"),
+        "held_at": record.get("held_at"), "hold_age_seconds": int(age),
+        "bound_seconds": TURN_HOLD_MAX_AGE_SECONDS, "attempt": attempt,
+        "rearms_allowed": HOLD_EXPIRY_REARMS, "state": "expired", "at": stamp,
+    }
+    if attempt > HOLD_EXPIRY_REARMS:
+        detail["state"] = "undeliverable"
+        checkpoint(f"parked-{item}-hold-expired.json", detail)
+        (state_dir / f"rearm-{item}.json").unlink(missing_ok=True)
+        issue_comment(
+            f"Vision watch: duty #{cid} to `{thread}` is a NAMED FAILURE - "
+            f"undeliverable after {HOLD_EXPIRY_REARMS} hold expiries, each "
+            f"{TURN_HOLD_MAX_AGE_SECONDS}s with the lane still painting a turn "
+            f"({record.get('fingerprint')}). No further claim is taken; the lane "
+            "needs a boundary it can be reached in, not another retry (#295).")
+        return detail
+    _write_local(state_dir, f"hold-expired-{item}-{attempt}.json", detail)
+    rearm_duty(state_dir, item, cid, thread,
+               f"turn-class hold expired after {int(age)}s (bound "
+               f"{TURN_HOLD_MAX_AGE_SECONDS}s); re-armed {attempt}/"
+               f"{HOLD_EXPIRY_REARMS}")
+    issue_comment(
+        f"Vision watch: the hold on duty #{cid} to `{thread}` outlived its "
+        f"bound ({int(age)}s of a {TURN_HOLD_MAX_AGE_SECONDS}s bound, "
+        f"{record.get('fingerprint')}) and the duty is re-armed "
+        f"({attempt}/{HOLD_EXPIRY_REARMS}). The lane's own turn has not ended, "
+        "so this is a re-delivery attempt, not a claim again (#295).")
+    return detail
 
 
 def clear_lane_holds(state_dir, lane):
