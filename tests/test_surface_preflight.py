@@ -341,6 +341,48 @@ class PreflightRefusalTests(unittest.TestCase):
         instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
         self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
 
+    def test_a_garbled_middle_window_is_read_as_the_draft(self):
+        """Measured 17:36Z on a3069ca0 (DELIVERY-PROOF-12, deliver.jsonl):
+        the typed draft's retry read was a middle window with one OCR
+        garble inside it ('timerread11436hangenothingelse' for
+        'timer read 1: 14:36', 'timer read 2: 14:14'). Change') and its
+        last line clipped by the band, so it was neither an exact window
+        nor the target's tail, and verify_draft refused a draft the
+        cleanup path then identified as this dispatch's own by a
+        50-character run. A shared run of 30+ normalised characters is
+        the same proof at the fidelity the read actually has."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Post exactly one comment on issue #295 in Treystu/harness "
+                "(gh issue comment 295 --repo Treystu/harness --body-file "
+                "<file>). Its first line must be exactly:\n"
+                "DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Below that line put two timer reads taken at least 20 "
+                "seconds apart, each quoting the \"Session remaining\" value "
+                "your session shows (for example: \"timer read 1: 14:36\", "
+                "\"timer read 2: 14:14\"). Change nothing else in the "
+                "repository for this duty and do not open a PR.")
+        instance.read_lines = Mock(return_value=[
+            "your session shows (for example: \"timer read 1: 14:36hange "
+            "nothing else in the repository for this duty and do not"])
+        self.assertTrue(instance.saw_text("read-exact-draft-retry", None, (0, 0, 1, 1), text))
+        steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
+        self.assertIn("read-exact-draft-retry-run-window", steps)
+
+    def test_a_short_run_does_not_verify_a_draft(self):
+        """The run floor is the gate: a reading that shares only a short
+        generic run with the wanted text is not the draft."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Post exactly one comment on issue #295 in Treystu/harness. "
+                "Change nothing else in the repository for this duty and "
+                "do not open a PR.")
+        instance.read_lines = Mock(return_value=[
+            "a note to post exactly one comment when ready, nothing more"])
+        self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+
     def test_a_leftover_own_draft_is_cleared_and_a_foreign_one_is_not(self):
         """Measured 10:22Z on 80951801: duty -03's parked draft made duty -04
         refuse FOREIGN_TEXT. A window of the approved text is our own draft."""

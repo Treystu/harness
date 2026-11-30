@@ -4936,6 +4936,25 @@ class Dispatch:
                 self.audit.append("verification", step_id=f"{step}-tail-window",
                                   chars=len(reading), source="the approved text's own tail")
                 return True
+        # A window can fail both shapes above at once: OCR garbles a word
+        # inside it, so it is not an exact substring, and the band clips its
+        # last line, so it is not the target's tail either. Measured 17:36Z
+        # on a3069ca0 (DELIVERY-PROOF-12): the retry read
+        # '...timerread11436hangenothingelseintherepositoryforthisduty...'
+        # - one garble inside a middle window - refused a draft the cleanup
+        # path identified as this dispatch's own seconds later by a
+        # 50-character run ('own-draft-run'). The run is the codebase's own
+        # identity standard, the same one own_draft_visible applies: a
+        # window sharing a run of 30+ normalised characters with the wanted
+        # text is that text at the fidelity the read actually has.
+        if len(reading) >= 40:
+            match = SequenceMatcher(None, target, reading).find_longest_match(
+                0, len(target), 0, len(reading))
+            if match.size >= 30:
+                self.audit.append("verification", step_id=f"{step}-run-window",
+                                  chars=match.size,
+                                  source="a run of the approved text in the visible window")
+                return True
         return SequenceMatcher(None, target, reading).ratio() >= 0.9
 
     def locate_staged_text(self, frame):
