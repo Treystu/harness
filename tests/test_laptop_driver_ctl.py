@@ -502,7 +502,7 @@ class WedgedTickReapTests(unittest.TestCase):
         self.assertEqual(age, 3152)
         self.assertEqual(namespace["_stamp_age_seconds"]("", now), -1)
 
-    @unittest.skipUnless(os.name == "nt", "the lock is an msvcrt byte range")
+    @unittest.skipUnless(os.name == "nt", "platform: the lock is an msvcrt byte range")
     def test_a_skipped_tick_is_recorded_where_it_can_be_read(self):
         import msvcrt
 
