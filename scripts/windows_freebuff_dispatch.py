@@ -5481,6 +5481,22 @@ class Dispatch:
                 except RuntimeError:
                     left, top, right, bottom = input_region
                     point = [round((left + right) / 2), round((top + bottom) / 2)]
+            elif getattr(self, "queue_ok", False):
+                # The queue receipt already proved this editor empty on the
+                # anchored band: two byte-identical reads of the input's own
+                # row, no text, no ad, no pane bleed. Asking a model about a
+                # Tab badge the running state does not draw parked a delivered
+                # duty at 0.1 confidence (measured 09:55Z on d91e9cee), the
+                # same shape as the 0.45 badge guess that parked a ready lane.
+                # A primary read outranks a model question here too.
+                self.audit.append("verification", step_id="composer-empty-primary",
+                                  source="two identical anchored reads of the input band")
+                try:
+                    point = self.locate_exact_text("locate-empty-placeholder", frame,
+                                                   self.text, input_region)
+                except RuntimeError:
+                    left, top, right, bottom = input_region
+                    point = [round((left + right) / 2), round((top + bottom) / 2)]
             else:
                 self.yes("verify-empty-editor", frame,
                          "Is there a small button or badge labeled Tab below the gray text?",
