@@ -1,5 +1,6 @@
 """Hermetic tests for laptop driver watch operator control (CLI, server API, installer)."""
 
+from datetime import datetime, timedelta, timezone
 import http.client
 import io
 import json
@@ -430,3 +431,89 @@ FAKE_PRODUCER = "\n".join([
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WedgedTickReapTests(unittest.TestCase):
+    """R8: a tick that outlives its envelope is reaped and named, never healthy.
+
+    Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with
+    2723 s of CPU and no state written; 23 consecutive ticks logged "skipped"
+    (02:44:28Z-03:28:28Z), the reap never fired because the holder's byte lock
+    made the lock file unreadable (OSError -> "" -> "not expired"), and
+    ``consecutive_failures`` stayed 0 the whole time.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-wedge-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True, exist_ok=True)
+        patcher = patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": str(self.watch)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_wedge_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def _heartbeat(self, pid, started):
+        (self.watch / "watch-tick.json").write_text(
+            json.dumps({"pid": pid, "started_at": started, "state": "running"}),
+            encoding="utf-8")
+
+    def test_the_heartbeat_is_the_evidence_when_the_lock_file_cannot_be_read(self):
+        now = datetime.now(timezone.utc)
+        self._heartbeat(4242, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        stamp, source = self._namespace()["_holder_stamp"]()
+        self.assertEqual(source, "heartbeat")
+        self.assertEqual(stamp.split()[0], "4242")
+
+    def test_an_expired_heartbeat_is_reaped_and_named_with_its_evidence(self):
+        old = datetime.now(timezone.utc) - timedelta(hours=1)
+        self._heartbeat(999999, old.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        message = self._namespace()["_expire_lock"](bound_seconds=60)
+        self.assertIn("tick-wedged", message)
+        self.assertIn("heartbeat", message)
+        reaped = list(self.watch.glob("tick-reaped-*.json"))
+        self.assertEqual(len(reaped), 1)
+        record = json.loads(reaped[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["state"], "tick-wedged")
+        self.assertEqual(record["pid"], 999999)
+        self.assertEqual(record["source"], "heartbeat")
+        self.assertGreater(record["age_seconds"], 3000)
+        self.assertEqual(record["bound_seconds"], 60)
+
+    def test_a_fresh_heartbeat_is_not_reaped(self):
+        now = datetime.now(timezone.utc)
+        self._heartbeat(4242, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(self._namespace()["_expire_lock"](bound_seconds=60), "")
+        self.assertEqual(list(self.watch.glob("tick-reaped-*.json")), [])
+
+    def test_the_tick_envelope_fires_before_the_hard_lock_bound(self):
+        namespace = self._namespace()
+        self.assertLess(namespace["TICK_ENVELOPE_SECONDS"],
+                        namespace["LOCK_BOUND_SECONDS"])
+
+    def test_the_stamp_age_is_the_reap_evidence(self):
+        namespace = self._namespace()
+        now = datetime(2026, 11, 30, 3, 35, tzinfo=timezone.utc)
+        age = namespace["_stamp_age_seconds"]("24284 2026-11-30T02:42:28Z", now)
+        self.assertEqual(age, 3152)
+        self.assertEqual(namespace["_stamp_age_seconds"]("", now), -1)
+
+    @unittest.skipUnless(os.name == "nt", "platform: the lock is an msvcrt byte range")
+    def test_a_skipped_tick_is_recorded_where_it_can_be_read(self):
+        import msvcrt
+
+        namespace = self._namespace()
+        (self.watch / "control.json").write_text(json.dumps(
+            {"enabled": True, "paused": False, "driver_root": self.tmp}), encoding="utf-8")
+        handle = (self.watch / "watch.lock").open("a+", encoding="utf-8")
+        self.addCleanup(handle.close)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        self.assertEqual(namespace["run_tick"](force=False, echo=False), 0)
+        skips = json.loads((self.watch / "watch-skips.json").read_text(encoding="utf-8"))
+        self.assertEqual(skips["skipped_ticks"], 1)
+        self.assertIn("lock_age_seconds", skips)
+        self.assertIn("bound_seconds", skips)

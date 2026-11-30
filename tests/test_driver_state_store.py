@@ -144,3 +144,65 @@ class MirrorTests(StoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaimGateTests(StoreCase):
+    """R3 (#295 c.7267829759): the store is the one claim authority.
+
+    Before this gate no live path imported the store, so a duty filed
+    terminally could be claimed again by the next tick and two channels could
+    take the same duty at once.
+    """
+
+    ITEM = "dyn-7263199512-315608d2"
+
+    def gate(self):
+        return store.ClaimGate(self.store)
+
+    def test_a_terminal_hold_blocks_the_claim(self):
+        self.gate().hold(self.ITEM, "lane is still in a turn",
+                         fingerprint="ui-unreadable:lane-in-turn",
+                         dispatch=7263199512, thread="315608d2")
+        with self.assertRaises(store.ClaimRefused) as caught:
+            self.gate().acquire(self.ITEM, dispatch=7263199512, thread="315608d2")
+        self.assertIn("terminal HELD", str(caught.exception))
+        self.assertIsNone(self.store.read(store.KIND_CLAIM, self.ITEM))
+
+    def test_a_live_lease_blocks_a_second_claimant(self):
+        self.gate().acquire(self.ITEM, dispatch=7263199512, thread="315608d2", now=NOW)
+        with self.assertRaises(store.ClaimRefused) as caught:
+            self.gate().acquire(self.ITEM, dispatch=7266893401, thread="315608d2", now=NOW)
+        self.assertIn("live claim", str(caught.exception))
+        live = self.store.read(store.KIND_CLAIM, self.ITEM)
+        self.assertEqual(live["dispatch"], 7263199512)
+        self.assertEqual(live["state"], "claimed")
+
+    def test_an_expired_lease_is_reclaimable(self):
+        self.gate().acquire(self.ITEM, dispatch=1, thread="315608d2", now=NOW)
+        later = NOW + timedelta(seconds=store.CLAIM_TTL_SECONDS + 1)
+        lease = self.gate().acquire(self.ITEM, dispatch=2, thread="315608d2", now=later)
+        self.assertEqual(lease["dispatch"], 2)
+        self.assertEqual(lease["attempts"], 2)
+
+    def test_a_discharged_claim_is_reclaimable(self):
+        gate = self.gate()
+        gate.acquire(self.ITEM, dispatch=1, thread="315608d2", now=NOW)
+        receipt = gate.discharge(self.ITEM, "delivered", dispatch=1, thread="315608d2")
+        self.assertEqual(receipt["state"], "delivered")
+        self.assertIsNone(self.store.claim_live(self.ITEM))
+        gate.acquire(self.ITEM, dispatch=2, thread="315608d2", now=NOW)
+        self.assertEqual(self.store.read(store.KIND_CLAIM, self.ITEM)["dispatch"], 2)
+
+    def test_releasing_the_hold_makes_the_duty_claimable_again(self):
+        gate = self.gate()
+        gate.hold(self.ITEM, "the lane is in a turn",
+                  fingerprint="ui-unreadable:lane-in-turn", dispatch=1, thread="315608d2")
+        self.store.release_hold(self.ITEM)
+        lease = gate.acquire(self.ITEM, dispatch=2, thread="315608d2", now=NOW)
+        self.assertEqual(lease["dispatch"], 2)
+
+    def test_the_lease_survives_a_restart_of_the_store_handle(self):
+        self.gate().acquire(self.ITEM, dispatch=1, thread="315608d2", now=NOW)
+        fresh = store.ClaimGate(store.Store(root=self.root, sha=SHA))
+        with self.assertRaises(store.ClaimRefused):
+            fresh.acquire(self.ITEM, dispatch=2, thread="315608d2", now=NOW)
