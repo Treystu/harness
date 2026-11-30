@@ -3515,7 +3515,6 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_a_terminal_hold_in_the_store_blocks_the_live_claim(self):
         from scripts import driver_state_store as state_store
-        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             lease = state_store.Store()
@@ -3529,7 +3528,6 @@ class StoreClaimGateWiringTests(unittest.TestCase):
             self.assertTrue(first)
 
     def test_a_duplicate_claimant_is_refused_by_the_store(self):
-        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
@@ -3541,7 +3539,6 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_the_live_path_writes_a_lease_and_a_receipt(self):
         from scripts import driver_state_store as state_store
-        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
@@ -3560,7 +3557,6 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_a_held_outcome_names_the_same_cause_as_the_marker(self):
         from scripts import driver_state_store as state_store
-        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             state_dir = Path(tmp) / "runner"
@@ -3582,7 +3578,6 @@ class StoreClaimGateWiringTests(unittest.TestCase):
             self.assertIn("terminal HELD", why)
 
     def test_an_unstampable_store_refuses_rather_than_allowing_two_claimants(self):
-        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 "os.environ", {"HARNESS_DRIVER_STATE_DIR": str(Path(tmp) / "state"),
