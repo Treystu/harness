@@ -1297,6 +1297,26 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
             )
             self.assertIsNone(lookup_local_session_uuid("not-hex", appdata=tmp))
 
+    def test_lookup_reads_the_indexeddb_blob_store_too(self):
+        """Measured 2026-11-30: two live lanes looked unreachable because the
+        lookup read only leveldb ``.log``/``.ldb`` pages.
+
+        Their ids sit in ``IndexedDB/*.indexeddb.blob/1/00/<n>`` - 456 and 487
+        hits - and both re-derive to exactly the UUIDs this driver already
+        pinned (2ae32937-c991-..., f90f01e9-128f-...). Reading one store filed a
+        named failure against two reachable lanes.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            blob = (Path(tmp) / "freebuff-hosted-v1" / "IndexedDB" /
+                    "https_freebuff.com_0.indexeddb.blob" / "1" / "00")
+            blob.mkdir(parents=True)
+            (blob / "20").write_bytes(
+                b'\x00\x01sessions\x00{"sessionId":"f90f01e9-128f-497b-b64f-2662ee4051e0"}')
+            self.assertEqual(
+                lookup_local_session_uuid("f90f01e9", appdata=tmp),
+                "f90f01e9-128f-497b-b64f-2662ee4051e0",
+            )
+
     def test_working_banner_and_corroborates_running_guard_against_home_reload(self):
         dispatch = object.__new__(Dispatch)
         dispatch.audit = Mock()

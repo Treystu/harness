@@ -80,12 +80,37 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
     if not root.is_dir():
         return None
     pattern = re.compile(rf"\b({short}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}})\b", re.I)
-    for store in ("*/Local Storage/leveldb", "*/IndexedDB/https_freebuff.com_0.indexeddb.leveldb"):
+    # The IndexedDB *blob* store is where the app keeps the session records it
+    # renders: measured 2026-11-30, ids that read as absent from the leveldb
+    # pages are present 456 and 487 times in
+    # ``IndexedDB/*.indexeddb.blob/1/00/*`` (2ae32937 and f90f01e9 both
+    # re-derived to their pinned UUIDs). Reading only ``.log``/``.ldb`` made two
+    # live lanes look unreachable and filed a named failure against them, so
+    # both shapes are read and any file may carry a session record.
+    for store, suffixes in (("*/Local Storage/leveldb", (".log", ".ldb")),
+                            ("*/IndexedDB/https_freebuff.com_0.indexeddb.leveldb", (".log", ".ldb")),
+                            ("*/IndexedDB/*.blob", None)):
         for directory in sorted(root.glob(store)):
-            for path in sorted(directory.iterdir()):
-                if not path.is_file() or path.suffix not in (".log", ".ldb"):
+            paths = []
+            try:
+                for entry in sorted(directory.iterdir()):
+                    if entry.is_dir():
+                        # Blob records nest three levels (…blob/1/00/<n>), so
+                        # the blob store is walked whole.
+                        try:
+                            paths.extend(sorted(entry.rglob("*")))
+                        except OSError:
+                            continue
+                    else:
+                        paths.append(entry)
+            except OSError:
+                continue
+            for path in paths:
+                if not path.is_file() or (suffixes and path.suffix not in suffixes):
                     continue
                 try:
+                    if path.stat().st_size > 64 * 1024 * 1024:
+                        continue
                     data = path.read_bytes()
                 except OSError:
                     continue
