@@ -35,6 +35,23 @@ from scripts import windows_freebuff_t4 as census
 from scripts import windows_freebuff_watch as watch
 from scripts.windows_freebuff_dispatch import Dispatch
 
+def setUpModule():
+    """The suite never reads the live composer.
+
+    ``lane_in_turn()`` captures the real FreeBuff window. A suite run while the
+    lane happened to be mid-turn made ten unrelated tests defer instead of
+    claiming, so their result depended on the desktop, not on the code. Tests
+    that exercise the gate patch it themselves with True.
+    """
+    global _LANE_IDLE
+    _LANE_IDLE = patch.object(watch, "lane_in_turn", lambda: False)
+    _LANE_IDLE.start()
+
+
+def tearDownModule():
+    _LANE_IDLE.stop()
+
+
 
 def recent_stamp(minutes):
     """A dispatch timestamp inside the claim's own 24-hour bound.
