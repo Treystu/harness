@@ -3515,6 +3515,7 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_a_terminal_hold_in_the_store_blocks_the_live_claim(self):
         from scripts import driver_state_store as state_store
+        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             lease = state_store.Store()
@@ -3528,6 +3529,7 @@ class StoreClaimGateWiringTests(unittest.TestCase):
             self.assertTrue(first)
 
     def test_a_duplicate_claimant_is_refused_by_the_store(self):
+        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
@@ -3539,6 +3541,7 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_the_live_path_writes_a_lease_and_a_receipt(self):
         from scripts import driver_state_store as state_store
+        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
@@ -3557,6 +3560,7 @@ class StoreClaimGateWiringTests(unittest.TestCase):
 
     def test_a_held_outcome_names_the_same_cause_as_the_marker(self):
         from scripts import driver_state_store as state_store
+        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
             state_dir = Path(tmp) / "runner"
@@ -3578,6 +3582,7 @@ class StoreClaimGateWiringTests(unittest.TestCase):
             self.assertIn("terminal HELD", why)
 
     def test_an_unstampable_store_refuses_rather_than_allowing_two_claimants(self):
+        import os
         from scripts import windows_freebuff_watch as watch
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 "os.environ", {"HARNESS_DRIVER_STATE_DIR": str(Path(tmp) / "state"),
@@ -3589,3 +3594,23 @@ class StoreClaimGateWiringTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue("store-unavailable" in why or "StateStampMissing" in why, why)
             self.assertIsNone(store)
+
+    def test_an_unisolated_test_run_never_writes_the_live_store(self):
+        """Measured 2026-11-30: the suite's own scans wrote fixture duties
+        (`dyn-990003-2ae32937`, `dyn-2-xyz`) into the live C1 store because
+        those tests isolated neither STATE_DIR nor WATCH_DIR. A test run must
+        never leave a record that governs live claims."""
+        import os
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                "os.environ", {"LOCALAPPDATA": tmp}, clear=False):
+            os.environ.pop("HARNESS_DRIVER_STATE_DIR", None)
+            os.environ.pop("HARNESS_DRIVER_WATCH_DIR", None)
+            with patch.object(watch, "sys", Mock(argv=["python", "-m", "unittest"])):
+                store = watch._claim_store()
+                self.assertIsNotNone(store)
+                self.assertNotIn("driver-watch", str(store.root))
+                self.assertIn("harness-test-store-", str(store.root))
+                ok, _why, _first, lease = watch.store_claim("dyn-1-lane", 1, "lane")
+                self.assertTrue(ok)
+                self.assertEqual(lease.sha, "0" * 40)

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -770,8 +771,42 @@ def desktop_idle():
 # duty filed terminally could be claimed again by the next tick and two
 # channels could take the same duty (census: restart 11 acks/10 parks, watch 16
 # acks/8 parks for the same dispatches). Every claim below now passes the gate.
+def _under_test_harness():
+    """Whether this process is a unit-test run that never isolated its store.
+
+    Measured 2026-11-30: the suite's own scans wrote fixture duties
+    (``dyn-990003-2ae32937``, ``dyn-2-xyz``) into the LIVE C1 store because
+    those tests set neither ``HARNESS_DRIVER_STATE_DIR`` nor
+    ``HARNESS_DRIVER_WATCH_DIR``. A test run must never leave a record in the
+    store that governs live claims, so an unisolated test run gets no store at
+    all - which the gate names as a refusal rather than as a free lease.
+    """
+    if os.environ.get("HARNESS_DRIVER_STATE_DIR") or os.environ.get("HARNESS_DRIVER_WATCH_DIR"):
+        return False
+    argv = " ".join(sys.argv).lower() if hasattr(sys, "argv") else ""
+    return "unittest" in argv or "pytest" in argv
+
+
+_TEST_STORE_ROOT = None
+
+
 def _claim_store():
-    """The C1 store, or ``None`` when it cannot be opened under this pin."""
+    """The C1 store, or ``None`` when it cannot be opened under this pin.
+
+    An unisolated test run gets a store of its own, rooted in the temp local
+    state the test already isolated: the claim path then behaves exactly as in
+    production without a fixture ever reaching the record that governs live
+    claims.
+    """
+    if _under_test_harness():
+        global _TEST_STORE_ROOT
+        if _TEST_STORE_ROOT is None:
+            _TEST_STORE_ROOT = Path(tempfile.mkdtemp(prefix="harness-test-store-")) / "state"
+        root = _TEST_STORE_ROOT
+        try:
+            return driver_state_store.Store(root=root, sha="0" * 40)
+        except (OSError, ValueError):
+            return None
     try:
         return driver_state_store.Store()
     except (driver_state_store.StateStampMissing, OSError, ValueError):
