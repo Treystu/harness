@@ -307,10 +307,14 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.text = ("DELIVERY-PROOF 9d1c7e02 - post exactly one comment on "
                              "issue 295 in Treystu/harness and put two timer reads")
             instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
             instance.read_lines = Mock(return_value=[
                 "post exactly one comment on issue 295 in Treystu/harness and put two"])
             self.assertTrue(instance.own_draft_visible())
             instance.clear_own_draft()
+            instance.act.assert_called_once()
+            self.assertEqual(instance.act.call_args.args[0], "focus-verified-composer")
             instance.clear_composer.assert_called_once()
             instance.clear_composer.reset_mock()
             instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
@@ -328,6 +332,8 @@ class PreflightRefusalTests(unittest.TestCase):
                              "each quoting the \"Session remaining\" value your "
                              "session shows (for example: timer read 1: 12:41)")
             instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
             instance.read_lines = Mock(return_value=[
                 'at least 20 seconds apart, each quoting the "Session session shows '
                 '(for example: "timer read 1: 12:41", "timer read 2: g'])

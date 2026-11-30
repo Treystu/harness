@@ -4134,6 +4134,18 @@ class Dispatch:
             return False
         self.audit.append("verification", step_id="own-draft-adopted",
                           source="a window of the approved text in the input")
+        if not getattr(self, "composer_renderer", None):
+            # The verified clear needs the composer's own handle, which the
+            # focus click records; measured 10:50Z on 5dcce2b7: the clear
+            # refused with "no verified point was recorded for the composer
+            # renderer" because no focus had happened yet this attempt.
+            frame = self.frame("own-draft-focus")
+            band = self.input_text_region(frame, "own-draft-focus")
+            point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
+            self.act("focus-verified-composer", CLICK,
+                     {"control": f"{getattr(self, 'label', 'lane')} composer",
+                      "point": point, "size": list(frame.size)})
+            time.sleep(0.3)
         self.clear_composer("own-draft-clear",
                             {"control": f"{getattr(self, 'label', 'lane')} composer"})
         return True
