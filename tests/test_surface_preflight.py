@@ -394,10 +394,46 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.standing = ""
             instance.read_lines = Mock(return_value=[
                 '8f2c61-07c3d979Post exactly one 1: 12:41", "timer read ling else in '
-                "the repository for this duty and do not open a PR."])
+                                "the repository for this duty and do not open a PR."])
             self.assertTrue(instance.own_draft_visible())
             instance.clear_own_draft()
             instance.clear_composer.assert_called_once()
+
+    def test_a_previous_dutys_prompt_left_in_the_editor_is_its_own_source(self):
+        """Measured 13:47Z on 974af7de: duty -08's prompt stayed in the editor
+        when its send failed and duty -09 refused it as FOREIGN_TEXT, because
+        identity was only ever asked of the current dispatch's text. The runner
+        writes each duty's approved prompt to `prompt.txt`, so the earlier
+        duty's own bytes are the proof that the leftover is channel text."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "DELIVERY-PROOF a17f5c93-73d281c8\nPost exactly one comment on "
+                "issue #295 in Treystu/harness. Change nothing else in the "
+                "repository for this duty and do not open a PR.", encoding="utf-8")
+            deliver = runner / "dyn-7280323808-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
+                             "comment on issue #295 in Treystu/harness.")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=["is duty and do not o"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+            # A window that is in no earlier prompt is still foreign text.
+            instance.read_lines = Mock(return_value=["some other sentence entirely"])
+            self.assertFalse(instance.own_draft_visible())
+
+
+
 
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
