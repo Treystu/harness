@@ -3712,23 +3712,28 @@ class Dispatch:
         probes = 0
         previous = None
         reading = None
-        running = 0
         while True:
             frame = self.frame("deliver-surface")
             reading = self.measure_surface(frame)
             reading["row_sha256"] = hashlib.sha256(
                 frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
             probes += 1
-            running = running + 1 if reading["control"] == "running" else 0
-            # One running read is decisive: the control paints 1231 warm pixels
-            # against the idle arrow's 219, so there is nothing to wait for and
-            # nothing a retry could improve. Fail fast, by name.
-            if running >= 1 or reading["composer"] == "lane-running":
+            # Every decisive read is terminal: the control paints 1231 warm
+            # pixels against the idle arrow's 219, and text in the composer is
+            # text. There is nothing to wait for and nothing a retry improves,
+            # so each refusal is named now. Only an absent control or a row
+            # that will not repeat spends the budget.
+            if reading["control"] == "running" or reading["composer"] == "lane-running":
                 raise self._surface_fault(
                     "lane-in-turn", reading, probes, budget,
                     "the lane is still in a turn: the composer's control paints the "
                     f"running state (warm={reading['warm']}) and the app prints a running "
                     "marker; a delivery cannot be verified from this surface")
+            if reading["composer"] == "occupied":
+                raise self._surface_fault(
+                    "composer-not-empty", reading, probes, budget,
+                    "the composer holds text before delivery "
+                    f"({reading['text'][:120]!r})")
             if reading["composer"] == "pane-bleed":
                 raise self._surface_fault(
                     "pane-bleed", reading, probes, budget,
@@ -3753,10 +3758,6 @@ class Dispatch:
                     check = "send-control-unreadable"
                     detail = ("the composer's send control is not a readable arrow "
                               f"(warm={reading['warm']})")
-                elif reading["composer"] == "occupied":
-                    check = "composer-not-empty"
-                    detail = ("the composer holds text before delivery "
-                              f"({reading['text'][:120]!r})")
                 else:
                     check = "surface-unstable"
                     detail = ("the composer row changed between reads; an empty surface "

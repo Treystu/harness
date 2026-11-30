@@ -167,6 +167,8 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(caught.exception.check, "composer-not-empty")
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertIn("continue in full", record["observed"]["text"])
+            # Text in the composer is decisive: no second probe, no budget spent.
+            self.assertEqual(record["probes"], 1)
 
 
 if __name__ == "__main__":
