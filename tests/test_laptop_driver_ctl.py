@@ -193,6 +193,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
 
     def test_materialized_run_watch_py_covers_states_rotation_lock_and_alerts(self):
         res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
         runner_path = Path(res["runner"])
         import importlib.util
 
@@ -296,6 +297,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         import importlib.util
 
         res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
         spec = importlib.util.spec_from_file_location("test_run_watch_pin", res["runner"])
         mod = importlib.util.module_from_spec(spec)
         scripts = Path(self.tmp) / "scripts"
@@ -336,6 +338,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         import importlib.util
 
         res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
         spec = importlib.util.spec_from_file_location("test_run_watch_registry", res["runner"])
         mod = importlib.util.module_from_spec(spec)
         scripts = Path(self.tmp) / "scripts"
@@ -369,10 +372,31 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 self.assertEqual(mod.run_tick(force=True), 0)
                 self.assertEqual((home / "registry-refreshed.txt").read_text(encoding="utf-8"), str(registry))
 
+    def _seed_shim_templates(self):
+        """A driver root that the watch may run carries the ctl module.
+
+        R10 verifies the scheduler's shim against the templates in
+        ``harness/laptop_driver_ctl.py`` at the pinned checkout, so a fake root
+        that stands in for a checkout has to carry that file or the tick is
+        right to refuse it.
+        """
+        target = Path(self.tmp) / "harness"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copyfile(laptop_driver_ctl.__file__, target / "laptop_driver_ctl.py")
+        scripts = Path(self.tmp) / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        init = scripts / "__init__.py"
+        if not init.exists():
+            init.write_text("", encoding="utf-8")
+        shutil.copyfile(Path(laptop_driver_ctl.__file__).parent.parent / "scripts" /
+                        "driver_scheduler.py", scripts / "driver_scheduler.py")
+
     def test_a_checkout_without_the_producer_reports_unavailable_and_keeps_working(self):
         import importlib.util
 
         res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
         spec = importlib.util.spec_from_file_location("test_run_watch_pinless", res["runner"])
         mod = importlib.util.module_from_spec(spec)
         scripts = Path(self.tmp) / "scripts"
@@ -517,3 +541,226 @@ class WedgedTickReapTests(unittest.TestCase):
         self.assertEqual(skips["skipped_ticks"], 1)
         self.assertIn("lock_age_seconds", skips)
         self.assertIn("bound_seconds", skips)
+
+class ShimAdoptionTests(unittest.TestCase):
+    """R10: adopting a pin must carry the file the scheduler actually runs.
+
+    Measured 2026-11-30: the merged pin was adopted into the runtime home while
+    ``~/.harness/driver-watch/run-watch.py`` was still the previous build. The
+    cure ran in tests and in the pinned home, the scheduled task kept executing
+    old code, the log said ``tick ok``, ``consecutive_failures`` stayed 0 - the
+    R8 shape, in the one file that decides what runs. These pin the proof and
+    the refusal.
+    """
+
+    REPO = str(Path(laptop_driver_ctl.__file__).resolve().parents[1])
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-shim-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True, exist_ok=True)
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(self.watch / "runtime"),
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "watch.log"),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self, task=None):
+        namespace = {"__name__": "run_watch_shim_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        if task is not None:
+            namespace["_task_entry"] = lambda: task
+        return namespace
+
+    def _install_shim(self, namespace):
+        shim, launcher, _detail = namespace["_pinned_shim_templates"](self.REPO)
+        (self.watch / "run-watch.py").write_text(shim, encoding="utf-8")
+        (self.watch / "watch-hidden.vbs").write_text(launcher, encoding="utf-8")
+
+    FOUND_TASK = ("found", 'Task To Run: wscript.exe //B //Nologo "C:\\Users\\x\\watch-hidden.vbs"')
+
+    def test_a_matching_shim_is_left_alone(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        self._install_shim(namespace)
+        before = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        verdict = namespace["_ensure_shim"]("a" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "match")
+        self.assertEqual(verdict["found_sha"], verdict["expected_sha"])
+        self.assertEqual((self.watch / "run-watch.py").read_text(encoding="utf-8"), before)
+        self.assertTrue(verdict["reap_present"])
+
+    def test_a_drifted_shim_is_replaced_from_the_pin(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        (self.watch / "run-watch.py").write_text("# the previous build\n", encoding="utf-8")
+        verdict = namespace["_ensure_shim"]("b" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "repaired")
+        self.assertIn("shim", verdict["repaired"])
+        self.assertEqual(verdict["found_sha"], verdict["expected_sha"])
+        installed = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        self.assertIn("_holder_stamp", installed)
+        self.assertIn("tick-wedged", installed)
+        self.assertIn("_ensure_shim", installed)
+
+    def test_a_missing_shim_is_installed(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        verdict = namespace["_ensure_shim"]("c" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "repaired")
+        self.assertTrue((self.watch / "run-watch.py").is_file())
+
+    def test_a_shim_that_cannot_be_rewritten_is_a_named_failure(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        (self.watch / "run-watch.py").mkdir()
+        verdict = namespace["_ensure_shim"]("d" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("could not be rewritten", verdict["detail"])
+        self.assertIn("expected_sha", verdict)
+        self.assertIn("found_sha", verdict)
+
+    def test_a_missing_task_is_a_named_failure(self):
+        namespace = self._namespace(task=("missing", "ERROR: The system cannot find the file specified."))
+        self._install_shim(namespace)
+        verdict = namespace["_ensure_shim"]("e" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("cannot be verified", verdict["detail"])
+        self.assertIn("missing", verdict["detail"])
+
+    def test_a_task_that_runs_something_else_is_a_named_failure(self):
+        namespace = self._namespace(task=("found", "Task To Run: powershell.exe -File other.ps1"))
+        self._install_shim(namespace)
+        verdict = namespace["_ensure_shim"]("f" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("runs something else", verdict["detail"])
+        self.assertIn("other.ps1", verdict["task_entry"])
+
+    def test_a_shim_without_the_reap_fails_even_when_the_hash_matches(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        self._install_shim(namespace)
+        namespace["SHIM_REQUIRED_MARKERS"] = ("marker-the-deployed-shim-cannot-carry",)
+        verdict = namespace["_ensure_shim"]("0" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("carries no reap", verdict["detail"])
+
+    def test_the_platform_without_a_task_is_not_a_failure(self):
+        namespace = self._namespace(task=("platform", "no scheduled task here"))
+        self._install_shim(namespace)
+        self.assertEqual(namespace["_ensure_shim"]("1" * 40, self.REPO)["state"], "match")
+
+    def test_the_pinned_templates_carry_the_reap(self):
+        namespace = self._namespace()
+        shim, launcher, detail = namespace["_pinned_shim_templates"](self.REPO)
+        self.assertEqual(detail, "")
+        self.assertIn("_holder_stamp", shim)
+        self.assertIn("tick-reaped", shim)
+        self.assertIn("run-watch.py", launcher)
+
+    def test_the_tick_counts_a_shim_failure_and_writes_its_evidence(self):
+        (self.watch / "control.json").write_text(json.dumps({
+            "enabled": True, "paused": False, "driver_root": self.REPO,
+        }), encoding="utf-8")
+        (self.watch / "status.json").write_text(json.dumps({
+            "consecutive_failures": 2,
+        }), encoding="utf-8")
+        (self.watch / "run-watch.py").mkdir()
+        namespace = self._namespace()
+        exit_code = namespace["run_tick"](force=True, echo=False)
+        self.assertEqual(exit_code, 3)
+        status = json.loads((self.watch / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["state"], "error")
+        self.assertEqual(status["exit_code"], 3)
+        self.assertEqual(status["consecutive_failures"], 3)
+        self.assertEqual(status["shim_state"], "failed")
+        self.assertTrue(status["shim_detail"])
+        records = sorted(self.watch.glob("tick-shim-drift-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        for field in ("pid", "expected_sha", "found_sha", "source", "bound_seconds", "detail"):
+            self.assertIn(field, evidence)
+        self.assertEqual(evidence["source"], "installed-file")
+        self.assertEqual(evidence["bound_seconds"], namespace["SHIM_DRIFT_BOUND_SECONDS"])
+
+
+class PinnedShimProofTests(unittest.TestCase):
+    """R10 bootstrap: the pinned watch proves and repairs the shim it runs from.
+
+    The own measured failure mode (2026-11-30) was a verified runtime home next to
+    a ``run-watch.py`` that predated it, so the check cannot live only in the
+    shim: a shim that predates the check would never run it.
+    """
+
+    REPO = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-shim-proof-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True)
+        self.runtime = Path(self.tmp) / "home"
+        self.runtime.mkdir(parents=True)
+
+    def _env(self):
+        return patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_RUNTIME_ROOT": str(self.runtime),
+            "HARNESS_DRIVER_DRIVER_ROOT": str(self.REPO),
+        })
+
+    def _watch_module(self):
+        from scripts import windows_freebuff_watch
+        return windows_freebuff_watch
+
+    def test_outside_the_scheduler_there_is_nothing_to_prove(self):
+        from scripts import windows_freebuff_watch
+        with patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": str(self.watch)}, clear=False):
+            os.environ.pop("HARNESS_DRIVER_RUNTIME_ROOT", None)
+            self.assertTrue(windows_freebuff_watch._scheduler_runs_the_pin())
+
+    def test_the_pinned_watch_repairs_a_drifted_shim_and_records_it(self):
+        (self.watch / "run-watch.py").write_text("print('old build')\n", encoding="utf-8")
+        with self._env():
+            self.assertTrue(self._watch_module()._scheduler_runs_the_pin())
+        installed = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        for marker in laptop_driver_ctl._RUN_WATCH_PY and (
+                "_holder_stamp", "tick-reaped", "tick-wedged", "_ensure_shim"):
+            self.assertIn(marker, installed)
+        records = sorted(self.watch.glob("tick-shim-repaired-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(evidence["state"], "repaired")
+        self.assertEqual(evidence["expected_sha"], evidence["found_sha"])
+        self.assertIn("shim", evidence["repaired"])
+
+    def test_a_shim_that_cannot_be_written_is_refused_and_named(self):
+        (self.watch / "run-watch.py").mkdir()
+        with self._env():
+            self.assertFalse(self._watch_module()._scheduler_runs_the_pin())
+        records = sorted(self.watch.glob("tick-shim-drift-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(evidence["state"], "failed")
+        self.assertRegex(evidence["detail"], "!=|could not")
+        self.assertTrue(evidence["expected_sha"])
+        self.assertEqual(evidence["found_sha"], "")
+
+    def test_main_returns_three_so_the_shim_counts_the_failure(self):
+        (self.watch / "run-watch.py").mkdir()
+        with self._env(), patch.object(sys, "argv", ["windows_freebuff_watch.py"]):
+            self.assertEqual(self._watch_module().main(), 3)
+
+    def test_a_launcher_that_spells_the_shim_with_separators_still_matches(self):
+        """The vbs builds the path with backslashes; a POSIX root spells it '/'.
+
+        CircleCI ubuntu reported ``repaired`` for a matching shim on 2026-11-30
+        because the proof compared the path literally.
+        """
+        from scripts import driver_scheduler
+        shim = Path("/tmp/x/driver-watch/run-watch.py")
+        self.assertTrue(driver_scheduler.launcher_calls_shim(
+            r'sh.Run "pythonw.exe" "\tmp\x\driver-watch\run-watch.py"', shim))
+        self.assertTrue(driver_scheduler.launcher_calls_shim(
+            'sh.Run "pythonw.exe" "/tmp/x/driver-watch/run-watch.py"', shim))
+        self.assertFalse(driver_scheduler.launcher_calls_shim(
+            r'sh.Run "pythonw.exe" "C:\other\run-watch.py"', shim))

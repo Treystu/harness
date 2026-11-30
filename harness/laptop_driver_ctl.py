@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,20 @@ LOCK_PATH = WATCH_DIR / "watch.lock"
 #: the holder's hang.
 TICK_PATH = WATCH_DIR / "watch-tick.json"
 SKIP_PATH = WATCH_DIR / "watch-skips.json"
+#: The scheduled task's installed entry points. Adoption must carry them (R10):
+#: measured 2026-11-30, a merged pin was adopted into the runtime home while
+#: run-watch.py on disk was still the previous build, so the merged cure ran in
+#: tests and in the pinned home while the scheduler kept executing old code -
+#: the R8 shape, in the one file that decides what runs. A tick that adopts a
+#: pin now proves the shim and the task entry match that pin, and repairs them
+#: from the pinned templates when they do not.
+SHIM_PATH = WATCH_DIR / "run-watch.py"
+VBS_PATH = WATCH_DIR / "watch-hidden.vbs"
+WATCH_TASK_NAME = "HarnessLaptopDriverWatch"
+SHIM_DRIFT_BOUND_SECONDS = 1200
+#: Evidence the adopted shim must carry: the R8 reap is what makes a wedged
+#: tick name itself, so a shim without it is drift even when its hash matches.
+SHIM_REQUIRED_MARKERS = ("_holder_stamp", "tick-reaped", "tick-wedged")
 #: The envelope the tick itself enforces, inside the hard lock bound so a slow
 #: tick names itself before the reaper has to.
 _RAW_LOG = os.environ.get("HARNESS_DRIVER_LOG_PATH", "").strip()
@@ -364,6 +379,97 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     return str(home), "pinned", "", str(pin.get("sha") or sha)
 
 
+def _scheduler_module(driver_root: str):
+    # The authority is pinned code in the driver checkout, imported at run time:
+    # an older shim still executes the newest check, which is what lets adoption
+    # repair the very shim it is running from.
+    path = Path(str(driver_root)) / "scripts" / "driver_scheduler.py"
+    if not path.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("harness_driver_scheduler", str(path))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        return None
+    return module
+
+
+def _task_entry() -> tuple[str, str]:
+    # ("found"|"missing"|"error"|"unreadable"|"platform", the entry or the reason)
+    if os.name != "nt":
+        return "platform", "the scheduled task is a Windows launcher; nothing to verify here"
+    kwargs = {"capture_output": True, "text": True, "timeout": 30, "check": False}
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if create_no_window:
+        kwargs["creationflags"] = create_no_window
+    try:
+        result = subprocess.run(["schtasks.exe", "/query", "/tn", WATCH_TASK_NAME,
+                                 "/fo", "LIST", "/v"], **kwargs)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "error", f"{type(exc).__name__}: {exc}"
+    output = (result.stdout or "") + (result.stderr or "")
+    if result.returncode != 0:
+        first = output.strip().splitlines()[0] if output.strip() else "schtasks refused the query"
+        return "missing", first[:200]
+    for line in output.splitlines():
+        lowered = line.lower()
+        if "watch-hidden.vbs" in lowered or "run-watch.py" in lowered:
+            return "found", line.strip()[:400]
+    return "unreadable", output.strip()[:400]
+
+
+def _pinned_shim_templates(driver_root: str) -> tuple[str, str, str]:
+    module = _scheduler_module(driver_root)
+    if module is None:
+        return "", "", "the pinned checkout carries no scripts/driver_scheduler.py"
+    return module.shim_templates(driver_root, WATCH_DIR, CONTROL_PATH)
+
+
+def _record_shim_evidence(kind: str, record: dict) -> str:
+    module = _scheduler_module(str(record.get("driver_root") or "")) if record.get("driver_root") else None
+    if module is not None:
+        return module.record(kind, WATCH_DIR, record)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    path = WATCH_DIR / f"tick-shim-{kind}-{stamp}-{os.getpid()}.json"
+    try:
+        _atomic_write_json(path, record)
+    except OSError:
+        return ""
+    return path.name
+
+
+def _ensure_shim(sha: str, driver_root: str) -> dict:
+    # R10: adoption carries the shim. The proof and the repair live in the
+    # pinned tree (scripts/driver_scheduler.py); this shim carries the verdict
+    # into status.json and refuses to tick when the proof cannot be made.
+    module = _scheduler_module(driver_root)
+    if module is None:
+        return {
+            "state": "failed",
+            "pin": str(sha or ""),
+            "shim": str(SHIM_PATH),
+            "vbs": str(VBS_PATH),
+            "expected_sha": "",
+            "found_sha": "",
+            "source": "driver-checkout",
+            "bound_seconds": SHIM_DRIFT_BOUND_SECONDS,
+            "reap_present": False,
+            "repaired": [],
+            "detail": (f"the pinned checkout carries no scripts/driver_scheduler.py "
+                       f"at {driver_root}"),
+            "task_state": "",
+            "task_entry": "",
+        }
+    return module.ensure_shim(
+        watch_dir=WATCH_DIR, driver_root=driver_root, sha=sha,
+        task_name=WATCH_TASK_NAME, bound_seconds=SHIM_DRIFT_BOUND_SECONDS,
+        task_reader=_task_entry, markers=SHIM_REQUIRED_MARKERS)
+
+
 def _dispatch_issue(control: dict) -> str:
     """The queue the driver is actually posting to, for alerts too.
 
@@ -524,7 +630,50 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
 
             _install_hidden_subprocess_default()
             os.environ["HARNESS_DRIVER_CONTROL_FILE"] = str(CONTROL_PATH)
+            os.environ["HARNESS_DRIVER_DRIVER_ROOT"] = str(driver_root)
             execute_root, runtime_state, runtime_detail, head_sha = pinned_runtime_root(driver_root)
+            # R10: the pin is not deployed until the scheduler runs it. Measured
+            # 2026-11-30: the merged pin was adopted into the runtime home while
+            # run-watch.py on disk was still the previous build, so the cure ran
+            # in tests and in the pinned home while the task kept executing old
+            # code and every surface read healthy.
+            shim = _ensure_shim(head_sha, driver_root)
+            if shim.get("state") != "match":
+                _record_shim_evidence(
+                    "repaired" if shim.get("state") == "repaired" else "drift",
+                    dict(shim, at=_utc_now(), pid=os.getpid()))
+            if shim.get("state") == "failed":
+                err = "shim-drift: " + str(shim.get("detail") or
+                                           "the scheduler does not run the adopted pin")
+                failures = int(prior.get("consecutive_failures") or 0) + 1
+                alerted = bool(prior.get("alerted_failure"))
+                _append_log(f"[{_utc_now()}] {err}")
+                if not alerted:
+                    alerted = _emit_failure_alert(control, 3, err, failures)
+                _atomic_write_json(STATUS_PATH, {
+                    "state": "error",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "runtime_home": execute_root,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    "shim_state": shim.get("state", ""),
+                    "shim_sha": shim.get("found_sha", ""),
+                    "shim_expected_sha": shim.get("expected_sha", ""),
+                    "shim_detail": shim.get("detail", ""),
+                    "task_entry": shim.get("task_entry", ""),
+                    "pid": os.getpid(),
+                    "last_run": _utc_now(),
+                    "exit_code": 3,
+                    "last_error": err,
+                    "consecutive_failures": failures,
+                    "alerted_failure": alerted,
+                })
+                if echo:
+                    print(err, file=sys.stderr)
+                return 3
             os.environ["HARNESS_DRIVER_RUNTIME_ROOT"] = execute_root
             for entry in (driver_root, execute_root):
                 if entry not in sys.path:
@@ -540,6 +689,11 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "runtime_home": execute_root,
                 "runtime_state": runtime_state,
                 "runtime_detail": runtime_detail,
+                "shim_state": shim.get("state", ""),
+                "shim_sha": shim.get("found_sha", ""),
+                "shim_expected_sha": shim.get("expected_sha", ""),
+                "shim_detail": shim.get("detail", ""),
+                "task_entry": shim.get("task_entry", ""),
                 "pid": os.getpid(),
                 "last_run": now,
                 "exit_code": None,
@@ -598,6 +752,11 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "runtime_home": execute_root,
                 "runtime_state": runtime_state,
                 "runtime_detail": runtime_detail,
+                "shim_state": shim.get("state", ""),
+                "shim_sha": shim.get("found_sha", ""),
+                "shim_expected_sha": shim.get("expected_sha", ""),
+                "shim_detail": shim.get("detail", ""),
+                "task_entry": shim.get("task_entry", ""),
                 "pid": os.getpid(),
                 "last_run": finished,
                 "exit_code": exit_code,
