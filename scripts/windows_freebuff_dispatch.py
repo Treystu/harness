@@ -4123,26 +4123,72 @@ class Dispatch:
                               source=OWN_DRAFT_MARKER.pattern)
             return True
         reading = self._norm(raw)
-        target = self._norm(getattr(self, "text", ""))
-        if not reading or len(reading) < 30 or not target:
+        if not reading:
             return False
-        if reading in target:
-            return True
-        if len(target) > len(reading) and \
-                SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9:
-            return True
-        # The editor's own OCR drops words inside a long draft, so a whole
-        # window never matches exactly: measured 10:36Z on a5316adb, the visible
-        # line read "each quoting the \"Session session shows" for the approved
-        # "each quoting the \"Session remaining\" value your session ...". A
-        # shared run of 30 normalised characters is unique to this dispatch and
-        # is the same evidence at the fidelity the read actually has.
-        match = SequenceMatcher(None, target, reading).find_longest_match(
-            0, len(target), 0, len(reading))
-        if match.size >= 30:
-            self.audit.append("verification", step_id="own-draft-run", chars=match.size)
+        target = self._norm(getattr(self, "text", ""))
+        if len(reading) >= 30 and target:
+            if reading in target:
+                return True
+            if len(target) > len(reading) and \
+                    SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9:
+                return True
+            # The editor's own OCR drops words inside a long draft, so a whole
+            # window never matches exactly: measured 10:36Z on a5316adb, the visible
+            # line read "each quoting the \"Session session shows" for the approved
+            # "each quoting the \"Session remaining\" value your session ...". A
+            # shared run of 30 normalised characters is unique to this dispatch and
+            # is the same evidence at the fidelity the read actually has.
+            match = SequenceMatcher(None, target, reading).find_longest_match(
+                0, len(target), 0, len(reading))
+            if match.size >= 30:
+                self.audit.append("verification", step_id="own-draft-run", chars=match.size)
+                return True
+        prior = self._prior_duty_leftover(reading)
+        if prior:
+            self.audit.append("verification", step_id="own-draft-prior-duty", run=prior)
             return True
         return False
+
+    #: How many earlier duty folders are searched for the draft's source, and
+    #: the shortest exact window that counts as evidence. Measured on the live
+    #: leftover: the visible tail was 15 normalised characters, so a 16-char
+    #: floor would have refused the very case this exists for.
+    _PRIOR_DUTY_WINDOW = 5
+    _PRIOR_DUTY_MIN_CHARS = 12
+
+    def _prior_duty_leftover(self, reading):
+        """The earlier duty whose own prompt this reading is a window of (R15).
+
+        Measured 13:47Z on 974af7de: duty -08's prompt stayed in the editor when
+        its send failed, and duty -09 refused it as FOREIGN_TEXT - identity was
+        only ever asked of the *current* dispatch's text, so a leftover from any
+        earlier duty was indistinguishable from owner prose and every later
+        delivery was refused. The runner writes each duty's approved prompt to
+        ``dyn-<comment>-<thread>/prompt.txt``, so the channel's own earlier bytes
+        are on disk: an exact window of them is channel text, and clearing it
+        types over nothing of the owner's. Bounded to the most recent duties,
+        and an exact normalised substring - a short generic fragment is not
+        evidence.
+        """
+        output = getattr(self, "output", None)
+        if output is None or len(reading) < self._PRIOR_DUTY_MIN_CHARS:
+            return ""
+        run_dir = Path(output).parent
+        try:
+            runs = sorted((path for path in run_dir.parent.glob("dyn-*-*")
+                           if path.is_dir() and path != run_dir),
+                          key=lambda path: path.stat().st_mtime, reverse=True)
+        except OSError:
+            return ""
+        for run in runs[:self._PRIOR_DUTY_WINDOW]:
+            try:
+                target = self._norm((run / "prompt.txt").read_text(
+                    encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if target and reading in target:
+                return run.name
+        return ""
 
     def clear_own_draft(self):
         """Clear a draft this dispatch typed, after verifying it is ours."""
