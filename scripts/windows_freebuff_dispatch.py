@@ -251,6 +251,9 @@ UI_PROBE_BUDGET_SECONDS = 20.0
 #: the boundary wait; the probe budget stays the stability budget for a surface
 #: that is already readable.
 DELIVER_BOUNDARY_SECONDS = 300.0
+# A draft this channel typed names its duty; OCR of a scrolled multi-line draft
+# drops words, but the marker survives.
+OWN_DRAFT_MARKER = re.compile(r"DELIVERY[\s-]*PROOF|[0-9a-f]{4,12}-[0-9a-f]{6,12}", re.I)
 UI_PROBE_INTERVAL_SECONDS = 0.5
 UI_MIN_STABLE_READS = 2
 QUEUE_PLACEHOLDER = "Type a message — added to the queue"
@@ -4104,9 +4107,18 @@ class Dispatch:
         try:
             frame = frame if frame is not None else self.frame("own-draft-check")
             band = self.input_text_region(frame, "own-draft-input")
-            reading = self._norm(" ".join(self.read_lines("own-draft", frame, band)))
+            raw = " ".join(self.read_lines("own-draft", frame, band))
         except (RuntimeError, OSError):
             return False
+        # A draft of this channel names its duty: DELIVERY-PROOF or the nonce
+        # "<8 hex>-<8 or 12 hex>". Measured 11:02Z on 033f0843: a previous duty's
+        # leftover read "8f2c61-07c3d979Post exactly one 1: 12:41\", \"timer
+        # read ..." - word-dropped past any run test, yet unmistakably ours.
+        if OWN_DRAFT_MARKER.search(raw):
+            self.audit.append("verification", step_id="own-draft-marker",
+                              source=OWN_DRAFT_MARKER.pattern)
+            return True
+        reading = self._norm(raw)
         target = self._norm(getattr(self, "text", ""))
         if not reading or len(reading) < 30 or not target:
             return False
