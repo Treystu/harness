@@ -243,6 +243,44 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(caught.exception.check, "queue-refused")
             instance.clear_composer.assert_called_once()
 
+    def test_the_queue_receipt_outranks_a_model_guess_about_the_editor(self):
+        """Measured 09:55Z on d91e9cee: the badge question answered 0.1 and parked
+        the duty after the anchored band had already read the editor empty twice."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.queue_ok = True
+        instance.scoped_input = True
+        instance.standing = False
+        instance.text = "DELIVERY-PROOF x"
+        instance.label = "Lane 1"
+        instance.recovering = True
+        instance.reestablish_if_reloaded = Mock()
+        class _Frame:
+            size = (1800, 1131)
+
+        instance.settle_view = Mock(return_value=_Frame())
+        instance.frame = Mock(return_value=_Frame())
+        instance.verify_lane = Mock()
+        instance.verify_tier = Mock()
+        instance.turn_running = Mock(return_value=True)
+        instance.locate_placeholder = Mock(return_value=None)
+        instance.input_text_region = Mock(return_value=(630, 900, 1265, 1010))
+        instance.read_lines = Mock(return_value=[])
+        instance.expired_with_staged_mission = Mock(return_value=False)
+        instance.composer_written_route = Mock(return_value=None)
+        instance.yes = Mock(side_effect=AssertionError("asked the model about a badge"))
+        instance.locate_exact_text = Mock(return_value=[700, 950])
+        instance.act = Mock()
+        instance.verify_draft = Mock()
+        with patch.object(dispatch.time, "sleep", return_value=None):
+            instance.prepare_draft()
+        instance.yes.assert_not_called()
+        steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
+        self.assertIn("composer-empty-primary", steps)
+        focus = [call for call in instance.act.call_args_list
+                 if call.args and call.args[0] == "focus-verified-composer"]
+        self.assertEqual(focus[0].args[2]["point"], [700, 950])
+
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:
             first = frame_with_warm(219)
