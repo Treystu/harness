@@ -3066,7 +3066,23 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 outcome = {}
                 made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
                 status = outcome.get("state") or ("parked" if made else "verified running")
-                if parsed.get("kind") == "launch-duty" and status.startswith("deferred"):
+                if (parsed.get("kind") == "launch-duty"
+                        and "ui-unreadable" in status.casefold()):
+                    # Queue item 3: an unverified surface is a terminal named
+                    # fault, not a retry. The hold records the check that
+                    # failed and the surface reading with it, and the claim
+                    # scan skips this duty until its cause moves.
+                    head = status.casefold().split("ui-unreadable", 1)[1]
+                    check = head.lstrip(": ").split(":", 1)[0].strip() or "unknown"
+                    _hold, first = hold_duty(state_dir, item, cid, thread, status,
+                                             fingerprint=f"ui-unreadable:{check}",
+                                             claim=claim)
+                    silent = not first
+                    status = f"held: {status}"
+                    if isinstance(known, set):
+                        known.add(f"hold-{item}.json")
+                        known.discard(claim)
+                elif parsed.get("kind") == "launch-duty" and status.startswith("deferred"):
                     # A deliver window that closed inside the lane's own turn is a
                     # boundary, not a failed delivery: hold it terminally so the
                     # duty stays owed and fires at the lane's next stop. Measured

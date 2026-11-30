@@ -21,6 +21,9 @@ import sys
 import tempfile
 import time
 import unittest
+from itertools import cycle as _cycle
+
+from PIL import Image
 from unittest.mock import Mock, patch
 
 from scripts import windows_freebuff_dispatch as dispatch
@@ -757,76 +760,65 @@ class PinRefreshTests(unittest.TestCase):
 
 
 class DeliverWhenFreeTests(unittest.TestCase):
-    """A duty waits for the lane's own idle arrow, then sends in that window."""
+    """A delivery is gated on a surface the phase actually verified.
 
-    def _dispatch(self):
+    The old class asserted a send on two frames without the running cue; a
+    repaint gap satisfies that, and it is how the 00:55:16Z and 01:00:42Z
+    attempts reached clear-foreign-composer inside a live turn. The detailed
+    regression lives in tests/test_surface_preflight.py.
+    """
+
+    def _instance(self, folder):
         instance = object.__new__(dispatch.Dispatch)
         instance.audit = Mock()
-        instance.frame = lambda step: object()
+        instance.output = Path(folder)
+        from PIL import Image
+        blank = Image.new("RGB", (1800, 1131), (252, 250, 248))
+        instance.frame = lambda step: blank
         return instance
 
-    def test_it_waits_through_busy_probes_then_prepares_and_sends(self):
-        instance = self._dispatch()
-        states = iter([True, True, False, False])
-        instance.control_running = lambda frame: next(states)
-        calls = []
-        instance.prepare_draft = lambda: calls.append("prepare")
-        instance.send_draft = lambda: calls.append("send")
-        with patch("scripts.windows_freebuff_dispatch.time.sleep"):
-            instance.deliver_when_free(wait_seconds=30, poll=0)
-        self.assertEqual(calls, ["prepare", "send"])
-
-    def test_one_idle_frame_is_not_a_window(self):
-        """Measured 2026-11-29 22:39:44Z: a mid-repaint blank reads warm=0 between
-        two warm frames, and a single-frame read sent into a live turn."""
+    def test_a_mid_turn_surface_never_prepares_or_sends(self):
         with tempfile.TemporaryDirectory() as folder:
-            instance = self._dispatch()
-            instance.output = Path(folder)
-            states = [True, False, True]
-            instance.control_running = lambda frame: states.pop(0) if states else True
-            instance.prepare_draft = Mock(side_effect=AssertionError("sent on one frame"))
-            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
-                    self.assertRaises(dispatch.LaneTurnBoundary):
-                instance.deliver_when_free(wait_seconds=0.01, poll=0)
-            instance.prepare_draft.assert_not_called()
-
-    def test_an_unreadable_control_at_the_deadline_is_a_boundary_hold(self):
-        """Measured 2026-11-29 22:14:56Z on b9a383cb: an unreadable control read
-        as a delivery failure, which handed the duty to the runner (never a
-        discharge) and re-claimed every ~10 s. Unreadable is not "not idle":
-        deferring is always safe, so it is the same boundary hold as a busy lane."""
-        with tempfile.TemporaryDirectory() as folder:
-            instance = self._dispatch()
-            instance.output = Path(folder)
-            instance.control_running = lambda frame: None
-            instance.prepare_draft = Mock(side_effect=AssertionError("sent unverified"))
-            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
-                    self.assertRaises(dispatch.LaneTurnBoundary) as caught:
-                instance.deliver_when_free(wait_seconds=0.01, poll=0)
-            self.assertIn("mid-turn at the turn boundary", str(caught.exception))
-            self.assertNotIn("never painted", str(caught.exception))
-            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
-            self.assertEqual(record["boundary"], "lane-mid-turn")
-            self.assertIn("could not be read", record["reason"])
-            instance.prepare_draft.assert_not_called()
-
-    def test_a_window_that_closes_mid_turn_is_a_boundary_hold(self):
-        """#295 item 2: a busy lane never paints an idle control, so closing the
-        window inside its turn is a hold, not a delivery failure. The record
-        says so, and the type is what the watch holds on."""
-        with tempfile.TemporaryDirectory() as folder:
-            instance = self._dispatch()
-            instance.output = Path(folder)
-            instance.control_running = lambda frame: True
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "running", "warm": 1231, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "row"}
             instance.prepare_draft = Mock(side_effect=AssertionError("sent mid-turn"))
-            with patch("scripts.windows_freebuff_dispatch.time.sleep"), \
-                    self.assertRaises(dispatch.LaneTurnBoundary) as caught:
-                instance.deliver_when_free(wait_seconds=0.01, poll=0)
-            self.assertIn("mid-turn at the turn boundary", str(caught.exception))
-            self.assertNotIn("never painted", str(caught.exception))
-            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
-            self.assertEqual(record["boundary"], "lane-mid-turn")
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.deliver_when_free(wait_seconds=20, poll=0)
+            self.assertEqual(caught.exception.check, "lane-in-turn")
             instance.prepare_draft.assert_not_called()
+
+    def test_the_budget_is_bounded_and_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "arrow", "warm": 219, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "changes"}
+            a = Image.new("RGB", (1800, 1131), (252, 250, 248))
+            b = a.copy()
+            b.putpixel((700, 1000), (0, 0, 0))
+            frames = _cycle([a, b])
+            instance.frame = lambda step: next(frames)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.deliver_when_free(wait_seconds=600, poll=0)
+            self.assertLessEqual(caught.exception.budget, dispatch.UI_PROBE_BUDGET_SECONDS)
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["fault"], "UI_UNREADABLE")
+
+    def test_a_verified_surface_prepares_and_sends(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            instance.measure_surface = lambda frame: {
+                "control": "arrow", "warm": 219, "composer": "empty",
+                "text": "", "pane": [], "row_sha256": "row"}
+            calls = []
+            instance.prepare_draft = lambda: calls.append("prepare")
+            instance.send_draft = lambda: calls.append("send")
+            instance.deliver_when_free(wait_seconds=20, poll=0)
+            self.assertEqual(calls, ["prepare", "send"])
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified")
 
 
 class StopCueTests(unittest.TestCase):

@@ -235,10 +235,21 @@ def publish(output, number):
         parts = path.relative_to(output).parts
         name = "-".join(parts[:-1]) + ".jsonl" if path.name == "driver.jsonl" else "-".join(parts)
         destination = f"dispatch/laptop-driver/evidence/t8/{number}/{name}"
-        receipt = api(f"{LEDGER}/contents/{destination}", method="PUT", body={
+        body = {
             "branch": BRANCH, "message": f"File T8 trace {number} {name}",
             "content": base64.b64encode(path.read_bytes()).decode("ascii"),
-        })
+        }
+        # Measured 2026-11-30 01:00:09Z: the second run of an item PUT the
+        # same evidence path without its blob sha, and GitHub answered
+        # 422 '"sha" wasn't supplied'. A path that already exists must name the
+        # blob it replaces. A 404 (first write) has no sha and needs none.
+        try:
+            existing = api(f"{LEDGER}/contents/{destination}?ref={BRANCH}")
+        except RuntimeError:
+            existing = {}
+        if isinstance(existing, dict) and existing.get("sha"):
+            body["sha"] = existing["sha"]
+        receipt = api(f"{LEDGER}/contents/{destination}", method="PUT", body=body)
         links.append(receipt["content"]["html_url"])
     return links
 
@@ -575,7 +586,17 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         uncertain = error
         state = f"parked: {error}"
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-        state = f"parked: {error}"
+        if "ui-unreadable" in str(error).casefold():
+            # Queue item 3: a surface the gate could not verify is a terminal
+            # named fault. It is not a park (which arms the runner) and not a
+            # boundary (which retries); the duty is held by name until the
+            # surface changes. Measured 2026-11-30: every retry of the old
+            # deliver window re-reached clear-foreign-composer for 780 s.
+            state = str(error)
+            audit.append("verification", step_id="ui-unreadable",
+                         target=mission["thread"], state=state[:300])
+        else:
+            state = f"parked: {error}"
     finally:
         if (not uncertain and prior and freebuff.api.foreground() == freebuff.handle
                 and foreground != freebuff.handle):
@@ -630,6 +651,8 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         outcome["state"] = state
     if uncertain:
         raise uncertain
+    if state.startswith("ui-unreadable"):
+        return 76
     if state.startswith("deferred"):
         return 75
     return int(not state.startswith("verified running"))

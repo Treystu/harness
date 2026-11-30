@@ -1929,8 +1929,10 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
         ]
         executed = []
 
-        def fake_execute(out, item, mission, digest, bystanders):
+        def fake_execute(out, item, mission, digest, bystanders, outcome=None):
             executed.append((item, mission["thread"], mission.get("phases"), mission["phase_timeout"], mission["filed_at"]))
+            if outcome is not None:
+                outcome["state"] = "verified running"
             return 0
 
         receipts = {watch.BURN_QUEUE: {"created_at": "2026-11-24T00:00:00+00:00", "body": "queue"}}

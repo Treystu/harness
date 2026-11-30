@@ -164,6 +164,37 @@ COMPOSER_PLACEHOLDERS = (
 )
 LANE_NAV = (80, 590, 390, 750)
 SEND_CONTROL = (1480, 1043, 1535, 1100)
+# -- Surface integrity (queue item 3, #295) -------------------------------
+# Measured 2026-11-30 on the two captured mid-turn surfaces (runner attempts
+# ...T005412Z and ...T010042Z, both 1800x1131): the running turn paints 1231
+# warm pixels in this region; an idle send arrow paints 219. The old rule
+# counted 120, so an idle arrow read as a running turn - every "the lane is
+# always mid-turn" reading in this campaign was that arrow. A stop square fills
+# the control; an arrow is a thin glyph inside a small button.
+SURFACE_CONTROL_REGION = (1080, 1010, 1240, 1090)
+SURFACE_RUNNING_WARM = 600
+SURFACE_ARROW_MIN_WARM = 60
+#: The composer card's own right edge. Measured 2026-11-30: the card border is
+#: at 1251 and the in-app browser pane starts at ~1290; the pane divider scored
+#: 26.7 while the composer edge detector found no dominant edge at all, so the
+#: band was never clipped and the pane's login card read as composer text
+#: ("Log in with Bitbucket Cloud", "Protected by reCAPTCHA"). This cap is the
+#: second half of that cure: even an unread column edge cannot reach the pane.
+COMPOSER_CARD_RIGHT = 1265
+#: The composer's own text row, measured on both captures: blank when the
+#: composer is empty (955-1025), while the transcript above and the toolbar
+#: below carry text.
+SURFACE_COMPOSER_ROW = (640, 950, 1265, 1035)
+#: Text only the adjacent pane carries. Seeing any of it inside the composer
+#: band proves the band crossed the column edge, so the read is refused as a
+#: wrong read instead of being reported as foreign composer text.
+PANE_BLEED_MARKERS = ("bitbucket", "logingithub", "loggingin", "recaptcha",
+                      "saasagreement", "privacy policy")
+#: Text the app itself prints while a turn runs.
+RUNNING_TEXT_MARKERS = ("stopmission", "workingfor")
+UI_PROBE_BUDGET_SECONDS = 20.0
+UI_PROBE_INTERVAL_SECONDS = 0.5
+UI_MIN_STABLE_READS = 2
 QUEUE_PLACEHOLDER = "Type a message — added to the queue"
 QUEUE_REGION = (644, 947, 1250, 1020)
 SIDEBAR = (88, 225, 390, 1060)
@@ -611,6 +642,67 @@ def composer_empty_reading(reading):
     return False, text, None
 
 
+def squash_text(value):
+    """Letters and digits only, casefolded: the OCR engine's own slip space."""
+    return "".join(character for character in str(value or "").casefold()
+                   if character.isalnum())
+
+
+def control_warm(frame):
+    """Warm pixels in the composer's control region (0 when geometry differs)."""
+    if frame.size != (1800, 1131):
+        return 0
+    raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
+    return sum(1 for index in range(0, len(raw), 3)
+               if raw[index] - raw[index + 2] >= 40
+               and raw[index] >= 150 and raw[index + 1] < 140)
+
+
+def control_state(frame):
+    """``(state, warm)`` for the composer's control: running, arrow or absent."""
+    warm = control_warm(frame)
+    if warm >= SURFACE_RUNNING_WARM:
+        return "running", warm
+    if warm >= SURFACE_ARROW_MIN_WARM:
+        return "arrow", warm
+    return "absent", warm
+
+
+def surface_reading(frame, text, *, warm=None, digest=""):
+    """Classify one surface read. Pure: the OCR text is the only content input.
+
+    ``control`` is the composer's own control (running disc vs send arrow),
+    ``composer`` is the text read inside the column-clipped band. Pane text is
+    a wrong read, never a foreign draft: it means the band crossed the column
+    edge, and the only safe answer is to refuse by name.
+    """
+    warm = control_warm(frame) if warm is None else int(warm)
+    if warm >= SURFACE_RUNNING_WARM:
+        control = "running"
+    elif warm >= SURFACE_ARROW_MIN_WARM:
+        control = "arrow"
+    else:
+        control = "absent"
+    squashed = squash_text(text)
+    pane = [marker for marker in PANE_BLEED_MARKERS if squash_text(marker) in squashed]
+    running_text = [marker for marker in RUNNING_TEXT_MARKERS if marker in squashed]
+    placeholder = next(
+        (entry for entry in COMPOSER_PLACEHOLDERS
+         if squash_text(entry)[:18] and squash_text(entry)[:18] in squashed), None)
+    if pane:
+        composer = "pane-bleed"
+    elif running_text:
+        composer = "lane-running"
+    elif placeholder is not None or not squashed:
+        composer = "empty"
+    else:
+        composer = "occupied"
+    return {"control": control, "warm": warm, "composer": composer,
+            "placeholder": placeholder, "pane": pane, "running_text": running_text,
+            "text": str(text or "")[:240], "sha256": digest,
+            "size": list(frame.size)}
+
+
 def restart_composer_action(route, standing):
     """The owner's two-branch composer ruling for a restart (c.7253161952).
 
@@ -1017,6 +1109,26 @@ class LaneTurnBoundary(RuntimeError):
     hold, not a failure: the duty stays owed to the lane and fires at its next
     stop. It must never be read as authority for a runner execution.
     """
+
+
+class UIUnreadable(RuntimeError):
+    """The surface could not be verified; terminal, and never a retry.
+
+    Queue item 3 (#295). The send path used to infer "the composer is free"
+    from two frames without the running cue, and a repaint gap satisfies that:
+    on 2026-11-30T00:55:16Z (0ecaecc5) and 01:00:42Z (43e747e0) the deliver
+    phase reached clear-foreign-composer while the lane was mid-turn, and the
+    "foreign text" it tried to clear was the in-app browser pane's login card,
+    read because the composer band was never clipped to its own column. The
+    fault is terminal: the check that failed and what the surface showed are
+    recorded with it, so the duty is held by name instead of retried.
+    """
+
+    def __init__(self, check, detail, observed=None, budget=None):
+        self.check = str(check)
+        self.observed = dict(observed or {})
+        self.budget = budget
+        super().__init__(f"ui-unreadable: {self.check}: {detail}")
 
 
 class Deferred(RuntimeError):
@@ -3496,49 +3608,24 @@ class Dispatch:
         return hits[0]
 
     def control_running(self, frame):
-        """Whether the send control paints the running turn's warm stop disc.
+        """Whether the composer's control paints the running turn.
 
-        The app answers in colour: a running turn paints an orange disc with a
-        dark square at the composer's control position, an idle lane the arrow
-        control. Measured 2026-11-29 on the live window: the disc is
-        34x36 at (1162,1054) with the dark square at its centre, and 630 of the
-        derived region's pixels are warm even though the region clips it.
+        Measured 2026-11-30 on the two captured mid-turn surfaces: 1231 warm
+        pixels while the turn runs, 219 on an idle send arrow. The old rule
+        counted 120, so the arrow read as a running turn - and the composer's
+        control is also where the arrow has to be read before a send, so the
+        same measurement answers both questions. ``None`` means the region
+        carries neither state (flat, wrong geometry) and is never "idle".
         """
-        try:
-            located = self.locate_chip(frame)
-        except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
-            located = None
-        if located is None:
-            # The control's position comes from the composer's own row. A frame
-            # where that row cannot be measured is NOT an idle lane: the stored
-            # control rectangle sits inside the in-app browser pane on the
-            # layouts measured since 2026-11-28, so answering "idle" there would
-            # aim a click at the pane. Measured 2026-11-29: one degenerate
-            # capture (no column edge, chip unreadable) read "arrow" while five
-            # consecutive good frames read the running turn's disc at 630 warm
-            # pixels each.
-            self.audit.append("escalation", step_id="send-control-unmeasurable",
-                              reason="the composer's control row could not be located")
-            return None
-        region = send_control_region(message_column_right(frame), located[1])
-        try:
-            # tobytes(), not get_flattened_data(): the hermetic suite's py3.9
-            # environment carries a Pillow without that accessor (measured
-            # 2026-11-29, ci/circleci: hermetic suite ubuntu-22.04 py3.9: three
-            # AttributeErrors, all in this function).
-            raw = frame.crop(region).convert("RGB").tobytes()
-        except (AttributeError, TypeError, ValueError):
-            return None
-        reds = raw[0::3]
-        blues = raw[2::3]
-        warm = sum(1 for r, b in zip(reds, blues) if r - b >= 40 and r >= 120)
-        if warm >= 200:
+        state, warm = control_state(frame)
+        if state == "running":
             return True
-        if len(set(reds)) <= 2 and len(set(blues)) <= 2:
-            # A flat surface is not a control at all: say so instead of reading
-            # the absence of orange as an idle arrow.
-            return None
-        return False
+        if state == "arrow":
+            return False
+        self.audit.append("escalation", step_id="send-control-unreadable", warm=warm,
+                          reason="the composer's control region carries neither the "
+                                 "running disc nor the send arrow")
+        return None
 
     def _write_deliver_failure(self, probes, wait_seconds, reason, *, boundary=None):
         """Leave the durable per-item record the next claim reads.
@@ -3558,81 +3645,142 @@ class Dispatch:
         except OSError:
             pass
 
-    def deliver_when_free(self, wait_seconds=900, poll=1.0):
-        """Hold the instruction and send it the instant the lane paints its arrow.
+    def _surface_record(self, name, payload):
+        """Write one surface receipt or fault beside the frames it was read from."""
+        output = getattr(self, "output", None)
+        if output is None:
+            return
+        try:
+            (output / name).write_text(
+                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError:
+            pass
 
-        A launch duty's target lane is the lane that is itself working, so a
-        claim made while that lane turns can only end as "already running; no
-        input" (measured three times on edc04343). This phase does not claim a
-        turn's worth of navigation at a fixed cadence: it watches the composer's
-        own control, which the app paints as its arrow when idle and as the warm
-        stop disc while a turn runs, and runs the ordinary prepare and send in
-        the first idle moment — inside the same process that saw it go idle.
+    def _surface_fault(self, check, reading, probes, budget, detail):
+        record = {"fault": "UI_UNREADABLE", "check": check, "detail": detail,
+                  "probes": probes, "budget_seconds": budget,
+                  "observed": reading,
+                  "at": datetime.now(timezone.utc).isoformat()}
+        self._surface_record("failure.json", record)
+        self.audit.append("verification", step_id="ui-unreadable", check=check,
+                          probes=probes, observed=reading)
+        return UIUnreadable(check, detail, reading, budget)
+
+    def measure_surface(self, frame):
+        """One surface read: control state, column-clipped composer text, digest.
+
+        The band is clipped to the composer card's own edge. Measured
+        2026-11-30: ``message_column_right`` fell back to the full window width
+        on both captured frames (no dominant edge), so the unclipped band read
+        the adjacent pane's login card as composer text - the "foreign text"
+        the clear then refused. The card-right cap makes that read impossible
+        even when the column edge cannot be detected.
         """
-        deadline = time.monotonic() + max(1.0, float(wait_seconds))
+        left, top, right, bottom = composer_band(frame.size)
+        try:
+            edge = message_column_right(frame)
+        except (AttributeError, TypeError, ValueError):
+            edge = right
+        band = (left, top, min(right, edge, COMPOSER_CARD_RIGHT), min(bottom, 1060))
+        crop = frame.crop(band).convert("RGB")
+        digest = hashlib.sha256(crop.tobytes()).hexdigest()
+        try:
+            lines = self.read_line_boxes("deliver-surface-band", frame, band, scale=3)
+            text = " ".join(line.get("text") or "" for line in lines)
+            error = ""
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
+            text, error = "", str(exc)[:200]
+            self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
+        reading = surface_reading(frame, text, digest=digest)
+        reading["band"] = list(band)
+        reading["ocr_error"] = error
+        return reading
+
+    def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
+                          poll=UI_PROBE_INTERVAL_SECONDS):
+        """A verified-empty composer, a readable send arrow, bounded in time.
+
+        Accepts only when the composer's own row is empty inside the card's
+        column, the control paints the send arrow, and the composer row is
+        byte-identical in two reads: a repaint gap changes the row, and the
+        app's own "Stop mission"/"Working for" text is refused as running. Any
+        failure ends in a terminal UIUnreadable within ``budget`` - the check
+        that failed and what the surface showed travel with it. Never a
+        minutes-long retry.
+        """
+        deadline = time.monotonic() + max(0.5, float(budget))
         probes = 0
-        idle_reads = 0
+        previous = None
+        reading = None
+        running = 0
         while True:
-            # One step name: each probe overwrites the last frame, so a long
-            # watch costs a constant amount of evidence, not a PNG per second.
-            frame = self.frame("deliver-when-free")
-            running = self.control_running(frame)
+            frame = self.frame("deliver-surface")
+            reading = self.measure_surface(frame)
+            reading["row_sha256"] = hashlib.sha256(
+                frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
             probes += 1
-            if running is False:
-                idle_reads += 1
-                # One frame is not a window. Measured 2026-11-29 22:39:44Z on
-                # 08cb7f18: a 1 s sampler of the composer's cue read warm=0 on
-                # one frame between 1101 and 1231 - a mid-repaint blank, not an
-                # idle lane - and a single-frame read is what sent the 22:13:49Z
-                # attempt into a composer that was still mid-turn. Two reads
-                # running are the minimum that cannot be one repaint.
-                if idle_reads >= 2:
-                    self.audit.append("verification", step_id="deliver-when-free-idle",
-                                      probes=probes, consecutive=idle_reads,
-                                      source="the composer's send control paints its arrow "
-                                             "in two consecutive reads")
-                    break
-            else:
-                idle_reads = 0
+            running = running + 1 if reading["control"] == "running" else 0
+            # One running read is decisive: the control paints 1231 warm pixels
+            # against the idle arrow's 219, so there is nothing to wait for and
+            # nothing a retry could improve. Fail fast, by name.
+            if running >= 1 or reading["composer"] == "lane-running":
+                raise self._surface_fault(
+                    "lane-in-turn", reading, probes, budget,
+                    "the lane is still in a turn: the composer's control paints the "
+                    f"running state (warm={reading['warm']}) and the app prints a running "
+                    "marker; a delivery cannot be verified from this surface")
+            if reading["composer"] == "pane-bleed":
+                raise self._surface_fault(
+                    "pane-bleed", reading, probes, budget,
+                    "the composer band read text that only the adjacent browser pane "
+                    f"carries ({', '.join(reading['pane'])}); the composer was not read")
+            if (previous is not None and reading["control"] == "arrow"
+                    and reading["composer"] == "empty"
+                    and previous["control"] == "arrow"
+                    and previous["composer"] == "empty"
+                    and previous["row_sha256"] == reading["row_sha256"]):
+                receipt = {"state": "surface-verified", "probes": probes,
+                           "budget_seconds": budget, "reading": reading,
+                           "at": datetime.now(timezone.utc).isoformat()}
+                self._surface_record("surface-receipt.json", receipt)
+                self.audit.append("verification", step_id="surface-verified",
+                                  probes=probes, warm=reading["warm"],
+                                  placeholder=reading.get("placeholder"))
+                return receipt
+            previous = reading
             if time.monotonic() >= deadline:
-                if running is None:
-                    # An unreadable control is neither an idle lane nor a failed
-                    # delivery: the frame could not be measured, and the lane
-                    # may well have been mid-turn. Deferring is always safe, so
-                    # this is the same boundary hold as a confirmed busy lane
-                    # (measured 2026-11-29 22:14:56Z on b9a383cb: reading it as
-                    # a delivery failure handed the duty to the runner, which
-                    # never discharges it, and the retry re-claimed every ~10 s).
-                    self._write_deliver_failure(
-                        probes, wait_seconds,
-                        "deliver-when-free: the send control could not be read "
-                        "at the turn boundary",
-                        boundary="lane-mid-turn")
-                    raise LaneTurnBoundary(
-                        "deliver-when-free: the lane was still mid-turn at the turn "
-                        f"boundary after {wait_seconds:g}s ({probes} probes, the send "
-                        "control could not be read)")
-                if running is True:
-                    # A busy lane never paints an idle send control, so a window
-                    # that closes inside its turn proves nothing about delivery
-                    # (#295 item 2). This is a boundary hold: the duty stays
-                    # owed to the lane, never counted as a failed delivery and
-                    # never handed to the runner.
-                    self._write_deliver_failure(
-                        probes, wait_seconds,
-                        "deliver-when-free: the lane was still mid-turn at the turn boundary",
-                        boundary="lane-mid-turn")
-                    raise LaneTurnBoundary(
-                        "deliver-when-free: the lane was still mid-turn at the turn "
-                        f"boundary after {wait_seconds:g}s ({probes} probes)")
-                # Every reading is now classified: False sends, True and None
-                # hold. A window can no longer end as a delivery failure here,
-                # because the only evidence it could rest on is a send that was
-                # attempted and did not verify - and that failure comes from the
-                # send path, not from this poll.
+                if reading["control"] != "arrow":
+                    check = "send-control-unreadable"
+                    detail = ("the composer's send control is not a readable arrow "
+                              f"(warm={reading['warm']})")
+                elif reading["composer"] == "occupied":
+                    check = "composer-not-empty"
+                    detail = ("the composer holds text before delivery "
+                              f"({reading['text'][:120]!r})")
+                else:
+                    check = "surface-unstable"
+                    detail = ("the composer row changed between reads; an empty surface "
+                              "did not repeat")
+                raise self._surface_fault(check, reading, probes, budget, detail)
             time.sleep(poll)
-        self.prepare_draft()
-        self.send_draft()
+
+    def deliver_when_free(self, wait_seconds=UI_PROBE_BUDGET_SECONDS,
+                          poll=UI_PROBE_INTERVAL_SECONDS):
+        """Verify the surface, then prepare and send inside that same process.
+
+        The old phase polled for an idle arrow for up to 780 s and treated two
+        frames without the cue as a send window; a repaint satisfied it. The
+        window is now a preflight that must pass on its own evidence, and a
+        surface it cannot verify ends in a terminal named fault, not a retry.
+        """
+        budget = min(float(wait_seconds), UI_PROBE_BUDGET_SECONDS)
+        self.surface_preflight(budget=budget, poll=poll)
+        self.require_empty_surface = True
+        try:
+            self.prepare_draft()
+            self.send_draft()
+        finally:
+            self.require_empty_surface = False
 
     def lane_busy(self, frame, step="composer-prompt-band"):
         """Whether this lane is mid-turn, read from the app's own signals.
@@ -4820,6 +4968,17 @@ class Dispatch:
                 self.audit.append("verification", step_id="composer-route-empty",
                                   reading=self._norm(" ".join(written))[:80],
                                   source="the composer's own text")
+            if route == "foreign" and getattr(self, "require_empty_surface", False):
+                # A delivery is not a restart: the surface was verified empty
+                # before this phase ran, so text here means the surface moved
+                # under the gate. Refuse by name instead of clearing or typing
+                # over it (the clear is what read the pane and refused at
+                # 00:55:16Z on 0ecaecc5).
+                raise UIUnreadable(
+                    "composer-foreign-text",
+                    "the composer held text after a verified-empty preflight "
+                    f"({self._norm(' '.join(written))[:120]!r})",
+                    {"written": [line[:120] for line in written][:6]})
             if route == "foreign":
                 has_arrow = has_send_arrow_outline(frame)
                 if not has_arrow:
@@ -5017,12 +5176,12 @@ class Dispatch:
         """
         if frame.size != (1800, 1131):
             raise RuntimeError("unsupported frame geometry for the running-turn cue")
-        region = frame.crop((1080, 1010, 1240, 1090)).convert("RGB")
-        raw = region.tobytes()
-        warm = sum(1 for index in range(0, len(raw), 3)
-                   if raw[index] - raw[index + 2] >= 40
-                   and raw[index] >= 150 and raw[index + 1] < 140)
-        return warm >= 120
+        # Measured 2026-11-30: a running turn paints 1231 warm pixels here and
+        # an idle send arrow 219. The old 120 threshold counted the arrow, so
+        # an idle lane read as mid-turn; that misread is what STATUS 35/36
+        # recorded as "the cue is warm continuously" and why delivery looked
+        # impossible while the lane was between sessions.
+        return control_warm(frame) >= SURFACE_RUNNING_WARM
 
     def observe_running(self):
         if self.thread != THREAD:
