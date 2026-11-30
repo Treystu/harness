@@ -4153,8 +4153,13 @@ class Dispatch:
     #: the shortest exact window that counts as evidence. Measured on the live
     #: leftover: the visible tail was 15 normalised characters, so a 16-char
     #: floor would have refused the very case this exists for.
-    _PRIOR_DUTY_WINDOW = 5
+    _PRIOR_DUTY_WINDOW = 40
     _PRIOR_DUTY_MIN_CHARS = 12
+    #: The fuzzy standard, identical to the one the current dispatch's own
+    #: text is judged by in ``own_draft_visible``: a shared run of this many
+    #: normalised characters is unique to the channel's text. The evidence
+    #: standard does not move - only the corpus it is asked of grows.
+    _PRIOR_DUTY_MIN_RUN = 30
 
     def _prior_duty_leftover(self, reading):
         """The earlier duty whose own prompt this reading is a window of (R15).
@@ -4165,10 +4170,23 @@ class Dispatch:
         earlier duty was indistinguishable from owner prose and every later
         delivery was refused. The runner writes each duty's approved prompt to
         ``dyn-<comment>-<thread>/prompt.txt``, so the channel's own earlier bytes
-        are on disk: an exact window of them is channel text, and clearing it
-        types over nothing of the owner's. Bounded to the most recent duties,
-        and an exact normalised substring - a short generic fragment is not
-        evidence.
+        are on disk: a window of them is channel text, and clearing it types
+        over nothing of the owner's.
+
+        Measured 14:51Z on a3069ca0 (DELIVERY-PROOF-11): the leftover in Lane
+        1's editor still refused as FOREIGN_TEXT, because the exact-substring
+        test this check originally ran is defeated by the read itself - OCR of
+        a scrolled draft garbles the window's ends, so the reading is a window
+        of the earlier prompt with its edges wrong, never an exact substring -
+        and because five folders is a smaller corpus than one busy hour of
+        duties and restarts writes, so the source duty had already rotated
+        out. The current dispatch's text is judged by a run test for exactly
+        this reason (``own_draft_visible``: a shared run of 30 normalised
+        characters, or a 0.9 tail ratio); the earlier duties are now judged by
+        the same standard over a wider corpus. Broaden the search, never
+        loosen the gate: an exact window still counts at 12 characters, a
+        fuzzy one only at the 30-character run the current-duty path already
+        requires, and a reading that meets neither is still foreign text.
         """
         output = getattr(self, "output", None)
         if output is None or len(reading) < self._PRIOR_DUTY_MIN_CHARS:
@@ -4186,7 +4204,13 @@ class Dispatch:
                     encoding="utf-8", errors="replace"))
             except OSError:
                 continue
-            if target and reading in target:
+            if not target:
+                continue
+            if reading in target:
+                return run.name
+            match = SequenceMatcher(None, target, reading).find_longest_match(
+                0, len(target), 0, len(reading))
+            if match.size >= self._PRIOR_DUTY_MIN_RUN:
                 return run.name
         return ""
 
