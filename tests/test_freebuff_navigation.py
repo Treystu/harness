@@ -2040,6 +2040,11 @@ class ComposerClearReadbackTests(unittest.TestCase):
     READ-BACK verify; on a non-empty read-back, one stronger pass (keyboard
     select-all + delete + re-read); if still non-empty, park NAMED with the
     read-back attached - 'cleared' is never reported unverified."
+
+    Measured 11:17Z on 73d281c8: one fixed burst of 320 backspaces left the tail
+    of a ~700-character draft, so the clear refused a composer it could have
+    emptied. The burst now repeats, with a read-back between passes, until the
+    editor is empty; the stronger select-all pass remains the last resort.
     """
 
     def _dispatch(self, readings, *, post=True):
@@ -2061,8 +2066,8 @@ class ComposerClearReadbackTests(unittest.TestCase):
     def _params():
         return {"control": "Lane 1 composer"}
 
-    def test_a_clear_that_did_not_take_gets_one_stronger_pass_then_reports_cleared(self):
-        dispatch = self._dispatch([["storingagentrequeststate"], []])
+    def test_a_draft_that_survives_every_burst_gets_one_stronger_pass_then_reports_cleared(self):
+        dispatch = self._dispatch([["storingagentrequeststate"]] * Dispatch._CLEAR_PASSES + [[]])
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             dispatch.clear_composer(None, self._params())
         keys = [call.args[2] for call in dispatch.user.PostMessageW.call_args_list]
@@ -2074,6 +2079,7 @@ class ComposerClearReadbackTests(unittest.TestCase):
         self.assertEqual(len(cleared), 1)
         self.assertTrue(cleared[0]["verified"])
         self.assertEqual(cleared[0]["readback"], "")
+        self.assertEqual(cleared[0]["passes"], Dispatch._CLEAR_PASSES)
 
     def test_a_single_pass_that_clears_posts_no_select_all(self):
         dispatch = self._dispatch([[]])
@@ -2092,9 +2098,8 @@ class ComposerClearReadbackTests(unittest.TestCase):
         self.assertTrue(cleared[0]["verified"])
         self.assertIsNotNone(cleared[0]["matched_placeholder"])
 
-    def test_a_composer_that_survives_both_passes_refuses_by_name_with_the_reading(self):
-        dispatch = self._dispatch([["stodingagentrequeststate"],
-                                   ["stodingagentrequeststate"]])
+    def test_a_composer_that_survives_every_pass_refuses_by_name_with_the_reading(self):
+        dispatch = self._dispatch([["stodingagentrequeststate"]] * (Dispatch._CLEAR_PASSES + 1))
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with self.assertRaisesRegex(RuntimeError, r"composer-clear-refused.*stodingagent"):
                 dispatch.clear_composer(None, self._params())

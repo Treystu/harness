@@ -87,6 +87,48 @@ class CapturedSurfaceTests(unittest.TestCase):
         self.assertEqual(reading["composer"], "occupied")
 
 
+class ComposerClearPassTests(unittest.TestCase):
+    """The clear must empty the editor it actually faces, not a fixed burst."""
+
+    def _instance(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.label = "lane"
+        instance.composer_renderer = 11
+        instance.renderer_alive = lambda handle: True
+        instance.user = Mock()
+        instance.user.PostMessageW.return_value = True
+        return instance
+
+    def test_a_draft_longer_than_one_burst_is_cleared_in_passes(self):
+        """Measured 11:17Z on 73d281c8: 320 backspaces left a 700-char draft's
+        tail, and the clear refused a composer it could have emptied."""
+        instance = self._instance()
+        instance._CLEAR_BACKSPACES = 4
+        instance._clear_readback = Mock(side_effect=[
+            (False, "-ead 2:12:19\"). Change not", None),
+            (True, "", "Ask Freebuff... Use / for commands, @ for files")])
+        instance.clear_composer("own-draft-clear", {"control": "lane composer"})
+        cleared = [c.kwargs for c in instance.audit.append.call_args_list
+                   if c.kwargs.get("step_id") == "composer-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(cleared[0]["passes"], 2)
+        self.assertEqual(cleared[0]["characters"], 8)
+        self.assertEqual(instance.user.PostMessageW.call_count, 24)
+
+    def test_a_draft_that_survives_every_pass_still_refuses_by_name(self):
+        instance = self._instance()
+        instance._CLEAR_BACKSPACES = 4
+        instance._CLEAR_PASSES = 3
+        instance._clear_readback = Mock(return_value=(False, "still there", None))
+        instance._dismiss_with_keys = Mock()
+        with self.assertRaises(RuntimeError) as caught:
+            instance.clear_composer("own-draft-clear", {"control": "lane composer"})
+        self.assertIn("composer-clear-refused", str(caught.exception))
+        steps = [c.kwargs.get("step_id") for c in instance.audit.append.call_args_list]
+        self.assertNotIn("composer-cleared", steps)
+
+
 class PreflightRefusalTests(unittest.TestCase):
     def _instance(self, folder, readings):
         instance = object.__new__(dispatch.Dispatch)

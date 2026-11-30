@@ -1649,6 +1649,10 @@ class Dispatch:
         grant = Consent(True, action.name, params, by=f"operator:freebuff-{self.thread}")
         result = self.driver.executor.execute(action.name, params, consent=grant, step_id=step)
         # Our own input must not read back as owner activity on the next guard.
+        # Imported here, not under `standing`: a non-standing dispatch (the
+        # clear/recovery path) crashed with UnboundLocalError on every act
+        # (measured 11:34Z by the operator clear experiment).
+        from .windows_freebuff_watch import note_driver_input
         note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
@@ -5006,6 +5010,7 @@ class Dispatch:
         return (output.parent / "foreign-staged-send-only.json") if output is not None else None
 
     _CLEAR_BACKSPACES = 320
+    _CLEAR_PASSES = 8
 
     def relay_composer_text(self, written, frame):
         """File unrecognizable composer text VERBATIM on the live queue before any clear.
@@ -5065,40 +5070,57 @@ class Dispatch:
             self.composer_renderer = self.reacquire_renderer("composer")
         hit = self.composer_renderer
         reacquired = False
-        for attempt in range(1, self._CLEAR_BACKSPACES + 1):
-            if attempt % 16 == 1 and not self.renderer_alive(hit):
-                if reacquired:
-                    raise RendererLost(
-                        "renderer-reacquire-exhausted: the composer renderer went stale "
-                        "again during the clear")
-                hit = self.reacquire_renderer("composer")
-                self.composer_renderer = hit
-                reacquired = True
-            # Chrome's editor consumes Backspace from the key channel; a bare
-            # WM_CHAR is delivered but does not delete (measured 2026-11-27,
-            # dyn-7228544294: 320 characters posted, the text read back intact).
-            # Post the key pair and the character, to the same verified renderer.
-            if not (self.user.PostMessageW(hit, 0x0100, 0x08, 1)
-                    and self.user.PostMessageW(hit, 0x0101, 0x08, 0xC0000001)
-                    and self.user.PostMessageW(hit, 0x0102, 0x08, 1)):
-                raise RuntimeError("the verified FreeBuff composer refused the dismiss key")
-            if attempt % 16 == 0:
-                time.sleep(0.05)
-        time.sleep(0.3)
-        empty, reading, matched = self._clear_readback("composer-clear-readback-1")
+        empty = False
+        reading = ""
+        matched = None
+        posted = 0
+        # One fixed burst cannot empty an editor holding more than it deletes:
+        # measured 11:17Z on 73d281c8, a ~700-character draft kept its tail after
+        # 320 backspaces ("-ead 2:12:19\"). Change not...") and the clear refused.
+        # Backspace does delete on this editor (probed by hand at 11:41Z: a
+        # posted 'X' appeared and ten posted backspaces removed ten characters),
+        # so the clear now posts _CLEAR_BACKSPACES per pass and re-reads after
+        # each pass until the composer is empty, bounded by _CLEAR_PASSES.
+        for pass_no in range(1, self._CLEAR_PASSES + 1):
+            for attempt in range(1, self._CLEAR_BACKSPACES + 1):
+                if attempt % 16 == 1 and not self.renderer_alive(hit):
+                    if reacquired:
+                        raise RendererLost(
+                            "renderer-reacquire-exhausted: the composer renderer went stale "
+                            "again during the clear")
+                    hit = self.reacquire_renderer("composer")
+                    self.composer_renderer = hit
+                    reacquired = True
+                # Chrome's editor consumes Backspace from the key channel; a bare
+                # WM_CHAR is delivered but does not delete (measured 2026-11-27,
+                # dyn-7228544294: 320 characters posted, the text read back intact).
+                # Post the key pair and the character, to the same verified renderer.
+                if not (self.user.PostMessageW(hit, 0x0100, 0x08, 1)
+                        and self.user.PostMessageW(hit, 0x0101, 0x08, 0xC0000001)
+                        and self.user.PostMessageW(hit, 0x0102, 0x08, 1)):
+                    raise RuntimeError("the verified FreeBuff composer refused the dismiss key")
+                posted += 1
+                if attempt % 16 == 0:
+                    time.sleep(0.05)
+            time.sleep(0.3)
+            empty, reading, matched = self._clear_readback(
+                "composer-clear-readback-1" if pass_no == 1
+                else f"composer-clear-readback-{pass_no}")
+            if empty:
+                break
         if not empty:
             # One stronger pass: keyboard select-all, then delete, on the same
             # verified renderer, then read again.
             self._dismiss_with_keys(hit)
             time.sleep(0.3)
-            empty, reading, matched = self._clear_readback("composer-clear-readback-2")
+            empty, reading, matched = self._clear_readback("composer-clear-readback-final")
         if not empty:
             raise RuntimeError(
                 "composer-clear-refused: the composer still holds text after select-all "
                 f"and delete ({reading[:120]!r})")
         self.audit.append("verification", step_id="composer-cleared", verified=True,
                           readback=reading[:120], matched_placeholder=matched,
-                          characters=self._CLEAR_BACKSPACES,
+                          characters=posted, passes=pass_no,
                           source="backspaces then read-back; select-all+delete if needed")
 
     def _clear_readback(self, step):

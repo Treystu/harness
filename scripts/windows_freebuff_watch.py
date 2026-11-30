@@ -658,15 +658,73 @@ def _checkout_head(root):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _head_reachable_from_origin_main(root, sha):
+    """Is this checkout's HEAD published on origin/main, not merely checked out?
+
+    Measured 2026-11-30 (R13, #295 c.7273296665): the driver checkout was left
+    on an unmerged feature branch (`aa7c3ada`) and adoption pinned that commit
+    for ~18 minutes, so every tick in that window executed code no reviewer had
+    merged - and the claim receipt stamped it (c.7266941971). A pin is a
+    published revision or it is not a pin: an unmerged HEAD is refused by name
+    and the running home stays where it is.
+
+    A stale remote-tracking ref is not evidence of unreachability - measured
+    2026-11-25, a pushed head whose local ref lagged read as unpushed - so the
+    cheap ancestor test runs first, and only a refusal pays for one targeted
+    fetch and one re-test. The fetch is skipped on the common path, so a tick
+    that resolves an unchanged pin never touches the network.
+    """
+    if not sha:
+        return False
+
+    def ancestor():
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(root), "merge-base", "--is-ancestor", sha, "origin/main"],
+                capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return done.returncode == 0
+
+    if ancestor():
+        return True
+    try:
+        fetched = subprocess.run(
+            ["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin", "main"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if fetched.returncode != 0:
+        return False
+    return ancestor()
+
+
+def _record_pin_refused(sha):
+    """Leave an unmerged HEAD's refusal on a local surface; a silent pin is a miss."""
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"refused {sha[:12]}: HEAD is not reachable from origin/main (R13)" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
 def resolve_pinned_home(driver_root, current=None):
     """The installed, verified home for the checkout's HEAD, or None.
 
     The home is adopted only when it verifies: a half-copied home is not a pin.
+    R13: it is also adopted only when its commit is published on origin/main, so
+    a checkout left on a feature branch can never become the running pin.
     """
     sha = _checkout_head(driver_root)
     if not sha:
         return None
     if current is not None and Path(current).name == sha[:12]:
+        return None
+    if not _head_reachable_from_origin_main(driver_root, sha):
+        _record_pin_refused(sha)
         return None
     home = runtime_root().parent / sha[:12]
     try:
