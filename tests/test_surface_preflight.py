@@ -225,5 +225,152 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(record["probes"], 1)
 
 
+
+AD_ROW = (700, 870, 1180, 900)
+PROMPT_ROW = (650, 962, 1000, 998)
+AD_COPY = "Log in with Bitbl Skills Sponsored"
+
+
+def ad_frame():
+    """A frame carrying a Sponsored card directly above the composer."""
+    image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([AD_ROW[0], AD_ROW[1], AD_ROW[2], AD_ROW[3]],
+                   outline=(214, 214, 214))
+    return image
+
+
+class AdSurfaceIsolationTests(unittest.TestCase):
+    """R1 (#295 c.7265897201): the input read is anchored, never a pixel region.
+
+    The owner identified the delivery blocker as the client's Sponsored card -
+    "Log in with Bitbl Skills..." - rendered directly above the composer. The
+    old read was a stored rectangle, so rotating ad copy came back as composer
+    text and select-all+delete could never clear it. These tests pin the
+    replacement behaviour: the band is derived from an anchor the app itself
+    draws and never starts above it, ad copy is its own refusal class, and a
+    frame with no anchor is refused by name instead of sampled.
+    """
+
+    def _dispatch(self, folder, lines):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: ad_frame()
+        instance.read_line_boxes = lines
+        return instance
+
+    @staticmethod
+    def _lines(seen):
+        def read(step, frame, region, scale=2):
+            seen.append((step, tuple(region)))
+            left, top, right, bottom = region
+            out = []
+            if top <= AD_ROW[1] and bottom >= AD_ROW[3]:
+                out.append({"text": AD_COPY, "box": AD_ROW})
+            if top <= PROMPT_ROW[1] and bottom >= PROMPT_ROW[3]:
+                out.append({"text": "Ask Freebuff... Use / for commands, @ for files",
+                            "box": PROMPT_ROW})
+            return out
+        return read
+
+    def test_the_band_never_starts_above_its_anchor(self):
+        band = dispatch.input_band_from_anchor(PROMPT_ROW, (1800, 1131))
+        self.assertLess(band[1], PROMPT_ROW[1])
+        self.assertGreater(band[1], AD_ROW[3])  # the ad row is outside the read
+        self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
+
+    def test_the_control_row_anchor_also_sits_below_the_ad(self):
+        band = dispatch.input_row_band((660, 1043, 820, 1075), (1800, 1131))
+        self.assertGreater(band[1], AD_ROW[3])
+        self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
+        self.assertLess(band[0], 660)
+
+    def test_a_stored_rectangle_cannot_cross_the_card_edge(self):
+        clipped = dispatch.clip_to_card(dispatch.COMPOSER_TEXT)
+        self.assertLessEqual(clipped[2], dispatch.COMPOSER_CARD_RIGHT)
+        grown = dispatch.composer_text_region(PROMPT_ROW, (1800, 1131))
+        self.assertLessEqual(grown[2], dispatch.COMPOSER_CARD_RIGHT)
+
+    def test_ad_copy_is_its_own_class_not_composer_text(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), AD_COPY)
+        self.assertEqual(reading["composer"], "ad-surface")
+        self.assertIn("bitbl", reading["ad"])
+        self.assertNotEqual(reading["composer"], "occupied")
+
+    def test_the_real_read_isolates_the_input_and_never_sees_the_ad(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seen = []
+            instance = self._dispatch(folder, self._lines(seen))
+            reading = instance.measure_surface(ad_frame())
+            self.assertTrue(reading["input_located"])
+            self.assertEqual(reading["band_source"], "prompt-line")
+            self.assertEqual(reading["composer"], "empty")
+            self.assertEqual(reading["ad"], [])
+            self.assertNotIn("bitbl", reading["text"].casefold())
+            # The band the input text was read through starts below the ad row.
+            input_bands = [region for step, region in seen
+                           if not step.endswith("-prompt")]
+            self.assertTrue(input_bands)
+            for region in input_bands:
+                self.assertGreater(region[1], AD_ROW[3])
+
+    def test_a_frame_without_an_anchor_is_refused_not_sampled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch(
+                folder, lambda step, frame, region, scale=2: [])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.locate_input_band(ad_frame())
+            self.assertEqual(caught.exception.check, "input-unlocated")
+            self.assertEqual(caught.exception.refusal_class, "MISREAD")
+            reading = instance.measure_surface(ad_frame())
+            self.assertFalse(reading["input_located"])
+            self.assertLessEqual(reading["band"][2], dispatch.COMPOSER_CARD_RIGHT)
+
+
+class RefusalTaxonomyTests(unittest.TestCase):
+    """AD_SURFACE and FOREIGN_TEXT are distinct classes (#295 c.7265897201)."""
+
+    def _instance(self, folder, reading):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: frame_with_warm(219)
+        instance.measure_surface = lambda frame: dict(reading)
+        instance.prepare_draft = Mock()
+        instance.send_draft = Mock()
+        return instance
+
+    def test_ad_surface_files_as_ad_surface(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), AD_COPY)
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "AD_SURFACE")
+            self.assertEqual(caught.exception.refusal_class, "AD_SURFACE")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "AD_SURFACE")
+            self.assertEqual(record["observed"]["composer"], "ad-surface")
+            instance.prepare_draft.assert_not_called()
+
+    def test_real_input_text_still_files_as_foreign_text(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "FOREIGN_TEXT")
+
+
 if __name__ == "__main__":
     unittest.main()

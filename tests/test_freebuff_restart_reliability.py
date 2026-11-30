@@ -890,6 +890,187 @@ class ClaimGateTests(unittest.TestCase):
     def test_a_launch_duty_is_not_stopped_at_the_claim(self):
         self.assertFalse(watch.claim_defers_while_lane_turns("launch-duty"))
 
+
+class SilentDriverExitTests(unittest.TestCase):
+    """R5: a child that writes nothing still names itself.
+
+    Measured 2026-11-30T01:17Z on 43e747e0: the deliver child exited nonzero
+    with empty stdout and stderr one second after recording
+    ``session-list-1-0``, and the result could only say "driver exited
+    unsuccessfully" - an unnamed crash class riding underneath the refusal
+    loop. The last audit record is the evidence a silent exit leaves, so the
+    class is now named from rc + phase + that step, and filed as a receipt.
+    """
+
+    def _evidence(self, folder, steps=("select", "session-list-1-0")):
+        deliver = Path(folder) / "deliver"
+        deliver.mkdir(parents=True)
+        (deliver / "driver.jsonl").write_text(
+            "".join(json.dumps({"seq": index, "step_id": step,
+                                "kind": "capture"}) + "\n"
+                    for index, step in enumerate(steps)), encoding="utf-8")
+        return deliver
+
+    def test_the_last_step_is_read_from_the_childs_own_audit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deliver = self._evidence(folder)
+            self.assertEqual(runner.last_audit_step(deliver), "session-list-1-0")
+
+    def test_a_silent_exit_names_rc_phase_and_the_last_step(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deliver = self._evidence(folder)
+            message = runner.silent_exit_message(deliver, 1, "deliver")
+            self.assertIn("driver-exit rc=1", message)
+            self.assertIn("phase=deliver", message)
+            self.assertIn("last_step=session-list-1-0", message)
+            self.assertNotIn("driver exited unsuccessfully", message)
+
+    def test_the_exit_receipt_records_the_silent_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deliver = self._evidence(folder)
+            runner.write_exit_receipt(deliver, 1, "deliver", "session-list-1-0")
+            payload = json.loads((deliver / "driver-exit.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(payload["rc"], 1)
+            self.assertEqual(payload["phase"], "deliver")
+            self.assertEqual(payload["last_step"], "session-list-1-0")
+            self.assertTrue(payload["silent"])
+
+    def test_a_missing_audit_is_named_not_guessed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            deliver = Path(folder) / "deliver"
+            deliver.mkdir()
+            self.assertIsNone(runner.last_audit_step(deliver))
+            message = runner.silent_exit_message(deliver, 1, "deliver")
+            self.assertIn("last_step=none", message)
+
+    def test_an_uncaught_exception_prints_a_named_blocked_line(self):
+        """The other half of R5: the child names its own uncaught class."""
+        import io
+
+        instance = Mock()
+        instance.audit = Mock()
+        instance.deliver_when_free.side_effect = AttributeError("no attribute 'x'")
+        with tempfile.TemporaryDirectory() as folder:
+            argv = ["dispatch", "--evidence", folder, "--phase", "deliver",
+                    "--thread", dispatch.THREAD]
+            buffer = io.StringIO()
+            with patch.object(dispatch, "Dispatch", return_value=instance), \
+                    patch.object(sys, "argv", argv), \
+                    patch.dict(os.environ, {"TYPESAFE_API_KEY": "test-key"}), \
+                    contextlib.redirect_stdout(buffer):
+                code = dispatch.main()
+        self.assertEqual(code, 2)
+        self.assertIn("BLOCKED: uncaught AttributeError", buffer.getvalue())
+
+
+class RunnerLeaseTests(unittest.TestCase):
+    """R3: the runner executes inside the watch's lease, never a second one.
+
+    Census 2026-11-30 (#295 c.7266405738): restart 11 acks/10 parks and watch
+    16 acks/8 parks for the same duties. The store lease is the one authority;
+    the runner reads it and refuses a terminal hold or a foreign live lease.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = patch.dict(os.environ, {
+            "HARNESS_DRIVER_STATE_DIR": str(Path(self._tmp.name) / "state"),
+            "HARNESS_DRIVER_WATCH_DIR": self._tmp.name}, clear=False)
+        self._env.start()
+        self.store = runner.driver_state_store.Store(
+            root=Path(self._tmp.name) / "state", sha="a" * 40)
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_the_same_dispatchs_lease_is_its_own(self):
+        self.store.claim("dyn-77-abc", dispatch=77, thread="abc")
+        ok, why = runner.store_claim_state("dyn-77-abc", 77)
+        self.assertTrue(ok, why)
+
+    def test_a_foreign_live_lease_refuses(self):
+        self.store.claim("dyn-77-abc", dispatch=1, thread="abc")
+        ok, why = runner.store_claim_state("dyn-77-abc", 2)
+        self.assertFalse(ok)
+        self.assertIn("live claim", why)
+
+    def test_a_terminal_hold_refuses(self):
+        self.store.hold("dyn-77-abc", "refused", fingerprint="ui-unreadable:x",
+                        attempts=5, cap=5, dispatch=77, thread="abc")
+        ok, why = runner.store_claim_state("dyn-77-abc", 77)
+        self.assertFalse(ok)
+        self.assertIn("terminal HELD", why)
+
+
+class PinFreezeTests(unittest.TestCase):
+    """R4: the pin only moves at a duty boundary."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = patch.dict(os.environ, {
+            "HARNESS_DRIVER_STATE_DIR": str(Path(self._tmp.name) / "state"),
+            "HARNESS_DRIVER_WATCH_DIR": self._tmp.name}, clear=False)
+        self._env.start()
+        self.store = watch.driver_state_store.Store(
+            root=Path(self._tmp.name) / "state", sha="a" * 40)
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_no_lease_is_the_boundary(self):
+        self.assertFalse(watch.deploy_frozen(exclude=""))
+
+    def test_another_live_lease_freezes_the_deploy(self):
+        self.store.claim("dyn-1-a", dispatch=1, thread="a")
+        self.assertTrue(watch.deploy_frozen(exclude="dyn-2-b"))
+        self.assertFalse(watch.deploy_frozen(exclude="dyn-1-a"))
+
+
+class FilingCircuitBreakerTests(unittest.TestCase):
+    """R6: an identical filing inside the hour is the same state, not news."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = patch.dict(os.environ, {"LOCALAPPDATA": self._tmp.name},
+                               clear=False)
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_an_identical_filing_inside_the_hour_is_suppressed(self):
+        with patch.object(watch, "post_queue_comment",
+                          return_value={"html_url": "x"}) as post, \
+                patch.object(watch, "_clear_comments_etag"):
+            watch.issue_comment("the same filing")
+            watch.issue_comment("the same filing")
+        self.assertEqual(post.call_count, 1)
+        suppressed = Path(self._tmp.name, "harness-freebuff-runner",
+                          "filed-suppressed.jsonl")
+        self.assertTrue(suppressed.exists())
+
+    def test_a_distinct_filing_still_posts(self):
+        with patch.object(watch, "post_queue_comment",
+                          return_value={"html_url": "x"}) as post, \
+                patch.object(watch, "_clear_comments_etag"):
+            watch.issue_comment("one state")
+            watch.issue_comment("another state")
+        self.assertEqual(post.call_count, 2)
+
+    def test_the_ledger_expires_after_the_window(self):
+        watch.record_filing("filing", now=datetime(2026, 11, 30, 1, 0, 0,
+                                                    tzinfo=timezone.utc))
+        later = datetime(2026, 11, 30, 2, 30, 0, tzinfo=timezone.utc)
+        self.assertFalse(watch.filed_recently("filing", now=later))
+
+
+class ClaimGateRemainderTests(unittest.TestCase):
+    """The rest of the claim gate's contract (see ClaimGateTests above)."""
+
     def test_a_restart_still_waits_for_the_lane(self):
         self.assertTrue(watch.claim_defers_while_lane_turns("restart"))
 
