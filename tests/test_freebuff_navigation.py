@@ -406,6 +406,15 @@ class ComposerPlaceholderRouteTests(unittest.TestCase):
         written = ["askfreebuffuseforcommandsforfiles"]
         self.assertIsNone(dispatch.composer_written_route(written, "Ask Freebuff... Use / for commands"))
 
+    def test_a_window_of_the_placeholder_is_an_empty_composer(self):
+        """Measured 14:08Z on 42c9214e: duty -10 refused `composer-foreign-text
+        ('rcommandsforfiles')` on the tail of the placeholder after a
+        verified-empty preflight - a partial read of an empty editor."""
+        dispatch = self._dispatch()
+        self.assertIsNone(dispatch.composer_written_route(["rcommandsforfiles"], "x"))
+        steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("composer-placeholder-fragment", steps)
+
     def test_the_continuation_is_staged_text(self):
         dispatch = self._dispatch()
         self.assertEqual(dispatch.composer_written_route(["continue in full"], "x"), "staged")
