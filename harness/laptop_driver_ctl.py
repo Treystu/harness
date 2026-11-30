@@ -226,15 +226,20 @@ def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
         return ""
     started = str(stamp).split()[1]
     age = _stamp_age_seconds(stamp)
+    # The record is written whether or not the kill lands: a holder that cannot
+    # be stopped is still a driver that is down, and a reap that returns before
+    # recording leaves it looking healthy (the R8 shape). Measured on a host
+    # without taskkill.exe (2026-11-30, POSIX): the early return skipped the
+    # evidence entirely.
+    terminated = True
     try:
-        subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, timeout=20,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                       check=False)
+        finished = subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                                  capture_output=True, timeout=20,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                  check=False)
+        terminated = getattr(finished, "returncode", 0) == 0
     except (OSError, subprocess.SubprocessError):
-        return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
-                f"{bound_seconds / 60:g} min, evidence from the {source}) and could not "
-                "be terminated")
+        terminated = False
     evidence = {
         "state": "tick-wedged",
         "pid": pid,
@@ -246,6 +251,10 @@ def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
     }
     _atomic_write_json(WATCH_DIR / f"tick-reaped-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{pid}.json",
                        evidence)
+    if not terminated:
+        return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
+                f"{bound_seconds / 60:g} min, evidence from the {source}) and could not be "
+                "terminated; recorded")
     return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
             f"{bound_seconds / 60:g} min, evidence from the {source}); reaped")
 
