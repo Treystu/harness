@@ -3496,3 +3496,116 @@ class TurnHoldBoundaryTests(unittest.TestCase):
             {"fingerprint": "turn:deliver: the window closed"}))
         self.assertFalse(watch.hold_is_turn_class({"fingerprint": "unspecified"}))
         self.assertFalse(watch.hold_is_turn_class({}))
+
+
+class StoreClaimGateWiringTests(unittest.TestCase):
+    """R3 on the live path: the scan asks the C1 store before it claims.
+
+    Measured before this: no live path imported the store, so a duty filed
+    terminally could be re-claimed by the next tick and two channels could take
+    the same duty. These tests drive the watch's own helpers, not the store's.
+    """
+
+    ITEM = "dyn-7263199512-315608d2"
+
+    def _env(self, tmp):
+        return {"HARNESS_DRIVER_STATE_DIR": str(Path(tmp) / "state"),
+                "HARNESS_DRIVER_SHA": "a" * 40,
+                "LOCALAPPDATA": tmp}
+
+    def test_a_terminal_hold_in_the_store_blocks_the_live_claim(self):
+        from scripts import driver_state_store as state_store
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
+            lease = state_store.Store()
+            state_store.ClaimGate(lease).hold(
+                self.ITEM, "the lane is in a turn",
+                fingerprint="ui-unreadable:lane-in-turn",
+                dispatch=7263199512, thread="315608d2")
+            ok, why, first, store = watch.store_claim(self.ITEM, 7263199512, "315608d2")
+            self.assertFalse(ok)
+            self.assertIn("terminal HELD", why)
+            self.assertTrue(first)
+
+    def test_a_duplicate_claimant_is_refused_by_the_store(self):
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
+            ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
+            self.assertTrue(ok)
+            duplicate, why, _, _ = watch.store_claim(self.ITEM, 7266893401, "315608d2")
+            self.assertFalse(duplicate)
+            self.assertIn("live claim", why)
+            self.assertIsNotNone(lease)
+
+    def test_the_live_path_writes_a_lease_and_a_receipt(self):
+        from scripts import driver_state_store as state_store
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
+            ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
+            self.assertTrue(ok)
+            written = lease.read(state_store.KIND_CLAIM, self.ITEM)
+            self.assertEqual(written["state"], "claimed")
+            self.assertEqual(written["dispatch"], 7263199512)
+            self.assertEqual(written["sha"], "a" * 40)
+            watch.store_outcome(lease, self.ITEM, "delivered",
+                                cid=7263199512, thread="315608d2", detail="verified running")
+            receipt = lease.read(state_store.KIND_RECEIPT, self.ITEM)
+            self.assertEqual(receipt["state"], "delivered")
+            self.assertEqual(receipt["detail"], "verified running")
+            released = lease.read(state_store.KIND_CLAIM, self.ITEM)
+            self.assertEqual(released["state"], "released")
+
+    def test_a_held_outcome_names_the_same_cause_as_the_marker(self):
+        from scripts import driver_state_store as state_store
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", self._env(tmp)):
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{self.ITEM}.json").write_text(json.dumps({
+                "dispatch": 7263199512, "thread": "315608d2", "state": "held",
+                "fingerprint": "ui-unreadable:lane-in-turn"}), encoding="utf-8")
+            ok, _, _, lease = watch.store_claim(self.ITEM, 7263199512, "315608d2")
+            self.assertTrue(ok)
+            watch.store_outcome(lease, self.ITEM, "held", cid=7263199512,
+                                thread="315608d2", detail="held: lane-in-turn",
+                                state_dir=state_dir)
+            hold = lease.read(state_store.KIND_HOLD, self.ITEM)
+            self.assertEqual(hold["fingerprint"], "ui-unreadable:lane-in-turn")
+            self.assertEqual(hold["state"], "held")
+            # And the held duty is not claimable again while the hold stands.
+            again, why, _, _ = watch.store_claim(self.ITEM, 7266893401, "315608d2")
+            self.assertFalse(again)
+            self.assertIn("terminal HELD", why)
+
+    def test_an_unstampable_store_refuses_rather_than_allowing_two_claimants(self):
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                "os.environ", {"HARNESS_DRIVER_STATE_DIR": str(Path(tmp) / "state"),
+                               "LOCALAPPDATA": tmp}, clear=False):
+            import os as _os
+            _os.environ.pop("HARNESS_DRIVER_SHA", None)
+            _os.environ["HARNESS_DRIVER_STATE_DIR"] = str(Path(tmp) / "state")
+            ok, why, _, store = watch.store_claim(self.ITEM, 7263199512, "315608d2")
+            self.assertFalse(ok)
+            self.assertTrue("store-unavailable" in why or "StateStampMissing" in why, why)
+            self.assertIsNone(store)
+
+    def test_an_unisolated_test_run_never_writes_the_live_store(self):
+        """Measured 2026-11-30: the suite's own scans wrote fixture duties
+        (`dyn-990003-2ae32937`, `dyn-2-xyz`) into the live C1 store because
+        those tests isolated neither STATE_DIR nor WATCH_DIR. A test run must
+        never leave a record that governs live claims."""
+        import os
+        from scripts import windows_freebuff_watch as watch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                "os.environ", {"LOCALAPPDATA": tmp}, clear=False):
+            os.environ.pop("HARNESS_DRIVER_STATE_DIR", None)
+            os.environ.pop("HARNESS_DRIVER_WATCH_DIR", None)
+            with patch.object(watch, "sys", Mock(argv=["python", "-m", "unittest"])):
+                store = watch._claim_store()
+                self.assertIsNotNone(store)
+                self.assertNotIn("driver-watch", str(store.root))
+                self.assertIn("harness-test-store-", str(store.root))
+                ok, _why, _first, lease = watch.store_claim("dyn-1-lane", 1, "lane")
+                self.assertTrue(ok)
+                self.assertEqual(lease.sha, "0" * 40)

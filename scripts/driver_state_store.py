@@ -367,6 +367,56 @@ class Store:
         return counts
 
 
+class ClaimRefused(StateError):
+    """A claim this store refuses by name: a terminal hold or a live lease."""
+
+
+class ClaimGate:
+    """The store as the one claim authority (R3, #295 c.7267829759).
+
+    Before this gate no live path imported the store, so a duty filed
+    terminally could be claimed again by the next tick and two channels could
+    take the same duty at once (census of 2026-11-29: the restart path filed 11
+    acks/10 parks and the watch 16 acks/8 parks for the same dispatches). A
+    directive on the tracker never bound the scan; only this record does.
+
+    Every claim passes here first: a terminal HELD refuses the claim, and a
+    live lease refuses a second claimant, so "one claimant per duty" is a
+    property of the record rather than a statement of intent.
+    """
+
+    def __init__(self, store):
+        self.store = store
+
+    def acquire(self, item, *, dispatch=None, thread=None, ttl=CLAIM_TTL_SECONDS,
+                now=None):
+        held = self.store.held(item)
+        if held:
+            raise ClaimRefused(
+                f"terminal HELD ({held.get('fingerprint') or 'unspecified'})")
+        try:
+            return self.store.claim(item, dispatch=dispatch or "", thread=thread or "",
+                                    ttl=ttl, now=now)
+        except StateConflict as error:
+            raise ClaimRefused(f"a live claim already holds this duty ({error})") from error
+
+    def discharge(self, item, state, *, dispatch=None, thread=None, detail=""):
+        """Record the outcome and release the lease: a receipt ends the claim."""
+        receipt = self.store.receipt(item, state, dispatch=dispatch, thread=thread,
+                                     detail=detail)
+        self.store.release(item)
+        return receipt
+
+    def hold(self, item, reason, *, fingerprint="", dispatch=None, thread=None,
+             attempts=0, cap=MAX_ATTEMPTS):
+        """Terminal hold: refused for every later claim until it is released."""
+        record = self.store.hold(item, reason, fingerprint=fingerprint,
+                                 attempts=attempts, cap=cap, dispatch=dispatch,
+                                 thread=thread)
+        self.store.release(item)
+        return record
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Read the driver's C1 state store.")
     parser.add_argument("--root", default=None)
