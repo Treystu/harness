@@ -19,7 +19,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -190,6 +190,58 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(caught.exception.check, "composer-not-empty")
             record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertEqual(record["probes"], 1)
+
+    def test_a_launch_duty_queues_when_the_turn_outlasts_the_window(self):
+        """The queue half of #295 c.7264792576: a long turn is not a wall.
+
+        Measured 09:33Z on efca1b38: lane 1 in one long turn refused every
+        launch duty (``lane-in-turn``, warm=1231, waited 300 s) and the duty
+        re-armed forever. A verified-empty composer inside the card's column,
+        with the control painting the running state and the row repeating, is
+        the app's queue state; the send is the Return key, not the stop disc.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn(), self._turn()])
+            instance.prepare_draft = Mock()
+            instance.queue_submit = Mock(return_value={"state": "queued"})
+            instance.send_draft = Mock(side_effect=AssertionError("clicked the stop disc"))
+            instance.deliver_when_free(wait_seconds=5, poll=0, queue_when_busy=True)
+            instance.prepare_draft.assert_called_once()
+            instance.queue_submit.assert_called_once()
+            instance.send_draft.assert_not_called()
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified-queue")
+            self.assertEqual(receipt["reading"]["control"], "running")
+            self.assertEqual(receipt["reading"]["composer"], "empty")
+
+    def test_a_queue_submit_is_accepted_only_when_the_composer_empties(self):
+        with tempfile.TemporaryDirectory() as folder:
+            occupied = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            occupied["row_sha256"] = "row"
+            queued = self._turn()
+            instance = self._instance(folder, [occupied, queued])
+            instance.clear_composer = Mock()
+            with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()):
+                outcome = instance.queue_submit()
+            self.assertEqual(outcome["state"], "queued")
+            instance.clear_composer.assert_not_called()
+
+    def test_a_refused_queue_clears_the_draft_and_names_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            first["row_sha256"] = "row"
+            kept = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            kept["row_sha256"] = "row"
+            instance = self._instance(folder, [first, kept])
+            instance.clear_composer = Mock()
+            with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()), \
+                    patch.object(dispatch.time, "sleep", return_value=None), \
+                    patch.object(dispatch.time, "monotonic", side_effect=[0, 0, 99]):
+                with self.assertRaises(dispatch.UIUnreadable) as caught:
+                    instance.queue_submit()
+            self.assertEqual(caught.exception.check, "queue-refused")
+            instance.clear_composer.assert_called_once()
 
     def test_one_empty_frame_is_not_a_surface(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -695,6 +695,35 @@ class RetryReadyTests(unittest.TestCase):
         self.assertTrue(watch.retry_ready({"armed_at": "2026-11-29T00:00:00Z"}))
 
 
+class AttemptRotationNamingTests(unittest.TestCase):
+    """A parked attempt is named by the rotation, never by the attempt it holds.
+
+    Measured 2026-11-30: ``attempts/dyn-7263199512-315608d2-2026-11-30T082522Z``
+    holds a ``runner.jsonl`` whose first record is ``02:04:44Z``, which reads as
+    six-hour-stale evidence. It is not: ``_rotate_attempt`` renames the previous
+    claim's dispatch directory aside at rotation time (the 08:25:22Z claim), so
+    the directory name is *when the park happened* and the bytes are the older
+    attempt underneath it. This test pins that meaning so the name is never
+    read back as the attempt's own time.
+    """
+
+    def test_the_parked_name_is_the_rotation_stamp_and_the_bytes_are_the_old_attempt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "state"
+            out = state / "dyn-1-a"
+            out.mkdir(parents=True)
+            record = '{"at":"2026-11-30T02:04:44Z","kind":"claim"}\n'
+            (out / "runner.jsonl").write_text(record, encoding="utf-8")
+            parked = watch._rotate_attempt(out, state, "dyn-1-a")
+            self.assertIsNotNone(parked)
+            self.assertEqual(parked.parent, state / "attempts")
+            self.assertFalse(out.exists())
+            self.assertEqual((parked / "runner.jsonl").read_text(encoding="utf-8"), record)
+            stamp = parked.name[len("dyn-1-a-"):]
+            self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T\d{6}Z$")
+            self.assertNotIn("020444", stamp)
+
+
 class DutyPhasesTests(unittest.TestCase):
     def test_a_launch_duty_runs_only_the_queue_until_free_phase(self):
         self.assertEqual(watch.duty_phases({"kind": "launch-duty"}), ("deliver",))
