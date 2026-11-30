@@ -432,6 +432,96 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.read_lines = Mock(return_value=["some other sentence entirely"])
             self.assertFalse(instance.own_draft_visible())
 
+    def test_a_previous_dutys_garbled_window_is_still_its_own_source(self):
+        """Measured 14:51Z on a3069ca0 (DELIVERY-PROOF-11): the leftover in
+        Lane 1's editor refused as FOREIGN_TEXT although the visible window
+        was the channel's own gate-law text, because OCR garbles the ends of
+        a scrolled window, so the reading is never an exact substring of the
+        earlier prompt - the exact-only test refused the very text the
+        channel typed. The current dispatch's text is judged by a run test
+        for this reason; an earlier duty's text earns the same standard."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "GATE RECEIPT - Lucas Gate first, then Jev, receipt recorded "
+                "before execution; a PASS executes without asking. Post "
+                "exactly one comment on issue #295.", encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
+                             "comment on issue #295 in Treystu/harness.")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "decision packets recorded before execution; a pass executes "
+                "without asking; a fail"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
+    def test_a_previous_duty_beyond_the_old_window_is_still_found(self):
+        """The source duty rotates out of a five-folder corpus within one
+        busy hour of duties and restarts; the search covers the day's runs,
+        so an older leftover is still identified as channel text."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7270000001-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "Continue the burndown from the next unfinished item and "
+                "file STATUS at every turn boundary.", encoding="utf-8")
+            for index in range(8):
+                newer = runner / f"dyn-727000001{index}-315608d2"
+                newer.mkdir()
+                (newer / "prompt.txt").write_text(
+                    f"Unrelated duty number {index} about other work entirely.",
+                    encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = "DELIVERY-PROOF b33f1d42-974af7de short"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "from the next unfinished item and file STATUS"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+
+    def test_a_short_shared_phrase_does_not_identify_a_draft_as_ours(self):
+        """The run floor is the gate: prose that merely shares a short
+        generic phrase with an earlier duty's prompt is still foreign text
+        and is never cleared on that evidence."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "Post exactly one comment on issue #295 in Treystu/harness. "
+                "Change nothing else in the repository for this duty.",
+                encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = "DELIVERY-PROOF b33f1d42-974af7de short"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "please post exactly one comment when you can, thanks so much"])
+            self.assertFalse(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_not_called()
+
 
 
 
