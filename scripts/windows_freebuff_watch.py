@@ -206,10 +206,87 @@ _ORIG_HTTP_CONDITIONAL = _http_get_conditional
 
 
 def issue_comment(message):
-    """Post to the live queue, rolling over when that queue is comment-capped."""
+    """Post to the live queue, rolling over when that queue is comment-capped.
+
+    R6 (#295 c.7266405738): the census counted 3-4 comments per cycle across
+    #295/#844 for the same state, so an identical filing inside the hour is
+    that same state and is counted locally instead of posted.
+    """
+    if filed_recently(message):
+        record_suppressed_filing(message)
+        return {"suppressed": True}
     response = post_queue_comment(message)
+    record_filing(message)
     _clear_comments_etag()
     return response
+
+
+#: How long an identical filing stays "the same state, not news" (R6).
+FILING_REPEAT_SECONDS = 3600
+FILING_LEDGER_LIMIT = 400
+
+
+def _filing_ledger_path():
+    root = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TMPDIR") or "/tmp")
+    return root / "harness-freebuff-runner" / "filed.jsonl"
+
+
+def _filing_stamp(message):
+    return hashlib.sha256(str(message).encode("utf-8")).hexdigest()[:16]
+
+
+def filed_recently(message, *, within=FILING_REPEAT_SECONDS, now=None):
+    """Has this exact filing already gone out inside the window?
+
+    Verbatim repeats are never news. The ledger is local and append-only: a
+    filing is recorded only after the post succeeds, so a failed post is never
+    suppressed as if it had been made.
+    """
+    digest = _filing_stamp(message)
+    moment = now or datetime.now(timezone.utc)
+    try:
+        lines = _filing_ledger_path().read_text(encoding="utf-8").splitlines()[-FILING_LEDGER_LIMIT:]
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("sha") != digest:
+            continue
+        try:
+            at = datetime.fromisoformat(str(record.get("at")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        return (moment - at).total_seconds() < within
+    return False
+
+
+def record_filing(message, *, now=None):
+    """Note that this filing went out, so an identical repeat is silenced."""
+    path = _filing_ledger_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "sha": _filing_stamp(message),
+                "at": _utc_stamp(now or datetime.now(timezone.utc))}) + chr(10))
+    except OSError:
+        pass
+
+
+def record_suppressed_filing(message, *, now=None):
+    """Count a suppressed repeat locally: the circuit breaker must be visible."""
+    path = _filing_ledger_path().with_name("filed-suppressed.jsonl")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "sha": _filing_stamp(message),
+                "at": _utc_stamp(now or datetime.now(timezone.utc))}) + chr(10))
+    except OSError:
+        pass
 
 
 def owner(comment):
@@ -578,7 +655,27 @@ def resolve_pinned_home(driver_root, current=None):
     return home
 
 
-def refresh_runtime_pin(force=True, now=None):
+def deploy_frozen(store=None, *, exclude=""):
+    """Is a duty in flight, so the pin must not move? (R4)
+
+    Measured 2026-11-30 (#295 c.7266405738): the watch adopted a newly
+    published pin at the start of a claim, so a deploy landed while a duty was
+    in flight and the code under it changed mid-run (two "published driver
+    changed during the dispatch" blocks at 00:55Z and 01:00Z). The pin may only
+    move when no lease is live apart from the one this tick is executing - that
+    is the duty boundary the owner ordered.
+    """
+    store = store or _claim_store()
+    if store is None:
+        return False
+    try:
+        live = store.live_claims()
+    except (driver_state_store.StateError, OSError, ValueError):
+        return False
+    return any(str(record.get("item") or "") != str(exclude) for record in live)
+
+
+def refresh_runtime_pin(force=True, now=None, exclude=""):
     """Re-read the pin and adopt the home on disk; ``(old, new, sha)``.
 
     A tick that began on an older pin must execute the home installed since,
@@ -593,6 +690,11 @@ def refresh_runtime_pin(force=True, now=None):
     if not force and stamp - _PIN_STATE["at"] < PIN_REFRESH_SECONDS:
         return current, current, ""
     _PIN_STATE["at"] = stamp
+    if deploy_frozen(exclude=exclude):
+        # R4: a duty is in flight on another lease; the boundary has not
+        # arrived, so the pin stays where the running code expects it.
+        _record_pin_frozen(current)
+        return current, current, ""
     home = resolve_pinned_home(_driver_checkout(), current)
     if home is None:
         return current, current, ""
@@ -606,6 +708,18 @@ def _record_pin_adoption(old, new):
     line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
             f"adopted {Path(new).name} (was {Path(old).name}) "
             "by re-reading the pin" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
+def _record_pin_frozen(current):
+    """Leave the freeze on a local surface, so a deferred deploy is visible."""
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"kept {Path(current).name}: a duty lease is live (R4)" + chr(10))
     try:
         log = runtime_root().parent.parent / "pin-refresh.log"
         with open(log, "a", encoding="utf-8") as handle:
@@ -3341,7 +3455,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         out = state_dir / item
         # Per claim, not only per process: a home installed while this tick
         # holds the lock must be the one the phase child executes.
-        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True)
+        # R4: adoption at this claim is allowed, because this tick owns the
+        # lease; any OTHER live lease freezes the pin for this tick.
+        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True, exclude=item)
         # A repeat of a hold that is already filed is silence, not a filing.
         silent = False
         try:

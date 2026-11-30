@@ -18,6 +18,7 @@ from driver_core.observation import GUI, Target
 from driver_core.osal import _WindowsWindowApi
 
 from .windows_freebuff_capture import FreeBuffWindow
+from . import driver_state_store
 from .windows_focus import activate_exact
 from .windows_freebuff_dispatch import (
     CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
@@ -350,6 +351,80 @@ def phase_error(phase, message):
     return RuntimeError(f"{phase}: {message}")
 
 
+def last_audit_step(evidence_dir, limit=400):
+    """The last step the child recorded in its own audit, or None (R5).
+
+    Measured 2026-11-30T01:17:26Z on 43e747e0: the deliver child exited
+    nonzero with EMPTY stdout and stderr one second after its audit recorded
+    ``session-list-1-0``, so the result could only say "driver exited
+    unsuccessfully". The child's own last record is the one piece of evidence
+    a silent exit leaves behind; naming it is what turns the class from
+    unknown into a step.
+    """
+    path = Path(evidence_dir) / "driver.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        step = record.get("step_id")
+        if step:
+            return str(step)
+    return None
+
+
+def silent_exit_message(evidence_dir, returncode, phase):
+    """Name a child exit that carried no output at all (R5)."""
+    step = last_audit_step(evidence_dir)
+    return (f"driver-exit rc={returncode} phase={phase} "
+            f"last_step={step or 'none'}: the child exited without writing "
+            "stdout or stderr")
+
+
+def write_exit_receipt(evidence_dir, returncode, phase, last_step):
+    """Persist the silent-exit evidence beside the frames it died over (R5)."""
+    try:
+        directory = Path(evidence_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "driver-exit.json").write_text(
+            json.dumps({"rc": int(returncode), "phase": phase,
+                        "last_step": last_step, "silent": True,
+                        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                       indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def store_claim_state(item, dispatch):
+    """R3: the runner executes inside the watch's lease, never a second one.
+
+    Measured 2026-11-30 (census, #295 c.7266405738): the restart path and the
+    watch path co-claimed, co-acked and co-parked the same duty - restart 11
+    acks/10 parks, watch 16 acks/8 parks. The lease existed in code but the
+    runner never read it, so "one claimant per duty" was true of one path only.
+    The watch takes the lease before its ack, so the runner verifies it instead
+    of taking another: a terminal HELD duty is refused, and so is a live lease
+    held by a different dispatch. Reads only - an unopenable store is not a
+    reason to refuse, because the watch's own gate already refused what must
+    not run.
+    """
+    try:
+        store = driver_state_store.Store()
+    except (driver_state_store.StateStampMissing, OSError, ValueError):
+        return True, ""
+    held = store.held(item)
+    if held:
+        return False, f"terminal HELD ({held.get('fingerprint') or 'unspecified'})"
+    live = store.claim_live(item)
+    if live is not None and str(live.get("dispatch") or "") not in ("", str(dispatch)):
+        return False, f"a live claim already holds this duty (#{live.get('dispatch')})"
+    return True, ""
+
+
 def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None,
                env=None):
     """Run each phase in its own trusted child, forwarding ``env`` to it (G7 uses
@@ -407,7 +482,19 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                 audit.append("verification", step_id=phase, target=thread, state="already running")
                 return False
             errors = stderr.strip().splitlines()
-            message = detail[-1] if detail else errors[-1][:200] if errors else "driver exited unsuccessfully"
+            if detail:
+                message = detail[-1]
+            elif errors:
+                message = errors[-1][:200]
+            else:
+                # R5: a silent exit is a class, not an unknown. rc + phase +
+                # the child's own last recorded step is every piece of evidence
+                # a child that wrote nothing leaves behind, and it is filed as
+                # its own receipt rather than as a generic failure.
+                evidence = Path(output) / phase
+                message = silent_exit_message(evidence, process.returncode, phase)
+                write_exit_receipt(evidence, process.returncode, phase,
+                                   last_audit_step(evidence))
             error = phase_error(phase, message)
             if isinstance(error, LaneTurnBoundary):
                 # The child said the window closed inside the lane's own turn.
@@ -507,6 +594,12 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
                  **({k: mission[k] for k in ("prompt_sha256", "prompt_file")
                      if mission.get(k)}))
     dispatch_id = mission.get("dispatch", number)
+    item = f"dyn-{dispatch_id}-{mission['thread']}"
+    held_ok, held_why = store_claim_state(item, dispatch_id)
+    if not held_ok:
+        audit.append("escalation", step_id="store-claim-refused", reason=held_why)
+        raise RuntimeError(
+            f"the runner will not execute a duty it does not hold: {held_why}")
     ack_timing = f" (filed {filed_at}, claimed {claimed_at})" if filed_at else f" (claimed {claimed_at})"
     if not mission.get("skip_pre_ack"):
         post_queue_comment(f"Vision restart ack #{dispatch_id}: `{mission['thread']}`, "

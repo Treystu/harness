@@ -279,6 +279,28 @@ class Store:
             return None
         return record if _parse(record["expires_at"]) > _utc(now) else None
 
+    def live_claims(self, now=None):
+        """Every lease still live, so a deploy can wait for a duty boundary (R4).
+
+        Measured 2026-11-30 (#295 c.7266405738): the watch adopted a newly
+        published pin at the start of a claim, so the code under a duty in
+        flight changed mid-run (two "published driver changed during the
+        dispatch" blocks, 00:55Z and 01:00Z). A live lease is the boundary's own
+        definition: while one exists, no deploy may move the pin.
+        """
+        moment = _utc(now)
+        live = []
+        for record in self.records(KIND_CLAIM):
+            if record.get("state") != "claimed" or not record.get("expires_at"):
+                continue
+            try:
+                expired = _parse(record["expires_at"]) <= moment
+            except ValueError:
+                expired = False
+            if not expired:
+                live.append(record)
+        return live
+
     def release(self, item, state="released"):
         record = self.read(KIND_CLAIM, item)
         if record is None:
