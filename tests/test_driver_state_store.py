@@ -44,6 +44,27 @@ class StampTests(StoreCase):
             bare.write(store.KIND_DISPATCH, "dyn-1", {
                 "dispatch": 1, "lane": "lane-1", "text_sha256": "a" * 64, "state": "armed"})
 
+    def test_a_torn_status_read_is_retried_before_the_pin_is_called_missing(self):
+        # 2026-11-30 03:51:46Z-03:52:12Z on f93b10a2: ten claims in two bursts
+        # of five were refused "store-unavailable: the deployed pin could not be
+        # stamped" and the burst stopped without a deploy. One re-read
+        # separates a torn write from a missing pin.
+        (self.root.parent).mkdir(parents=True, exist_ok=True)
+        status = self.root.parent / "status.json"
+        status.write_text(json.dumps({"head_sha": SHA}), encoding="utf-8")
+        real_read = Path.read_text
+        calls = {"n": 0}
+
+        def torn_then_whole(path, *args, **kwargs):
+            if path == status and calls["n"] == 0:
+                calls["n"] += 1
+                return '{"head_sha": "0ecaecc5'
+            return real_read(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", torn_then_whole):
+            self.assertEqual(store.Store(root=self.root).sha, SHA)
+        self.assertEqual(calls["n"], 1)
+
     def test_the_watch_status_is_the_pin_when_no_sha_is_given(self):
         (self.root.parent).mkdir(parents=True, exist_ok=True)
         (self.root.parent / "status.json").write_text(

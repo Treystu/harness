@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -108,6 +109,29 @@ def _parse(value):
     return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
 
+def _read_status_json(path, *, attempts=2, pause=0.15):
+    """Read the watch's status file, tolerating one torn read.
+
+    Measured 2026-11-30 03:51:46Z-03:52:12Z on pin f93b10a2: ten claims, in two
+    bursts of five, were refused `store-unavailable: the deployed pin could not
+    be stamped`, and the burst stopped without a deploy or a config change. A
+    writer that is not the pinned template (the installed shim was still the
+    12:35 build then - STATUS 40's addendum) can be caught mid-write, and a
+    half-written status.json decodes as ``ValueError``. A missing pin and a
+    pin caught mid-write are different faults, so one re-read separates them;
+    a genuinely absent or invalid file still raises.
+    """
+    last = None
+    for attempt in range(max(1, attempts)):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            last = error
+            if attempt + 1 < max(1, attempts):
+                time.sleep(pause)
+    raise last
+
+
 def deployed_sha(status_path=None):
     """The pin every record is stamped with: env, then the watch's own status.
 
@@ -123,7 +147,7 @@ def deployed_sha(status_path=None):
         return env
     path = Path(status_path) if status_path else state_root().parent / "status.json"
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = _read_status_json(path)
     except (OSError, ValueError) as error:
         raise StateStampMissing(
             f"no deployed SHA: {STAMP_ENV} unset and {path} unreadable ({error})") from error
