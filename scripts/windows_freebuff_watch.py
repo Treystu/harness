@@ -226,9 +226,34 @@ FILING_REPEAT_SECONDS = 3600
 FILING_LEDGER_LIMIT = 400
 
 
-def _filing_ledger_path():
+_TEST_FILING_ROOT = None
+
+
+def _filing_root():
+    """Where this watch's filing ledger lives (R6).
+
+    Scoped to the watch's own state, never the machine-wide appdata: a second
+    install - or a test run - must not inherit another watch's filings, because
+    the suppression window is a property of this watch's own ledger. An
+    unisolated test run gets a temp ledger of its own, the same rule the claim
+    store follows.
+    """
+    explicit = (os.environ.get("HARNESS_DRIVER_WATCH_DIR")
+                or os.environ.get("HARNESS_DRIVER_STATE_DIR") or "").strip()
+    if explicit:
+        path = Path(explicit)
+        return path.parent if path.name == "state" else path
+    if _under_test_harness():
+        global _TEST_FILING_ROOT
+        if _TEST_FILING_ROOT is None:
+            _TEST_FILING_ROOT = Path(tempfile.mkdtemp(prefix="harness-filing-ledger-"))
+        return _TEST_FILING_ROOT
     root = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TMPDIR") or "/tmp")
-    return root / "harness-freebuff-runner" / "filed.jsonl"
+    return root / "harness-freebuff-runner"
+
+
+def _filing_ledger_path():
+    return _filing_root() / "filed.jsonl"
 
 
 def _filing_stamp(message):
@@ -665,7 +690,14 @@ def deploy_frozen(store=None, *, exclude=""):
     move when no lease is live apart from the one this tick is executing - that
     is the duty boundary the owner ordered.
     """
-    store = store or _claim_store()
+    if store is None:
+        if (_under_test_harness()
+                and not (os.environ.get("HARNESS_DRIVER_STATE_DIR")
+                         or os.environ.get("HARNESS_DRIVER_WATCH_DIR"))):
+            # An unisolated test run's store is synthetic: no production duty can
+            # be in flight there, so a fixture lease must never freeze a deploy.
+            return False
+        store = _claim_store()
     if store is None:
         return False
     try:
