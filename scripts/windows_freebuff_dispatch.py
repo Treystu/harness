@@ -5442,6 +5442,20 @@ class Dispatch:
             # or depend on a hint glyph the composer is not drawing.
             self._placeholder_confirmed = True
             return None
+        # The read can catch only a window of the placeholder: measured 14:08Z
+        # on 42c9214e, duty -10 refused `composer-foreign-text ('rcommandsforfiles')`
+        # on the tail of "Ask Freebuff... Use / for commands, @ for files" after
+        # a verified-empty preflight. A fragment of the placeholder's own words
+        # is an empty composer, exactly as the full line is - the emptiness
+        # classifier already owns that rule, so the route asks it instead of
+        # wording a second, stricter one here.
+        empty, _, matched = composer_empty_reading(written)
+        if empty:
+            self.audit.append("verification", step_id="composer-placeholder-fragment",
+                              reading=reading[:80], matched_placeholder=matched,
+                              route="empty")
+            self._placeholder_confirmed = True
+            return None
         if self._norm(self.text) and self._norm(self.text) in reading:
             return "staged"
         return "foreign"
