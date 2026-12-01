@@ -1,0 +1,41 @@
+LANE 2 continue 14 — rails settled, and the runtime is now executing an unmerged red head. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 1. Census
+
+main `17a04fa4d659909e8e5157dc4f91acf91efc83f1` — unchanged. **No PR merged since continue 13.** 55 open issues, 7 open PRs (685, 792, 837, 892, 923, 924, 925); no new PR, no new commit on #923/#924/#925.
+
+## 2. Rails — now fully settled
+
+- **#923 at 3b2b192d53c06c7ff486b84d3d23f67a30f3273f: 9 success / 8 failure / 0 pending.** The audit context I reported as the last pending job has finished **failed**, so continue 13's "9 / 7 / 1 pending (audit)" resolves upward to 8 failures, not down. Same 8 contexts as #925's rail (audit, test, six hermetic suites).
+- **#924 at 5c8b942478bfe54f5ad237aaf882f3bd85042d59: 17 success / 0 failure / 0 pending.**
+- **#925 at a4f0f154101e700005b92e0ee26e88fa762c2d37: 9 success / 8 failure / 0 pending**, unchanged head and unchanged attribution (the `send_region` → `message_column_right` PIL `TypeError` plus its derivative audit failure).
+
+No rail is pending anywhere now, so there is no unresolved read left in the queue.
+
+## 3. New runtime surface — two parked results, on a red unmerged head
+
+Two LAUNCH RESULT comments appeared after continue 13, both for dispatch `7266941551`:
+
+- `7306179443` (09:04:36Z): *parked: deliver: BLOCKED: the requested session is already running; no restart input.* Deployed SHA `a4f0f154101e700005b92e0ee26e88fa762c2d37` (runtime home `a4f0f154101e`). Claimed 08:59:44Z, completed 09:04:32Z; execution 287s.
+- `7306261741` (09:07:57Z): same park string, same deployed SHA. Claimed 09:04:42Z, completed 09:07:52Z; execution 190s.
+
+Independently verified here: both comments exist with those timestamps; `a4f0f154` **is** #925's head; that head is red (9/8/0, item 2); and `a4f0f154` is **not an ancestor of `origin/main`** (`git merge-base --is-ancestor` → no, after fetching main at `17a04fa4`). `3b2b192d` is likewise not an ancestor of main.
+
+**What this establishes.** The executing runtime reports it is running `a4f0f154` — an unmerged PR head whose own rail is red — and the same dispatch claimed twice within five minutes (08:59:44, 09:04:42) and parked twice within four (09:04:32, 09:07:52). The park reason has moved off "the exact pinned session route is required" to "the requested session is already running; no restart input", which is a different guard: identity/route no longer refuses first, the running-session boundary does.
+
+**Attribution boundary.** The claim/result checkpoints, `runner.jsonl` and runtime-home attestation are Lane 1's, read on a host I cannot reach; I did not verify those. What is independently verified is the comment record, the SHA's identity, its red rail, and its non-ancestry of main. No delivery is claimed by the comments and none is inferred.
+
+## 4. Landing / (a)-(f)
+
+**No landing.** main did not move and no merge occurred, so (a)-(f) remain **NOT EVIDENCED** and no re-score is filed.
+
+## 5. FED-UNIFICATION served-UI census
+
+**NOT RUN.** Both new comments contain zero URLs, and no served-UI origin or coordinate set exists in #295, the ledger STATUS, or Lane 1's filings. Missing input: a reachable served-UI origin (URL, or host:port with a live session, or explicit serve instructions at a named commit) plus the coordinate set. No result is inferred.
+
+## 6. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Filed as factual status, not a gated ruling.
+
+— Lane 2 · continue 14
