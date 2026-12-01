@@ -2505,6 +2505,27 @@ def _retry_armed(state_dir, item, known):
     return (state_dir / name).exists() or name in {str(n) for n in known or ()}
 
 
+def _retry_marker(state_dir, item):
+    """The re-arm/retry marker that is actually on disk, if readable.
+
+    ``rearm_duty`` writes ``rearm-{item}.json`` and deletes ``retry-{item}.json``
+    a few lines later (:1940-1942), so a gate that read only the retry file
+    raised ``FileNotFoundError`` on every re-armed duty and the caller swallowed
+    it (``except ...: pass``) and claimed with no cooldown at all. Measured
+    2026-12-01: duty 7266941551 re-claimed at 152/151/298/200 s against a 600 s
+    cooldown, because the marker it consulted had just been deleted. Read
+    whichever of the two exists; return ``{}`` only when neither is readable.
+    """
+    for name in (f"retry-{item}.json", f"rearm-{item}.json"):
+        try:
+            record = json.loads((state_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(record, dict):
+            return record
+    return {}
+
+
 def claim_defers_while_lane_turns(kind):
     """Whether a mid-turn lane should stop this claim before it is taken.
 
@@ -3552,13 +3573,12 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         retry_armed = _retry_armed(state_dir, item, known) or bool(
             duty_rearmed(state_dir, item))
         if retry_armed:
-            try:
-                marker = json.loads(
-                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
-                if not retry_ready(marker):
-                    continue
-            except (OSError, ValueError, TypeError):
-                pass
+            # Read the marker that exists (rearm OR retry). A marker that cannot
+            # be read at all is not a cooldown: the duty stays claimable, as
+            # before, rather than being stranded by an unreadable file.
+            marker = _retry_marker(state_dir, item)
+            if marker and not retry_ready(marker):
+                continue
         if (parsed["kind"] == "restart" and filed_on_issue(comments, cid)) or (
                 parsed["kind"] == "launch-duty"
                 and filed_on_issue(comments, cid, retry=retry_armed)):
@@ -3670,11 +3690,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
-            try:
-                marker = json.loads(
-                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError):
-                marker = {}
+            marker = _retry_marker(state_dir, item)
             mission = {
                 "thread": thread,
                 "dispatch": cid,
