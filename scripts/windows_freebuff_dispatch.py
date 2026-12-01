@@ -119,6 +119,81 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
                 if match:
                     return match.group(1).lower()
     return None
+def session_registry_path():
+    """Where this host records each lane's current session of record.
+
+    The watch resolves the same file from its pinned runtime home; a dispatch
+    runs from the driver checkout, where ``runtime_root().parent`` is the
+    repository's parent directory - the registry then read as absent (measured
+    2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``). The
+    installed home is stable from both, and the environment override is kept so
+    a test or a second install can address its own registry.
+    """
+    override = os.environ.get("HARNESS_SESSION_REGISTRY", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".harness" / "driver-watch" / "session-registry.json"
+
+
+def recorded_session_uuid(lane):
+    """The lane's session of record, from the registry and its append-only history."""
+    path = session_registry_path()
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        registry = {}
+    entry = registry.get(str(lane)) if isinstance(registry, dict) else None
+    if isinstance(entry, dict) and entry.get("uuid"):
+        return str(entry["uuid"]).lower()
+    try:
+        lines = path.with_suffix(".jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("lane") == str(lane)
+                and record.get("uuid")):
+            return str(record["uuid"]).lower()
+    return ""
+
+
+def record_session_uuid(lane, session_uuid, *, source):
+    """Record the session this dispatch proved, for the next claim to resolve.
+
+    A lane whose local store carries no record yet could never be bound - Lane 2
+    ``9ecc3453`` held with "no session of record" while it was open and running
+    (measured 2026-11-30 08:16Z). The dispatch is the only component that can
+    prove a session from the app itself, so its proof becomes the registry entry
+    the watch reads at the next claim.
+    """
+    uuid = str(session_uuid or "").strip().lower()
+    if not uuid:
+        return None
+    path = session_registry_path()
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        registry = {}
+    if not isinstance(registry, dict):
+        registry = {}
+    entry = {"lane": str(lane), "uuid": uuid, "source": source,
+             "dispatch": None,
+             "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    registry[str(lane)] = entry
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(registry, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        with open(path.with_suffix(".jsonl"), "a", encoding="utf-8") as history:
+            history.write(json.dumps(entry, sort_keys=True) + "\n")
+    except OSError:
+        return None
+    return entry
+
+
 BURN_SESSIONS = {
     "0d7e2f37": "BigEnergyCo Full Burndown",
     "7d4a9b14": "Kalshi Paper Burndown",
@@ -714,11 +789,103 @@ def squash_text(value):
                    if character.isalnum())
 
 
+#: The frame the stored surface rectangles were measured on. It is the
+#: calibration for the ratios below and the fallback when a frame carries no
+#: card edge - never a gate: every read measures the frame it was given.
+CALIBRATED_FRAME = (1800, 1131)
+
+
+def composer_card_right(frame, *, min_run=200,
+                       ratio_rows=(0.905, 0.915, 0.925, 0.94, 0.955)):
+    """The composer card's own right edge, measured on this frame, or None.
+
+    The card is near-white and the page behind it is not, so the control row
+    carries the widest light run in the composer's lower band. Measured
+    2026-12-01: the live 1920x1140 window ends that run at 1595 on every
+    sampled row, while the stored rectangle's 1265 sits inside the card - a
+    send target built on 1265 aims at the model chip, not the control.
+
+    A run that reaches the frame's own edge is not a card edge (a uniform
+    fixture, or a card drawn full width on the calibrated layout), so this
+    returns None and the calibrated rectangle is used instead.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+    best = 0
+    for ratio in ratio_rows:
+        y = max(0, min(height - 1, round(height * ratio)))
+        try:
+            raw = rgb.crop((0, y, width, y + 1)).tobytes()
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if not isinstance(raw, (bytes, bytearray)):
+            # A stub frame (a Mock, a closed window) is not a card edge; the
+            # calibrated rectangle is used instead of raising out of the read.
+            return None
+        run = start = 0
+        for x in range(width):
+            index = x * 3
+            light = (raw[index] >= 238 and raw[index + 1] >= 238
+                     and raw[index + 2] >= 238)
+            if light:
+                if run == 0:
+                    start = x
+                run += 1
+                continue
+            if run >= min_run:
+                best = max(best, start + run - 1)
+            run = 0
+        if run >= min_run:
+            best = max(best, start + run - 1)
+    if best and best < width - 40:
+        return best
+    return None
+
+
+def composer_card_edge(frame):
+    """The card's right edge on this frame, calibrated when no edge is visible."""
+    measured = composer_card_right(frame)
+    return measured if measured is not None else COMPOSER_CARD_RIGHT
+
+
+def control_region(frame):
+    """The composer's control region on this frame, measured, never size-gated.
+
+    On the calibrated 1800x1131 captures the control sits in
+    ``SURFACE_CONTROL_REGION`` with the card edge at 1265. Here the region is
+    the card's last 180 px on a ratio band of the frame's height, so a resized
+    window reads the same control instead of returning 0 for every size it was
+    not measured on (measured 2026-12-01: the 1920x1140 window returned warm=0
+    and killed two deliveries by name).
+    """
+    try:
+        width, height = frame.size
+    except (AttributeError, TypeError, ValueError):
+        return SURFACE_CONTROL_REGION
+    right = composer_card_right(frame)
+    if right is None:
+        left, top, edge, bottom = SURFACE_CONTROL_REGION
+        sx = width / CALIBRATED_FRAME[0]
+        sy = height / CALIBRATED_FRAME[1]
+        return (round(left * sx), round(top * sy),
+                round(edge * sx), round(bottom * sy))
+    return (max(0, right - 180), round(height * 0.905),
+            max(1, right - 8), round(height * 0.955))
+
+
 def control_warm(frame):
-    """Warm pixels in the composer's control region (0 when geometry differs)."""
-    if frame.size != (1800, 1131):
+    """Warm pixels in the composer's control region, measured per frame."""
+    try:
+        raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
+    except (AttributeError, TypeError, ValueError):
         return 0
-    raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
     return sum(1 for index in range(0, len(raw), 3)
                if raw[index] - raw[index + 2] >= 40
                and raw[index] >= 150 and raw[index + 1] < 140)
@@ -739,7 +906,7 @@ def control_state(frame):
     if warm >= SURFACE_ARROW_MIN_WARM:
         return "arrow", warm
     try:
-        raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
+        raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
     except (AttributeError, TypeError, ValueError):
         return "absent", warm
     reds = raw[0::3]
@@ -982,10 +1149,15 @@ def message_column_right(frame, *, floor=40.0, dominance=3.0, search=(0.45, 0.98
         return width
     top_score, top_x = max(scores)
     competing = [score for score, x in scores if abs(x - top_x) > 3]
-    if top_score < floor:
-        return width
-    if competing and top_score < dominance * max(competing):
-        return width
+    if top_score < floor or (competing and top_score < dominance * max(competing)):
+        # No dominant column edge: with the in-app pane closed the frame's own
+        # width is not the message column, and a send target built on it lands
+        # outside the composer card (measured 2026-12-01 on 1920x1140: the card
+        # ends at 1595 while the frame is 1920). The card's own edge is the
+        # column, and the frame width is only the last resort when no card is
+        # visible at all.
+        measured = composer_card_right(frame)
+        return measured if measured is not None else width
     return top_x
 
 
@@ -1001,27 +1173,32 @@ def send_control_region(column_right, chip_box, *, inset=16, span=71, rise=12, d
 
 
 def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34),
-                         card_right=COMPOSER_CARD_RIGHT):
+                         card_right=None):
     """The composer's text row, grown from its prompt line's own box.
 
     The right edge stops at the composer card's own edge: the adjacent pane and
     the client's ad slot live outside it, and a strip that crosses the edge is
     what read 'loginwithbitbuclskills' as composer text (R1, #295 c.7265897201).
+    ``card_right`` is measured on the caller's frame (``composer_card_edge``);
+    the stored constant is only the fallback when no frame was measured.
     """
     left, top, right, bottom = box
     width, height = size
+    edge = COMPOSER_CARD_RIGHT if card_right is None else int(card_right)
     return (max(0, left - pad[0]), max(0, top - pad[1]),
-            min(width, card_right, right + grow_right), min(height, bottom + pad[3]))
+            min(width, edge, right + grow_right), min(height, bottom + pad[3]))
 
 
-def clip_to_card(region, card_right=COMPOSER_CARD_RIGHT):
+def clip_to_card(region, card_right=None):
     """A stored rectangle, clipped to the composer card's own right edge.
 
     Used only where no semantic anchor could be read: even then the sample can
-    never reach the pane or the ad column (R1, #295 c.7265897201).
+    never reach the pane or the ad column (R1, #295 c.7265897201). ``card_right``
+    is the edge measured on the frame; the stored constant is the fallback.
     """
     left, top, right, bottom = region
-    return (left, top, min(right, card_right), bottom)
+    edge = COMPOSER_CARD_RIGHT if card_right is None else int(card_right)
+    return (left, top, min(right, edge), bottom)
 
 
 def input_band_from_anchor(box, size, *, card_right=COMPOSER_CARD_RIGHT,
@@ -3897,7 +4074,7 @@ class Dispatch:
         try:
             region, source = self.locate_input_band(frame, step=step)
         except UIUnreadable as error:
-            region, source = clip_to_card(COMPOSER_TEXT), "unlocated"
+            region, source = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame)), "unlocated"
             self.audit.append("escalation", step_id=f"{step}-unlocated",
                               reason=str(error)[:200])
         self.composer_text_region = region
@@ -3926,7 +4103,8 @@ class Dispatch:
             band, band_source = self.locate_input_band(frame)
             input_located = True
         except UIUnreadable as error:
-            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW), "unlocated"
+            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW,
+                                            composer_card_edge(frame)), "unlocated"
             input_located = False
             locate_error = str(error)[:200]
             self.audit.append("escalation", step_id="surface-input-unlocated",
@@ -4393,7 +4571,8 @@ class Dispatch:
             return None
         box = hit["box"]
         point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
-        region = composer_text_region(box, frame.size)
+        region = composer_text_region(box, frame.size,
+                                      card_right=composer_card_edge(frame))
         self.audit.append("verification", step_id="composer-prompt-located",
                           box=list(box), region=list(region))
         return point, region
@@ -4468,6 +4647,11 @@ class Dispatch:
             if matched:
                 self.audit.append("verification", step_id="active-session-id", exact_id=matched[0],
                                   exposed=sessions[:8])
+                # The route is the app's own statement of the open session, so
+                # it is also the strongest thing to record: the next claim then
+                # resolves this lane by registry UUID even if the store cannot
+                # be read (item 12 step 1, #295).
+                record_session_uuid(self.thread, matched[0], source="dispatch-route")
                 return
             self.audit.append("escalation", step_id="active-session-id", exposed=sessions[:8],
                               reason="no exposed route is the pinned thread; trying the selection")
@@ -4504,6 +4688,28 @@ class Dispatch:
                                   pinned_uuid=derived_uuid)
                 return
             if self.identity_by_continuation():
+                return
+            # Item 12 step 1 (#295): the lane's registry entry IS its address.
+            # A dead accessibility tree and an unreadable selection ring are not
+            # evidence of the wrong session, and refusing on them left SCM-A held
+            # with "the exact pinned session route is required" while its registry
+            # entry agreed with the pinned UUID.
+            recorded = recorded_session_uuid(self.thread)
+            # One rule, applied consistently (#295 route cure): the registry's
+            # session of record was written from the app's own evidence at a
+            # verified binding, and bind_duty_session already accepts it when the
+            # live read is unavailable - "the registry's session ... stands
+            # unchanged". This check demanded a SECOND source that also agreed, so
+            # a lane whose app store could not be read this cycle was refused with
+            # its registry entry sitting right there: measured 2026-12-01,
+            # dyn-7266941551, SCM-A held on "the exact pinned session route is
+            # required" while its registry entry was intact. A live read that
+            # DISAGREES still holds - that is rotation - and no address is invented.
+            if recorded and (not derived_uuid or recorded == str(derived_uuid).lower()):
+                self.audit.append("verification", step_id="active-session-id",
+                                  route_fallback="registry-session-of-record",
+                                  thread=self.thread, project=self.project,
+                                  pinned_uuid=derived_uuid)
                 return
             raise RuntimeError("the exact pinned session route is required for this standing dispatch")
         if not sessions and (getattr(self, "post_send", False)
@@ -5057,17 +5263,29 @@ class Dispatch:
             return None
         box = hits[0]["box"]
         point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
-        region = composer_text_region(box, frame.size)
+        region = composer_text_region(box, frame.size,
+                                      card_right=composer_card_edge(frame))
         self.audit.append("verification", step_id="composer-staged-located",
                           box=list(box), region=list(region))
         return point, region
 
     def send_region(self, frame):
-        """The Send control's own region on this frame, or the stored one."""
+        """The Send control's own region: the card's end on this frame.
+
+        The column edge is measured (``message_column_right`` falls back to the
+        card's own edge when the pane is closed), so the target can never be
+        built outside the card - measured 2026-12-01, the full-width fallback put
+        it at 1849 on a 1920 window whose card ends at 1595.
+        """
+        column = message_column_right(frame)
         located = self.locate_chip(frame)
         if located is None:
-            return SEND_CONTROL
-        region = send_control_region(message_column_right(frame), located[1])
+            region = send_control_region(column, (0, control_region(frame)[1]))
+            self.audit.append("verification", step_id="send-control-region",
+                              region=list(region),
+                              source="the card edge without a model chip")
+            return region
+        region = send_control_region(column, located[1])
         self.audit.append("verification", step_id="send-control-region",
                           region=list(region), source="the composer's control row")
         return region
@@ -5629,7 +5847,7 @@ class Dispatch:
         # R1: the input's own band, anchored on the app's prompt line when it is
         # readable and on its control row when a draft hides it. The stored
         # rectangle is only ever the card-clipped fallback, never the read.
-        input_region = clip_to_card(COMPOSER_TEXT)
+        input_region = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame))
         if located is not None:
             point, self.composer_text_region = located
             input_region = self.composer_text_region
@@ -5641,7 +5859,8 @@ class Dispatch:
             input_region = self.input_text_region(frame, "composer-input")
             banner_lines = self.read_lines("composer-expired-banner", frame, EXPIRED_BANNER_REGION)
             staged_lines = self.read_lines("composer-staged-mission", frame,
-                                           clip_to_card((640, 745, 1530, 1048)))
+                                           clip_to_card((640, 745, 1530, 1048),
+                                                        composer_card_edge(frame)))
             if expired_with_staged_mission(banner_lines, staged_lines):
                 self.audit.append("verification", step_id="composer-expired-staged-mission",
                                   source="exact OCR, not a model choice")
@@ -5887,8 +6106,6 @@ class Dispatch:
         claim a duty mid-turn (22:14:52Z), fail the deliver window and arm the
         runner every ~10 s. The cue is now read where the composer puts it.
         """
-        if frame.size != (1800, 1131):
-            raise RuntimeError("unsupported frame geometry for the running-turn cue")
         # Measured 2026-11-30: a running turn paints 1231 warm pixels here and
         # an idle send arrow 219. The old 120 threshold counted the arrow, so
         # an idle lane read as mid-turn; that misread is what STATUS 35/36
