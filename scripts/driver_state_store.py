@@ -63,6 +63,10 @@ SCHEMAS = {
 }
 
 CLAIM_TTL_SECONDS = 900
+#: A claim whose holder has not heart-beaten for this long MAY be an orphan, but
+#: staleness alone is never a reclaim: the holder's identity must also be
+#: provably dead (see :func:`pid_alive`). Two conditions, both required.
+ORPHAN_HEARTBEAT_SECONDS = 120
 MAX_ATTEMPTS = 5
 BACKOFF_BASE_SECONDS = 30
 BACKOFF_CAP_SECONDS = 1800
@@ -85,6 +89,52 @@ class StateRecordInvalid(ValueError):
 
 class StateConflict(StateError):
     """The item already has a live claim."""
+
+
+def pid_alive(pid):
+    """Whether a process id is alive: ``True``, ``False``, or ``None`` unknown.
+
+    ``None`` is not dead. A reclaim needs a positive reading that the holder is
+    gone, so an access denial or an unreadable platform answer refuses the
+    reclaim instead of licensing it - the failure mode being guarded is two
+    claimants on one duty, which no timer justifies.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+        except (AttributeError, OSError):
+            return None
+        if handle:
+            kernel32.CloseHandle(handle)
+            return True
+        # 87 = ERROR_INVALID_PARAMETER: no such process. Anything else (5 =
+        # access denied) is not a death certificate.
+        return False if ctypes.get_last_error() == 87 else None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def _hostname():
+    try:
+        import socket
+        return socket.gethostname()[:64]
+    except (OSError, AttributeError):
+        return ""
 
 
 def state_root():
@@ -271,7 +321,69 @@ class Store:
             "claimed_at": _stamp(started),
             "expires_at": _stamp(started + timedelta(seconds=ttl)),
             "attempts": int((current or {}).get("attempts") or 0) + 1,
+            # The holder's identity, so a lease whose owner died can be
+            # reclaimed on evidence instead of on the TTL alone.
+            "holder": {
+                "pid": os.getpid(),
+                "host": _hostname(),
+                "heartbeat_at": _stamp(started),
+            },
         }, exclusive=True)
+
+    def orphan_holder(self, item, *, now=None, alive=None,
+                      heartbeat_seconds=ORPHAN_HEARTBEAT_SECONDS):
+        """The dead holder of ``item``'s claim, or ``None`` when not provable.
+
+        Both conditions are required: (a) the recorded holder's identity is
+        present, and (b) the platform says that pid is dead **and** its
+        heartbeat is older than ``heartbeat_seconds``. A claim with no holder,
+        an unreadable pid, or a holder whose liveness cannot be read is never an
+        orphan - unknown is not dead.
+        """
+        record = self.read(KIND_CLAIM, item)
+        if not record or record.get("state") != "claimed":
+            return None
+        holder = record.get("holder")
+        if not isinstance(holder, dict) or not holder.get("pid"):
+            return None
+        beat = holder.get("heartbeat_at") or ""
+        if not beat:
+            return None
+        try:
+            age = (_utc(now) - _parse(beat)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+        if age < heartbeat_seconds:
+            return None
+        check = pid_alive if alive is None else alive
+        if check(holder.get("pid")) is not False:
+            return None
+        return record
+
+    def reclaim_orphan(self, item, *, now=None, alive=None,
+                       heartbeat_seconds=ORPHAN_HEARTBEAT_SECONDS,
+                       dispatch=None, thread=None):
+        """Release a provably orphaned claim and receipt the reclamation.
+
+        The receipt names the previous holder, so a reclamation is auditable and
+        never silent. Returns the receipt, or ``None`` when nothing was proven.
+        """
+        orphan = self.orphan_holder(item, now=now, alive=alive,
+                                    heartbeat_seconds=heartbeat_seconds)
+        if orphan is None:
+            return None
+        holder = orphan.get("holder") or {}
+        detail = ("reclaimed-orphan-lease: previous holder "
+                  f"pid={holder.get('pid')} host={holder.get('host') or 'unknown'} "
+                  f"dispatch=#{orphan.get('dispatch')} "
+                  f"heartbeat_at={holder.get('heartbeat_at')} "
+                  f"claimed_at={orphan.get('claimed_at')} (holder provably gone)")
+        receipt = self.receipt(item, "deferred",
+                               dispatch=dispatch or orphan.get("dispatch"),
+                               thread=thread or orphan.get("thread"),
+                               detail=detail)
+        self.delete(KIND_CLAIM, item)
+        return receipt
 
     def claim_live(self, item, now=None):
         record = self.read(KIND_CLAIM, item)
@@ -444,7 +556,19 @@ class ClaimGate:
             return self.store.claim(item, dispatch=dispatch or "", thread=thread or "",
                                     ttl=ttl, now=now)
         except StateConflict as error:
-            raise ClaimRefused(f"a live claim already holds this duty ({error})") from error
+            # A lease whose holder is provably gone is reclaimed here, with a
+            # receipt naming it; a live holder is refused exactly as before.
+            reclaimed = self.store.reclaim_orphan(item, now=now, dispatch=dispatch,
+                                                  thread=thread)
+            if reclaimed is None:
+                raise ClaimRefused(
+                    f"a live claim already holds this duty ({error})") from error
+            try:
+                return self.store.claim(item, dispatch=dispatch or "",
+                                        thread=thread or "", ttl=ttl, now=now)
+            except StateConflict as again:
+                raise ClaimRefused(
+                    f"a live claim already holds this duty ({again})") from again
 
     def discharge(self, item, state, *, dispatch=None, thread=None, detail=""):
         """Record the outcome and release the lease: a receipt ends the claim."""
