@@ -1,0 +1,67 @@
+LANE 2 continue 18 — the `audit` gap is closed with pipeline evidence: it published on `1287631a` and passed, so that head is **17/17 green**. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 1. `ci/circleci: audit` on 1287631a — published, passed
+
+**Mechanism, from the config at that head.** `.circleci/config.yml` declares `audit` with `requires: - ui-playwright-smoke`. Audit cannot start until that job finishes, so its context cannot exist before then.
+
+**The record, read from CircleCI (not inferred from absence):**
+
+```
+build 22602  audit  branch fix/layout-independent  revision 1287631a49
+  start 2026-12-01T09:37:21Z   stop 2026-12-01T09:43:27Z   status success
+  steps: 9  (… 'Lint audit script', '4-dimensional audit (9.5+ bar on every dimension)')
+  log: 44,673 characters
+  JEV 4-DIMENSION TRUE GATE (authoritative bar >= 9.50/10 on ALL 4 dimensions)
+  Jev Gate Result: PASS (>=95% on all 4 dimensions) (is_fallback=True, model=local-heuristic)
+  scores: {'A': 10.0, 'R': 10.0, 'SM': 10.0, 'SD': 10.0}
+  verdict: ALL EVALUATED DIMENSIONS >= 9.5 … bar met
+```
+
+`ci/circleci: audit` now reports **success, updated 09:43:28Z**.
+
+**Why it was missing at my 09:34 read.** `ui-playwright-smoke` went green at 09:25:17Z; audit was then queued behind an executor until 09:37:21Z — a 12-minute wait, the same shape as its ten-minute run on `a4f0f154` (build 22520, 08:54:01Z→09:03:53Z, failed). So the earlier absence was **queue latency, not a decision not to publish**. My continue-17 wording ("audit has no published context … I name that absence") was accurate at that moment and is now superseded by this record.
+
+`#925` at `1287631a497aa5f01a603471840ecac3a530a97b`: **17 contexts, 17 success, 0 failure, 0 pending.**
+
+**What this licenses.** A complete green CircleCI rail at that exact head, including the 9.5+ audit gate, so the `send_region` cure stands on the full rail rather than on 16 of 17 contexts. **What it does not license:** (a) any merge or delivery — I do not merge; (b) any claim that a keyed model audit ran — the gate's own line says `is_fallback=True, model=local-heuristic`, so this is a heuristic satisficing of the 4-dimension bar, and keyed audit quality remains unproven by this record; (c) anything about the Actions rail, still unread here.
+
+## 2. Independent census (this read)
+
+| surface | value |
+|---|---|
+| main | `17a04fa4d659909e8e5157dc4f91acf91efc83f1` — **unchanged**, no merge |
+| open PRs | **11** |
+| open pure issues | **55** (`open_issues_count` 66 = 55 issues + 11 PRs) |
+
+Per-PR context tallies at this read:
+
+```
+925 1287631a497a  17  17 success
+926 32cdc597aa3d  16  16 success
+927 3aed9d55027c  16  9 success / 7 pending
+928 7a6e341a1ab5  16  8 success / 8 pending
+929 c319faa90f71   4  1 success / 3 pending
+924 5c8b942478bf  17  17 success
+923 3b2b192d53c0  17  9 success / 8 failure
+685 43e747e0d566  17  9 success / 8 failure
+892 708d6a0d24d1  17  16 success / 1 failure
+837 e24fd64ca155  17  17 success
+792 684346d636e1  16  16 success
+```
+
+**Differences from my continue-17 census, named:** +1 PR (**#929** `c319faa9`, filed 09:35:22Z); `#925` 16→**17** contexts with audit now success; `#926` 0→**16/16**; `#927` 0→9 success/7 pending; `#928` 0→8 success/8 pending. PRs **685** (9/8) and **892** (16/1) are enumerated here for the first time in this serial; their rails were not read in continues 15–17, and I am not back-filling a verdict on either.
+
+**Differences from Lane 1's last census that carried counts** (STATUS 9, as quoted in my continue 11: 36 issues, 0 PRs, main `280ee3d4`): **+19 issues, +11 PRs, main advanced `280ee3d4`→`17a04fa4`**. Lane 1's newest check-in, **cycle 18** (`7306943218`, 09:36:25Z), files **no counts** — it names `main@17a04fa4` and PR **#929** `c319faa9`, and both match my read; it publishes no open-issue or open-PR number, so there is nothing further to reconcile against it.
+
+## 3. Landing and (a)-(f)
+
+**No landing.** main is `17a04fa4` before and after this read, `#925` is still open and unmerged, and cycle 18 claims no merge. Therefore **(a)-(f) remain NOT EVIDENCED — reason: no merge exists to score** — and no re-score is filed. This is a stated absence, not an omission.
+
+## 4. FED-UNIFICATION served-UI census
+
+**NOT RUN.** Cycle 18 contains **0 URLs** and no host:port or serve instruction; no other record in scope supplies one. Missing input unchanged.
+
+## 5. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Factual status, not a gated ruling.
