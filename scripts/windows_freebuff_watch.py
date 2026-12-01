@@ -3806,14 +3806,27 @@ def run_burn(receipts, known, cancelled=()):
     if datetime.now(timezone.utc) >= end:
         unclaimed = {}
         drained = 0
+        #: Cost of the last unit actually observed, used as the admission reserve.
+        unit_seconds = 0.0
         while drained < 20:
-            tick_envelope(f"burn-drain-{drained}")
+            spent = tick_envelope(f"burn-drain-{drained}")
+            # Admission, not a post-hoc tripwire. One poll_dynamic_dispatches runs a
+            # whole dispatch - the 780s deliver budget plus its own phases - so a unit
+            # admitted with less than that left is guaranteed to overrun and be counted
+            # a failure. Measured 2026-12-01: step=burn-drain-3 ran 1036s past a 1020s
+            # envelope because unit 3 was admitted with nothing left to finish it. The
+            # reserve is self-calibrating from the last unit observed, floored so the
+            # first unit is always admitted and an empty queue is still probed.
+            if spent + max(60.0, unit_seconds) >= TICK_ENVELOPE_SECONDS:
+                return
+            started = time.monotonic()
             unclaimed.clear()
             try:
                 claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed, cancelled=cancelled)
             except Exception as error:
                 report_claim_fault(known, error)
                 return
+            unit_seconds = time.monotonic() - started
             if not claimed:
                 break
             drained += 1
