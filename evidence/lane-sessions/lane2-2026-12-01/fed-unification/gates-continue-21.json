@@ -1,0 +1,17 @@
+{
+  "product_jev": null,
+  "lucas": {
+    "status": "pass",
+    "track": "typed",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false,
+    "artifact_sha256": "a8d964abb1ac92bfe56a901ec26de41ff94be76d9ff6ed4496d32c289e28c645"
+  },
+  "_meta": {
+    "site": "lane2_continue_21_fed_unification",
+    "jevs": "unavailable",
+    "surface_commit": "4350950cd174e7064cbfaf87fc50b1f4a97021e1"
+  }
+}

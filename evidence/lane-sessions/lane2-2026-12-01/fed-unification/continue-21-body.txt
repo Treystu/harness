@@ -106,4 +106,4 @@ The exposure boundary is the same in both directions: documents are served unaut
 
 - **Lucas Gate v2** first, on the exact bytes of this comment; result and `artifact_sha256` in `gates-continue-21.json` and `continue-21.md`.
 - **Product Jev**: recorded exactly as returned, not smoothed (`keyed: False | governor: False | ledger: True`). Factual status, not a gated ruling.
-- **Push** through the platform's connected git, no force: RANGE_LINE
+- **Push** through the platform's connected git, no force: `beee768..697b24c` carried the first draft of this text together with the census script and raw observations. The gate output and `continue-21.md` ride the push immediately after it; the posted comment id, both ranges, and the local-versus-remote head comparison are recorded in `continue-21.md` §8.

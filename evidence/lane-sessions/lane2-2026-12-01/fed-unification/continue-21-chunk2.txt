@@ -1,0 +1,16 @@
+## 2. HTTP census — 33 probes, 27 × 200, 3 × 400, 3 × 404
+
+| group | probes | result |
+|---|---|---|
+| GUI (`/`, `/app.js`, `/app.css`, `/panes.js`, `/panes.css`) | 5 | **5 × 200** — `text/html` 11,666 B; JS 85,181 / 80,810 B; CSS 17,443 / 12,715 B |
+| Studio (`/site/`, `/site/index.html`, `/api/snapshot`, `/api/site/demo-snapshot`, `/`) | 5 | **5 × 200** — Proof Bench pages; snapshot JSON 1,123 B |
+| status group (`/api/status`, `/api/capabilities`, `/api/settings`, `/api/diagnostics`, `/api/trust`) | 5 | 4 × 200, **1 × 400** (key absence, §5) |
+| driver (`/api/driver/health`, `/vocabulary`, `/schemas`, `/watch/status`) | 4 | **4 × 200** — health 9,815 B, vocabulary 8,920 B, schemas 4,793 B, watch status 682 B |
+| ledger/economics (`/api/ledger/verify`, `/tail`, `/api/spend`, `/api/economics`) | 4 | 3 × 200, **1 × 400** (key absence); `verified: true`, chain `entries: 5`, `first_bad_seq: null` |
+| runs (`/api/missions`, `/api/runs`, `/api/events`) | 3 | **3 × 200** |
+| models (`/api/models`, `/api/rankings`, `/api/jev-calibration`) | 3 | 2 × 200, **1 × 400** (key absence) |
+| docs (`/api/cards?repo_root=…`) | 1 | **1 × 200** |
+| MCP as HTTP (`/api/mcp`, `/api/mcp/tools`) | 2 | **2 × 404** — no HTTP surface exists for MCP, by design |
+| 404 control (`/no-such-route`) | 1 | **404** with `{"error": …}` — the 404s above are real answers, not a dead server |
+
+**Studio asset graph:** the served `/site/` links to 8 URLs; I probed every one. **8/8 → 200** — `assets/site.css`, `index.html`, `methodology/`, `publish/`, `results/`, `router/`, `tiers/`, `traces/`. No broken page in the served site at this commit.

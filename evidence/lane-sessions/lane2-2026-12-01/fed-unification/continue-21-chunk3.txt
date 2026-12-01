@@ -1,0 +1,23 @@
+## 3. Item 1 — printed quantities and labels, from the served pages
+
+- **GUI `/`**: 69 text labels, **7 printed quantities**: `$0.0000 / $0.05`, `Jev: $0.0000 / $5.00`, `Run cost ceiling $0.05`, `Exact ($, up to $1.00)`.
+- **Studio `/site/`**: 13 labels, subtitle "real capability per dollar, proven", banner "DEMO DATA — synthetic evidence generated through the real export pipeline."
+- **Studio `/site/results/`**: 220 labels, **91 lines carrying numbers**, including commit pins (`baf6fe1`, `76a95f6`) and CI run ids (`40380776860`, `40379030379`, `40380776750`).
+- Other Studio pages (`tiers`, `router`, `traces`, `methodology`, `publish`): 11–31 labels each; `tiers`/`traces` carry the DEMO DATA banner, `router` says "Loading router…" and "The ladder is a fixed demo pack; CLI and MCP use operator-declared packs."
+
+Limit named: these are the served documents' own text, extracted from the HTML the server returned. I did **not** run a browser DOM, so JS-inserted values after fetch (chart numbers on `tiers`/`traces`) are not in this extract.
+
+## 4. Item 2 — decisions the flow asks (served DOM controls)
+
+Thirteen interactive decisions are present in the served `/` document by id: `btn-new-chat`, `btn-auth-toggle`, `btn-create-pair`, `btn-connect-pair`, `btn-consent-approve`, `btn-consent-deny`, `btn-mode-toggle`, `btn-web-toggle`, `btn-send`, `btn-stop`, `btn-driver-nl-plan`, `btn-driver-nl-run`, `btn-driver-nl-cancel`, plus `cap-save` for the ceiling slider. A first-time visitor is asked to authenticate (pairing code), then to consent (`approve`/`deny`), choose a mode, choose whether the web is on, and confirm or cancel a driver plan before it runs.
+
+## 5. Item 3 — the two surfaces, diffed
+
+| | GUI `/` | Studio `/site/` |
+|---|---|---|
+| auth | **200 without a token** for the document; `/api/*` **401** without `X-Harness-Auth` | **200 without a token**, including every page and the CSS |
+| interaction | chat send/stop, driver NL plan→run→cancel, cost ceiling, consent | read-only pages; publish page accepts a pasted bundle |
+| data | live local state (`/api/status`, driver, ledger) | demo/export bundles (`/api/snapshot`, `/api/site/demo-snapshot`), banner-labelled synthetic |
+| decisions | 13 controls | navigation only |
+
+The exposure boundary is the same in both directions: documents are served unauthenticated, data is not. Observed, not asserted: `GET /api/status` → `401 {"error": "This browser is not connected to Harness"}` with the identity headers still present.

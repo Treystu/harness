@@ -1,0 +1,19 @@
+## 6. Item 4 — program census: 16 of 55 open issues have no register home
+
+55 open issues, 39 named somewhere in `docs/jev-roadmap.md` at `4350950`, **16 not named**: `#830 #831 #833 #843 #844 #856 #857 #858 #859 #860 #862 #863 #864 #865 #866 #891`. Being named is weaker than "one register home each" — this is a lower bound on the gap, not a closure.
+
+## 7. Findings — observed, with the class named
+
+1. **MCP group cannot initialize without a provider key.** `python -m harness.mcp` exits 1 before answering `initialize`:
+   ```
+   File "/tmp/fed-git/harness/mcp.py", line 1833, in main
+       api_key, governor = composition.governor_for(settings)
+   File "/tmp/fed-git/harness/session.py", line 106, in governor_for
+       raise HarnessError(
+   harness.errors.HarnessError: no OpenRouter API key found (OPENROUTER_API_KEY env, ...)
+   ```
+   The GUI's own status view already reports this, independently: `backend.state = "unreachable"`, `endpoint: "stdio: python -m harness.mcp"`, `error: "MCP initialize, tools/list, or ledger_status failed"`. Two surfaces agree on the same fact. Environment, not a code verdict — but it means **the MCP group is unobservable in a keyless environment even for tools that need no key**, which is what blocks item 1's MCP half.
+2. **`/api/capabilities`, `/api/spend`, `/api/models` → 400, not 404/500**, with the same named cause: `no OpenRouter API key found …`. These are answers, not breakage.
+3. **A stale printed quantity on the served Studio surface.** `/site/results/` prints "56 live open issues remain" inside its 2026-10-26 batch-1 narrative; the live count at `4350950` is **55**. The sentence sits in dated narrative rather than a labelled live figure, so I report it as a stale quantity, not as a false live claim.
+4. **No public surface exists by design, and the product says so twice.** `harness serve --host 0.0.0.0` refuses: `[FATAL] the UI server binds loopback only; pass 127.0.0.1, localhost, or ::1`. The served `/site/results/` text states the site workflow "skipped deployment because CF_API_TOKEN is absent; no public update is claimed".
+5. **Item 4 gap** as in §6.

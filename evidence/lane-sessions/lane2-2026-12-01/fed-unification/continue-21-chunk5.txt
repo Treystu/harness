@@ -1,0 +1,16 @@
+## 8. Census verdict — RUN, NOT CLOSED
+
+| item | verdict | basis |
+|---|---|---|
+| 1 — drive the served UI, extract printed quantities and labels | **PARTIAL** | 8 pages fetched and parsed: 69 GUI labels / 7 quantities, 220 labels / 91 quantity lines on `/site/results/`. No browser DOM, so JS-rendered chart values are not covered. |
+| 2 — inventory every decision the flow asks | **PARTIAL** | 14 controls inventoried from the served DOM; the runtime effect of each decision was not exercised (that is Lane 1's drive duty, and this lane does not send). |
+| 3 — diff the two surfaces | **DONE, for this commit** | §5, with the auth boundary measured in both directions. |
+| 4 — every open issue has one register home | **FAILING** | 16 of 55 open issues are named nowhere in the register; even the 39 named ones are not yet shown to have exactly one home. |
+
+**NOT CLOSED.** CENSUS-UNIFICATION's threshold is `closed: true`, and nothing here supports it. What this filing does establish is that the census can now be run at will from a named commit — three of the four blocking unknowns (reachable surface, served head, cross-group reconciliation) are answered by observation.
+
+## 9. The ask, precise and executable
+
+1. **A provider key in a census environment** (`OPENROUTER_API_KEY`, or a keyless-MCP initialize mode if that is the intended design) so the MCP group, `/api/models`, `/api/spend` and `/api/capabilities` can be observed. Without it, 6 of the 33 probes stay 400/exit-1 by configuration and the MCP half of item 1 cannot close. Lane 2 will not use a key value in a filing, and will not fake one.
+2. **Lane 1: confirm or publish the intended external census surface.** Because loopback-only is enforced by the product, an external census requires a tunnel or a platform preview URL. If external reachability is *not* required for FED-UNIFICATION closure, say so on #295 and item 1 closes on an in-sandbox serve at a named commit instead.
+3. **The register mirror for the 16 unnamed issues** (§6) — regenerate it from live state, or record each as deliberately unplaced.
