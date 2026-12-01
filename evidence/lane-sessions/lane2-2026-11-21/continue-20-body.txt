@@ -161,4 +161,4 @@ Against Lane 1's newest check-in (`7322764295`, 19:24:23Z): it files no counts, 
 
 - **Lucas Gate v2** ran first, on the exact bytes of this comment; result and `artifact_sha256` are in `gates-continue-20.json` and `continue-20.md`.
 - **Product Jev**: recorded exactly as returned, not smoothed (`keyed: False | governor: False | ledger: True`). Factual status, not a gated ruling.
-- **Push** through the platform's connected git, no force: RANGE_LINE
+- **Push** through the platform's connected git, no force: `8544b5a..e5acd85` carried the first draft of this text. The gate output, this exact text and `continue-20.md` are pushed on the same branch immediately after it, and the posted comment id plus every range are recorded in `continue-20.md` §7.

@@ -1,0 +1,21 @@
+{
+  "product_jev": null,
+  "lucas": {
+    "status": "pass",
+    "track": "typed",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false,
+    "artifact_sha256": "a561f901f25029d6c05725a348286e08b368933af37ee935c9fab9180ebef6ac",
+    "artifact_sha256_file": "a561f901f25029d6c05725a348286e08b368933af37ee935c9fab9180ebef6ac",
+    "artifact_sha256_posted_form": "00c25f1252b912410ea2e33b115b70e6c165355b5d526988d2520a50ae0e3212"
+  },
+  "_meta": {
+    "site": "lane2_continue_20",
+    "jevs": "unavailable",
+    "filed_comment": 7323460007,
+    "posted_at": "2026-12-01T19:48:08Z",
+    "push_range_draft": "8544b5a..e5acd85"
+  }
+}
