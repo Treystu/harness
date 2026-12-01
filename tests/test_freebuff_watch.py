@@ -3853,3 +3853,13 @@ class SensorHoldReleaseTests(unittest.TestCase):
         probe.assert_not_called()
         clear.assert_not_called()
         self.assertIsNone(recorded)
+
+    def test_a_store_only_sensor_hold_is_named_and_probed(self):
+        from scripts import windows_freebuff_watch as watch
+        # R3 keeps a terminal hold in the store too, so the refusal is the only
+        # record when no hold-*.json marker exists (measured 22:01:10Z, 29x).
+        hold = watch.sensor_hold_from_refusal(
+            "terminal HELD (ui-unreadable:control-row-unattributed)")
+        self.assertEqual(hold.get("fingerprint"), "ui-unreadable:control-row-unattributed")
+        self.assertEqual(watch.sensor_hold_from_refusal("terminal HELD (bind:no session of record)"), {})
+        self.assertEqual(watch.sensor_hold_from_refusal("a live claim held by another claimant"), {})

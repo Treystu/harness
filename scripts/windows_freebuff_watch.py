@@ -2083,6 +2083,25 @@ def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
     return True
 
 
+def sensor_hold_from_refusal(reason):
+    """The hold a store refusal names, as a hold record, when it is sensor-class.
+
+    R3 put a terminal hold in the store as well as on disk, so a duty can be
+    refused with "terminal HELD (ui-unreadable:...)" while no ``hold-*.json``
+    marker exists. Measured 2026-12-01T22:01:10Z: `dyn-7304230745-315608d2`
+    reached 29 refusals with no probe, because the release path only looked at
+    the marker file.
+    """
+    text = str(reason or "")
+    marker = "terminal HELD ("
+    if marker not in text:
+        return {}
+    inner = text.split(marker, 1)[1].rsplit(")", 1)[0].strip()
+    if not inner.startswith(SENSOR_HOLD_PREFIX):
+        return {}
+    return {"fingerprint": inner}
+
+
 def poll_sleep_violations(known, *, limit=3):
     """File every capped in-turn wait once, from the guard's own marker.
 
@@ -3753,6 +3772,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # R3: the store's lease is the claim. A terminal HELD or another
         # claimant's live lease refuses here, before the claim file exists.
         claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
+        if not claimed_ok:
+            # F-HOLD-RELEASE-01: the hold may live only in the store (R3), with
+            # no marker file. If the refusal names a sensor-class reading, probe
+            # it and retry the claim once when the fresh read reads.
+            store_hold = sensor_hold_from_refusal(claimed_why)
+            if store_hold and release_sensor_hold_if_reads(state_dir, item, thread, store_hold):
+                claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
         if not claimed_ok:
             if refusal_first:
                 issue_comment(
