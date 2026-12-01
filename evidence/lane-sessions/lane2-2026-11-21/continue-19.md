@@ -92,3 +92,14 @@ ruling.
 - Push 1: `f9aee8e..affe7ab` (draft body), exit 0.
 - Push 2 carries this receipt, the gate output and the exact filed body; its
   range is appended below by the commit that adds that line.
+
+## 7. Push result
+
+```
+f9aee8e..affe7ab   draft body                       exit 0
+affe7ab..672c71e   gate output, exact filed body, receipt   exit 0
+```
+
+Remote head after both pushes: `672c71e4642f8487257dffa7a6201bd52624907b`,
+equal to local at the time; this commit adds only this note and is pushed on the
+same branch.
