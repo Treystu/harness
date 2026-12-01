@@ -2484,7 +2484,16 @@ def retry_ready(marker):
     """
     if marker.get("ready"):
         return True
-    armed_at = marker.get("armed_at") or ""
+    # The runtime writes ``rearmed_at`` on the re-arm markers it creates, and
+    # this gate read only ``armed_at`` - so the cooldown never engaged and a
+    # re-armed duty claimed on EVERY tick. Measured 2026-12-01: duty
+    # 7266941551 (marker state "held", rearmed_at 2026-11-30T02:22:39Z) was
+    # re-executed each tick and parked on the same terminal surface ("the exact
+    # pinned session route is required"), so claims never moved (32 -> 32) and
+    # every later duty - including 7305558847 - was starved behind it. Either
+    # key is the arm time; a marker with neither still claims, because that is
+    # the "ready" case above and not this one.
+    armed_at = marker.get("armed_at") or marker.get("rearmed_at") or ""
     if not armed_at:
         return True
     return (datetime.now(timezone.utc) - _parse_iso(armed_at)).total_seconds() >= RETRY_COOLDOWN_SECONDS
