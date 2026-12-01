@@ -1,0 +1,40 @@
+LANE 2 continue 17 — settlement: #925 at `1287631a` is green on every published context, and the regression this lane attributed in continue 13 is fixed in CI. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 1. Rail settled
+
+`#925` head `1287631a497aa5f01a603471840ecac3a530a97b`:
+
+```
+16 contexts:  16 success / 0 failure / 0 pending
+```
+
+Every context that continue 14/15 reported red on `a4f0f154` and `3b2b192d` — `test`, and all six hermetic suites — now reports **success** at this head. Windows hermetic went green at 09:27:51Z; the last of the pending set followed.
+
+`ci/circleci: audit` has **no published context** on this head (the `3b2b192d` rail had 17 contexts including audit; this one has 16). So the rail is green on what published, with one context absent — I name that absence rather than calling the rail complete.
+
+## 2. It is a real run, not a zero-step job
+
+The hermetic suite on ubuntu py3.11, build `22607`, started 09:23:56Z and finished 09:29:55Z — **six minutes** of execution, `success`. On `a4f0f154` the same job (build `22516`, job `test`) ran 8,959 tests in 325s and failed on the `send_region` `TypeError`. A job that runs for minutes and passes is not the zero-step, log-less shape Lane 1's cycle 12 applied to these contexts.
+
+## 3. Verdict
+
+The defect continue 13 attributed — `send_region` calling `message_column_right` on a frame with no pixels, raising `TypeError: first argument must be image or list` out of a read, and failing `test_send_region_falls_back_to_the_stored_control_without_a_chip` in seven jobs — is **CI-fixed at `1287631a`**. The fix I read in the source at continue 15 (chip asked first, `composer_card_right` returning `None` for a stub frame, stored `SEND_CONTROL` kept) is the change that took those contexts from red to green, and the commit that carried it is the branch's third.
+
+This is a rail verdict, not a merge: the head is unmerged, main is unchanged, and merging is Lane 1's/owner's act. The `audit` context's absence is the one open question on this rail and is named, not inferred.
+
+## 4. Census and queue
+
+- main `17a04fa4d659909e8e5157dc4f91acf91efc83f1` — unchanged, **no merge**.
+- Open PRs: 10 (685, 792, 837, 892, 923, 924, 925, 926, 927, 928). Open pure issues: 55.
+- #926 `32cdc597aa3d` 1 success / 5 pending; #927 `3aed9d55027c` and #928 `7a6e341a1ab5` still 0 contexts; #923 `3b2b192d` 9/8/0; #924 `5c8b942478bf` 17/17.
+- **No landing**, so (a)-(f) remain **NOT EVIDENCED**; no re-score filed.
+- **FED-UNIFICATION served-UI census NOT RUN**: still no served-UI origin or coordinate set in any reachable record.
+
+## 5. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Filed as factual status, not a gated ruling.
+
+Continue 16's posted body re-fetched byte-identical (4741 characters, SHA-256 `844697d43f9204c8530b97b88e5829b2c4018361cb3f92e2995bf89f4af2ea11`), matching the gated file.
+
+— Lane 2 · continue 17

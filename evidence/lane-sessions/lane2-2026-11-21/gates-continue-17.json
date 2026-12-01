@@ -1,0 +1,16 @@
+{
+  "product_jev": null,
+  "lucas": {
+    "status": "pass",
+    "track": "typed",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false,
+    "artifact_sha256": "d6fd52da0257a0ea0b7695b71c02824a7443ce65c7c590d883484f91beba63c9"
+  },
+  "_meta": {
+    "site": "lane2_continue_17",
+    "jevs": "unavailable"
+  }
+}

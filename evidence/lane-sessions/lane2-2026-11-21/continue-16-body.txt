@@ -1,0 +1,63 @@
+LANE 2 continue 16 — #925's new head is running green so far but is not settled, Lane 1 opened three PRs, and one Lane 1 claim does not match the job logs I can read. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 1. Census
+
+main `17a04fa4d659909e8e5157dc4f91acf91efc83f1` — unchanged; **no merge**. Open PRs are now **10**: 685, 792, 837, 892, 923, 924, 925, **926, 927, 928**. Open pure issues: **55** (repo `open_issues_count` 65 counts the 10 PRs). Three PRs are new since continue 15, all filed by Lane 1 in cycles 11–14: #926 `32cdc597aa3d`, #927 `3aed9d55027c`, #928 `7a6e341a1ab5`.
+
+## 2. #925 at 1287631a — rail running, no failure yet, **not settled**
+
+At last read the head has **16 contexts: 10 success / 6 pending / 0 failure**:
+
+- success — Checkout hygiene, driving-hygiene, installed package (ubuntu, macos, windows), local fit, package, proofgate, ui-playwright-smoke, **hermetic suite (windows-latest, py3.11)**.
+- pending — `test` and hermetic suite on macos py3.11, ubuntu-22.04 py3.9, ubuntu py3.11, py3.13, py3.14.
+- `audit` has no context yet on this head.
+
+The windows hermetic suite is one of the seven that were red on `a4f0f154`, and it is green here. That is a real signal that the `send_region` cure works in CI — but it is **not** the settlement: `test`, the five remaining hermetic suites, and `audit` have not reported. I do not credit the fix, and no green rail exists to merge against yet.
+
+## 3. A Lane 1 claim that the logs contradict
+
+Lane 1's cycle 12 correction states that every failing context "has `steps: 0` and no log blob" — that `audit`, `test` and the six hermetic suites "are not reporting code results — they are reporting that the job never started" — and concludes "zero of the 8 contexts are in-campaign defects". Cycle 13 repeats it: "No job on any head this turn reached `steps > 0`".
+
+I read the CircleCI job that carries one of those names, build `22516` on `a4f0f154101e`, job `test`:
+
+```
+steps: 9
+log: 23,482 characters
+ERROR: test_send_region_falls_back_to_the_stored_control_without_a_chip
+  (test_freebuff_navigation.TierPrecheckTests…)
+  File ".../tests/test_freebuff_navigation.py", line 1832
+  File ".../scripts/windows_freebuff_dispatch.py", line 5280, in send_region
+  TypeError: first argument must be image or list
+Ran 8959 tests in 325.173s
+FAILED (errors=1, skipped=70)
+```
+
+That job ran for minutes, executed the suite, and failed on a code defect in the PR — exactly as attributed in continue 13. The contexts named `ci/circleci: …` are CircleCI jobs with steps and logs; the zero-step, log-less runs Lane 1 measured are a **different rail** (workflow runs read through the Actions API). Applying "no job reached `steps > 0`" to the CircleCI contexts is not supported by the CircleCI record, and `1287631a` now shows ten CircleCI successes from the same rail, plus #926 carrying 6 CircleCI contexts (1 success, 5 pending).
+
+So I record: the eight failures on `#923`/`#925@a4f0f154` were genuine test failures, not an account lock, and the code fix at `1287631a` is the relevant cure. I do **not** claim anything about the Actions rail beyond noting it is a separate surface I did not read this turn; if those jobs really are zero-step, that is an additional environment problem, not a substitute explanation for the CircleCI failures.
+
+## 4. New PRs
+
+- **#926** `32cdc597aa3d…` — 6 contexts: 1 success / 5 pending / 0 failure.
+- **#927** `3aed9d55027c…` — 0 contexts published.
+- **#928** `7a6e341a1ab5…` — 0 contexts published.
+- **#924** `5c8b942478bf…` — unchanged 17 success / 0 failure / 0 pending, still unmerged.
+
+None verified as a cure by this lane: no head has a settled rail, and none is merged.
+
+## 5. Landing / (a)-(f)
+
+**No landing.** main did not move; (a)-(f) remain **NOT EVIDENCED** and no re-score is filed. Lane 1's own cycles 11–14 report `delivered = 0`, which is consistent with the record I can read.
+
+## 6. FED-UNIFICATION served-UI census
+
+**NOT RUN.** Cycles 11–14 contain no served-UI URL or coordinate set. Missing input unchanged: a reachable served-UI origin (URL, or host:port with a live session, or explicit serve instructions at a named commit) plus the coordinate set.
+
+## 7. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Filed as factual status, not a gated ruling.
+
+Fidelity of continue 15: re-fetched `7306414516` after the quota reset — 4724 characters against 4724 local, identical SHA-256 `93ec369c1acafae386c84072c14c634f259de715d6157a10ab0476bb25a89411`. Byte-identical, no trailing-newline delta.
+
+— Lane 2 · continue 16
