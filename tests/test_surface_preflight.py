@@ -17,6 +17,7 @@ read as mid-turn too.
 import itertools
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -580,14 +581,23 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(caught.exception.check, "surface-unstable")
             instance.prepare_draft.assert_not_called()
 
-    def test_an_absent_control_is_named(self):
+    def test_an_absent_control_on_an_empty_row_is_the_arrow_free_surface(self):
+        """item 12 step 3b (#295): an arrow that is not painted cannot be required.
+
+        Measured 2026-12-01 on the live 1920x1140 window: an empty composer with
+        the control reading `absent` (warm=0) is exactly the frame two duties
+        died on. The send is the Return key, so an empty row that repeats is the
+        whole preflight - but a single read is still not a verified surface, and
+        an absent control over an occupied row still refuses.
+        """
+        reading = dispatch.surface_reading(frame_with_warm(0), "")
+        reading["row_sha256"] = "row"
         with tempfile.TemporaryDirectory() as folder:
-            reading = dispatch.surface_reading(frame_with_warm(0), "")
-            reading["row_sha256"] = "row"
-            instance = self._instance(folder, [reading])
-            with self.assertRaises(dispatch.UIUnreadable) as caught:
-                instance.surface_preflight(budget=0.01, poll=0)
-            self.assertEqual(caught.exception.check, "send-control-unreadable")
+            instance = self._instance(folder, [reading, dict(reading)])
+            receipt = instance.surface_preflight(budget=5.0, poll=0)
+            self.assertEqual(receipt["state"], "surface-verified-arrow-free")
+            self.assertEqual(receipt["probes"], 2)
+            instance.prepare_draft.assert_not_called()
 
     def test_occupied_text_is_named(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -799,6 +809,83 @@ class RefusalTaxonomyTests(unittest.TestCase):
                 instance.surface_preflight(budget=0.01, poll=0)
             self.assertEqual(caught.exception.check, "composer-not-empty")
             self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+
+
+class ArrowFreeSubmitTests(unittest.TestCase):
+    """item 12 step 3b (#295): an invisible arrow is not a condition of a send.
+
+    Measured 2026-12-01 on the live 1920x1140 window: the composer is empty and
+    the send control reads `absent` (warm=0) on two duties in the same hour, so
+    the old preflight refused every one of them by name. The submission is the
+    Return key - the channel queue_submit already proved on this renderer - and
+    the arrow is recorded as evidence, never required.
+    """
+
+    def _instance(self, folder, readings):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: frame_with_warm(0)
+        queue = list(readings)
+        instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
+        instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
+        instance.read_lines = Mock(return_value=[])
+        return instance
+
+    def _empty(self, row="row"):
+        reading = dispatch.surface_reading(frame_with_warm(0), "")
+        reading["row_sha256"] = row
+        return reading
+
+    def test_an_empty_row_with_an_unreadable_control_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._empty(), self._empty()])
+            instance.prepare_draft = Mock()
+            seen = {}
+            instance.send_draft = Mock(side_effect=lambda: seen.update(
+                arrow_free=getattr(instance, "_arrow_free_submit", False)))
+            instance.deliver_when_free(wait_seconds=5, poll=0)
+            instance.prepare_draft.assert_called_once()
+            instance.send_draft.assert_called_once()
+            self.assertTrue(seen.get("arrow_free"))
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified-arrow-free")
+            self.assertEqual(receipt["reading"]["control"], "absent")
+            # The mode is per delivery: the next one must prove its own surface.
+            self.assertFalse(instance._arrow_free_submit)
+
+    def test_an_arrow_free_send_does_not_demand_the_outline(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.yes = Mock()
+        blank = frame_with_warm(0)
+        self.assertIsNone(instance.send_arrow_point(blank, (0, 0, 10, 10), arrow_free=True))
+        instance.yes.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            instance.send_arrow_point(blank, (0, 0, 10, 10), arrow_free=False)
+
+    def test_the_sender_submits_with_return_when_the_parameters_say_so(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.thread = "thread"
+        instance.text = "mission"
+        instance.standing = False
+        instance.audit = Mock()
+        instance.click = Mock()
+        instance.send_deadline = time.monotonic() + 60
+        blank = frame_with_warm(0)
+        instance.frame = lambda step: blank
+        occupied = dispatch.surface_reading(blank, "continue in full")
+        empty = dispatch.surface_reading(blank, "")
+        readings = [occupied, empty]
+        instance.measure_surface = lambda frame: dict(readings.pop(0) if readings else empty)
+        with patch.object(dispatch.osal, "_WindowsInputApi") as api:
+            api.return_value.type_text = Mock()
+            instance.send("send", {"thread": "thread", "text": "mission",
+                                   "submit": "return-key", "point": [1, 1],
+                                   "size": [1800, 1131]})
+            api.return_value.type_text.assert_called_once_with("\n")
+        instance.click.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -1624,6 +1624,28 @@ class Dispatch:
             self.audit.append("escalation", step_id="send-window-reanchor",
                               reason="the executor's identity pass outlasted the window; the composer re-read unchanged")
             self.send_deadline = time.monotonic() + 60
+        if (params.get("submit") == "return-key"
+                or getattr(self, "_arrow_free_submit", False)):
+            # item 12 step 3b: submit with the Return key and verify by the
+            # composer reading empty again - the same two facts queue_submit
+            # accepts, and the only ones available when the arrow is invisible.
+            keyboard = osal._WindowsInputApi()
+            keyboard.type_text("\n")
+            submit_deadline = time.monotonic() + 8.0
+            submit_probes = 1
+            last = self.measure_surface(self.frame("arrow-free-submit-before"))
+            while time.monotonic() < submit_deadline:
+                time.sleep(0.5)
+                last = self.measure_surface(self.frame("arrow-free-submit-verify"))
+                submit_probes += 1
+                if last.get("composer") == "empty":
+                    self.audit.append("verification", step_id="arrow-free-submit",
+                                      state="sent", probes=submit_probes,
+                                      warm=last.get("warm"),
+                                      at=datetime.now(timezone.utc).isoformat())
+                    return None
+            raise RuntimeError("the Return-key submit left the composer occupied; "
+                               "no send was verified")
         self.click(action, params)
 
     def query(self, action, params):
@@ -4045,6 +4067,32 @@ class Dispatch:
                                   probes=probes, warm=reading["warm"],
                                   placeholder=reading.get("placeholder"))
                 return receipt
+            if (previous is not None
+                    and reading["control"] == "absent"
+                    and reading["composer"] == "empty"
+                    and previous["control"] == "absent"
+                    and previous["composer"] == "empty"
+                    and previous["row_sha256"] == reading["row_sha256"]):
+                # item 12 step 3b (#295): the send control is not readable on
+                # this renderer - measured 2026-12-01 with warm=0 on two duties
+                # at once - and a control that cannot be seen cannot be required
+                # before a send. The submission is the Return key on the
+                # composer's own keyboard channel, the one queue_submit already
+                # proved on this renderer, so an empty composer row that repeats
+                # across two reads is the whole preflight. The unreadable arrow
+                # is recorded as evidence, never as a condition of the send.
+                receipt = {"state": "surface-verified-arrow-free", "probes": probes,
+                           "budget_seconds": budget, "reading": reading,
+                           "at": datetime.now(timezone.utc).isoformat()}
+                self._surface_record("surface-receipt.json", receipt)
+                self.audit.append("verification", step_id="surface-verified-arrow-free",
+                                  probes=probes, warm=reading["warm"],
+                                  placeholder=reading.get("placeholder"),
+                                  submit="return-key",
+                                  reason="the send control is unreadable; the submit "
+                                         "does not depend on it")
+                self._arrow_free_submit = True
+                return receipt
             if (previous is not None and reading["control"] == "arrow"
                     and reading["composer"] == "empty"
                     and previous["control"] == "arrow"
@@ -4126,6 +4174,7 @@ class Dispatch:
         finally:
             self.require_empty_surface = False
             self.queue_ok = False
+            self._arrow_free_submit = False
 
     def own_draft_visible(self, frame=None):
         """Does the input hold a window of this dispatch's own approved text?"""
@@ -5297,6 +5346,41 @@ class Dispatch:
         self.audit.append("verification", step_id="deferred-send", target=self.thread,
                           reason=why)
 
+    def send_arrow_point(self, frame, region, *, arrow_free=False):
+        """The send arrow's own point, or None when the submit is the Return key.
+
+        The arrow's own pixels answer this, and they answer it exactly: the
+        outline is located in the send control's own region. Asking a model
+        first parked a staged, identity-verified draft on a 0.31 guess
+        (measured 2026-11-27, dyn-7229043019), which is the same defect the
+        composer routes already cured. The model is asked only when there is no
+        outline to measure at all.
+
+        ``arrow_free`` is item 12 step 3b (#295): the preflight accepted the
+        surface with the control unreadable (warm=0 on two duties at once,
+        measured 2026-12-01), so the submission is the Return key and the arrow
+        is evidence, never a condition. Demanding the outline here made an
+        arrow-free receipt unreachable - every send still ended on "the verified
+        Send button outline could not be located".
+        """
+        if arrow_free:
+            self.audit.append("verification", step_id="send-arrow-skipped",
+                              region=list(region),
+                              reason="the arrow-free preflight accepted this surface")
+            return None
+        point = _send_arrow_bbox(frame, region=region)
+        if point is None:
+            self.yes("verify-send-arrow", frame,
+                     "Does this image show a white button containing a black upward arrow?",
+                     region=region)
+            point = _send_arrow_bbox(frame, region=region)
+            if point is None:
+                raise RuntimeError("the verified Send button outline could not be located")
+        else:
+            self.audit.append("verification", step_id="send-arrow-outline",
+                              point=list(point)[:2], source="the send control's own pixels")
+        return point
+
     def send_draft(self):
         pointer = self.text == DISK_POINTER
         operation = "steer" if pointer else "send"
@@ -5344,17 +5428,9 @@ class Dispatch:
         # (measured 2026-11-27, dyn-7229043019), which is the same defect the
         # composer routes already cured. The model is asked only when there is no
         # outline to measure at all.
-        point = _send_arrow_bbox(frame, region=region)
-        if point is None:
-            self.yes("verify-send-arrow", frame,
-                     "Does this image show a white button containing a black upward arrow?",
-                     region=region)
-            point = _send_arrow_bbox(frame, region=region)
-            if point is None:
-                raise RuntimeError("the verified Send button outline could not be located")
-        else:
-            self.audit.append("verification", step_id="send-arrow-outline",
-                              point=list(point)[:2], source="the send control's own pixels")
+        point = self.send_arrow_point(
+            frame, region,
+            arrow_free=bool(getattr(self, "_arrow_free_submit", False)))
         if pointer:
             control = f"{self.label} queue arrow"
             send_text = self.text
@@ -5366,6 +5442,11 @@ class Dispatch:
             send_text = self.text
         params = {"thread": self.thread, "text": send_text, "control": control,
                   "point": point, "size": list(frame.size)}
+        if getattr(self, "_arrow_free_submit", False):
+            # The send runs in its own child process, so the preflight's flag
+            # does not travel with it: the submit mode is part of the approved
+            # parameters instead of instance state.
+            params["submit"] = "return-key"
         self.require_foreground()
         if self.thread in BURN_SESSIONS or self.thread == SCM_THREAD:
             # Identity, not the route alone: a dead accessibility tree must not
