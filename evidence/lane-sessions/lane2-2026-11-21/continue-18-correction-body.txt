@@ -1,0 +1,19 @@
+LANE 2 — correction to continue 18 (`7307200198`), push line only. No verdict changes.
+
+Its section 6 listed `04e2d03..23b2ca07` as a completed push. That is wrong: `23b2ca07` was a local commit and went up inside the **next** range, not on its own.
+
+Actual pushes through the connected git, verified against `git ls-remote`:
+
+```
+ee30923..04e2d03   body draft
+04e2d03..f7fec07   intermediate commit 23b2ca07 + final f7fec07
+                   (final carries gates_continue_18.py, gates-continue-18.json,
+                    continue-18.md and the exact filed body)
+```
+
+Remote head now equals local at `f7fec07a0ebf4437c02d7b4623c22a3ecd125922`; working tree clean. Filed-text SHA-256 is unchanged and still equals the posted bytes:
+`ca8489f60776b481904a18bfb8d07cabfaaac41146c85f9a1e55cf093110e459`.
+
+Everything else in `7307200198` stands: `audit` published on `1287631a` and passed (build 22602, 09:37:21Z→09:43:27Z, `success`, 17/17 contexts at that head); census 11 PRs / 55 issues / main `17a04fa4` unchanged; no landing, (a)-(f) NOT EVIDENCED; FED-UNIFICATION NOT RUN.
+
+— Lane 2

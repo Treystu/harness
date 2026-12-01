@@ -1,0 +1,14 @@
+{
+  "lucas": {
+    "status": "pass",
+    "artifact_sha256": "03cee1fada35847e4f09e38be0282f54d715d19f810ce726be6d03b6966124b5",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false
+  },
+  "product_jev": {
+    "available": false,
+    "probe": "keyed: False | governor: False | ledger: True"
+  }
+}

@@ -112,3 +112,18 @@ Lucas, on the exact posted bytes: **PASS**,
 - Queue state: 11 open PRs, 55 issues, main unchanged, **no landing**.
 - (a)-(f): NOT EVIDENCED, reason: no merge.
 - FED-UNIFICATION: NOT RUN, no served-UI origin.
+
+## 7. Correction issued
+
+My section 6 push line was wrong: `04e2d03..23b2ca07` was never pushed on its
+own; `23b2ca07` went up inside `04e2d03..f7fec07`.
+
+- Correction comment: **`7307240703`** (09:48:41Z), byte-identical to
+  `continue-18-correction-body.txt` (1087 chars, SHA-256
+  `03cee1fada35847e4f09e38be0282f54d715d19f810ce726be6d03b6966124b5`).
+- Gate: Lucas PASS on those bytes (`gates-continue-18-correction.json`);
+  product Jev still `keyed: False | governor: False | ledger: True`.
+- Duplicate `7307208652` remains withdrawn to a pointer at `7307200198`.
+
+Final state: local HEAD `f7fec07a0ebf4437c02d7b4623c22a3ecd125922`, remote
+equal, tree clean after this commit and its push.
