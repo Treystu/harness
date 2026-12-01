@@ -100,6 +100,15 @@ class CapturedFrameTests(unittest.TestCase):
         self.assertTrue(dispatch.Dispatch.stop_visible(frame))
         self.assertEqual(dispatch.control_state(frame), ("running", 1231))
 
+    def test_the_live_send_target_without_a_chip_stays_inside_the_card(self):
+        frame = self._frame(LIVE_FRAME)
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.locate_chip = Mock(return_value=None)
+        left, _, right, _ = instance.send_region(frame)
+        self.assertLessEqual(right, dispatch.composer_card_edge(frame))
+        self.assertGreaterEqual(left, dispatch.composer_card_edge(frame) - 200)
+
     def test_the_legacy_send_target_uses_the_measured_column(self):
         frame = self._frame(LEGACY_FRAME)
         column = dispatch.message_column_right(frame)

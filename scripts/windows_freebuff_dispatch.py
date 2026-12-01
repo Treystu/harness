@@ -5277,15 +5277,21 @@ class Dispatch:
         built outside the card - measured 2026-12-01, the full-width fallback put
         it at 1849 on a 1920 window whose card ends at 1595.
         """
-        column = message_column_right(frame)
         located = self.locate_chip(frame)
         if located is None:
-            region = send_control_region(column, (0, control_region(frame)[1]))
+            # No chip to hang the row on: the card's own edge is the only
+            # measurement, and a frame that cannot be measured (a stub, a closed
+            # window) keeps the stored control instead of guessing one from the
+            # frame's width.
+            right = composer_card_right(frame)
+            if right is None:
+                return SEND_CONTROL
+            region = send_control_region(right, (0, control_region(frame)[1]))
             self.audit.append("verification", step_id="send-control-region",
                               region=list(region),
                               source="the card edge without a model chip")
             return region
-        region = send_control_region(column, located[1])
+        region = send_control_region(message_column_right(frame), located[1])
         self.audit.append("verification", step_id="send-control-region",
                           region=list(region), source="the composer's control row")
         return region
