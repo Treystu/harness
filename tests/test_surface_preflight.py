@@ -580,14 +580,23 @@ class PreflightRefusalTests(unittest.TestCase):
             self.assertEqual(caught.exception.check, "surface-unstable")
             instance.prepare_draft.assert_not_called()
 
-    def test_an_absent_control_is_named(self):
+    def test_an_absent_control_on_an_empty_row_is_the_arrow_free_surface(self):
+        """The ordered item-12 cure: an absent arrow submits with Return.
+
+        Measured 2026-12-01 on the live 1920x1140 window: an empty composer with
+        the control reading `absent` (warm=0) is exactly the frame two duties
+        died on. The send is the Return key, so an empty row that repeats is the
+        whole preflight - but a single read is still not a verified surface, and
+        a running control is never admitted here (it stays `lane-in-turn`).
+        """
+        reading = dispatch.surface_reading(frame_with_warm(0), "")
+        reading["row_sha256"] = "row"
         with tempfile.TemporaryDirectory() as folder:
-            reading = dispatch.surface_reading(frame_with_warm(0), "")
-            reading["row_sha256"] = "row"
-            instance = self._instance(folder, [reading])
-            with self.assertRaises(dispatch.UIUnreadable) as caught:
-                instance.surface_preflight(budget=0.01, poll=0)
-            self.assertEqual(caught.exception.check, "send-control-unreadable")
+            instance = self._instance(folder, [reading, dict(reading)])
+            receipt = instance.surface_preflight(budget=5.0, poll=0)
+            self.assertEqual(receipt["state"], "surface-verified-arrow-free")
+            self.assertEqual(receipt["probes"], 2)
+            instance.prepare_draft.assert_not_called()
 
     def test_occupied_text_is_named(self):
         with tempfile.TemporaryDirectory() as folder:

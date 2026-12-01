@@ -4067,8 +4067,9 @@ class Dispatch:
                                   placeholder=reading.get("placeholder"))
                 return receipt
             if (previous is not None
-                    and reading["control"] != "arrow"
+                    and reading["control"] == "absent"
                     and reading["composer"] == "empty"
+                    and previous["control"] == "absent"
                     and previous["composer"] == "empty"
                     and previous["row_sha256"] == reading["row_sha256"]):
                 # item 12 step 3b (#295): the send control is not readable on
