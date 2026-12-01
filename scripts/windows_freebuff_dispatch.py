@@ -823,18 +823,19 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
 
 
 def restart_composer_action(route, standing):
-    """The owner's two-branch composer ruling for a restart (c.7253161952).
+    """F-COMPOSER-DRAFT-01: only this lane's own staged text may be sent.
 
-    Branch A: the composer holds text valid for this lane (``staged``) - it is
-    sent as-is; the continuation is not typed over it. Branch B: any other text
-    at a restart is relayed verbatim, cleared, and replaced with the run's
-    continuation text, and the restart still fires. A one-shot (non-standing)
-    run keeps the preserve/refuse behaviour: the ruling governs restarts.
+    ``staged`` is text valid for this lane, and it is sent as-is; the
+    continuation is never typed over it. Every other reading (``foreign``) is
+    text this dispatch did not write - an owner draft or any unrecognized
+    content - so it is relayed verbatim and left byte-identical: no clear, no
+    overwrite, no typing. The duty defers instead of parking, because a park is
+    not a lawful outcome of a foreign-text frame.
     """
     if route == "staged":
         return "send-as-is"
-    if route == "foreign" and standing:
-        return "replace-and-send"
+    if route == "foreign":
+        return "preserve"
     return "refuse"
 
 
@@ -5659,6 +5660,7 @@ class Dispatch:
         return "foreign"
 
     def prepare_draft(self):
+        self.foreign_preserved = ""
         if not getattr(self, "recovering", False):
             self.reestablish_if_reloaded("prepare")
         frame = self.settle_view("lane1-before-draft")
@@ -5744,91 +5746,31 @@ class Dispatch:
                             ghost_preview=norm_written[:80],
                         )
                         route = "empty"
-                if route == "foreign" and composer_text_verdict(" ".join(written)) == "machine":
-                    # A1 ruling 2026-11-26 (#684 c.7208601549): unrecognizable
-                    # machine text is not an owner draft. Relay it verbatim FIRST,
-                    # then dismiss it and keep steering - never park on it.
-                    self.relay_composer_text(written, frame)
-                    # The clear posts WM_CHAR backspaces to the renderer a CLICK
-                    # established. With text already in the composer this route
-                    # never clicked, so the renderer was unknown and the clear
-                    # refused (measured 2026-11-27, dyn-7228279746: "the verified
-                    # composer renderer is no longer available" immediately
-                    # before the clear). Focus it exactly as the typing route
-                    # does, then clear.
-                    left, top, right, bottom = input_region
-                    self.act("focus-machine-composer", CLICK,
-                             {"control": f"{self.label} composer",
-                              "point": [round((left + right) / 2), round((top + bottom) / 2)],
-                              "size": list(frame.size)})
-                    time.sleep(0.2)
-                    self.act("clear-machine-composer", CLEAR,
-                             {"control": f"{self.label} composer"})
-                    time.sleep(1.0)
-                    frame = self.frame("lane1-composer-cleared")
-                    leftover = self.read_lines("composer-cleared-readback", frame,
-                                               input_region)
-                    # Emptiness, not text class: an empty composer shows its own
-                    # placeholder, which the machine-text rule also labels
-                    # - that is how a cleared composer was read as "survived".
-                    empty, leftover_text, _ = composer_empty_reading(leftover)
-                    if not empty:
-                        raise RuntimeError(
-                            "composer-clear-refused: the machine text survived the clear "
-                            f"({leftover_text[:120]!r})") from None
-                    self.audit.append(
-                        "verification", step_id="composer-machine-text-replaced",
-                        relayed=self._norm(" ".join(written))[:120],
-                        source="owner ruling 7208601549: replace and continue")
-                    try:
-                        point = self.locate_exact_text(
-                            "locate-empty-placeholder", frame, placeholder,
-                            (646, 950, 1260, 1014))
-                    except RuntimeError:
-                        left, top, right, bottom = input_region
-                        point = [(left + right) // 2, (top + bottom) // 2]
-                    route = "placeholder"
-                if route == "foreign" and restart_composer_action(
-                        route, getattr(self, "standing", False)) == "replace-and-send":
-                    # OWNER RULING 2026-11-28 22:31 HST (#295 c.7253161952):
-                    # pre-existing composer text never blocks a restart. Branch
-                    # A (route == "staged", this lane's valid text) sends as-is
-                    # above; anything else is Branch B: relay the text VERBATIM
-                    # into the restart log, clear the composer, type the run's
-                    # continuation text (the registered standing prompt for a
-                    # fallback restart), and send. The branch is recorded every
-                    # time, so this park class cannot recur.
+                if (route == "foreign"
+                        and restart_composer_action(
+                            route, getattr(self, "standing", False)) == "preserve"):
+                    # F-COMPOSER-DRAFT-01 (#844 c.7318471987, 16:55:50Z): the
+                    # pre-cure path relayed this text, focused the composer, ran
+                    # select-all/delete and typed the continuation over it. The
+                    # clear refused and the restart parked. Text this dispatch
+                    # did not write - an owner draft or any unrecognized content
+                    # - is never cleared, overwritten or staged over. Relay it
+                    # verbatim, leave it byte-identical, and defer: a park is
+                    # not a lawful outcome of a foreign-text frame, and the duty
+                    # stays owed for the next still tick.
                     relayed = self.relay_composer_text(written, frame)
-                    left, top, right, bottom = input_region
-                    self.act("focus-foreign-composer", CLICK,
-                             {"control": f"{self.label} composer",
-                              "point": [round((left + right) / 2), round((top + bottom) / 2)],
-                              "size": list(frame.size)})
-                    time.sleep(0.2)
-                    # The clear rides the same executor route the machine-text
-                    # branch proved: the focus click above binds the renderer,
-                    # and CLEAR runs the G6 focus/delete/read-back there. Calling
-                    # clear_composer() directly had no renderer to post to when
-                    # nothing had clicked yet (CI test run, 2026-11-29).
-                    self.act("clear-foreign-composer", CLEAR,
-                             {"control": f"{self.label} composer"})
+                    reading = self._norm(" ".join(written))[:120]
+                    self.foreign_preserved = reading
                     self.audit.append(
-                        "verification", step_id="composer-foreign-replaced",
-                        branch="B", relayed=str(relayed)[:120],
-                        replacement=self._norm(self.text)[:120],
-                        source="owner ruling c.7253161952: text never blocks a restart")
-                    try:
-                        point = self.locate_exact_text(
-                            "locate-empty-placeholder", frame, placeholder,
-                            (646, 950, 1260, 1014))
-                    except RuntimeError:
-                        point = [round((left + right) / 2), round((top + bottom) / 2)]
-                    route = "placeholder"
-                if route == "foreign":
-                    raise RuntimeError(
-                        "composer-route: the composer holds a foreign draft, not "
-                        f"{self.text!r}; not typing over it "
-                        f"({self._norm(' '.join(written))[:120]!r})") from None
+                        "verification", step_id="composer-foreign-preserved",
+                        branch="preserve", relayed=str(relayed)[:120],
+                        reading=reading, characters=len(reading),
+                        source="F-COMPOSER-DRAFT-01: text this dispatch did not "
+                               "write is never cleared, overwritten or typed over")
+                    raise Deferred(
+                        "composer-foreign-preserved: the composer holds text this "
+                        f"dispatch did not write ({reading!r}); it was relayed and "
+                        "left byte-identical - nothing was cleared or typed")
             if route is None:
                 route = self.choose("composer-route", frame,
                                 "Read the controls in this composer screenshot. Which is visible?", {

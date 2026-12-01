@@ -2298,9 +2298,9 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
 
-        # 2. Genuine foreign draft at a restart (owner ruling c.7253161952):
-        # Branch B - relay verbatim, clear, replace with the continuation, and
-        # continue to send. The old preserve-and-send-only handoff is gone.
+        # 2. Genuine foreign draft (F-COMPOSER-DRAFT-01): relay verbatim and
+        # preserve byte-identical. No clear, no typing over it; the duty defers
+        # instead of parking. The old Branch B replace path is gone.
         d2 = object.__new__(Dispatch)
         d2.recovering = False
         d2.scoped_input = True
@@ -2324,15 +2324,14 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
         with patch.object(dispatch.time, "sleep"):
-            d2.prepare_draft()
+            with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
+                d2.prepare_draft()
         d2.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in d2.act.call_args_list],
-                         ["focus-foreign-composer", "clear-foreign-composer",
-                          "focus-verified-composer", "type-continuation"])
-        branches = [c.kwargs.get("branch") for c in d2.audit.append.call_args_list
-                    if c.kwargs.get("step_id") == "composer-foreign-replaced"]
-        self.assertEqual(branches, ["B"])
-        d2.verify_draft.assert_called_once()
+        self.assertEqual([c.args[0] for c in d2.act.call_args_list], [])
+        preserved = [c.kwargs for c in d2.audit.append.call_args_list
+                     if c.kwargs.get("step_id") == "composer-foreign-preserved"]
+        self.assertEqual(len(preserved), 1)
+        d2.verify_draft.assert_not_called()
 
     def test_poll_dynamic_dispatches_routes_antigravity_when_calibrated(self):
         now = datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)
