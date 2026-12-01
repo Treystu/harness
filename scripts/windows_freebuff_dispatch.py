@@ -1624,6 +1624,27 @@ class Dispatch:
             self.audit.append("escalation", step_id="send-window-reanchor",
                               reason="the executor's identity pass outlasted the window; the composer re-read unchanged")
             self.send_deadline = time.monotonic() + 60
+        if getattr(self, "_arrow_free_submit", False):
+            # item 12 step 3b: submit with the Return key and verify by the
+            # composer reading empty again - the same two facts queue_submit
+            # accepts, and the only ones available when the arrow is invisible.
+            keyboard = osal._WindowsInputApi()
+            keyboard.type_text("\n")
+            submit_deadline = time.monotonic() + 8.0
+            submit_probes = 1
+            last = self.measure_surface(self.frame("arrow-free-submit-before"))
+            while time.monotonic() < submit_deadline:
+                time.sleep(0.5)
+                last = self.measure_surface(self.frame("arrow-free-submit-verify"))
+                submit_probes += 1
+                if last.get("composer") == "empty":
+                    self.audit.append("verification", step_id="arrow-free-submit",
+                                      state="sent", probes=submit_probes,
+                                      warm=last.get("warm"),
+                                      at=datetime.now(timezone.utc).isoformat())
+                    return None
+            raise RuntimeError("the Return-key submit left the composer occupied; "
+                               "no send was verified")
         self.click(action, params)
 
     def query(self, action, params):
@@ -4044,6 +4065,31 @@ class Dispatch:
                 self.audit.append("verification", step_id="surface-verified-queue",
                                   probes=probes, warm=reading["warm"],
                                   placeholder=reading.get("placeholder"))
+                return receipt
+            if (previous is not None
+                    and reading["control"] != "arrow"
+                    and reading["composer"] == "empty"
+                    and previous["composer"] == "empty"
+                    and previous["row_sha256"] == reading["row_sha256"]):
+                # item 12 step 3b (#295): the send control is not readable on
+                # this renderer - measured 2026-12-01 with warm=0 on two duties
+                # at once - and a control that cannot be seen cannot be required
+                # before a send. The submission is the Return key on the
+                # composer's own keyboard channel, the one queue_submit already
+                # proved on this renderer, so an empty composer row that repeats
+                # across two reads is the whole preflight. The unreadable arrow
+                # is recorded as evidence, never as a condition of the send.
+                receipt = {"state": "surface-verified-arrow-free", "probes": probes,
+                           "budget_seconds": budget, "reading": reading,
+                           "at": datetime.now(timezone.utc).isoformat()}
+                self._surface_record("surface-receipt.json", receipt)
+                self.audit.append("verification", step_id="surface-verified-arrow-free",
+                                  probes=probes, warm=reading["warm"],
+                                  placeholder=reading.get("placeholder"),
+                                  submit="return-key",
+                                  reason="the send control is unreadable; the submit "
+                                         "does not depend on it")
+                self._arrow_free_submit = True
                 return receipt
             if (previous is not None and reading["control"] == "arrow"
                     and reading["composer"] == "empty"
