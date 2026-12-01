@@ -3731,3 +3731,56 @@ class BindBeforeClaimableTests(unittest.TestCase):
         self.assertNotIn("claimable again", joined)
         self.assertIn("blocked-by-bind", joined)
         self.assertIn("9ecc3453", joined)
+
+
+class ClaimBeforeDesktopIdleTests(unittest.TestCase):
+    """F-DESKTOP-IDLE-01: a claim never waits for the owner's desktop.
+
+    Measured 2026-12-01T21:04:38Z: "Vision watch 7093801996 pickup SLA ALERT on
+    #7263199512 / `315608d2`: unclaimed after 170017s (>300s) while waiting for
+    owner desktop idle." A claim is a GitHub ack plus a lease stamp and types
+    nothing, so a busy desktop must hold only the input phase.
+    """
+
+    DISPATCH = {
+        "id": 7263199512, "user": {"id": None},
+        "created_at": "2026-12-01T20:40:00Z",
+        "body": ("RESTART DISPATCH — Lane 1, episode L1-STOP-1099\n"
+                 'Runner action requested: restart with "continue in full".\n'),
+    }
+
+    def test_the_lease_is_taken_before_the_desktop_is_asked_anything(self):
+        from scripts import windows_freebuff_watch as watch
+        now = datetime(2026, 12, 1, 21, 4, tzinfo=timezone.utc)
+        dispatch = dict(self.DISPATCH)
+        dispatch["user"] = {"id": watch.OWNER_ID}
+        claimed, comments = [], []
+
+        def _claim(*args, **kwargs):
+            claimed.append(args)
+            return True, "", False, object()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "api", return_value=[dispatch]), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "execute", Mock()) as execute, \
+                    patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "require_driver_runtime", Mock()), \
+                    patch.object(watch, "lane_prompt", return_value=(
+                        {"text": "continue in full", "sha256": "x", "file": "f",
+                         "lane": "315608d2", "source": "registry"}, False)), \
+                    patch.object(watch, "lane_in_turn", return_value=False), \
+                    patch.object(watch, "heartbeat", Mock()), \
+                    patch.object(watch, "report_stale_pickup", Mock()), \
+                    patch.object(watch, "store_outcome", Mock()), \
+                    patch.object(watch, "store_claim", side_effect=_claim):
+                result = watch.poll_dynamic_dispatches(set(), now=now)
+        self.assertTrue(claimed, "the lease must be taken before desktop_idle is consulted")
+        self.assertEqual(result, "deferred")
+        execute.assert_not_called()
+        self.assertFalse(any("executing now" in text for text in comments),
+                         "a deferred duty never acks as executing")

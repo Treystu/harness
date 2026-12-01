@@ -1441,6 +1441,9 @@ class Dispatch:
             # Name the holder: an unnamed park cannot be resolved from its evidence.
             self.audit.append("escalation", step_id=f"foreground-{attempt}", expected=hwnd,
                               holder=current, holder_detail=self.describe(current))
+            # A standing run never takes the foreground from an owner surface
+            # (the guard is a proof, not a preference); the holder it may
+            # reclaim is a verified transient console.
             if self.standing and not self.transient_holder(current):
                 break
             if not activate_exact(hwnd, self.window.api.foreground):
@@ -1457,7 +1460,12 @@ class Dispatch:
             if time.monotonic() >= deadline:
                 break
         current = self.window.api.foreground()
-        raise RuntimeError(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
+        # F-FOREGROUND-01: measured 2026-12-01T20:53:27Z (identify-scroll-1),
+        # Chrome held the foreground and this raised RuntimeError, which the
+        # runner files as "parked" and the streak reads as a reset. Nothing was
+        # typed and the owner's focus was never taken, so the duty is owed, not
+        # failed: Deferred (rc 75) makes the watch retry on the next still tick.
+        raise Deferred(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
 
     def hold_for_owner(self, step, where):
         """G1: genuine owner input HOLDS the episode; it does not park it.
