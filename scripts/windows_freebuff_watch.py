@@ -3661,17 +3661,20 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 f"dispositioned {_utc_stamp(datetime.now(timezone.utc))})")
             return True
         age_s = _age_seconds(parsed, now)
-        if not desktop_idle():
-            if age_s > 300:
-                report_stale_pickup(known, cid, thread, age_s, "waiting for owner desktop idle")
-            heartbeat(known, "waiting for owner desktop idle", current_evidence())
-            return "deferred"
+        # Mode (d): an external foreground lock (a security prompt, another
+        # app's modal) keeps the one-shot claim unspent; nothing is claimed and
+        # nothing is typed until it clears.
         blocker = foreground_blocker()
         if blocker is not None:
             report_foreground_blocked(known, cid, thread, blocker)
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
             return "deferred"
+        # F-DESKTOP-IDLE-01: measured 2026-12-01T21:04:38Z, duty #7263199512 /
+        # `315608d2` was "unclaimed after 170017s (>300s) while waiting for
+        # owner desktop idle". The claim is a GitHub ack plus a lease stamp and
+        # types nothing, so the desktop is never consulted before it: take the
+        # lease first, then hold only the input phase.
         # R3: the store's lease is the claim. A terminal HELD or another
         # claimant's live lease refuses here, before the claim file exists.
         claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
@@ -3681,6 +3684,18 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     f"Vision watch #{cid} / `{thread}` not claimed: {claimed_why}. "
                     "No input was sent; the duty's state is in the C1 store.")
             continue
+        if not desktop_idle():
+            # The lease was taken, so the claim is proven on this pin; the
+            # input waits. Release it so the next still tick re-claims instead
+            # of stranding the duty on an at-most-once claim file that was
+            # never written.
+            store_outcome(lease, item, "deferred", cid=cid, thread=thread,
+                          detail="desktop busy: lease released, no input sent")
+            if age_s > 300:
+                report_stale_pickup(known, cid, thread, age_s,
+                                    "waiting for owner desktop idle")
+            heartbeat(known, "claimed; waiting for owner desktop idle", current_evidence())
+            return "deferred"
         checkpoint(claim, {"dispatch": cid, "thread": thread, "sha256": parsed["digest"]})
         if isinstance(known, set):
             known.add(claim)

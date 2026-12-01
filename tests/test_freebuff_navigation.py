@@ -2446,3 +2446,38 @@ class RendererBootTransitionTests(unittest.TestCase):
         dispatch.renderer_point.assert_not_called()
         steps = [call.args[0] for call in dispatch.audit.append.call_args_list]
         self.assertNotIn("renderer-stale-boot", steps)
+
+
+class ForegroundDeferTests(unittest.TestCase):
+    """F-FOREGROUND-01: a foreground that cannot be taken defers, never parks.
+
+    Measured 2026-12-01T20:53:27Z on `4350950c`:
+    ``parked: query: BLOCKED: identify-scroll-1: executor failed: FreeBuff is
+    not the foreground window; held by hwnd 6294132 pid 19540 title 'Chat —
+    Muse - Google Chrome'``. Chrome being in front is the owner's normal state;
+    the app must be activated and retried, and a failure must defer the duty
+    (runner rc 75, watch "deferred") instead of resetting the streak.
+    """
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.standing = True
+        dispatch.window = Mock()
+        dispatch.window.require_window = Mock(return_value=42)
+        dispatch.window.api = Mock()
+        dispatch.window.api.foreground = Mock(return_value=991)
+        dispatch.transient_holder = Mock(return_value=False)
+        dispatch.describe = Mock(
+            return_value="hwnd 991 pid 19540 title 'Chat — Muse - Google Chrome'")
+        return dispatch
+
+    def test_a_foreign_holder_defers_the_duty_instead_of_parking(self):
+        dispatch = self._dispatch()
+        with patch("scripts.windows_freebuff_dispatch.activate_exact",
+                   return_value=False) as activate, \
+                patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaises(dispatch_module.Deferred) as caught:
+                dispatch.require_foreground(attempts=1, timeout=0)
+        self.assertIn("is not the foreground window", str(caught.exception))
+        activate.assert_not_called()  # an owner surface is never taken
