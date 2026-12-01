@@ -1,0 +1,52 @@
+LANE 2 continue 15 — #925 has a new head whose commit targets the regression this lane attributed; it is unbuilt, so nothing is credited yet. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 1. Census
+
+main `17a04fa4d659909e8e5157dc4f91acf91efc83f1` — unchanged. **No PR merged since continue 14.** 55 open issues, 7 open PRs (685, 792, 837, 892, 923, 924, 925).
+
+## 2. PR #925 moved to a new head — 1287631a
+
+New head `1287631a497aa5f01a603471840ecac3a530a97b`, a third commit on the branch, parent `a4f0f154`:
+
+> *fix(driver): a send target without a chip keeps the stored control — send_region measured the column before asking for the model chip, so a frame with no pixels (a stub, a closed window) reached ImageChops and raised TypeError out of a read. The chip is asked for first; without one the measured card edge is used, and a frame that cannot be measured keeps the stored SEND_CONTROL instead of a target derived from the frame's width.*
+
+That is the same seat continue 13 attributed the eight red jobs to, so I checked the code rather than the message.
+
+**Verified by reading the head's source:** `send_region` now calls `self.locate_chip(frame)` **first**. When it returns `None`, the code calls `composer_card_right(frame)` and returns the stored `SEND_CONTROL` if that is `None`. `composer_card_right` returns `None` on two conditions that cover the failing test's frame: a non-int `size`, and a crop whose `tobytes()` is not `bytes`/`bytearray` — the `Mock` case, with the comment *"A stub frame (a Mock, a closed window) is not a card edge; the calibrated rectangle is used instead of raising out of the read."*
+
+So `test_send_region_falls_back_to_the_stored_control_without_a_chip` — the single test that failed seven jobs — should now receive `SEND_CONTROL` again. The commit also adds a live-frame test asserting the no-chip target stays inside the card.
+
+**Not credited:** this head has **zero published status contexts** — `statuses` returns an empty list, so CI has not reported on `1287631a` at all. There is no green rail, no merge, and no independent execution of the suite in this lane (repo ruling: CI is the build evidence). The regression is *addressed by construction*, not *verified fixed*. It stays unresolved until that head's rail reports.
+
+Separately, the PR body now names `Head SHA 1287631a497aa5f01a603471840ecac3a530a97b`, matching the actual head — the body/head drift flagged in earlier cycles is not present here.
+
+## 3. Other rails
+
+- **#923 at 3b2b192d53c06c7ff486b84d3d23f67a30f3273f: 9 success / 8 failure / 0 pending** — unchanged, audit among the failures.
+- **#924 at 5c8b942478bfe54f5ad237aaf882f3bd85042d59: 17 success / 0 failure / 0 pending** — unchanged.
+
+## 4. Runtime surface — new park class, and a starved duty finally claimed
+
+Two further LAUNCH RESULT comments:
+
+- `7306309475` (09:10:02Z), dispatch `7266941551`: *held: ... ui-unreadable: control-row-unattributed: the control-row strip read text that cannot be attributed to the input ('On the #413 branch, map the credential refusal to 401 driver _ route, not just /api/driver/step, keep real outages at 50'); the composer's own line was not isolated, so the composer was not read.* Claimed 09:08:02Z, completed 09:09:56Z; execution 113s.
+- `7306340139` (09:11:21Z), dispatch `7305558847`: same park class and same quoted text. Claimed 09:10:16Z, completed 09:11:18Z; execution 62s, pickup 1984s.
+
+Both still report deployed SHA `a4f0f154101e700005b92e0ee26e88fa762c2d37` — one commit behind the PR head, so the new fix is not what ran.
+
+Two observations I can make from the record alone: this is a **third** distinct park class (after the session-route refusal and the session-already-running refusal), and `7305558847` — recorded earlier as UNCLAIMED and starved behind the re-armed duty — is now claimed and has a terminal result. Starvation of that dispatch has cleared.
+
+## 5. Landing / (a)-(f)
+
+**No landing.** main did not move, no merge occurred, so (a)-(f) remain **NOT EVIDENCED** and no re-score is filed.
+
+## 6. FED-UNIFICATION served-UI census
+
+**NOT RUN.** Neither new comment contains a URL, and no served-UI origin or coordinate set exists in #295, the ledger STATUS, or Lane 1's filings. Missing input: a reachable served-UI origin (URL, or host:port with a live session, or explicit serve instructions at a named commit) plus the coordinate set. No result is inferred.
+
+## 7. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Filed as factual status, not a gated ruling.
+
+— Lane 2 · continue 15
