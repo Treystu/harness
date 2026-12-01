@@ -296,5 +296,111 @@ class EndToEndCurrentLayoutTests(unittest.TestCase):
         self._exercise(synthetic_layout((1920, 1140), 1595, running=False))
 
 
+class CardTopAttributionTests(unittest.TestCase):
+    """A control-row read is the input's own only when the card top is measured.
+
+    Measured 2026-12-01 on dyn-7305558847 (1920x1140): the control-row band
+    started at y=908 while the composer card's own interior starts at 937, so the
+    band carried 29 rows of the transcript above the card. The owner's real draft
+    was read and then refused as ``control-row-unattributed`` - a MISREAD, the
+    retry class - so the duty re-armed instead of parking with the draft intact.
+    """
+
+    CHIP = (824, 1072, 1350, 1088)
+    CARD_SPAN_TOP = (1920, 1140)
+
+    def _locator(self, frame):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.prompt_hit = Mock(return_value=None)
+        instance.locate_chip = Mock(return_value=("Plan Mission", self.CHIP))
+        return instance
+
+    def test_the_live_card_top_is_measured_below_the_transcript(self):
+        if not LIVE_FRAME.is_file():
+            self.skipTest(f"captured frame is not on this host: {LIVE_FRAME}")
+        frame = Image.open(LIVE_FRAME).convert("RGB")
+        self.assertEqual(frame.size, self.CARD_SPAN_TOP)
+        edge = dispatch.composer_card_edge(frame)
+        self.assertEqual(edge, 1595)
+        # This capture's own card top. The refused attempt (dyn-7305558847)
+        # measured 937 on the same 1920x1140 window with the draft in place.
+        self.assertEqual(dispatch.composer_card_top(frame, self.CHIP[1],
+                                                    card_right=edge), 963)
+
+    def test_the_band_follows_the_card_where_the_fixed_strip_would_not(self):
+        # A shorter window than the calibration: the card's top is at 0.78 of the
+        # height, so a strip measured off the control row alone starts above it -
+        # the transcript side - while the measured band starts inside the card.
+        frame = synthetic_layout((1280, 800), 1000, running=False)
+        chip = (824, 760, 1000, 774)
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.prompt_hit = Mock(return_value=None)
+        instance.locate_chip = Mock(return_value=("Plan Mission", chip))
+        band, source, attributed = instance.locate_input_band(frame)
+        self.assertEqual(source, "control-row")
+        self.assertTrue(attributed)
+        card_top = round(frame.size[1] * 0.78)
+        self.assertEqual(band[1], card_top)
+        self.assertEqual(band[3], chip[1] - dispatch.INPUT_ROW_GAP)
+        self.assertEqual(band[2], 1000)
+        fixed = dispatch.input_row_band(chip, frame.size, card_right=1000)
+        self.assertLess(fixed[1], card_top)
+
+    def test_the_calibrated_layout_measures_its_own_card_top(self):
+        frame = synthetic_layout((1800, 1131), 1265, running=True)
+        self.assertEqual(dispatch.composer_card_top(frame, 1064, card_right=1265),
+                         round(frame.size[1] * 0.78))
+
+    def test_an_unmeasurable_card_is_never_attributed(self):
+        # A uniform frame carries neither edge: the fixed strip is kept and the
+        # read it produces stays unattributable, so it still refuses by name.
+        flat = Image.new("RGB", (1920, 1140), (250, 250, 250))
+        band, source, attributed = self._locator(flat).locate_input_band(flat)
+        self.assertEqual(source, "control-row")
+        self.assertFalse(attributed)
+        self.assertEqual(band, dispatch.input_row_band(self.CHIP, flat.size))
+
+
+class SendSubmitContractTests(unittest.TestCase):
+    """The arrow-free submit is a declared parameter, or it can never run.
+
+    ``Action.check_params`` refuses a key the action does not declare, and the
+    executor calls it before any input. The live 1920x1140 window paints warm=0,
+    so preflight accepts ``surface-verified-arrow-free`` and the send is the only
+    submit there is: an undeclared ``submit`` made every delivery on that window
+    die at parameter validation, after preflight had already accepted it.
+    """
+
+    PARAMS = {"thread": "918dad1a", "text": "DELIVERY-PROOF test",
+              "control": "Harness Send (up arrow)", "point": [1500, 1060],
+              "size": [1920, 1140]}
+
+    def test_the_send_declares_its_submit_mode(self):
+        self.assertIn("submit", dispatch.SEND.params)
+        for mode in dispatch.SEND_SUBMIT_MODES:
+            checked = dispatch.SEND.check_params(dict(self.PARAMS, submit=mode))
+            self.assertEqual(checked["submit"], mode)
+
+    def test_the_arrow_free_params_pass_the_action_contract(self):
+        # This is the exact call the executor makes before it types anything.
+        checked = dispatch.SEND.check_params(dict(self.PARAMS, submit="return-key"))
+        self.assertEqual(checked["submit"], "return-key")
+
+    def test_an_unknown_submit_mode_is_refused_before_input(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.thread = "918dad1a"
+        instance.text = "DELIVERY-PROOF test"
+        instance.standing = False
+        instance.audit = Mock()
+        instance.click = Mock()
+        instance.send_deadline = time.monotonic() + 60
+        with self.assertRaises(RuntimeError) as caught:
+            instance.send(dispatch.SEND, dict(self.PARAMS, submit="telepathy"))
+        self.assertIn("unknown submit mode", str(caught.exception))
+        instance.click.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

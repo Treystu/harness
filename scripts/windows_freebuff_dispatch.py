@@ -36,8 +36,18 @@ CLICK = Action("click_freebuff", MUTATING, "click_freebuff", ("control", "point"
                "Click the vision-verified FreeBuff control.", "gui")
 TYPE = Action("type_freebuff", MUTATING, "type_freebuff", ("text",),
               "Type the exact approved continuation into the empty verified composer.", "gui")
+#: How a send submits. ``arrow`` clicks the composer's own send control;
+#: ``return-key`` presses Return on the composer's keyboard channel, the only
+#: submit available when that control cannot be read (measured 2026-12-01: the
+#: live 1920x1140 window paints warm=0 in every control region, so each delivery
+#: on it is arrow-free). The mode is a declared parameter, never instance state:
+#: the send runs in its own child process and does not inherit the preflight's
+#: flag, and a key the action does not declare is refused by
+#: ``Action.check_params`` before the executor runs at all - which is exactly how
+#: the arrow-free submit died ("undeclared parameter(s) ['submit']").
+SEND_SUBMIT_MODES = ("arrow", "return-key")
 SEND = Action("send_freebuff", MUTATING, "send_freebuff",
-              ("thread", "text", "control", "point", "size"),
+              ("thread", "text", "control", "point", "size", "submit"),
               "Send the exact authorized draft in the verified session once.", "gui")
 QUERY = Action("query_freebuff", MUTATING, "query_freebuff", ("thread", "text", "control"),
                "Search FreeBuff for the exact existing session title.", "gui")
@@ -628,7 +638,8 @@ def launch_after_project(surface, row, name, mission, carrier, *, observation=25
         json.dump({"project": name, "carrier": carrier, "step": "launch-send"}, handle)
     surface.act("launch-send-once", SEND,
                 {"thread": name, "text": mission, "control": f"{name} Send (up arrow)",
-                 "point": send_point, "size": list(frame.size)})
+                 "point": send_point, "size": list(frame.size),
+                 "submit": "arrow"})
     for attempt in range(1, 4):
         time.sleep(observation // 3)
         current = surface.frame(f"launch-response-{attempt}")
@@ -847,6 +858,77 @@ def composer_card_right(frame, *, min_run=200,
     if best and best < width - 40:
         return best
     return None
+
+
+#: How much of the composer's own span must be card-white for a row to count
+#: as inside the card, and how far above the control row to look. Measured
+#: 2026-12-01 on all three captures: a card row reads 0.88-1.00 of the span as
+#: card white, a draft row dips to 0.34 at worst (the glyphs), and a row of the
+#: page above the card reads exactly 0.00 - the page is tinted, not white, the
+#: same distinction the card-right detector uses.
+CARD_ROW_FRACTION = 0.15
+CARD_TOP_SCAN_ROWS = 400
+
+
+def composer_card_top(frame, control_top, *, card_right=None,
+                      fraction=CARD_ROW_FRACTION, scan=CARD_TOP_SCAN_ROWS):
+    """The composer card's own top edge, measured on this frame, or None.
+
+    The composer is a bordered card whose interior is white while the page
+    behind it is tinted, so walking up from the control row through card-white
+    rows ends at the card's top edge: 1920x1140 measures 937 and 963 on two
+    captures, 1800x1131 measures 910 (2026-12-01).
+
+    This is what makes a control-row read attributable. The band above the
+    control row is the input's own text area only if it starts inside the card;
+    a band that starts above it samples the transcript's tail, which is why a
+    real draft in the composer was refused as ``control-row-unattributed`` on
+    dyn-7305558847 (band top 908 against a card top of 937). A frame with no
+    measurable edge - a stub frame, or a card drawn to the frame's own top -
+    returns None, and the caller keeps the fixed strip and cannot attribute
+    what it reads.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
+    left = max(0, min(COMPOSER[0] + 10, width - 1))
+    right = max(left + 1, min(width, edge, COMPOSER[0] + 560))
+    span = right - left
+    if span < 40:
+        return None
+    try:
+        lowest = int(control_top) - 1
+    except (TypeError, ValueError):
+        return None
+    lowest = max(0, min(height - 1, lowest))
+    top = None
+    for y in range(lowest, max(-1, lowest - scan), -1):
+        try:
+            raw = rgb.crop((left, y, right, y + 1)).tobytes()
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not isinstance(raw, (bytes, bytearray)):
+            return None
+        light = 0
+        for index in range(0, len(raw) - 2, 3):
+            if (raw[index] >= 238 and raw[index + 1] >= 238
+                    and raw[index + 2] >= 238):
+                light += 1
+        if light / span < fraction:
+            break
+        top = y
+    else:
+        # Card-white rows ran to the top of the scan: no page separates the
+        # card from what is above it, so the edge was never measured.
+        return None
+    return top
 
 
 def composer_card_edge(frame):
@@ -1218,16 +1300,26 @@ def input_band_from_anchor(box, size, *, card_right=COMPOSER_CARD_RIGHT,
 
 
 def input_row_band(control_box, size, *, card_right=COMPOSER_CARD_RIGHT,
-                   height=INPUT_ROW_HEIGHT, gap=INPUT_ROW_GAP):
+                   card_top=None, height=INPUT_ROW_HEIGHT, gap=INPUT_ROW_GAP):
     """The input band derived from the composer's control row.
 
     The fallback anchor for a composer whose own prompt line is hidden by a
     draft: the control row is drawn by the app, sits inside the card, and is
     below the Sponsored card, so the band it derives still isolates the input.
+
+    ``card_top`` is the card's own top edge when the frame carried one. With it
+    the band starts inside the card - the input's own text area - instead of a
+    fixed height above the control, which reached 42 px above the card on the
+    live window and sampled the transcript's tail (dyn-7305558847: band top 908,
+    card top 937). Without it the fixed strip is kept, and the read it produces
+    cannot be attributed to the input.
     """
     width, _height = size
     bottom = max(0, int(control_box[1]) - gap)
-    top = max(0, bottom - height)
+    if card_top is None:
+        top = max(0, bottom - height)
+    else:
+        top = max(0, min(int(card_top), bottom))
     return (max(0, COMPOSER[0]), top, min(width, card_right), bottom)
 
 
@@ -1801,8 +1893,12 @@ class Dispatch:
             self.audit.append("escalation", step_id="send-window-reanchor",
                               reason="the executor's identity pass outlasted the window; the composer re-read unchanged")
             self.send_deadline = time.monotonic() + 60
-        if (params.get("submit") == "return-key"
-                or getattr(self, "_arrow_free_submit", False)):
+        submit_mode = params.get("submit") or "arrow"
+        if submit_mode not in SEND_SUBMIT_MODES:
+            raise RuntimeError(
+                f"unknown submit mode {submit_mode!r}: a send submits with "
+                f"{' or '.join(SEND_SUBMIT_MODES)}")
+        if submit_mode == "return-key":
             # item 12 step 3b: submit with the Return key and verify by the
             # composer reading empty again - the same two facts queue_submit
             # accepts, and the only ones available when the arrow is invisible.
@@ -4043,12 +4139,20 @@ class Dispatch:
         because a rectangle read off one layout is exactly what sampled the ad
         (measured 2026-11-29/30; #295 c.7265897201).
 
-        Returns ``(band, source)``; raises ``UIUnreadable('input-unlocated')``.
+        Returns ``(band, source, attributed)``; raises
+        ``UIUnreadable('input-unlocated')``. ``attributed`` says whether the band
+        provably is the input's own text area. A prompt-line band is, because the
+        app drew its prompt inside it. A control-row band is only when the card's
+        own top edge was measured on this frame, so the band starts inside the
+        card instead of in the transcript above it - the difference between a
+        real draft being named and being refused as unattributable prose.
         """
+        edge = composer_card_edge(frame)
+        card_top = None
         hit = self.prompt_hit(frame, step=f"{step}-prompt")
         if hit is not None:
-            band = input_band_from_anchor(hit["box"], frame.size)
-            source = "prompt-line"
+            band = input_band_from_anchor(hit["box"], frame.size, card_right=edge)
+            source, attributed = "prompt-line", True
         else:
             chip = self.locate_chip(frame)
             if chip is None:
@@ -4058,11 +4162,15 @@ class Dispatch:
                     "prompt line nor its control row was readable on this frame, so "
                     "the input was not read and no stored rectangle was used",
                     refusal_class="MISREAD")
-            band = input_row_band(chip[1], frame.size)
+            card_top = composer_card_top(frame, chip[1][1], card_right=edge)
+            band = input_row_band(chip[1], frame.size, card_right=edge,
+                                  card_top=card_top)
             source = "control-row"
+            attributed = card_top is not None
         self.audit.append("verification", step_id="composer-input-located",
-                          band=list(band), source=source)
-        return band, source
+                          band=list(band), source=source,
+                          attributed=attributed, card_top=card_top)
+        return band, source, attributed
 
     def input_text_region(self, frame, step="composer-input"):
         """The input's band on this frame, card-clipped when it cannot be located.
@@ -4072,7 +4180,8 @@ class Dispatch:
         recorded so the miss is named rather than silent.
         """
         try:
-            region, source = self.locate_input_band(frame, step=step)
+            region, source, _attributed = self.locate_input_band(
+                frame, step=step)
         except UIUnreadable as error:
             region, source = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame)), "unlocated"
             self.audit.append("escalation", step_id=f"{step}-unlocated",
@@ -4099,8 +4208,9 @@ class Dispatch:
         # Sponsored card on a layout it had not been measured on (R1, #295
         # c.7265897201). The band is now derived from the input's own anchor.
         locate_error = ""
+        attributed = False
         try:
-            band, band_source = self.locate_input_band(frame)
+            band, band_source, attributed = self.locate_input_band(frame)
             input_located = True
         except UIUnreadable as error:
             band, band_source = clip_to_card(SURFACE_COMPOSER_ROW,
@@ -4123,6 +4233,7 @@ class Dispatch:
         reading = surface_reading(frame, text, digest=digest, control=control)
         reading["band"] = list(band)
         reading["band_source"] = band_source
+        reading["band_attributed"] = bool(attributed)
         reading["input_located"] = input_located
         reading["locate_error"] = locate_error
         reading["ocr_error"] = error
@@ -4192,7 +4303,8 @@ class Dispatch:
                     "rectangle that includes the client's ad slot",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
-                if reading.get("band_source") == "control-row":
+                if (reading.get("band_source") == "control-row"
+                        and not reading.get("band_attributed")):
                     # R19 (#295): the control-row band is a fixed strip, not
                     # the input's own line - it can hold the transcript's tail
                     # (measured 2026-11-30, dyn-7287174198: the lane's own
@@ -4201,6 +4313,10 @@ class Dispatch:
                     # retry class, never as a foreign draft: parking the
                     # delivery on unattributed prose starved the fleet, and
                     # clearing against it acts on a composer that is empty.
+                    # When the card's own top edge was measured, the band starts
+                    # inside the card and the text provably is the input's, so
+                    # that read is attributed instead: a real draft is named
+                    # (composer-not-empty) and preserved, never "unattributed".
                     raise self._surface_fault(
                         "control-row-unattributed", reading, probes, budget,
                         "the control-row strip read text that cannot be "
@@ -5664,13 +5780,13 @@ class Dispatch:
         else:
             control = f"{self.label} Send (up arrow)"
             send_text = self.text
+        # The send runs in its own child process, so the preflight's flag does
+        # not travel with it: the submit mode is part of the approved parameters
+        # instead of instance state, and every send names one.
         params = {"thread": self.thread, "text": send_text, "control": control,
-                  "point": point, "size": list(frame.size)}
-        if getattr(self, "_arrow_free_submit", False):
-            # The send runs in its own child process, so the preflight's flag
-            # does not travel with it: the submit mode is part of the approved
-            # parameters instead of instance state.
-            params["submit"] = "return-key"
+                  "point": point, "size": list(frame.size),
+                  "submit": ("return-key" if getattr(self, "_arrow_free_submit", False)
+                             else "arrow")}
         self.require_foreground()
         if self.thread in BURN_SESSIONS or self.thread == SCM_THREAD:
             # Identity, not the route alone: a dead accessibility tree must not
