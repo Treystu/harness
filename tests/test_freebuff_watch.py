@@ -2301,9 +2301,10 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
 
-        # 2. Genuine foreign draft (F-COMPOSER-DRAFT-01): relay verbatim and
-        # preserve byte-identical. No clear, no typing over it; the duty defers
-        # instead of parking. The old Branch B replace path is gone.
+        # 2. Genuine foreign draft, owner ruling 19:41:38Z (c.7323245569):
+        # relay it verbatim with its SHA, clear the composer, then type and send
+        # this lane's steering prompt. The superseded preserve-and-defer branch
+        # must not reappear as a park.
         d2 = object.__new__(Dispatch)
         d2.recovering = False
         d2.scoped_input = True
@@ -2319,6 +2320,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d2.turn_running = Mock(return_value=False)
         d2.locate_placeholder = Mock(return_value=None)
         d2.locate_exact_text = Mock(side_effect=RuntimeError("no placeholder"))
+        d2.input_text_region = Mock(return_value=(640, 925, 1540, 1045))
         d2.read_lines = Mock(side_effect=[[], [], ["Investigate P1 calibration draft in detail"]])
         d2.relay_composer_text = Mock(return_value="investigatep1calibrationdraftindetail")
         d2.act = Mock()
@@ -2327,14 +2329,19 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
         with patch.object(dispatch.time, "sleep"):
-            with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
-                d2.prepare_draft()
+            d2.prepare_draft()
         d2.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in d2.act.call_args_list], [])
+        self.assertEqual([c.args[0] for c in d2.act.call_args_list],
+                         ["clear-foreign-composer", "focus-verified-composer",
+                          "type-continuation"])
+        cleared = [c.kwargs for c in d2.audit.append.call_args_list
+                   if c.kwargs.get("step_id") == "composer-foreign-cleared"]
+        self.assertEqual(len(cleared), 1)
         preserved = [c.kwargs for c in d2.audit.append.call_args_list
                      if c.kwargs.get("step_id") == "composer-foreign-preserved"]
-        self.assertEqual(len(preserved), 1)
-        d2.verify_draft.assert_not_called()
+        self.assertEqual(preserved, [])
+        d2.verify_draft.assert_called_once_with(arrow_frame)
+        self.assertEqual(d2.composer_foreign_reading, "investigatep1calibrationdraftindetail")
 
     def test_poll_dynamic_dispatches_routes_antigravity_when_calibrated(self):
         now = datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)

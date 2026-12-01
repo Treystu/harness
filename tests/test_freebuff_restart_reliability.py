@@ -78,19 +78,20 @@ class ComposerRulingTests(unittest.TestCase):
         self.assertEqual(dispatch.restart_composer_action("staged", True),
                          "send-as-is")
 
-    def test_foreign_text_is_preserved_at_a_restart(self):
+    def test_foreign_text_is_relayed_cleared_and_sent_at_a_restart(self):
         self.assertEqual(dispatch.restart_composer_action("foreign", True),
-                         "preserve")
+                         "relay-clear-send")
 
-    def test_foreign_text_is_preserved_on_a_one_shot_too(self):
+    def test_foreign_text_is_relayed_cleared_and_sent_on_a_one_shot_too(self):
         self.assertEqual(dispatch.restart_composer_action("foreign", False),
-                         "preserve")
+                         "relay-clear-send")
 
-    def test_the_preserve_path_is_the_only_foreign_branch(self):
+    def test_no_preserve_and_park_branch_survives_the_19_41_ruling(self):
+        """Owner ruling 2026-12-01T19:41:38Z (c.7323245569) supersedes it."""
         source = Path(dispatch.__file__).read_text(encoding="utf-8")
-        self.assertIn('step_id="composer-foreign-preserved"', source)
-        self.assertNotIn('step_id="composer-foreign-replaced"', source)
-        self.assertNotIn('"clear-foreign-composer"', source)
+        self.assertIn('step_id="composer-foreign-cleared"', source)
+        self.assertIn('self.act("clear-foreign-composer", CLEAR,', source)
+        self.assertNotIn('step_id="composer-foreign-preserved"', source)
         self.assertNotIn('step_id="foreign-staged-send-only"', source)
 
 
