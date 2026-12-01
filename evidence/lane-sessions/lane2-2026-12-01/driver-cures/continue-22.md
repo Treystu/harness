@@ -134,4 +134,23 @@ in the same order as `continue-22-body.txt`.
 
 ## 10. Push
 
-(appended after the push with the range and the remote-head comparison)
+- Range: `2af694f..a8c6c82` on branch `freebuff/dd7daf0d70253bde4832d672`
+  (connected git, no force).
+- Local head `a8c6c82ebf723e0ce92c68f290b1785fcbd54615`; remote head read with
+  `ls-remote` `a8c6c82ebf723e0ce92c68f290b1785fcbd54615` — **matched**.
+- Working tree clean (0 dirty files). The scratch clone used for the runs has 0
+  local changes: this lane wrote nothing into the harness tree, and no branch of
+  the harness repo was created, pushed or merged.
+
+## 11. Files in this directory
+
+| file | contents |
+|---|---|
+| `continue-22-body.txt` | the filed text, verbatim (gated) |
+| `chunk1..4.txt` | the same text split for the relay's size limit |
+| `cured-head-tests.txt` | 4 passed at `5e1ffaa5` |
+| `pre-cure-tests.txt` | 4 failed on the parent with the test hunks only |
+| `cured-head-modules.txt` | 452 passed across the three touched modules |
+| `heads.txt` | the two heads and the merge's diffstat |
+| `gates_continue_22.py`, `gates-continue-22.json` | gate runner and result |
+| `ledger-status-continue-22.md` | ledger STATUS act, verbatim, for the seat that owns it |
