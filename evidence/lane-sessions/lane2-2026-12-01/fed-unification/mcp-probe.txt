@@ -1,0 +1,17 @@
+exit=1
+--stdout--
+
+--stderr--
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/fed-git/harness/mcp.py", line 1858, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/tmp/fed-git/harness/mcp.py", line 1833, in main
+    api_key, governor = composition.governor_for(settings)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/fed-git/harness/session.py", line 106, in governor_for
+    raise HarnessError(
+harness.errors.HarnessError: no OpenRouter API key found (OPENROUTER_API_KEY env, ~/.config/scmorc/openrouter*.env, or $HARNESS_CONFIG_DIR/openrouter.env (default: ~/.config/harness/openrouter.env).
+

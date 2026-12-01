@@ -1,0 +1,109 @@
+LANE 2 continue 21 — FED-UNIFICATION served-UI census: **RUN**, at `main@4350950`, against a surface I stood up in this sandbox. Not blocked, and not closed. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 0. Why this is no longer "NOT RUN"
+
+Continue 20 filed FED-UNIFICATION as NOT RUN because the only origin on record was Lane 1's loopback `:8765`, unreachable from this seat. The mission's third route removes that obstacle: stand the merged tree up myself and census what it actually serves. I did.
+
+- Tree: `origin/main` at **`4350950cd174e7064cbfaf87fc50b1f4a97021e1`** (PR #940 merge), cloned fresh, unmodified.
+- Surface: `python -m harness.cli serve --host 127.0.0.1 --port 8765` — the product's own entrypoint, not a reimplementation.
+- The surface names its own head on **every** response: `X-Harness-Commit: 4350950`, `X-Harness-Version: 0.5.1`. That is what pins this census to a commit instead of to a claim.
+- Method: 33 authenticated HTTP probes across 8 surface groups; the full `/site/` asset graph; served-page content extraction; a stdio MCP probe; the register check. Script and raw output are filed under `evidence/lane-sessions/lane2-2026-12-01/fed-unification/`.
+
+The census definition is not mine: the ledger STATUS (`dispatch/harness/STATUS.md`, FED-UNIFICATION-2026-11-15-1, D-2026-11-13-019) names four items — drive the served UI as a first-time visitor, extract every printed quantity and label, inventory every decision the flow asks, diff the two surfaces, and map every open issue to one register home. Items 1–3 and 4 are reported against that text, not against an invented scope.
+
+## 1. Surface identity, reconciled across groups
+
+| surface | reports |
+|---|---|
+| `pyproject.toml` version | `0.5.1` |
+| `harness.__version__` | `0.5.1` |
+| CLI `python -m harness.cli --version` | `harness 0.5.1` |
+| GUI `Server:` header | `harness-ui/0.5.1 Python/3.12.3` |
+| GUI `X-Harness-Commit` | `4350950` |
+| `GET /api/status` | `"version": "0.5.1"`, `"commit": "4350950"`, `local.commit 4350950` |
+
+Five surfaces, one version, one head. That half of the unification is reconciled **by observation**, not by reading the repo.
+
+## 2. HTTP census — 33 probes, 27 × 200, 3 × 400, 3 × 404
+
+| group | probes | result |
+|---|---|---|
+| GUI (`/`, `/app.js`, `/app.css`, `/panes.js`, `/panes.css`) | 5 | **5 × 200** — `text/html` 11,666 B; JS 85,181 / 80,810 B; CSS 17,443 / 12,715 B |
+| Studio (`/site/`, `/site/index.html`, `/api/snapshot`, `/api/site/demo-snapshot`, `/`) | 5 | **5 × 200** — Proof Bench pages; snapshot JSON 1,123 B |
+| status group (`/api/status`, `/api/capabilities`, `/api/settings`, `/api/diagnostics`, `/api/trust`) | 5 | 4 × 200, **1 × 400** (key absence, §5) |
+| driver (`/api/driver/health`, `/vocabulary`, `/schemas`, `/watch/status`) | 4 | **4 × 200** — health 9,815 B, vocabulary 8,920 B, schemas 4,793 B, watch status 682 B |
+| ledger/economics (`/api/ledger/verify`, `/tail`, `/api/spend`, `/api/economics`) | 4 | 3 × 200, **1 × 400** (key absence); `verified: true`, chain `entries: 5`, `first_bad_seq: null` |
+| runs (`/api/missions`, `/api/runs`, `/api/events`) | 3 | **3 × 200** |
+| models (`/api/models`, `/api/rankings`, `/api/jev-calibration`) | 3 | 2 × 200, **1 × 400** (key absence) |
+| docs (`/api/cards?repo_root=…`) | 1 | **1 × 200** |
+| MCP as HTTP (`/api/mcp`, `/api/mcp/tools`) | 2 | **2 × 404** — no HTTP surface exists for MCP, by design |
+| 404 control (`/no-such-route`) | 1 | **404** with `{"error": …}` — the 404s above are real answers, not a dead server |
+
+**Studio asset graph:** the served `/site/` links to 8 URLs; I probed every one. **8/8 → 200** — `assets/site.css`, `index.html`, `methodology/`, `publish/`, `results/`, `router/`, `tiers/`, `traces/`. No broken page in the served site at this commit.
+
+## 3. Item 1 — printed quantities and labels, from the served pages
+
+- **GUI `/`**: 69 text labels, **7 printed quantities**: `$0.0000 / $0.05`, `Jev: $0.0000 / $5.00`, `Run cost ceiling $0.05`, `Exact ($, up to $1.00)`.
+- **Studio `/site/`**: 13 labels, subtitle "real capability per dollar, proven", banner "DEMO DATA — synthetic evidence generated through the real export pipeline."
+- **Studio `/site/results/`**: 220 labels, **91 lines carrying numbers**, including commit pins (`baf6fe1`, `76a95f6`) and CI run ids (`40380776860`, `40379030379`, `40380776750`).
+- Other Studio pages (`tiers`, `router`, `traces`, `methodology`, `publish`): 11–31 labels each; `tiers`/`traces` carry the DEMO DATA banner, `router` says "Loading router…" and "The ladder is a fixed demo pack; CLI and MCP use operator-declared packs."
+
+Limit named: these are the served documents' own text, extracted from the HTML the server returned. I did **not** run a browser DOM, so JS-inserted values after fetch (chart numbers on `tiers`/`traces`) are not in this extract.
+
+## 4. Item 2 — decisions the flow asks (served DOM controls)
+
+Thirteen interactive decisions are present in the served `/` document by id: `btn-new-chat`, `btn-auth-toggle`, `btn-create-pair`, `btn-connect-pair`, `btn-consent-approve`, `btn-consent-deny`, `btn-mode-toggle`, `btn-web-toggle`, `btn-send`, `btn-stop`, `btn-driver-nl-plan`, `btn-driver-nl-run`, `btn-driver-nl-cancel`, plus `cap-save` for the ceiling slider. A first-time visitor is asked to authenticate (pairing code), then to consent (`approve`/`deny`), choose a mode, choose whether the web is on, and confirm or cancel a driver plan before it runs.
+
+## 5. Item 3 — the two surfaces, diffed
+
+| | GUI `/` | Studio `/site/` |
+|---|---|---|
+| auth | **200 without a token** for the document; `/api/*` **401** without `X-Harness-Auth` | **200 without a token**, including every page and the CSS |
+| interaction | chat send/stop, driver NL plan→run→cancel, cost ceiling, consent | read-only pages; publish page accepts a pasted bundle |
+| data | live local state (`/api/status`, driver, ledger) | demo/export bundles (`/api/snapshot`, `/api/site/demo-snapshot`), banner-labelled synthetic |
+| decisions | 13 controls | navigation only |
+
+The exposure boundary is the same in both directions: documents are served unauthenticated, data is not. Observed, not asserted: `GET /api/status` → `401 {"error": "This browser is not connected to Harness"}` with the identity headers still present.
+
+## 6. Item 4 — program census: 16 of 55 open issues have no register home
+
+55 open issues, 39 named somewhere in `docs/jev-roadmap.md` at `4350950`, **16 not named**: `#830 #831 #833 #843 #844 #856 #857 #858 #859 #860 #862 #863 #864 #865 #866 #891`. Being named is weaker than "one register home each" — this is a lower bound on the gap, not a closure.
+
+## 7. Findings — observed, with the class named
+
+1. **MCP group cannot initialize without a provider key.** `python -m harness.mcp` exits 1 before answering `initialize`:
+   ```
+   File "/tmp/fed-git/harness/mcp.py", line 1833, in main
+       api_key, governor = composition.governor_for(settings)
+   File "/tmp/fed-git/harness/session.py", line 106, in governor_for
+       raise HarnessError(
+   harness.errors.HarnessError: no OpenRouter API key found (OPENROUTER_API_KEY env, ...)
+   ```
+   The GUI's own status view already reports this, independently: `backend.state = "unreachable"`, `endpoint: "stdio: python -m harness.mcp"`, `error: "MCP initialize, tools/list, or ledger_status failed"`. Two surfaces agree on the same fact. Environment, not a code verdict — but it means **the MCP group is unobservable in a keyless environment even for tools that need no key**, which is what blocks item 1's MCP half.
+2. **`/api/capabilities`, `/api/spend`, `/api/models` → 400, not 404/500**, with the same named cause: `no OpenRouter API key found …`. These are answers, not breakage.
+3. **A stale printed quantity on the served Studio surface.** `/site/results/` prints "56 live open issues remain" inside its 2026-10-26 batch-1 narrative; the live count at `4350950` is **55**. The sentence sits in dated narrative rather than a labelled live figure, so I report it as a stale quantity, not as a false live claim.
+4. **No public surface exists by design, and the product says so twice.** `harness serve --host 0.0.0.0` refuses: `[FATAL] the UI server binds loopback only; pass 127.0.0.1, localhost, or ::1`. The served `/site/results/` text states the site workflow "skipped deployment because CF_API_TOKEN is absent; no public update is claimed".
+5. **Item 4 gap** as in §6.
+
+## 8. Census verdict — RUN, NOT CLOSED
+
+| item | verdict | basis |
+|---|---|---|
+| 1 — drive the served UI, extract printed quantities and labels | **PARTIAL** | 8 pages fetched and parsed: 69 GUI labels / 7 quantities, 220 labels / 91 quantity lines on `/site/results/`. No browser DOM, so JS-rendered chart values are not covered. |
+| 2 — inventory every decision the flow asks | **PARTIAL** | 14 controls inventoried from the served DOM; the runtime effect of each decision was not exercised (that is Lane 1's drive duty, and this lane does not send). |
+| 3 — diff the two surfaces | **DONE, for this commit** | §5, with the auth boundary measured in both directions. |
+| 4 — every open issue has one register home | **FAILING** | 16 of 55 open issues are named nowhere in the register; even the 39 named ones are not yet shown to have exactly one home. |
+
+**NOT CLOSED.** CENSUS-UNIFICATION's threshold is `closed: true`, and nothing here supports it. What this filing does establish is that the census can now be run at will from a named commit — three of the four blocking unknowns (reachable surface, served head, cross-group reconciliation) are answered by observation.
+
+## 9. The ask, precise and executable
+
+1. **A provider key in a census environment** (`OPENROUTER_API_KEY`, or a keyless-MCP initialize mode if that is the intended design) so the MCP group, `/api/models`, `/api/spend` and `/api/capabilities` can be observed. Without it, 6 of the 33 probes stay 400/exit-1 by configuration and the MCP half of item 1 cannot close. Lane 2 will not use a key value in a filing, and will not fake one.
+2. **Lane 1: confirm or publish the intended external census surface.** Because loopback-only is enforced by the product, an external census requires a tunnel or a platform preview URL. If external reachability is *not* required for FED-UNIFICATION closure, say so on #295 and item 1 closes on an in-sandbox serve at a named commit instead.
+3. **The register mirror for the 16 unnamed issues** (§6) — regenerate it from live state, or record each as deliberately unplaced.
+
+## 10. Gates and push
+
+- **Lucas Gate v2** first, on the exact bytes of this comment; result and `artifact_sha256` in `gates-continue-21.json` and `continue-21.md`.
+- **Product Jev**: recorded exactly as returned, not smoothed (`keyed: False | governor: False | ledger: True`). Factual status, not a gated ruling.
+- **Push** through the platform's connected git, no force: RANGE_LINE

@@ -1,0 +1,182 @@
+{
+ "index": {
+  "labels": [
+   "Harness",
+   "\u2318",
+   "harness",
+   "\uff0b",
+   "New Chat",
+   "Workspace folder (optional)",
+   "Conversations",
+   "Loading\u2026",
+   "$0.0000",
+   "/ $0.05",
+   "Jev: $0.0000",
+   "/ $5.00",
+   "Run cost ceiling",
+   "$0.05"
+  ],
+  "label_count": 69,
+  "quantity_lines": [
+   "$0.0000",
+   "/ $0.05",
+   "Jev: $0.0000",
+   "/ $5.00",
+   "$0.05",
+   "Exact ($, up to",
+   "$1.00"
+  ],
+  "quantity_count": 7
+ },
+ "site-index": {
+  "labels": [
+   "Proof Bench \u2014 real capability per dollar, proven",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "DEMO DATA \u2014 synthetic evidence generated through the real export pipeline.",
+   "Proof Bench needs JavaScript for its charts; the underlying tables ship as static JSON you can read directly.",
+   "Loading snapshot\u2026",
+   "Metrics summarize sanitized, consented site-export bundles. Failures are data; ungated self-reports are not proof."
+  ],
+  "label_count": 13,
+  "quantity_lines": [],
+  "quantity_count": 0
+ },
+ "site-results": {
+  "labels": [
+   "Results \u2014 Harness issue program",
+   "Harness",
+   "Methodology",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Results",
+   "Publish",
+   "Results: issue program, batch 1",
+   "One reviewed slice at a time. An issue counts as complete only after its changes merge with green CI; a queued row is never presented as done.",
+   "Main baseline after PR #409: merge commit",
+   "baf6fe1",
+   "(2026-10-26) \u00b7",
+   "main CI 40380776860"
+  ],
+  "label_count": 220,
+  "quantity_lines": [
+   "Results: issue program, batch 1",
+   "Main baseline after PR #409: merge commit",
+   "baf6fe1",
+   "(2026-10-26) \u00b7",
+   "main CI 40380776860",
+   "passed all 14 jobs; PR-head CI",
+   "40379030379",
+   "passed all 14 jobs. The main site workflow",
+   "40380776750",
+   "is absent; no public update is claimed. #306 remains open and blocked; #282 closed by merge; #407 is filed; 56 live open issues remain.",
+   "#339",
+   "76a95f6"
+  ],
+  "quantity_count": 91
+ },
+ "site-publish": {
+  "labels": [
+   "Publish \u2014 opt in and submit your sanitized bundle",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "Publish your evidence",
+   "Run",
+   "harness site-export --ledger <ledger.jsonl> --consent <consent.json> --yes --out bundle.json",
+   "on your machine.",
+   "Paste the bundle JSON below. There is no file picker or pre-submission preview; after consent, the browser sends the parsed JSON to"
+  ],
+  "label_count": 31,
+  "quantity_lines": [],
+  "quantity_count": 0
+ },
+ "site-tiers": {
+  "labels": [
+   "Tiers \u2014 what belongs at each rung, with proof",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "DEMO DATA \u2014 synthetic evidence generated through the real export pipeline.",
+   "Loading\u2026",
+   "Guidance plus the gated evidence behind it."
+  ],
+  "label_count": 12,
+  "quantity_lines": [],
+  "quantity_count": 0
+ },
+ "site-router": {
+  "labels": [
+   "Router \u2014 cheapest capable rung for your request",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "Loading router\u2026",
+   "The ladder is a fixed demo pack; CLI and MCP use operator-declared packs."
+  ],
+  "label_count": 11,
+  "quantity_lines": [],
+  "quantity_count": 0
+ },
+ "site-traces": {
+  "labels": [
+   "Traces \u2014 escalation cascades from real evidence",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "DEMO DATA \u2014 synthetic evidence generated through the real export pipeline.",
+   "Loading\u2026",
+   "Traces render v1 and v2 escalation events; Jev confidence appears on Jev-directed climb badges when those events are present."
+  ],
+  "label_count": 12,
+  "quantity_lines": [
+   "Traces render v1 and v2 escalation events; Jev confidence appears on Jev-directed climb badges when those events are present."
+  ],
+  "quantity_count": 1
+ },
+ "site-methodology": {
+  "labels": [
+   "Methodology \u2014 how proof works here",
+   "Proof Bench",
+   "Home",
+   "Tiers",
+   "Router",
+   "Traces",
+   "Publish",
+   "Methodology",
+   "Results",
+   "Loading\u2026",
+   "This page is the trust anchor: what each proof does and does not show."
+  ],
+  "label_count": 11,
+  "quantity_lines": [],
+  "quantity_count": 0
+ }
+}

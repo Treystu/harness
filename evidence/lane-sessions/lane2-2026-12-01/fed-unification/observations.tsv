@@ -1,0 +1,33 @@
+gui	/	200	text/html; charset=utf-8	11666	0.000736	4350950 | html title='Harness' bytes=11666
+gui	/app.js	200	application/javascript; charset=utf-8	85181	0.001012	4350950 | html title=None bytes=85181
+gui	/app.css	200	text/css; charset=utf-8	17443	0.000784	4350950 | html title=None bytes=17443
+gui	/panes.js	200	application/javascript; charset=utf-8	80810	0.000996	4350950 | html title=None bytes=80810
+gui	/panes.css	200	text/css; charset=utf-8	12715	0.003612	4350950 | html title=None bytes=12715
+studio	/	200	text/html; charset=utf-8	11666	0.000862	4350950 | html title='Harness' bytes=11666
+studio	/site/	200	text/html; charset=utf-8	1628	0.000673	4350950 | html title='Proof Bench — real capability per dollar, proven' bytes=1628
+studio	/site/index.html	200	text/html; charset=utf-8	1628	0.001458	4350950 | html title='Proof Bench — real capability per dollar, proven' bytes=1628
+studio	/api/snapshot	200	application/json; charset=utf-8	1123	0.018916	4350950 | json keys=contributors,recent_escalations,schema,sessions
+studio	/api/site/demo-snapshot	200	application/json; charset=utf-8	5979	0.001346	4350950 | json keys=anomalies,contributors,demo,demo_note,generated_from_bundles,harness_version,influence_cap,schema…
+status	/api/status	200	application/json; charset=utf-8	823	0.568186	4350950 | json keys=auth_required,backend,commit,events_buffered,local,recovered,recovered_count,requests…
+status	/api/capabilities	400	application/json; charset=utf-8	244	0.001674	4350950 | json keys=error,error_kind,known_cost_usd
+status	/api/settings	200	application/json; charset=utf-8	2737	0.002518	4350950 | json keys=settings
+status	/api/diagnostics	200	application/json; charset=utf-8	1010	0.001088	4350950 | json keys=backend,local,requests,text
+status	/api/trust	200	application/json; charset=utf-8	275	0.001784	4350950 | json keys=host,per_caller,scale,trust_gates
+driver	/api/driver/health	200	application/json; charset=utf-8	9815	0.085779	4350950 | json keys=key_provisioning,keyed,ok,settings,sources,status,version,vocabulary
+driver	/api/driver/vocabulary	200	application/json; charset=utf-8	8920	0.002170	4350950 | json keys=ok,vocabulary
+driver	/api/driver/schemas	200	application/json; charset=utf-8	4793	0.001731	4350950 | json keys=ok,schemas
+driver	/api/driver/watch/status	200	application/json; charset=utf-8	682	0.006361	4350950 | json keys=consecutive_failures,control_file,dispatch_issue,driver_root,enabled,exit_code,head_sha,last_error…
+ledger	/api/ledger/verify	200	application/json; charset=utf-8	669	0.001823	4350950 | json keys=chain,first_bad_seq,verified
+ledger	/api/ledger/tail	200	application/json; charset=utf-8	3231	0.001608	4350950 | json keys=chain,count,entries
+ledger	/api/spend	400	application/json; charset=utf-8	244	0.001508	4350950 | json keys=error,error_kind,known_cost_usd
+ledger	/api/economics	200	application/json; charset=utf-8	3516	0.001775	4350950 | json keys=cost_summary,freshness,rotation_proposal,seat_share,status,tiers,unlisted_tier_fallbacks
+runs	/api/missions	200	application/json; charset=utf-8	99	0.000844	4350950 | json keys=limit,missions,offset,root,total
+runs	/api/runs	200	application/json; charset=utf-8	77	0.001054	4350950 | json keys=recovered,recovered_count,run_count,runs
+runs	/api/events	200	application/json; charset=utf-8	35	0.000829	4350950 | json keys=events,last_seq
+models	/api/models	400	application/json; charset=utf-8	244	0.001584	4350950 | json keys=error,error_kind,known_cost_usd
+models	/api/rankings	200	application/json; charset=utf-8	168	0.000797	4350950 | json keys=available,latest,note,reports
+models	/api/jev-calibration	200	application/json; charset=utf-8	212	0.001486	4350950 | json keys=by_disposition,confidence,destructive_flags,n,notes,recommendation
+docs	/api/cards?repo_root=/tmp/fed-git	200	application/json; charset=utf-8	109	0.002053	4350950 | json keys=cards
+mcp	/api/mcp	404	application/json; charset=utf-8	43	0.000835	4350950 | json keys=error
+mcp	/api/mcp/tools	404	application/json; charset=utf-8	49	0.000728	4350950 | json keys=error
+control	/no-such-route	404	application/json; charset=utf-8	49	0.000902	4350950 | json keys=error

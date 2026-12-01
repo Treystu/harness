@@ -1,0 +1,42 @@
+[
+ [
+  "./assets/site.css",
+  "200",
+  "200\ttext/css; charset=utf-8\t3613"
+ ],
+ [
+  "./index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t1628"
+ ],
+ [
+  "./methodology/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t1248"
+ ],
+ [
+  "./publish/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t3688"
+ ],
+ [
+  "./results/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t15052"
+ ],
+ [
+  "./router/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t1274"
+ ],
+ [
+  "./tiers/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t1386"
+ ],
+ [
+  "./traces/index.html",
+  "200",
+  "200\ttext/html; charset=utf-8\t1479"
+ ]
+]
