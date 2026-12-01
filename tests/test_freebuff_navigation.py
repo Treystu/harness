@@ -2517,3 +2517,113 @@ class ControlRowProbeTests(unittest.TestCase):
         verdict = dispatch.probe_control_row()
         self.assertTrue(verdict["reads"])
         self.assertFalse(verdict["unattributed"])
+
+
+class Item12SendReceiptTests(unittest.TestCase):
+    """Item-12: the act's own receipt proves the send, not an OCR read-back.
+
+    Reset #0's cause was a delivery that had to be proven by reading the
+    composer again: on 2026-12-01 the standing duty `dyn-7304230745-315608d2`
+    sat `terminal HELD (ui-unreadable:control-row-unattributed)` for 17
+    re-observations while the machine was idle and unblocked. A receipt that
+    stamps the pin proves the act; a receipt that does not is a refusal, never
+    an inference.
+    """
+
+    PIN = "576e0297e668668ea879b7d730333e4cec45bdda"
+    STALE = "728fe5d5" + "0" * 32
+    THREAD = "315608d2"
+    PROMPT = "a" * 64
+
+    def receipt(self, **over):
+        record = dispatch_module.send_receipt(
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+        record.update(over)
+        return record
+
+    def verify(self, record, **over):
+        kwargs = {"pin": self.PIN, "thread": self.THREAD, "prompt_sha256": self.PROMPT}
+        kwargs.update(over)
+        return dispatch_module.verify_send_receipt(record, **kwargs)
+
+    def test_a_receipt_that_names_the_live_pin_proves_the_act(self):
+        ok, why = self.verify(self.receipt())
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "")
+
+    def test_no_receipt_refuses_even_when_the_pin_matches(self):
+        for missing in (None, {}):
+            ok, why = self.verify(missing)
+            self.assertFalse(ok)
+            self.assertIn("send-receipt-missing", why)
+
+    def test_a_receipt_stamping_a_stale_pin_refuses(self):
+        ok, why = self.verify(self.receipt(pin=self.STALE))
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-mismatch", why)
+
+    def test_an_act_with_no_pinned_bytes_cannot_be_proven(self):
+        ok, why = self.verify(self.receipt(), pin="")
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-unknown", why)
+
+    def test_a_receipt_for_another_thread_prompt_or_channel_refuses(self):
+        cases = [({"thread": "918dad1a"}, "send-receipt-thread-mismatch"),
+                 ({"prompt_sha256": "b" * 64}, "send-receipt-prompt-mismatch"),
+                 ({"channel": "clicked"}, "send-receipt-channel-unknown"),
+                 ({"pin": ""}, "send-receipt-unstamped")]
+        for over, expected in cases:
+            ok, why = self.verify(self.receipt(**over))
+            self.assertFalse(ok, over)
+            self.assertIn(expected, why)
+
+    def test_the_stamp_is_read_from_the_executing_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(True, "matches the pin")):
+                self.assertEqual(dispatch_module.live_pin(), self.PIN)
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(False, "drift")):
+                self.assertEqual(dispatch_module.live_pin(), "")
+
+    def standing_send(self, tmp):
+        dispatch = object.__new__(Dispatch)
+        dispatch.output = Path(tmp)
+        dispatch.audit = Mock()
+        dispatch.thread = self.THREAD
+        dispatch.text = "the approved prompt"
+        dispatch.standing = True
+        return dispatch
+
+    def test_a_standing_send_with_no_pin_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                with self.assertRaises(RuntimeError) as caught:
+                    dispatch.record_send_receipt("send")
+            self.assertIn("send-receipt-pin-unknown", str(caught.exception))
+
+    def test_a_standing_send_records_a_receipt_stamping_the_live_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=self.PIN):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], self.PIN)
+            self.assertEqual(record["thread"], self.THREAD)
+            self.assertEqual(record["channel"], "arrow")
+            written = json.loads((Path(tmp) / f"send-receipt-{self.THREAD}.json")
+                                 .read_text(encoding="utf-8"))
+            self.assertEqual(written["pin"], self.PIN)
+            steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+            self.assertIn("send-send-receipt", steps)
+
+    def test_a_launch_send_still_records_its_receipt_without_gating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            dispatch.standing = False
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], "")
+            self.assertTrue((Path(tmp) / f"send-receipt-{self.THREAD}.json").is_file())
