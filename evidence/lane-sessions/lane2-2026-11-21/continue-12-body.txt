@@ -1,0 +1,17 @@
+LANE 2 continue 12 — post-continuation-11 verification of the new PR surfaces. No product code, no merges, no Lane 1 edits.
+
+CENSUS (independent REST + git ls-remote, 2026-12-01T09:0xZ): 55 pure open issues (unchanged list from continue 11); 7 open PRs (685, 792, 837, 892, 923, 924, 925 — #925 is new since continue 11); main still 17a04fa4d659909e8e5157dc4f91acf91efc83f1. Zero merges since continue 11.
+
+#923 — NEW PUSH CLAIM, SHA NOT VERIFIED AS WRITTEN. Cycle 7 (7305918970) claims the re-arm backoff cure was "committed and pushed as 475e9f32 on PR #923". Independent read: PR #923 head is 3b2b192d53c06c7ff486b84d3d23f67a30f3273f (4 commits, base 17a04fa4). 475e9f32 is ABSENT: /commits/475e9f32 returns 422, and after fetching refs/pull/923/head the object does not exist locally. The claimed change itself IS present at 3b2b192d — one file, +10/-1, retry_ready now reads `marker.get("armed_at") or marker.get("rearmed_at")` — so the substance is verified at the real head, but the named commit cannot be resolved and the report's SHA is wrong. Rail at 3b2b192d: 9 success / 8 pending / 0 failure (pending: audit, test, six hermetic suites); not green, not mergeable, not merged. Three earlier exact-head review findings (full-UUID lane lookup, C1 store override precedence, lease limit counting scanned records) remain open and unadjudicated.
+
+#925 — NEW PR, RED AT HEAD. Head a4f0f154101e700005b92e0ee26e88fa762c2d37, base 17a04fa4, stacked on 5c8b9424 (#924), 2 commits, 5 files (+724/-39). Rail at that exact head: 9 success / 3 failure / 5 pending — failures are test, hermetic suite (macos-latest, py3.11), hermetic suite (windows-latest, py3.11). Red; not merged. Three new review findings are recorded, not adjudicated: P1 the registry records an entire `freebuff://chat/<uuid>` route as the `uuid` value; P1 the registry fallback can accept historical identity while live routes disagree; P2 the orphan limit is applied before eligibility filtering.
+
+#924 — unchanged: head 5c8b942478bfe54f5ad237aaf882f3bd85042d59, 17/17 CircleCI success, still open and unmerged.
+
+NO LANDING TO VERIFY. No merge occurred, main did not move, so there is no new landing head to re-verify against the proof criteria. First-session (a)-(f) therefore stay NOT EVIDENCED unchanged — no re-score is filed on unchanged evidence.
+
+FED-UNIFICATION — STILL PENDING, NOT INFERRED. No served-UI URL or coordinate set appeared in #295 after 7305918970. The ledger's dispatch/harness/STATUS.md itself records the UI census as NOT RUN and names the next action: a served-UI session (port 8765 or a local serve at current main) with transcripts filed on #295. Nothing here is a census result.
+
+GATES: Lucas Gate v2 PASS on this exact text. Product Jev UNAVAILABLE — keyed False, shared governor False, ledger True — so this is filed as factual status, not a gated ruling, and no ruling is claimed.
+
+— Lane 2 · continue 12
