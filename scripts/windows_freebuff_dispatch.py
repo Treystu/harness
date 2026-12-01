@@ -3213,6 +3213,36 @@ class Dispatch:
         self.audit.append("verification", step_id="content-unique", label=self.label, row=hits[0])
         return self.click_row_by_text(hits[0])
 
+    def admits_lane_row(self, rows, item, name, target_forms, project):
+        """The walker's one admission rule, and it IS the proof's own census.
+
+        F-SELECT-BIND-01, second finding (cubic P2 on #940): the page walk
+        admitted a row whose project heading was not in the frame
+        (``project_of_row`` is ``None`` there), while ``_click_proven_lane_row``
+        proves identity through ``session_candidates``, which requires
+        ``project_of_row(rows, row) == project``. An unscoped row could
+        therefore enter the candidate set and then be refused by the proof that
+        followed it - a walk that finds a row and still reports absence.
+
+        Admission now asserts exactly what the proof asserts: the same
+        ``session_candidates`` census, on the same roster, must bind exactly
+        this row. A row that is unscoped, off-project, ambiguous or absent can
+        not enter the candidate set, so the walker and its proof cannot
+        disagree about what the walker found.
+        """
+        if not (((self._row_norm_forms(item["text"]) & target_forms)
+                 or self.row_matches(item["text"], name)
+                 or self.same_clipped_row(item["text"], name, self.session_name))):
+            return False
+        if not project:
+            return True
+        if "y" not in item:
+            # A row with no position cannot be scoped, and the census cannot
+            # place it under a heading either; it is never a lane pick.
+            return False
+        found, _ = self.session_candidates(rows, item["text"], project)
+        return len(found) == 1 and found[0] is item
+
     def click_row_by_text(self, name, pages=20):
         """Re-open one row by its own text, wherever the list now has it.
 
@@ -3247,10 +3277,7 @@ class Dispatch:
                 rows = self.read_roster(f"pick-{page}-single", frame, SIDEBAR)
             row = next(
                 (item for item in rows
-                 if ((self._row_norm_forms(item["text"]) & target_forms)
-                     or self.row_matches(item["text"], name)
-                     or self.same_clipped_row(item["text"], name, self.session_name))
-                 and (not proj or "y" not in item or self.project_of_row(rows, item) in {None, proj})),
+                 if self.admits_lane_row(rows, item, name, target_forms, proj)),
                 None,
             )
             if row is not None:

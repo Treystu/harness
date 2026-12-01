@@ -700,6 +700,13 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 140},
         {"text": "SCMessenger", "x": 20, "x1": 150, "y": 170},
     ]
+    #: The lane's own row with no project heading above it: an unscoped frame,
+    #: which is what a page caught mid-list looks like. `session_candidates`
+    #: refuses it, so the walker must never admit it either (cubic P2 on #940).
+    UNSCOPED = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "Ra Driver Manager UnV *", "x": 20, "x1": 200, "y": 140},
+    ]
 
     def _dispatch(self, roster):
         dispatch = object.__new__(Dispatch)
@@ -727,15 +734,82 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         clicked = dispatch.click_exact_row.call_args.args[2]["text"]
         self.assertIn("Driver Manager", clicked)
 
+    def _rosters(self, dispatch, bind, pages):
+        """Serve the bind's roster, then exactly the pages named (else empty).
+
+        A page roster that carries the row too would let the archived-tail walk
+        satisfy a test about the bind (cubic P2 on #940), so pages default to
+        empty and a test that wants a page walk names its page explicitly.
+        """
+        def settled(step, *args, **kwargs):
+            frame = Mock()
+            if step.startswith("session-list-first"):
+                return frame, bind
+            return frame, pages.get(step, [])
+        dispatch.settled_roster = Mock(side_effect=settled)
+
     def test_the_visible_row_walker_binds_before_its_pages(self):
-        """The 18-page `pick-*` walk in the select log is this walker."""
+        """The 18-page `pick-*` walk in the select log is this walker.
+
+        Every page roster here is empty, so the bind is the only path that can
+        find the row: with the bind disabled this test fails instead of being
+        satisfied by the page walk.
+        """
         dispatch = self._dispatch(self.ROSTER)
+        self._rosters(dispatch, self.ROSTER, {})
         dispatch.selected_label_matches = Mock(return_value=True)
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             self.assertTrue(dispatch.click_row_by_text("Driver Manager Unification"))
+        # The bind answered on the roster already on screen: no scroll at all.
+        dispatch.scroll_sidebar_to_top.assert_not_called()
         dispatch.scroll_by.assert_not_called()
         clicked = dispatch.click_exact_row.call_args.args[2]["text"]
         self.assertIn("Driver Manager", clicked)
+
+    def test_the_page_walk_still_admits_a_scoped_row(self):
+        """The scope guard narrows admission; it does not break the walk."""
+        dispatch = self._dispatch(self.ROSTER)
+        self._rosters(dispatch, [], {"pick-2": self.ROSTER})
+        dispatch.selected_label_matches = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.click_row_by_text("Driver Manager Unification"))
+        dispatch.click_exact_row.assert_called_once()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("pick-row-proven", steps)
+
+    def test_an_unscoped_row_never_enters_the_candidate_set(self):
+        """A row with no heading above it was admitted, then refused by the proof.
+
+        The proof (`session_candidates`) requires the row's own project heading
+        in the same frame. With admission bound to that census the walker never
+        hands it an unscoped row: no `pick-row` or `pick-row-refused` step is
+        written at all. Remove the guard and `pick-row-refused` appears here.
+        """
+        dispatch = self._dispatch(self.UNSCOPED)
+        self._rosters(dispatch, [], {"pick-1": self.UNSCOPED})
+        dispatch.selected_label_matches = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertFalse(dispatch.click_row_by_text("Driver Manager Unification"))
+        dispatch.click_exact_row.assert_not_called()
+        steps = [str(c.kwargs.get("step_id")) for c in dispatch.audit.append.call_args_list]
+        self.assertEqual([step for step in steps if step.startswith("pick-row")], [])
+
+    def test_the_admission_rule_is_the_proofs_census(self):
+        """Admission implies the proof binds that exact row - by construction."""
+        dispatch = self._dispatch(self.ROSTER)
+        forms = dispatch._row_norm_forms("Driver Manager Unification")
+        for roster in (self.ROSTER, self.UNSCOPED, self.COLLAPSED):
+            for item in roster:
+                if not dispatch.admits_lane_row(
+                        roster, item, "Driver Manager Unification", forms, dispatch.project):
+                    continue
+                found, _ = dispatch.session_candidates(
+                    roster, item["text"], dispatch.project)
+                self.assertEqual(len(found), 1, msg=item["text"])
+                self.assertIs(found[0], item, msg=item["text"])
+        self.assertFalse(dispatch.admits_lane_row(
+            self.UNSCOPED, self.UNSCOPED[1], "Driver Manager Unification", forms,
+            dispatch.project))
 
     def test_the_walker_scrolls_to_the_top_when_the_bind_refuses(self):
         """A scrolled roster shows the heading with the lane row off screen.
