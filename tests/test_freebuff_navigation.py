@@ -667,6 +667,24 @@ class ComposerForeignPreservedTests(unittest.TestCase):
         self.assertNotIn('"clear-foreign-composer"', source)
 
 
+class ComposerRelayProseTests(unittest.TestCase):
+    """The relay may not announce a clear the cured path never performs."""
+
+    def test_the_relay_says_preserved_not_cleared(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0d7e2f37"
+        dispatch.audit = Mock()
+        posted = []
+        with patch("scripts.windows_freebuff_watch.issue_comment",
+                   side_effect=posted.append):
+            dispatch.relay_composer_text(["FENCES: #328 is an owner act"], Mock())
+        body = posted[0]
+        self.assertIn("preserved", body.casefold())
+        self.assertNotIn("being cleared", body.casefold())
+        steps = [c.kwargs for c in dispatch.audit.append.call_args_list]
+        self.assertEqual(steps[-1].get("source"), "relay-before-preserve")
+
+
 class SelectionHandoffTests(unittest.TestCase):
     """Measured 2026-11-27: the select phase proved what prepare could not re-derive."""
 
