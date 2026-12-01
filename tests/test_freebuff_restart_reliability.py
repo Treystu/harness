@@ -78,19 +78,19 @@ class ComposerRulingTests(unittest.TestCase):
         self.assertEqual(dispatch.restart_composer_action("staged", True),
                          "send-as-is")
 
-    def test_foreign_text_at_a_restart_is_replaced_not_parked(self):
+    def test_foreign_text_is_preserved_at_a_restart(self):
         self.assertEqual(dispatch.restart_composer_action("foreign", True),
-                         "replace-and-send")
+                         "preserve")
 
-    def test_a_one_shot_dispatch_keeps_the_preserve_refusal(self):
+    def test_foreign_text_is_preserved_on_a_one_shot_too(self):
         self.assertEqual(dispatch.restart_composer_action("foreign", False),
-                         "refuse")
+                         "preserve")
 
-    def test_the_restart_path_records_which_branch_fired(self):
+    def test_the_preserve_path_is_the_only_foreign_branch(self):
         source = Path(dispatch.__file__).read_text(encoding="utf-8")
-        self.assertIn('step_id="composer-foreign-replaced"', source)
-        self.assertIn('branch="B"', source)
-        # The superseded preserve-and-send handoff is gone from the restart path.
+        self.assertIn('step_id="composer-foreign-preserved"', source)
+        self.assertNotIn('step_id="composer-foreign-replaced"', source)
+        self.assertNotIn('"clear-foreign-composer"', source)
         self.assertNotIn('step_id="foreign-staged-send-only"', source)
 
 
