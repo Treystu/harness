@@ -667,6 +667,68 @@ class ComposerForeignPreservedTests(unittest.TestCase):
         self.assertNotIn('"clear-foreign-composer"', source)
 
 
+class SelectBindsVisibleLaneTests(unittest.TestCase):
+    """F-SELECT-BIND-01: the lane row on screen is picked before any scroll.
+
+    Select log 2026-12-01T19:14:59Z (run liveness-20261201-190846-2ae32937):
+    the first settled roster held `B DriverUnificationVerification` and
+    `Ra Driver Manager UnV -`, yet the phase walked 18 pages into archived
+    sections until the 480s budget died. The visible row must be bound here.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "Ra Driver Manager UnV *", "x": 20, "x1": 200, "y": 140},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 170},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 200},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 230},
+    ]
+    COLLAPSED = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 140},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 170},
+    ]
+
+    def _dispatch(self, roster):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, roster))
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.walk_session_list = Mock(
+            side_effect=AssertionError("the archived-tail walk must not run"))
+        return dispatch
+
+    def test_the_visible_lane_row_is_picked_without_any_scroll(self):
+        dispatch = self._dispatch(self.ROSTER)
+        dispatch.selected_label_matches = Mock(side_effect=[False, True])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.navigate_by_session_list())
+        dispatch.walk_session_list.assert_not_called()
+        dispatch.scroll_by.assert_not_called()
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+
+    def test_an_open_project_without_its_row_refuses_instead_of_walking(self):
+        dispatch = self._dispatch(self.COLLAPSED)
+        dispatch.selected_label_matches = Mock(return_value=False)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertFalse(dispatch.navigate_by_session_list())
+        dispatch.walk_session_list.assert_not_called()
+        dispatch.scroll_by.assert_not_called()
+        self.assertEqual(dispatch.click_exact_row.call_count, 1)
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("session-list-own-project-empty", steps)
+
+
 class LaneIdentityFromRosterTests(unittest.TestCase):
     """F-LANE-IDENTITY-01: the lane binds to its live row, not a stale title.
 

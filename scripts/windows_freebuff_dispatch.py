@@ -3360,11 +3360,69 @@ class Dispatch:
                 return None
         return None
 
+    def _bind_visible_lane_row(self):
+        """Bind the lane from the roster already on screen, before any scroll.
+
+        F-SELECT-BIND-01: measured 2026-12-01T19:14:59Z
+        (liveness-20261201-190846-2ae32937), the first settled roster held
+        `B DriverUnificationVerification` + `Ra Driver Manager UnV *`, yet the
+        phase walked 18 pages into archived sections and died on the 480 s
+        select budget. A row that is on screen is picked here, through the same
+        census and post-click selection proof as every other pick.
+
+        True: the lane is picked and the app selected it. False: its own project
+        is open but the row is absent - a named refusal, never a walk. None: the
+        project heading is not in this roster, so the bounded walk may still find
+        it.
+        """
+        frame, rows = self.settled_roster("session-list-first", SIDEBAR, attempts=4)
+        found, _ = self.session_candidates(rows, self.session_name, self.project)
+        if len(found) == 1:
+            return self._click_proven_lane_row("session-list-visible", frame, rows,
+                                               found[0]["text"])
+        if len(found) > 1:
+            self.audit.append("escalation", step_id="session-list-visible-ambiguous",
+                              reason="several visible rows match this lane; not guessing",
+                              rows=[row["text"] for row in found][:6])
+            return False
+        heading = next((row for row in rows
+                        if self.heading_name(row["text"]) == self.project), None)
+        if heading is None:
+            return None
+        # The lane's project is on screen but collapsed: open it once, re-census,
+        # then refuse by name rather than walking the archived tail.
+        try:
+            self.click_exact_row("session-list-open-own-project", frame, heading)
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="session-list-open-own-project",
+                              reason=str(error))
+            return False
+        time.sleep(1.0)
+        frame, rows = self.settled_roster("session-list-first-opened", SIDEBAR, attempts=4)
+        found, _ = self.session_candidates(rows, self.session_name, self.project)
+        if len(found) == 1:
+            return self._click_proven_lane_row("session-list-visible", frame, rows,
+                                               found[0]["text"])
+        self.audit.append("escalation", step_id="session-list-own-project-empty",
+                          reason="the lane's project is open but its session row is "
+                                 "not in the roster; refusing instead of walking the "
+                                 "archived tail",
+                          project=self.project, label=self.label,
+                          rows=[row["text"] for row in rows][:12])
+        return False
+
     def navigate_by_session_list(self):
         """Open the lane from the project session list: no dialog, no typing."""
         if self.selected_label_matches():
             self.audit.append("verification", step_id="navigate-session-list", state="already open")
             return True
+        try:
+            visible = self._bind_visible_lane_row()
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="session-list-visible", reason=str(error))
+            visible = None
+        if visible is not None:
+            return visible
         try:
             if not self.walk_session_list():
                 self.audit.append("escalation", step_id="navigate-session-list",
