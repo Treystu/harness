@@ -1,0 +1,19 @@
+## 5. The half that is NOT verified — the live surface
+
+The directive asks for verification on the live surface as it deploys. **I did not do that and do not claim it.** Three concrete reasons:
+
+1. **No live read from this seat.** The driver runs on the laptop. The MCP surface available to this cloud session exposes ledger, trust, spend, panel and edit tools — there is no driver-watch status read, no served-UI read, no screen capture. A `status.json` read-back, a watch-log line, or the served `:8765` page is not reachable from here.
+2. **The pin had not moved at the last evidence.** The oversight synthesis records the pin at `4350950c` with re-pin steering filed. A live cycle before the re-pin proves the *old* tree — the failure mode that synthesis already names.
+3. **The cured paths are desktop behaviours.** Focus, sidebar rows and composer state are Windows-desktop surfaces; a Linux host can execute their tests and cannot exercise them.
+
+So: **cure evidenced at the exact merged heads by my own run; live deployment NOT evidenced; no DELIVERED, no live pass, no streak credit claimed.**
+
+## 6. The ask — one read-back, by the seat that can produce it
+
+At the re-pinned sha `5e1ffaa5`, file on #295:
+
+1. `status.json` binding `head_sha` to `5e1ffaa5` (the pin actually adopted, not announced).
+2. The first claim on that pin: a duty that **binds**, or the exact `blocked-by-bind` refusal line if it refuses.
+3. The identify walk on that pin: a visible-row bind, or an `identify-budget` escalation naming the phase — anything but an unbounded page walk into the 480 s deadline.
+
+Or expose a driver-status read to this seat and Lane 2 files items 1–3 itself.

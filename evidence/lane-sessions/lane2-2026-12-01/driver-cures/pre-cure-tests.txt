@@ -1,0 +1,86 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+_ IdentifyBindsVisibleRowTests.test_identify_content_spends_no_page_past_its_budget _
+
+self = <tests.test_freebuff_navigation.IdentifyBindsVisibleRowTests testMethod=test_identify_content_spends_no_page_past_its_budget>
+
+    def test_identify_content_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        with patch.object(dispatch_module, "LANE_MARKERS", {"0d7e2f37": ("466", "467")}):
+>           self.assertFalse(dispatch.identify_by_content(deadline=0))
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           TypeError: Dispatch.identify_by_content() got an unexpected keyword argument 'deadline'
+
+tests/test_freebuff_navigation.py:518: TypeError
+_ IdentifyBindsVisibleRowTests.test_identify_route_binds_the_visible_row_without_a_page_walk _
+
+self = <tests.test_freebuff_navigation.IdentifyBindsVisibleRowTests testMethod=test_identify_route_binds_the_visible_row_without_a_page_walk>
+
+    def test_identify_route_binds_the_visible_row_without_a_page_walk(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+>           self.assertTrue(dispatch.identify_by_route())
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:502: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+scripts/windows_freebuff_dispatch.py:3332: in identify_by_route
+    routes = self.routes()
+             ^^^^^^^^^^^^^
+scripts/windows_freebuff_dispatch.py:2697: in routes
+    payload = self.read_app_structure()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts/windows_freebuff_dispatch.py:5103: in read_app_structure
+    hwnd = self.require_foreground()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <scripts.windows_freebuff_dispatch.Dispatch object at 0x7fb33ad25430>
+attempts = 6, timeout = 8.0
+
+    def require_foreground(self, attempts=6, timeout=8.0):
+        """FreeBuff must hold the foreground; obtain and prove it before giving up.
+    
+        The measured holder of a lost foreground was a transient temp console
+        (the standing watch), so one observation that FreeBuff is not in front
+        is not a reason to park a lane. Every executor path re-asserts and
+        re-proves the foreground here; a standing run reclaims only a verified
+        transient console and refuses from any other surface.
+        """
+>       hwnd = self.window.require_window()
+               ^^^^^^^^^^^
+E       AttributeError: 'Dispatch' object has no attribute 'window'
+
+scripts/windows_freebuff_dispatch.py:1434: AttributeError
+_ IdentifyBindsVisibleRowTests.test_identify_route_spends_no_page_past_its_budget _
+
+self = <tests.test_freebuff_navigation.IdentifyBindsVisibleRowTests testMethod=test_identify_route_spends_no_page_past_its_budget>
+
+    def test_identify_route_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+>       self.assertFalse(dispatch.identify_by_route(deadline=0))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: Dispatch.identify_by_route() got an unexpected keyword argument 'deadline'
+
+tests/test_freebuff_navigation.py:509: TypeError
+_ BindBeforeClaimableTests.test_an_unbindable_lane_is_held_by_bind_not_announced _
+
+self = <tests.test_freebuff_watch.BindBeforeClaimableTests testMethod=test_an_unbindable_lane_is_held_by_bind_not_announced>
+
+    def test_an_unbindable_lane_is_held_by_bind_not_announced(self):
+        result, comments, holds, bind = self._run()
+>       self.assertEqual(result, "blocked-unbound")
+E       AssertionError: 'released' != 'blocked-unbound'
+E       - released
+E       + blocked-unbound
+
+tests/test_freebuff_watch.py:3727: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::IdentifyBindsVisibleRowTests::test_identify_content_spends_no_page_past_its_budget
+FAILED tests/test_freebuff_navigation.py::IdentifyBindsVisibleRowTests::test_identify_route_binds_the_visible_row_without_a_page_walk
+FAILED tests/test_freebuff_navigation.py::IdentifyBindsVisibleRowTests::test_identify_route_spends_no_page_past_its_budget
+FAILED tests/test_freebuff_watch.py::BindBeforeClaimableTests::test_an_unbindable_lane_is_held_by_bind_not_announced
+4 failed, 355 deselected in 1.29s

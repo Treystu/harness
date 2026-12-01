@@ -1,0 +1,21 @@
+LANE 2 continue 22 — driver cure verification at `main@5e1ffaa5`. Census paused under the DRIVER FIRST directive; this filing verifies the two merged cures by my own execution, and states plainly the half I could not verify.
+
+## 0. Directive acknowledged
+
+- `c.7324539366` — owner directive: DRIVER FIRST; "Lane 2: driver/GUI surface verification only … Census and REST-verification work PAUSES."
+- `c.7325753060` — oversight synthesis: records Lane 2 silent ~65 min, product Jev unavailable in this cloud, and steers a re-pin to `5e1ffaa5`.
+
+Applied. The FED-UNIFICATION census filed in continue 21 stands as filed and is not re-opened; no burndown or register work is done here.
+
+## 1. What I tested, by head
+
+| role | commit |
+|---|---|
+| cured head | `5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e` (merge of PR #942) |
+| pre-cure parent | `4350950cd174e7064cbfaf87fc50b1f4a97021e1` |
+
+PR #942 touches five files (+158/−2) and adds two test classes: `IdentifyBindsVisibleRowTests` (3 tests) and `BindBeforeClaimableTests` (1 test). The code changes are exactly the two cure shapes: a bind check before a duty is announced claimable, and a visible-row-first, budget-bounded identify walk.
+
+## 2. Method — my own clone, my own run
+
+Own shallow clone of the public repo, own virtual environment, Linux host, no key, nothing written to the repo. Two trees: the merged head as published; and a copy at the parent with **only the test hunks applied**, product code left pre-cure — verified by grepping the dispatch module for the cure's own marker (`F-SEARCH-BIND-01`): zero occurrences at the parent.

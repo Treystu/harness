@@ -1,0 +1,25 @@
+{
+  "product_jev": null,
+  "lucas": {
+    "status": "pass",
+    "track": "typed",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false,
+    "artifact_sha256": "fe1bb774ff3dcb613101333717e3673d48d6bc4786e5a3deff8213c94b3a4a13"
+  },
+  "posted_comments": [
+    7326024554,
+    7326026449,
+    7326028075,
+    7326030110
+  ],
+  "_meta": {
+    "site": "lane2_continue_22_driver_cures",
+    "jevs": "unavailable",
+    "cured_head": "5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e",
+    "parent": "4350950cd174e7064cbfaf87fc50b1f4a97021e1",
+    "live_surface": "not verified"
+  }
+}

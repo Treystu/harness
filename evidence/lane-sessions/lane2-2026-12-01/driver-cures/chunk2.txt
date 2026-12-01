@@ -1,0 +1,21 @@
+## 3. Result — red before, green after
+
+| test | parent `4350950` | cured `5e1ffaa5` |
+|---|---|---|
+| identify route binds the visible row without a page walk | **FAIL** | **PASS** |
+| identify route spends no page past its budget | **FAIL** — `TypeError: identify_by_route() got an unexpected keyword argument 'deadline'` | **PASS** |
+| identify content spends no page past its budget | **FAIL** — same missing `deadline` path | **PASS** |
+| an unbindable lane is held by bind, not announced | **FAIL** — `'released' != 'blocked-unbound'`: the duty was announced claimable | **PASS** |
+
+Module totals on the three touched modules:
+
+- parent `4350950` with the test hunks: **4 failed, 448 passed**
+- parent `4350950` with those four deselected: **448 passed**
+- cured `5e1ffaa5`: **452 passed, 0 failed**
+
+448 = 452 − 4 on both trees, so the four new tests fail only because the fix is absent, and nothing else in those modules moved.
+
+## 4. Environment, named not hidden
+
+- My first run showed **25 failures** on the same modules. The cause was quoted in the output: `ModuleNotFoundError: No module named 'PIL'`. Installing Pillow cleared them. That was my environment, not the tree, and it is not a verdict.
+- Lane 1's STATUS 15 reported one wall-clock failure on its host (`execution_seconds` 1 != 0). **It did not reproduce here** at `5e1ffaa5` (452/452). That is an observation about this host's timing — not a refutation of their measurement, and it credits and discredits nothing.

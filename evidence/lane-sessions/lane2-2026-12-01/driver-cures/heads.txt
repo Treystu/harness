@@ -1,0 +1,8 @@
+5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e
+parent 4350950cd174e7064cbfaf87fc50b1f4a97021e1
+ scripts/windows_freebuff_dispatch.py | 26 +++++++++++++--
+ scripts/windows_freebuff_watch.py    | 20 ++++++++++++
+ tests/test_freebuff_navigation.py    | 62 ++++++++++++++++++++++++++++++++++++
+ tests/test_freebuff_watch.py         | 47 +++++++++++++++++++++++++++
+ tests/test_session_walk_expand.py    |  5 +++
+ 5 files changed, 158 insertions(+), 2 deletions(-)
