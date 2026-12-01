@@ -5258,13 +5258,13 @@ class Dispatch:
     _CLEAR_PASSES = 8
 
     def relay_composer_text(self, written, frame):
-        """File unrecognizable composer text VERBATIM on the live queue before any clear.
+        """File unrecognizable composer text VERBATIM before preserving it.
 
-        Relay-before-clear (#684 c.7125400686, bounded by the 2026-11-26 ruling):
+        Relay-before-preserve (#684 c.7125400686, bounded by F-COMPOSER-DRAFT-01):
         if the classification is ever wrong the text is fully recoverable from
         the issue, and oversight can fold anything worthwhile into a later
-        steer. The filing is a precondition of the clear, so a failed relay
-        raises and the lane parks rather than typing.
+        steer. The filing is a precondition of the preserve decision, so a
+        failed relay raises and the lane parks rather than touching the text.
         """
         # Import the module, not names: 'ISSUE' was imported here for months
         # without existing on the watch, and the first run that reached this
@@ -5279,8 +5279,9 @@ class Dispatch:
         sha = hashlib.sha256(reading.encode("utf-8")).hexdigest()
         issue_comment(
             f"Vision composer relay (A1, ruling 7208601549) / `{self.thread}`: the "
-            "composer held text this driver cannot recognize as an owner draft; it "
-            "is being cleared now to continue steering.\n\n"
+            "composer holds text this dispatch did not write - an owner draft or "
+            "unrecognized content. It is being preserved byte-identical: this "
+            "dispatch will not clear, overwrite or type over it.\n\n"
             f"Verbatim reading: {excerpt!r}\n\n"
             f"SHA-256 of the reading: `{sha}`. Screenshot: the run's own "
             "`lane1-before-draft` capture in that run's evidence directory.\n\n"
@@ -5289,7 +5290,7 @@ class Dispatch:
         self.audit.append("verification", step_id="composer-text-relayed", sha256=sha,
                           excerpt=excerpt[:120],
                           issue=getattr(watch_module, "ISSUE", None),
-                          source="relay-before-clear")
+                          source="relay-before-preserve")
         return excerpt
 
     def clear_composer(self, action, params):
