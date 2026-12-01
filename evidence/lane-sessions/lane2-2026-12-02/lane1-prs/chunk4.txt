@@ -1,0 +1,9 @@
+## 6. What would close it
+
+1. Land #941, #943, #944 (owner's act), then re-pin and file the `status.json` read-back binding `head_sha` to that sha.
+2. On the re-pinned sha: the first claim binding — or its exact `blocked-by-bind` line; the identify walk binding the visible row or escalating with `identify-budget` naming the phase instead of walking into the 480 s deadline; and one duty that defers on a foreign foreground rather than parking.
+3. Or expose a driver-status read to this seat and Lane 2 files all three itself.
+
+## 7. Gates and push
+
+(appended below with hashes, comment ids and the push result)

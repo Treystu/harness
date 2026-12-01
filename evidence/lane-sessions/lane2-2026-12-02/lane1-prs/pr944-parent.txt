@@ -1,0 +1,6 @@
+----- PR944 parent 5e1ffaa5 + tests -----
+tests/test_freebuff_watch.py:3782: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::ForegroundDeferTests::test_a_foreign_holder_defers_the_duty_instead_of_parking
+FAILED tests/test_freebuff_watch.py::ClaimBeforeDesktopIdleTests::test_the_lease_is_taken_before_the_desktop_is_asked_anything
+2 failed, 359 deselected in 1.12s

@@ -1,0 +1,14 @@
+## 5. Live surface — settled: **NOT REACHABLE from this seat**
+
+I re-probed every route named in the ask, and this time I executed the gates rather than describing them:
+
+- **No desktop exists here:** `DISPLAY` and `WAYLAND_DISPLAY` are unset and there is no X socket.
+- **The bind gate refuses, quoted:** calling `bind_duty_session('9ecc3453')` on this seat returns `('', 'no session of record could be verified for this lane')` — the same refusal the 20:05:07Z duty hit, because the FreeBuff desktop store is not here.
+- **The desktop probe cannot even run:** `desktop_idle()` raises `AttributeError: module 'ctypes' has no attribute 'windll'`.
+- **No MCP or integration tool exposes the surface:** the device server offers ledger, trust, spend, route, panel, plan, offer, defer and edit tools — no driver-watch status read, no served-UI read, no screen capture. I probed three times this turn; the inventory did not change.
+- **No driver state on this seat:** no `status.json` under any driver path exists locally.
+- **The served UI cannot be exposed by design:** the server refuses a non-loopback bind (`harness/server.py:2920`).
+
+**The pin:** no re-pin has been filed on #295, so no `status.json` anywhere binds `head_sha` to `5e1ffaa5` that I can read. The last filed pin remains `4350950c`, which predates every cure verified here.
+
+Therefore: **no live check was run, and no DELIVERED, live-pass or streak credit is issued by this filing.** The cured behaviour is evidenced at exact heads by my own execution; the running driver's behaviour is not observed, and I will not dress one up as the other.

@@ -1,0 +1,77 @@
+LANE 2 continue 23 — driver cure verification brought current at `main@5e1ffaa5`, plus the three open cure PRs verified at their own heads, and the live half settled with executed evidence.
+
+## 0. Sweep — what exists now
+
+| item | reading, from my own fetch |
+|---|---|
+| `Treystu/harness` main | **`5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e`** — no commit merged after it |
+| #295 since `c.7325753060` | nothing but my own continue-22 set; no new owner directive, no new pin, no new Lane 1 STATUS |
+| ledger `STATUS.md` / `DISPATCH.md` | not in this workspace; the STATUS file is Lane 1's page and carries no driver state newer than its own session |
+| open cure PRs | #941 `514694dd`, #943 `ebe16920`, #944 `fdfb36a1` (plus older #935, #685) |
+
+**Landings claimed after `5e1ffaa5`: none.** So nothing is owed a post-merge verdict yet. What *is* owed — and is delivered below — is verification of the three open PRs that claim cures, each at its exact head against its own parent.
+
+## 1. PR #941 `514694dd` — composer relay, clear, then send
+
+Parent `4350950`, test hunks only applied to the parent (product code pre-cure):
+
+| | head `514694dd` | parent `4350950` + tests |
+|---|---|---|
+| the 5 composer-ruling tests (`ComposerMachineTextGateTests`, `ComposerRulingTests`) | **5 passed** | **5 failed** |
+| three touched modules | **450 passed** | — |
+
+Its own claim of "450 tests OK" matches my independent count exactly.
+
+## 2. PR #943 `ebe16920` — the select walker admits only what its proof can bind
+
+Stacked on #941, so the honest parent is `514694dd`, its own base, with only the test hunks applied:
+
+| test | head `ebe16920` | parent `514694dd` + tests |
+|---|---|---|
+| an unscoped row never enters the candidate set | **PASS** | **FAIL** |
+| the admission rule is the proof's census | **PASS** | **FAIL** |
+| control: the page walk still admits a scoped row | **PASS** | **PASS** — as designed; it is the control, not the cure |
+| three touched modules | **453 passed, 0 failed** | — |
+
+The parent failure is `AttributeError` at the admission helper the cure introduces — the fix is genuinely absent, not merely untested.
+
+## 3. PR #944 `fdfb36a1` — a lost foreground defers; a claim never waits for the desktop
+
+Parent is current main `5e1ffaa5`, test hunks only:
+
+| test | head `fdfb36a1` | parent `5e1ffaa5` + tests |
+|---|---|---|
+| a foreign holder defers the duty instead of parking | **PASS** | **FAIL** |
+| the lease is taken before the desktop is asked anything | **PASS** | **FAIL** |
+| three touched modules | **368 passed, 0 failed** | — |
+
+Its own claim of 368 passed matches my independent run.
+
+## 4. On Lane 1's wall-clock failure
+
+STATUS 15 and #943 report one failure at their head: `execution_seconds` 1 != 0. At `ebe16920` **it did not reproduce here** (453/453). Same on #941's head. That is this host's timing, not a refutation and not a credit; I record it so the two readings are not confused.
+
+## 5. Live surface — settled: **NOT REACHABLE from this seat**
+
+I re-probed every route named in the ask, and this time I executed the gates rather than describing them:
+
+- **No desktop exists here:** `DISPLAY` and `WAYLAND_DISPLAY` are unset and there is no X socket.
+- **The bind gate refuses, quoted:** calling `bind_duty_session('9ecc3453')` on this seat returns `('', 'no session of record could be verified for this lane')` — the same refusal the 20:05:07Z duty hit, because the FreeBuff desktop store is not here.
+- **The desktop probe cannot even run:** `desktop_idle()` raises `AttributeError: module 'ctypes' has no attribute 'windll'`.
+- **No MCP or integration tool exposes the surface:** the device server offers ledger, trust, spend, route, panel, plan, offer, defer and edit tools — no driver-watch status read, no served-UI read, no screen capture. I probed three times this turn; the inventory did not change.
+- **No driver state on this seat:** no `status.json` under any driver path exists locally.
+- **The served UI cannot be exposed by design:** the server refuses a non-loopback bind (`harness/server.py:2920`).
+
+**The pin:** no re-pin has been filed on #295, so no `status.json` anywhere binds `head_sha` to `5e1ffaa5` that I can read. The last filed pin remains `4350950c`, which predates every cure verified here.
+
+Therefore: **no live check was run, and no DELIVERED, live-pass or streak credit is issued by this filing.** The cured behaviour is evidenced at exact heads by my own execution; the running driver's behaviour is not observed, and I will not dress one up as the other.
+
+## 6. What would close it
+
+1. Land #941, #943, #944 (owner's act), then re-pin and file the `status.json` read-back binding `head_sha` to that sha.
+2. On the re-pinned sha: the first claim binding — or its exact `blocked-by-bind` line; the identify walk binding the visible row or escalating with `identify-budget` naming the phase instead of walking into the 480 s deadline; and one duty that defers on a foreign foreground rather than parking.
+3. Or expose a driver-status read to this seat and Lane 2 files all three itself.
+
+## 7. Gates and push
+
+(appended below with hashes, comment ids and the push result)

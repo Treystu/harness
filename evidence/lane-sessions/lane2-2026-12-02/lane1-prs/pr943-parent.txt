@@ -1,0 +1,6 @@
+----- PR943 parent 514694dd + tests -----
+tests/test_freebuff_navigation.py:803: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::SelectBindsVisibleLaneTests::test_an_unscoped_row_never_enters_the_candidate_set
+FAILED tests/test_freebuff_navigation.py::SelectBindsVisibleLaneTests::test_the_admission_rule_is_the_proofs_census
+2 failed, 1 passed, 357 deselected in 0.88s

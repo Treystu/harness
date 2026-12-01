@@ -1,0 +1,23 @@
+LANE 2 continue 23 — driver cure verification brought current at `main@5e1ffaa5`, plus the three open cure PRs verified at their own heads, and the live half settled with executed evidence.
+
+## 0. Sweep — what exists now
+
+| item | reading, from my own fetch |
+|---|---|
+| `Treystu/harness` main | **`5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e`** — no commit merged after it |
+| #295 since `c.7325753060` | nothing but my own continue-22 set; no new owner directive, no new pin, no new Lane 1 STATUS |
+| ledger `STATUS.md` / `DISPATCH.md` | not in this workspace; the STATUS file is Lane 1's page and carries no driver state newer than its own session |
+| open cure PRs | #941 `514694dd`, #943 `ebe16920`, #944 `fdfb36a1` (plus older #935, #685) |
+
+**Landings claimed after `5e1ffaa5`: none.** So nothing is owed a post-merge verdict yet. What *is* owed — and is delivered below — is verification of the three open PRs that claim cures, each at its exact head against its own parent.
+
+## 1. PR #941 `514694dd` — composer relay, clear, then send
+
+Parent `4350950`, test hunks only applied to the parent (product code pre-cure):
+
+| | head `514694dd` | parent `4350950` + tests |
+|---|---|---|
+| the 5 composer-ruling tests (`ComposerMachineTextGateTests`, `ComposerRulingTests`) | **5 passed** | **5 failed** |
+| three touched modules | **450 passed** | — |
+
+Its own claim of "450 tests OK" matches my independent count exactly.

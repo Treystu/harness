@@ -1,0 +1,5 @@
+seat desktop: DISPLAY=None WAYLAND_DISPLAY=None
+no X server dir: True
+watch module imports here: True
+bind_duty_session('9ecc3453') -> ('', 'no session of record could be verified for this lane')
+desktop_idle() raised: AttributeError module 'ctypes' has no attribute 'windll'

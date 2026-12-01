@@ -1,0 +1,5 @@
+----- PR941 parent 4350950 + tests -----
+FAILED tests/test_freebuff_navigation.py::ComposerMachineTextGateTests::test_a_one_shot_dispatch_relays_clears_and_types_too
+FAILED tests/test_freebuff_navigation.py::ComposerMachineTextGateTests::test_machine_text_is_relayed_then_cleared_and_typed
+FAILED tests/test_freebuff_navigation.py::ComposerMachineTextGateTests::test_the_captured_owner_draft_is_relayed_then_superseded
+5 failed, 352 deselected in 1.59s

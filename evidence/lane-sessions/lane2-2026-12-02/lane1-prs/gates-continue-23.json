@@ -1,0 +1,23 @@
+{
+  "product_jev": null,
+  "lucas": {
+    "status": "pass",
+    "track": "typed",
+    "reasons": [],
+    "failing_categories": [],
+    "failing_bias_checks": [],
+    "model_called": false,
+    "artifact_sha256": "77079e4b45370b77ee335055c2fe28616d4bbf7a5baa232e796d292679e689a5"
+  },
+  "verified_heads": {
+    "pr941": "514694ddf491b8656f405c8b0086dfe9adbee342",
+    "pr943": "ebe1692093664532711c907095a6c89a0452c4f2",
+    "pr944": "fdfb36a17d871091155f1680550fb6961368c590",
+    "main": "5e1ffaa5cbb63f4a73a29854aa3a1a330fd9653e"
+  },
+  "_meta": {
+    "site": "lane2_continue_23_lane1_prs",
+    "jevs": "unavailable",
+    "live_surface": "not reachable - see live-probe.txt"
+  }
+}

@@ -1,0 +1,28 @@
+## 2. PR #943 `ebe16920` — the select walker admits only what its proof can bind
+
+Stacked on #941, so the honest parent is `514694dd`, its own base, with only the test hunks applied:
+
+| test | head `ebe16920` | parent `514694dd` + tests |
+|---|---|---|
+| an unscoped row never enters the candidate set | **PASS** | **FAIL** |
+| the admission rule is the proof's census | **PASS** | **FAIL** |
+| control: the page walk still admits a scoped row | **PASS** | **PASS** — as designed; it is the control, not the cure |
+| three touched modules | **453 passed, 0 failed** | — |
+
+The parent failure is `AttributeError` at the admission helper the cure introduces — the fix is genuinely absent, not merely untested.
+
+## 3. PR #944 `fdfb36a1` — a lost foreground defers; a claim never waits for the desktop
+
+Parent is current main `5e1ffaa5`, test hunks only:
+
+| test | head `fdfb36a1` | parent `5e1ffaa5` + tests |
+|---|---|---|
+| a foreign holder defers the duty instead of parking | **PASS** | **FAIL** |
+| the lease is taken before the desktop is asked anything | **PASS** | **FAIL** |
+| three touched modules | **368 passed, 0 failed** | — |
+
+Its own claim of 368 passed matches my independent run.
+
+## 4. On Lane 1's wall-clock failure
+
+STATUS 15 and #943 report one failure at their head: `execution_seconds` 1 != 0. At `ebe16920` **it did not reproduce here** (453/453). Same on #941's head. That is this host's timing, not a refutation and not a credit; I record it so the two readings are not confused.
