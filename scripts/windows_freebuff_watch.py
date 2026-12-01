@@ -1706,6 +1706,13 @@ def designated_text(body, instruction=None):
     return None
 
 
+def _lane_name(thread):
+    """The lane's registered name, from SESSIONS or the registry's evidence."""
+    if thread in SESSIONS:
+        return SESSIONS[thread][0]
+    return (session_of_record(thread) or {}).get("uuid") or str(thread)
+
+
 def lane_prompt(thread, parsed):
     """The text and standing flag for a claimed dispatch, or PromptMissing.
 
@@ -1724,9 +1731,9 @@ def lane_prompt(thread, parsed):
         return ({"text": text,
                  "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                  "file": None,
-                 "lane": SESSIONS[thread][0],
+                 "lane": _lane_name(thread),
                  "source": "dispatch"}, True)
-    return standing_prompts.resolve(runtime_root(), SESSIONS[thread][0]), True
+    return standing_prompts.resolve(runtime_root(), _lane_name(thread)), True
 
 
 REFUSAL_FILED = "refused-{}.json"
@@ -2089,6 +2096,76 @@ def turn_hold_age_seconds(record, *, now=None):
     except (TypeError, ValueError):
         return None
     return ((now or datetime.now(timezone.utc)) - held).total_seconds()
+
+
+ORPHAN_LEASE_LIMIT = 12
+
+
+def _lease_mirror(kind):
+    """The local mirror of the ledger's lease records, or None."""
+    root = os.environ.get("HARNESS_WATCH_STATE") or os.path.join(
+        os.path.expanduser("~"), ".harness", "driver-watch", "state")
+    path = Path(root) / kind
+    return path if path.is_dir() else None
+
+
+def release_orphan_leases(*, now=None, limit=ORPHAN_LEASE_LIMIT):
+    """Release every claim whose window closed with no receipt, naming why.
+
+    #295 orphan-lease defect, the twice-carried item: 23 claims stood with no
+    receipt, so a reader counting receipts could not tell a lost claim from a
+    live one, and the at-most-once rule kept each duty unclaimable forever.
+
+    A lease is released here only when it has expired AND holds no receipt:
+    a live lease, an unexpired one, and one whose receipt exists are never
+    touched. The release is a ledger checkpoint - the same store the claim
+    itself is written to - so it is durable, it names the surface, and it is
+    read back by the next scan instead of existing only in a log line.
+    """
+    claim_dir = _lease_mirror("claim")
+    receipt_dir = _lease_mirror("receipt")
+    if claim_dir is None or receipt_dir is None:
+        return []
+    now = now or datetime.now(timezone.utc)
+    have_receipt = {path.name.replace("receipt-", "").replace(".json", "")
+                    for path in receipt_dir.glob("*.json")}
+    released = []
+    for path in sorted(claim_dir.glob("*.json"))[:limit]:
+        try:
+            claim = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(claim, dict) or claim.get("state") != "claimed":
+            continue
+        item = str(claim.get("item") or "")
+        if not item or item in have_receipt:
+            continue
+        expires = claim.get("expires_at")
+        try:
+            if expires and datetime.fromisoformat(
+                    str(expires).replace("Z", "+00:00")) > now:
+                continue
+        except ValueError:
+            continue
+        record = {"kind": "release", "item": item,
+                  "dispatch": claim.get("dispatch"), "sha": claim.get("sha"),
+                  "thread": claim.get("thread"),
+                  "reason": ("released on an exit path: the claim window closed "
+                             "with no receipt, so the lease is free again and "
+                             "the loss is named rather than silent"),
+                  "released_at": _utc_stamp(now)}
+        claim["state"] = "released"
+        claim["released_at"] = record["released_at"]
+        claim["release_reason"] = record["reason"]
+        try:
+            path.write_text(json.dumps(claim, sort_keys=True) + "\n", encoding="utf-8")
+            (receipt_dir / f"receipt-{item}.json").write_text(
+                json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
+            checkpoint(f"released-{item}.json", record)
+        except (OSError, RuntimeError):
+            continue
+        released.append(item)
+    return released
 
 
 def release_turn_holds(state_dir, *, lane_state=_UNPROBED):
@@ -2580,6 +2657,27 @@ def _dispatch_id(body):
     return match.group(1).rstrip(".,;:") if match else ""
 
 
+def _lane_from_registry_evidence(text):
+    """A lane the app has itself filed evidence for, or None.
+
+    The static tables are a convenience, not the authority: the registry is
+    written from the app's own local store at claim time (bind_duty_session)
+    and is read back there for every other dispatch class. Resolution uses
+    the same evidence, so a filed dispatch binds to a lane that was verified
+    rather than one that was assumed - and a lane nobody has filed evidence
+    for stays unclaimable instead of acquiring an identity by declaration.
+    """
+    if not text:
+        return None
+    pattern = (r"\b([0-9a-f]{8})(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
+               r"[0-9a-f]{12})?\b")
+    for match in re.finditer(pattern, text, re.I):
+        lane = match.group(1).lower()
+        if lane in SESSIONS or (session_of_record(lane) or {}).get("uuid"):
+            return lane
+    return None
+
+
 def _launch_duty_lane(body, instruction):
     """The lane a duty names on its instruction line, e.g. ``(lane-1.md)``."""
     tail = body[instruction.end():]
@@ -2592,7 +2690,14 @@ def _launch_duty_lane(body, instruction):
             return thread
     if (thread := _lane_thread_from_dispatch(body)) is not None:
         return thread
-    return None
+    # The lane may be named only by the session evidence this runtime already
+    # keeps. Measured 2026-12-01: a duty naming "Workspace Audit
+    # (audit-workspace.md)" was refused no-lane on every tick for 40+ minutes
+    # because "audit-workspace" sat in neither REGISTRY_STEMS nor LANE_ALIASES,
+    # while the registry bind_duty_session reads is the authority for every other
+    # dispatch class. Evidence is resolved first here, and a lane with no
+    # app-filed evidence still resolves to None - named, never invented.
+    return _lane_from_registry_evidence(line) or _lane_from_registry_evidence(body)
 
 
 def launch_duty_revoked(comments, dispatch_id, *, filed_at="", duty_id=None):
@@ -2640,7 +2745,10 @@ def launch_duty(comment, now=None):
     if not text:
         return None
     thread = _launch_duty_lane(body, instruction)
-    if thread not in SESSIONS:
+    # In SESSIONS, or verified by the registry the runtime writes from the
+    # app's own evidence. Anything else is unclaimable by name, not by
+    # accident.
+    if thread not in SESSIONS and not (session_of_record(thread) or {}).get("uuid"):
         return None
     return {"kind": "launch-duty", "mode": "custom-text",
             "comment_id": comment.get("id"), "thread": thread, "text": text,
@@ -4428,6 +4536,15 @@ def main():
         issue_comment(f"Vision watch ack {UNBLOCK} and {TRANSITION}. Item {CENSUS} stays parked alone. "
                       f"Burn queue {BURN_QUEUE} is eligible under its own gates.")
     os.environ["HARNESS_VISION_HEAD"] = head
+    # Every tick begins by freeing leases whose window closed with no receipt:
+    # a failed or empty tick must leave the board readable, not accumulate a
+    # claim nobody can distinguish from a live one (#295 orphan-lease defect).
+    try:
+        orphaned = release_orphan_leases()
+        if orphaned:
+            print(f"leases released on entry: {len(orphaned)}", flush=True)
+    except Exception as error:
+        print(f"lease release skipped: {type(error).__name__}: {error}", flush=True)
     if run_restoration(receipts, known):
         return
     run_burn(receipts, known, control.get("cancelled_lanes", ()))
