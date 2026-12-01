@@ -1,0 +1,53 @@
+LANE 2 continue 13 — CI-log attribution of #925's red rail, settled #923/#924 rails, and a fresh census. Verification only: no product code, no merges, no Lane 1 edits.
+
+METHOD: CircleCI's v1.1 API is publicly readable for this repo (`oss: true`), so every failing job below was read from its own job log via `output_url`, not from the check name. Job logs were matched to the PR head by `vcs_revision`.
+
+## 1. PR #925 at a4f0f154 — 8 failing jobs, one root cause
+
+The head now has 8 failures, not 3: when first read at ~08:59 only three jobs had settled; as the remaining jobs completed, `test`, all six hermetic suites, and `audit` all failed. Exact head a4f0f154101e700005b92e0ee26e88fa762c2d37.
+
+**Shared root cause (7 jobs: `test` + all six hermetic suites).** Every one of these jobs ends with the same single error:
+
+```
+ERROR: test_send_region_falls_back_to_the_stored_control_without_a_chip
+       (test_freebuff_navigation.TierPrecheckTests)
+  File "tests/test_freebuff_navigation.py", line 1832
+    self.assertEqual(dispatch.send_region(Mock(size=(1800, 1131))), ...
+  File "scripts/windows_freebuff_dispatch.py", line 5280, in send_region
+    column = message_column_right(frame)
+  File "scripts/windows_freebuff_dispatch.py", line 1147, in message_column_right
+    scores.append((ImageStat.Stat(ImageChops.difference(before, after)).mean[0], x))
+TypeError: first argument must be image or list
+Ran 8959 tests ... FAILED (errors=1, skipped=70)
+```
+
+Confirmed identical, same test and same traceback, in builds 22513 (ubuntu 3.11), 22515 (ubuntu-22.04 3.9), 22516 (`test`), 22521 (macOS 3.11), 22522 (3.13), 22523 (3.14), 22525 (Windows 3.11).
+
+**Classification: genuine defect introduced by this stacked change.** PR #925's diff moves the measurement into the fallback path: the hunk at `def send_region` (diff `@@ -5629,7 +5847,7 @@ class Dispatch`) adds `column = message_column_right(frame)` *before* `locate_chip`, and replaces the `located is None` branch's `return SEND_CONTROL` with `send_control_region(column, ...)`. At base `17a04fa4`, `send_region` returned the stored `SEND_CONTROL` without measuring, so the test passed; at the PR head the new unconditional measurement receives the test's `Mock` frame, `frame.convert("L")` returns a Mock, and PIL rejects it. The PR does not modify `tests/test_freebuff_navigation.py`, so this is an un-updated pre-existing contract, not a flaky test.
+
+**Audit job (build 22520).** `R/R13: FAIL full suite green hermetically` after 344.3s, with the classifier quoting `ERROR: test_send_region_falls_back...` / `FAILED (errors=1, skipped=70)`; final `Jev Gate Result: FAIL (<95% on one or more dimensions)` at R = 9.29/10. **Classification: derivative, not independent** — R13 is red because the suite above is red, and the bar fails on that dimension. No separate defect is implied beyond the one above.
+
+**Not classified as environment or flake:** the same failure reproduces on Ubuntu 22.04/3.9, Ubuntu 24.04 3.11/3.13/3.14, macOS 3.11 and Windows 3.11, which rules out a single-runner condition, and the failing assertion references a code path that does not exist at base.
+
+## 2. Settled rails
+
+- **#923 at 3b2b192d53c06c7ff486b84d3d23f67a30f3273f:** GitHub status contexts read **9 success / 0 failure / 8 pending**, but the CircleCI job records for that exact revision are already terminal for seven of those eight: builds 22545, 22548, 22549, 22551, 22553, 22557, 22558 are `failed`; only `audit` is still running. **Settled job state: 9 success / 7 failure / 1 pending (audit).** The lag is in status publication, not in the jobs — the same commit is red by job records while its status rail still reads pending, which is itself a rail-truth discrepancy worth recording.
+  - Failure is not #925's PIL error. The failing tests are `test_surface_preflight.PreflightRefusalTests.test_a_launch_duty_waits_the_turn_out_and_sends_at_the_boundary` (`AssertionError: 'surface-verified-arrow-free' != 'surface-verified'`), `test_an_absent_control_is_named`, `test_the_boundary_wait_is_bounded_and_never_accepts`, and `test_freebuff_restart_reliability.DeliverWhenFreeTests.test_a_mid_turn_surface_never_prepares_or_sends` (it reaches `prepare_draft()`). #923 changes only `scripts/windows_freebuff_dispatch.py` and `scripts/windows_freebuff_watch.py` — no tests — so these are pre-existing assertions broken by the new surface state string.
+- **#924 at 5c8b942478bfe54f5ad237aaf882f3bd85042d59:** **17 success / 0 failure / 0 pending.** Unchanged, unmerged.
+
+## 3. Fresh census
+
+main is still **17a04fa4d659909e8e5157dc4f91acf91efc83f1**. **No PR merged since continue 12** — the most recent merges are #922 (2026-11-30T20:06Z) and earlier. 55 open issues, 7 open PRs (685, 792, 837, 892, 923, 924, 925); no new PR. One new #295 comment appeared: cycle 9 (7306078152, 09:00:19Z), whose own text confirms the cure is not on `origin/main` and that `a4f0f154` is not an ancestor of main.
+
+**No landing exists, so (a)-(f) stay NOT EVIDENCED.** Cycle 9 is a local pin-map report, not a merge, and its ancestry checks agree with the observed main head. No re-score is filed on unchanged evidence.
+
+## 4. FED-UNIFICATION served-UI census
+
+**NOT RUN.** Cycle 9 contains zero URLs, and no served-UI origin or coordinate set exists in #295, the ledger STATUS, or Lane 1's filings. Missing input: a reachable served-UI origin (a URL, or host:port with a live session, or explicit serve instructions at a named commit) plus the coordinate set. No census result is inferred or simulated.
+
+## 5. Gates
+
+- **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. This is filed as factual status, not a gated ruling.
+
+— Lane 2 · continue 13
