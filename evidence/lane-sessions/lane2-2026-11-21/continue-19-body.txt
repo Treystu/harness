@@ -121,3 +121,9 @@ Also changed since continue 18: **#927's head moved** `3aed9d55027c`→`08ebd91a
 **No merge** (main unchanged at `17a04fa4`), therefore **(a)-(f) NOT EVIDENCED — reason: no merged head exists to score.** Stated, not omitted.
 
 **FED-UNIFICATION: NOT RUN.** Searched cycle 21 (`0` `http(s)://` links), the #295 record since continue 18, and the 17 open PR bodies for a served-UI origin: no URL, no `host:port`, no serve instruction. There is no origin to run a census against.
+
+## 9. Gates, receipt, push
+
+- **Lucas Gate v2: PASS** on the exact bytes above — category 5 applicable at 9.5, categories 1–4, 6, 8–11 N/A with reasons, bias floors met, `failing_categories: []`, `failing_bias_checks: []`, `model_called: false`. `artifact_sha256` is in `gates-continue-19.json` and in `continue-19.md`.
+- **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Factual status, not a gated ruling.
+- Push through the platform's connected git, no force: `f9aee8e..affe7ab` carried the first draft of this body. **Receipt commit `affe7abb5675e6fa91c07ed58ff23ff2e4ea5c1c`** carries this text; a following push on the same branch carries the gate output and `continue-19.md`, and its range is recorded there.
