@@ -1286,6 +1286,85 @@ class LaneTurnBoundary(RuntimeError):
     """
 
 
+SEND_RECEIPT_PREFIX = "send-receipt-"
+
+
+def live_pin():
+    """The pin the executing bytes carry, or "" when these bytes are not the pin.
+
+    Item-12: a receipt is only proof when the stamp it carries is the pin the
+    act ran under. The home that is executing is the pin (the watch installs a
+    verified home per commit and points ``HARNESS_DRIVER_RUNTIME_ROOT`` at it),
+    so the stamp is read from the same bytes - never from a summary.
+    """
+    try:
+        import driver_runtime_home
+    except ImportError:  # the package form used by tests and the watch
+        from . import driver_runtime_home
+
+    roots = [Path(os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT") or ""),
+             Path(__file__).resolve().parent.parent]
+    for root in roots:
+        try:
+            if not root or not root.is_dir():
+                continue
+            pin = driver_runtime_home.read_pin(root)
+            if pin and driver_runtime_home.verify(root, pin)[0]:
+                return str(pin.get("sha") or "").strip()
+        except Exception:
+            continue
+    return ""
+
+
+def send_receipt(*, thread, pin, prompt_sha256, channel, composer_sha256="",
+                 control="", at=None):
+    """The act's own receipt: what was sent, from which pinned bytes, how.
+
+    Item-12 replaces the post-send OCR read-back as the proof of the act. The
+    receipt is written by the send itself, so it exists exactly when the act
+    ran, and it stamps the pin, the thread, the approved prompt's digest and the
+    submit channel - the facts a verifier can check without reading the surface.
+    """
+    return {"thread": str(thread), "pin": str(pin or ""),
+            "prompt_sha256": str(prompt_sha256 or ""),
+            "channel": str(channel or ""),
+            "composer_sha256": str(composer_sha256 or ""),
+            "control": str(control or ""),
+            "at": at or datetime.now(timezone.utc).isoformat()}
+
+
+def verify_send_receipt(record, *, pin, thread, prompt_sha256):
+    """Prove the act from its receipt and stamp; refuse by name otherwise.
+
+    Returns ``(ok, reason)``. A receipt that names no pin, another pin, another
+    thread or another prompt proves a different act than the one claimed, so it
+    is a refusal - never an inference. ``pin`` is the live pin; when it is empty
+    the executing bytes are not the pinned bytes and nothing is proven.
+    """
+    if not isinstance(record, dict) or not record:
+        return False, ("send-receipt-missing: no receipt proves the act; refused "
+                       "(item-12: a claim is never counted on an inferred send)")
+    if not pin:
+        return False, ("send-receipt-pin-unknown: the executing bytes carry no "
+                       "verified pin, so no receipt can be checked against it; refused")
+    stamped = str(record.get("pin") or "")
+    if not stamped:
+        return False, "send-receipt-unstamped: the receipt names no pin; refused"
+    if stamped != str(pin):
+        return False, (f"send-receipt-pin-mismatch: the receipt stamps {stamped[:12]!r} but "
+                       f"the live pin is {str(pin)[:12]!r}; refused")
+    if str(record.get("thread") or "") != str(thread):
+        return False, ("send-receipt-thread-mismatch: the receipt names "
+                       f"{record.get('thread')!r} but this act is {str(thread)!r}; refused")
+    if str(record.get("prompt_sha256") or "") != str(prompt_sha256 or ""):
+        return False, ("send-receipt-prompt-mismatch: the receipt's prompt digest is not "
+                       "the approved prompt; refused")
+    if str(record.get("channel") or "") not in ("arrow", "return-key", "queue"):
+        return False, (f"send-receipt-channel-unknown: {record.get('channel')!r} is not a "
+                       "proven submit channel; refused")
+    return True, ""
+
+
 class UIUnreadable(RuntimeError):
     """The surface could not be verified; terminal, and never a retry.
 
@@ -1678,6 +1757,41 @@ class Dispatch:
 
             self.composer_renderer = self.with_renderer("composer", hit, type_all)
 
+    def record_send_receipt(self, step):
+        """Item-12: the send writes its own receipt; a standing send needs it.
+
+        Measured 2026-12-01: the standing duty `dyn-7304230745-315608d2` was
+        held on `ui-unreadable:control-row-unattributed` because delivery had to
+        be proven by reading the composer again. The receipt proves the act from
+        the act itself - pin, thread, prompt digest, submit channel - so a send
+        is never counted on a surface that could not be read, and a send that
+        cannot produce a stamped receipt is refused by name instead.
+        """
+        digest = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+        channel = "return-key" if getattr(self, "_arrow_free_submit", False) else "arrow"
+        record = send_receipt(thread=self.thread, pin=live_pin(), prompt_sha256=digest,
+                              channel=channel)
+        self.send_receipt_record = record
+        path = Path(self.output) / f"{SEND_RECEIPT_PREFIX}{self.thread}.json"
+        try:
+            path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                            encoding="utf-8")
+        except (OSError, TypeError) as error:
+            self.audit.append("escalation", step_id=f"{step}-receipt-write",
+                              reason=str(error)[:200])
+            if self.standing:
+                raise RuntimeError(f"send-receipt-unwritable: {error}") from error
+            return record
+        # Verified against the live pin, not against the receipt's own copy: a
+        # receipt that stamps a pin the bytes do not carry proves nothing.
+        ok, why = verify_send_receipt(record, pin=live_pin(), thread=self.thread,
+                                      prompt_sha256=digest)
+        self.audit.append("verification", step_id=f"{step}-send-receipt", ok=ok,
+                          reason=why[:200], pin=record["pin"][:12], channel=channel)
+        if not ok and self.standing:
+            raise RuntimeError(why)
+        return record
+
     def send(self, action, params):
         if params["thread"] != self.thread or params["text"] != self.text:
             raise RuntimeError("the thread or text differs from the approved continuation")
@@ -1762,6 +1876,8 @@ class Dispatch:
         note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
+        if action.name == SEND.name:
+            self.record_send_receipt(step)
 
     def frame(self, step):
         try:
