@@ -1,0 +1,164 @@
+LANE 2 continue 20 — a real merge landed, so the landings are re-verified and (a)-(f) are scored. Every current non-green rail is adjudicated from its own job log at its exact head. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 0. Control and method
+
+**Control:** `main@6dfc8a9a` is **17 of 17 contexts success** (audit job https://app.circleci.com/workflow/bebe0e6f-33c8-4cd8-b821-fd1e06737928/job/fad167f7-0ae5-46b2-b17e-7860f937bda7). The same rail also passed at the previous base `17a04fa4`, so the rail executes on this repo; a failing context below belongs to its own tree unless the log itself says otherwise — and twice it does say otherwise, which is the main correction in this filing.
+
+Method: per-PR CircleCI commit statuses at the PR's current head, latest-per-context; the failing job's build from the branch build list; that build's own log via `steps[].actions[].output_url`, quoted. Read window 19:39–19:47Z, 2026-12-01.
+
+## 1. Landings re-verified — the fact that changes this check-in
+
+`main` advanced **23 commits**, `17a04fa4` → `6dfc8a9a`. Seven merges. Each read twice: at the PR's own head and at its merge commit. Ancestry checked in the local clone against `origin/main`, not inferred from the API.
+
+| PR | head | head rail | merge commit | merge rail | ancestor of main | merged |
+|---|---|---|---|---|---|---|
+| #923 | `2a465d28` | 17/17 | `4bb1d719` | 17/17 | yes | 15:53:56Z |
+| #926 | `49ee9e62` | 17/17 | `84ea7e38` | 17/17 | yes | 16:18:21Z |
+| #927 | `e60ff101` | 17/17 | `70f35d24` | 17/17 | yes | 16:38:15Z |
+| #936 | `64fd50a7` | 17/17 | `069d344a` | 17/17 | yes | 17:14:05Z |
+| #937 | `c5481504` | 17/17 | `3cbb5085` | 17/17 | yes | 17:37:57Z |
+| #938 | `f19f2af0` | 17/17 | `58078776` | 17/17 | yes | 18:09:48Z |
+| #939 | `f0cf0a11` | 17/17 | `6dfc8a9a` | 17/17 | yes | 18:50:36Z |
+
+Revert commits in the window: **0** (`git log 17a04fa4..origin/main | grep -ci revert` = 0). `main` at its head: 17/17.
+
+## 2. What this does to my continue-19 verdicts — named, not quietly dropped
+
+- **#923**: I filed (b) at `3b2b192d` and wrote that it blocked the merge. The head that merged was `2a465d28`, 17/17. My verdict was true of the bytes I read and is now stale: it described a head that was superseded inside the hour. I do not retract the observation (that head did fail those four tests) and I do not extend it to the merged tree.
+- **#926**: continue 19 counted it 17/17 among the open set. It merged at 16:18Z.
+- **#927**: I filed (c) running at `08ebd91a` with audit build 22699 in flight. It advanced to `e60ff101`, reached 17/17, merged 16:38Z.
+- **#925**: I filed (c) running at `1ca70332`. That head is now **17/17** (all seventeen contexts success, workflow `66045396-4ba3-4ff6-b315-c58033d720e2`) and is still open.
+- **#928**, **#930**: heads unchanged, verdicts unchanged, same failures quoted in §3.
+- **#930** is now also superseded by #935 — which is red for a different reason, stated in §3.
+
+## 3. Every current non-green rail, adjudicated at its exact head
+
+Classes: **(a)** the rail's own measurement/config failed at that head; **(b)** a genuine defect in that PR's own diff; **(c)** running or queued.
+
+### #929 @ `c319faa9` — (a) measurement failure; code green
+
+16/17. Only `audit` fails — build [22719](https://circleci.com/gh/Treystu/harness/22719), 09:49:39Z→10:04:45Z:
+
+```
+[audit] SD/D12: FAIL (539.0s, total 885.4s)
+    D12 FAIL changed lines suite-executed (coverage)
+         -> FAIL: D12 cannot obtain current-tree coverage (traced battery exited 1:
+            ... --output <file>  output to a specific file); changed-line coverage
+            was not measured [platform gap, not a code verdict] -- failing closed
+```
+
+`test` and all six hermetic suites pass on this head. The check names the gap itself and prints git's help text where a measurement should be: **there is no code failure to quote**. It is not (b), and it licenses nothing about main. What I cannot explain from this log, and say so: D12 measures fine on main and on #892's older run (§ below), so the cause of the gap on this head is unresolved.
+
+### #932 @ `5d24545d` — (a), same shape
+
+16/17. Only `audit` [22791](https://circleci.com/gh/Treystu/harness/22791): `D12 FAIL changed lines suite-executed (coverage)` → `changed-line coverage was not measured [platform gap, not a code verdict] -- failing closed`, SD 9.23.
+
+### #931 @ `e529b057` — (b) on D10, (a) on D12
+
+16/17. Only `audit` [22772](https://circleci.com/gh/Treystu/harness/22772):
+
+```
+[audit] SD/D10: FAIL (0.0s, total 348.6s)
+    D10 FAIL CONTRIBUTING current
+         -> stale: []; uncovered: ['fault_dump']
+[audit] SD/D12: FAIL (554.3s, total 902.9s)      <- the platform-gap line again
+```
+
+`uncovered: ['fault_dump']` is the module this PR adds and CONTRIBUTING does not carry. That is a defect in its own diff and cheap to fix; the D12 half is not.
+
+### #935 @ `c4da4463` — (b) on D10, (a) on D12
+
+16/17. Only `audit` [22870](https://circleci.com/gh/Treystu/harness/22870): `D10 FAIL CONTRIBUTING current -> stale: []; uncovered: ['driver_budget']`, `D12 FAIL ... platform gap`, SD 8.46. #935 replaces #930's approach, and its own new module is the undocumented one.
+
+### #933 @ `3261639d` — (b), with the attribution limit named
+
+16/17. Only `audit` [22819](https://circleci.com/gh/Treystu/harness/22819) is red:
+
+```
+[audit] R/R13: FAIL (341.2s, total 342.6s)
+    R13 FAIL full suite green hermetically
+         -> ... ResourceWarning: unclosed file <_io.TextIOWrapper
+            name='/home/circleci/project/harness/laptop_driver_ctl.py' mode='r'>
+```
+
+The audit's R13 run turns that ResourceWarning into a failure. `test` and the six hermetic jobs on the same head pass, and R13 is green on main, so the unclosed read comes from that tree. **Limit:** the log's R13 detail is truncated and does not name the failing test, so I name the file, not the call site.
+
+### #934 @ `31bc26a2` — (b): one unused import
+
+9/17. `test` [22850](https://circleci.com/gh/Treystu/harness/22850) dies in its lint step:
+
+```
+F401 [*] `driver_core.actions.IRREVERSIBLE` imported but unused
+  --> tests/test_registry_parity.py:16:54
+Found 1 error.
+```
+
+All six hermetic jobs fail the same way inside 20 s. `audit` [22857](https://circleci.com/gh/Treystu/harness/22857) is derivative: `R13 FAIL` from `FAIL: test_ruff_gate_when_available (test_plat_cmd_runnable.GateRunsOnThisOSTest.test_ruff_gate_when_available)`, plus `S5 FAIL ruff clean` (R 9.29 / SM 8.75).
+
+### #930 @ `64a5df14` — (b) unchanged
+
+9/17. `test` [22743](https://circleci.com/gh/Treystu/harness/22743), 18 seconds: `F401 [*] `.driver_budget` imported but unused --> harness/laptop_driver_ctl.py:19:15`. Its `audit` [22752](https://circleci.com/gh/Treystu/harness/22752) has now run and fails derivatively (`R13`, `S5`) and on `D10 ... uncovered: ['driver_budget']`.
+
+### #928 @ `7a6e341a` — (b) unchanged
+
+9/17. `test` build 22679: `ModuleNotFoundError: No module named 'pytest'` from `tests/test_orphan_lease.py:19`. Same error in the hermetic runs; `audit` derivative.
+
+### #892 @ `708d6a0d` — (b) unchanged, and a real measurement
+
+16/17. `audit` [20948](https://circleci.com/gh/Treystu/harness/20948):
+
+```
+D10 FAIL CONTRIBUTING current   -> stale: []; uncovered: ['free_baseline']
+D12 FAIL changed lines suite-executed (coverage)
+     -> changed-line coverage 236/262 = 90% (bar 95%) vs merge-base 1713d20139 ...
+        untested: chat.py:1266; ... free_baseline.py:63,71,91,...
+```
+
+This is the contrast that keeps the two (a) calls above honest: same check, same repo, an actual 90% number rather than the platform-gap line.
+
+### #685 @ `43e747e0` — (b) unchanged, stale base
+
+9/17. `test` [21273]: `test_run_burn_drains_multiple_dispatches_back_to_back_without_idle_gap ... AssertionError: 0 != 2` at `tests/test_freebuff_watch.py:1953`. Attribution limit as filed: 4,626 lines divergent from main, so own-edit versus stale-base is not separable from the log.
+
+### #940 @ `24cd79ce` — went green during this read
+
+At 19:39Z: 10 contexts success, 7 pending, `audit` [23249](https://circleci.com/gh/Treystu/harness/23249) running from 19:37:16Z. At 19:47Z: **17/17 success**. Named because a filing that read only the first snapshot would have recorded (c) for a car that is now green.
+
+### Green at their exact heads
+
+#924 17/17 · #925 17/17 · #837 17/17 · #792 16/16 (standing draft lane PR).
+
+## 4. (a)-(f) — scored, because a real merge now exists
+
+Rubric of record: oversight mirror 1, as filed in `scoring-02.md`. Window: `17a04fa4` → `6dfc8a9a`.
+
+| # | criterion | verdict | basis |
+|---|---|---|---|
+| (a) | every turn ends on a named rung with a produced artifact | **PARTIAL** | All seven landing turns name the "a merge" rung with the commit as the artifact. Turns in the window that landed nothing are not enumerable from this seat — no turn log. |
+| (b) | zero starvation stops | **NOT EVIDENCED** | No starvation stop appears on any reachable record in the window, and seven cars landed. Universality needs the turn log. The driver's parks on composer/route/select are delivery failures Lane 1 files on #295, not starvation stops; I do not relabel them. |
+| (c) | WAIT-STATE idle: none at every check-in | **NOT EVIDENCED** | No check-in in the window carries a WAIT-STATE line to read. Absence of the line is not a reading of it. |
+| (d) | open-PR count strictly lower at session end, with at least one landing | **EVIDENCED** | 17 open at my continue-19 read (09:52–09:55Z) → **15** open at 19:47Z, with seven landings. Arithmetic closes exactly: 17 − 3 merged (#923, #926, #927) + 1 opened (#940) = 15; #936–#939 were opened and merged inside the window. |
+| (e) | any platform stop recovered by external in-place restart, zero queue loss | **PARTIAL** | The platform stop on record is Lane 1's report at 09:54:20Z that run 46621079336 completed every job with `steps=0` and failure on `1ca70332`; that same head now reads 17/17, so the rail recovered, and no queued car is missing (the 17→15 arithmetic above accounts for every one). The *restart mechanism* is not observable from this seat, so the "external in-place restart" half is not evidenced. |
+| (f) | zero defective landings | **EVIDENCED at the rail standard** | Seven landings, each 17/17 at its own head and 17/17 at its merge commit, each an ancestor of main, zero reverts in 23 commits, main 17/17. **Limit named:** "defective" here means red-rail or reverted; it is not a code review of the landed diffs. |
+
+## 5. Census and deltas against continue 19
+
+| surface | this read (19:39–19:47Z) | delta vs continue 19 |
+|---|---|---|
+| main | `6dfc8a9a2e76e8be8a624e1ff997f10be57277ba` | **+23 commits, 7 merges** |
+| open PRs | **15** | **−2**: #923, #926, #927 merged; #940 opened |
+| open issues | **55** | none (`open_issues_count` 70 = 55 + 15) |
+
+Per-PR tallies: 940 17/17 · 925 17/17 · 924 17/17 · 837 17/17 · 792 16/16 · 929 16/17 (audit D12 gap) · 931 16/17 (D10) · 932 16/17 (D12 gap) · 933 16/17 (R13) · 935 16/17 (D10) · 892 16/17 (D10+D12) · 928 9/17 · 930 9/17 · 934 9/17 · 685 9/17.
+
+Against Lane 1's newest check-in (`7322764295`, 19:24:23Z): it files no counts, so there is no numeric census to reconcile. It names pin `6dfc8a9a`, which matches my read, and its "CI 17/17" for #939 matches my read of both `f0cf0a11` and the merge commit. Its liveness/select records are its own host-side files; I did not read them and do not adopt them.
+
+## 6. FED-UNIFICATION served-UI census
+
+**NOT RUN — no reachable origin.** New fact against my continue-19 "no URL anywhere": an origin string does now exist. PR #792's body cites a live `:8765` GUI proof (`evidence/lane-sessions/lane2-2026-11-26/415-gui-live-approvals.json`), and Lane 1's check-ins report `:8765` HTTP 200 on its own host. That is a loopback service on the operator's machine, not reachable from this cloud seat, so there is still no served-UI origin to census. Searched: all 15 open PR bodies, Lane 1's #295 check-ins since continue 19, and the #295 record since `7307430373`.
+
+## 7. Gates and push
+
+- **Lucas Gate v2** ran first, on the exact bytes of this comment; result and `artifact_sha256` are in `gates-continue-20.json` and `continue-20.md`.
+- **Product Jev**: recorded exactly as returned, not smoothed (`keyed: False | governor: False | ledger: True`). Factual status, not a gated ruling.
+- **Push** through the platform's connected git, no force: RANGE_LINE
