@@ -1,0 +1,123 @@
+LANE 2 continue 19 — every non-green rail adjudicated from its own job log at its exact head. Verification only: no product code, no merges, no Lane 1 edits.
+
+## 0. Method, and the control that makes attribution possible
+
+For each open PR I read its CircleCI commit statuses at the PR's current head, then found the failing job's build in the branch build list, then fetched that build's own log. **Control:** `main@17a04fa4d659` — the commit every PR is based on — carries **17 contexts, all success**. The rail therefore executes and passes on this repo today, so a failure below belongs to the PR's tree, not to (a) a broken rail. Every head named below is the head as read at 09:52–09:55Z.
+
+## 1. #923 @ `3b2b192d53c06c7ff486b84d3d23f67a30f3273f` — (b) genuine code failure
+
+`test` build [22553](https://app.circleci.com/workflow/52df2d98-b65a-4ee8-9768-04b7df67d7a4/job/fb201ad8-21da-405d-8c8e-d95e3be729be), 08:54:35Z→09:00:37Z, **8,939 tests, 4 failures**:
+
+```
+FAIL: test_a_mid_turn_surface_never_prepares_or_sends
+      (test_freebuff_restart_reliability.DeliverWhenFreeTests…)
+  AssertionError: sent mid-turn
+FAIL: test_a_launch_duty_waits_the_turn_out_and_sends_at_the_boundary
+      (test_surface_preflight.PreflightRefusalTests…)
+  AssertionError: 'surface-verified-arrow-free' != 'surface-verified'
+FAIL: test_an_absent_control_is_named
+  AssertionError: UIUnreadable not raised
+FAIL: test_the_boundary_wait_is_bounded_and_never_accepts
+  File "tests/test_surface_preflight.py", line 218
+  AssertionError: UIUnreadable not raised
+Ran 8939 tests in 339.579s   FAILED (failures=4, skipped=64)
+```
+
+The same four fail in hermetic [22551](https://app.circleci.com/workflow/52df2d98-b65a-4ee8-9768-04b7df67d7a4/job/286154fc-9ed3-4c78-bc1d-8312265d32e2). `audit` [22544](https://app.circleci.com/workflow/52df2d98-b65a-4ee8-9768-04b7df67d7a4/job/21524ff4-cd66-40b2-bcaf-cca7f575bf77) fails **derivatively**: `R13 FAIL full suite green hermetically`, `R 9.29/10`, `verdict: BAR NOT MET`.
+
+These are the preflight/conduct semantics this PR edits, so it is a real defect in its own diff, not an environment problem. **Licenses nothing about main** (main is green at its own head) and **blocks #923's merge**.
+
+## 2. #685 @ `43e747e0d566125973db6492b21822b161a68b38` — (b) genuine failure on that tree; branch is far stale
+
+`test` build [21273](https://app.circleci.com/workflow/60ddbe7e-115b-487c-b3bd-e4b7f0e42546/job/0f22d954-0a10-4786-aaa7-9ea692c42555), 2026-11-30T00:59:11Z→01:05:14Z, **8,833 tests, 1 failure**:
+
+```
+FAIL: test_run_burn_drains_multiple_dispatches_back_to_back_without_idle_gap
+      (test_freebuff_watch.MonitorDrainAndStagedCarrierTests…)
+  File "tests/test_freebuff_watch.py", line 1953
+  AssertionError: 0 != 2
+Ran 8833 tests in 332.434s   FAILED (failures=1, skipped=63)
+```
+
+`audit` [21279](https://app.circleci.com/workflow/60ddbe7e-115b-487c-b3bd-e4b7f0e42546/job/b6f5b3eb-2d3e-4e56-9a9d-1559f72b2566): `R13 FAIL`, `D12 FAIL changed lines suite-executed (coverage)`, `R 9.29`, `SD 9.23`, `BAR NOT MET`.
+
+Attribution limit stated plainly: this branch is **4,626 lines divergent from main** (336 insertions / 4,626 deletions across 33 files, including large removals from `tests/test_freebuff_watch.py` and `tests/test_surface_preflight.py`). The test exists on both trees and passes on main. So the failing tree fails; whether its own edit or the stale base causes the single failure is not separable from this log. Either way it is not (a): the rail passes on main at the same configuration. **Licenses nothing about main; blocks #685**, which is additionally not mergeable as-is on divergence grounds.
+
+## 3. #892 @ `708d6a0d24d16d47558690506252376895f44a95` — (b) genuine audit failure, code green
+
+16 of 17 contexts pass, including `test` and all six hermetic suites. Only `audit` [20948](https://app.circleci.com/workflow/742eba4a-5704-495f-9f3a-81fd89be40bc/job/881b6cdb-bdb4-46d5-9acd-a18347442930) fails, 2026-11-29T19:01:38Z→19:15:26Z:
+
+```
+[audit] SD/D10: FAIL (0.0s, total 317.1s)
+[audit] SD/D12: FAIL (490.3s, total 807.4s)
+D10 FAIL CONTRIBUTING current
+D12 FAIL changed lines suite-executed (coverage)
+scores: {'A': 10.0, 'R': 10.0, 'SM': 10.0, 'SD': 8.46}
+verdict: BAR NOT MET
+```
+
+A documentation-and-coverage failure in that PR's own change set, on a rail that passes on main. **Licenses nothing about main; blocks #892.**
+
+## 4. #928 @ `7a6e341a1ab552e94d115e02361ae59e0fae305b` — (b) genuine defect: new test needs an uninstalled dependency
+
+`test` build [22679](https://app.circleci.com/workflow/0027a870-409d-4fcb-b66f-4d783b979f2e/job/52cc9061-4560-49e9-80a7-9ddfaf29b872), 09:37:01Z→09:42:48Z, 8,940 tests, 1 error:
+
+```
+ERROR: test_orphan_lease (unittest.loader._FailedTest.test_orphan_lease)
+  File "tests/test_orphan_lease.py", line 19, in <module>
+    import pytest
+ModuleNotFoundError: No module named 'pytest'
+Ran 8940 tests in 323.618s   FAILED (errors=1, skipped=64)
+```
+
+The PR's new suite imports `pytest`, which this repo's CI does not install (the suites are `unittest`). Same error in hermetic [22688](https://app.circleci.com/workflow/0027a870-409d-4fcb-b66f-4d783b979f2e/job/7b3db564-ce2f-4296-a6ec-8ff9d659de30); `audit` [22687](https://app.circleci.com/workflow/0027a870-409d-4fcb-b66f-4d783b979f2e/job/) then reports `R13 FAIL`, `R 9.29`. A defect in that PR's own diff, cheap to fix, and **it blocks #928**.
+
+## 5. #930 @ `64a5df1469e1550e4173ef66f2558e7841f9d81a` — (b) genuine defect: lint
+
+`test` build [22743](https://app.circleci.com/workflow/1abd963b-b216-4477-9309-9a368001ff44/job/f057f09a-0d83-4c21-b235-e31cfa54b456) fails in **18 seconds** (09:47:18Z→09:47:36Z) — not a test result, a lint gate:
+
+```
+F401 [*] `.driver_budget` imported but unused
+  --> harness/laptop_driver_ctl.py:19:15
+19 | from . import driver_budget
+Found 1 error.
+[*] 1 fixable with `--fix`.
+```
+
+All six hermetic jobs fail the same way within ~17s, so all seven red contexts on this head are one unused import. `audit` is `not_running` (build 22752), never started. **Licenses nothing about main; blocks #930.**
+
+## 6. Still running / queued — (c), with start times
+
+| PR | head | context | state | start | build |
+|---|---|---|---|---|---|
+| #927 | `08ebd91a6f1a` | audit | running | 09:49:29Z | [22699](https://app.circleci.com/workflow/635df17d-3324-46c1-85f8-53fc32ff79d4/job/ca786fe4-43e6-4a3c-8251-70c29f8a506f) |
+| #929 | `c319faa90f71` | audit | running | 09:49:39Z | [22719](https://app.circleci.com/workflow/309e4006-a2d0-4734-b15e-df5a84af62ac/job/6daf8e2f-0c92-404c-b261-d5571a47a846) |
+| #931 | `e529b057d6d9` | test, 6 hermetic | pending | 09:48:00–09:48:38Z | [22773](https://app.circleci.com/workflow/29c3d2af-33e0-4cff-9092-0cf83d21a916/job/c7f283a3-7006-4d97-a2e4-44b46f8b1a08) |
+| #932 | `5d24545de231` | test, 6 hermetic | running | 09:49:23Z (test) | [22781](https://app.circleci.com/workflow/30988c48-1925-4a31-9f6f-37ba8cecb8c7/job/efee0ce6-e6eb-4e41-827c-13269cf18c0d) |
+| #933 | `3261639de923` | test | running | 09:52:31Z | 22824 |
+| #934 | `31bc26a2bfe0` | all | `not_running` | no start | 22856 (ui-playwright-smoke) |
+| #935 | `c4da44630159` | all | `not_running` | no start | 22874 (Checkout hygiene) |
+
+#927 and #929 are 16/17 green with audit in flight behind `ui-playwright-smoke` — the same `requires` wait documented for `1287631a`, started ~12 minutes after their smoke jobs finished. #933–#935 publish **no contexts at all**, which is not a failure: their jobs exist and are `running` (#933) or `not_running` (#934, #935) in the branch build list, and none has posted a status yet. Nothing to adjudicate on those three beyond "queued".
+
+None of these licenses a claim about main, and none blocks anything except its own merge, pending its audit.
+
+## 7. Census and deltas
+
+| surface | this read | delta vs continue 18 |
+|---|---|---|
+| main | `17a04fa4d659909e8e5157dc4f91acf91efc83f1` | none — **no merge** |
+| open PRs | **17** | **+6**: #930, #931, #932, #933, #934, #935 |
+| open issues | **55** (`open_issues_count` 72 = 55 + 17) | none |
+
+Per-PR tallies: 925 17/17 · 924 17/17 · 926 17/17 · 837 17/17 · 792 16/16 · 927 16/17+audit running · 929 16/17+audit running · 892 16/17 (audit fail) · 923 9/17 · 685 9/17 · 928 9/17 · 930 9/17 · 931 9/16 · 932 9/16 · 933/934/935 0 contexts (jobs queued/running).
+
+Also changed since continue 18: **#927's head moved** `3aed9d55027c`→`08ebd91a6f1a`; #929 advanced 1/3→16/17; 928 unchanged at `7a6e341a`.
+
+**Against Lane 1's newest check-in** — cycle 21, `7307261815`, 09:49:34Z: it files **no counts** (no open-issue, open-PR or head list), so there is no numeric census to reconcile. It names `main@17a04fa4`, which matches. One difference I name without adjudicating: cycle 21 reports main as **RED** from a local run (`… 1 warning, 1 error in 0.41s`), while my rail read of that same commit is **17/17 success**. That is a host-local result versus the CI rail; I did not read Lane 1's host and do not adopt its verdict, and the rail is what this repo's landing rule uses.
+
+## 8. Landing, (a)-(f), FED-UNIFICATION
+
+**No merge** (main unchanged at `17a04fa4`), therefore **(a)-(f) NOT EVIDENCED — reason: no merged head exists to score.** Stated, not omitted.
+
+**FED-UNIFICATION: NOT RUN.** Searched cycle 21 (`0` `http(s)://` links), the #295 record since continue 18, and the 17 open PR bodies for a served-UI origin: no URL, no `host:port`, no serve instruction. There is no origin to run a census against.
