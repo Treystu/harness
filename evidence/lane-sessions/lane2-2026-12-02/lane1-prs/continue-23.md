@@ -57,8 +57,8 @@ Parent trees carried **only the test hunks**; the parent failure for #943 is
 ## 6. Posted on #295
 
 `7326160241` (sweep + #941), `7326162113` (#943, #944, wall-clock note),
-`7326164094` (live surface + what would close it), plus the gates/push section
-posted after this push.
+`7326164094` (live surface + what would close it), `7326186681` (gates, push
+result and verdict summary).
 
 ## 7. Files
 
@@ -70,4 +70,7 @@ posted after this push.
 
 ## 8. Push
 
-Recorded below after the push.
+- Range `febbfbc..0e49af0` on `freebuff/dd7daf0d70253bde4832d672`
+  (connected git, no force).
+- Local `0e49af046555a2d5c960b14b889bc12991e0200f`; remote read with `ls-remote`
+  the same value — matched.
