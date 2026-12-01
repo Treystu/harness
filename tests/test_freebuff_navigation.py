@@ -717,6 +717,16 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         clicked = dispatch.click_exact_row.call_args.args[2]["text"]
         self.assertIn("Driver Manager", clicked)
 
+    def test_the_visible_row_walker_binds_before_its_pages(self):
+        """The 18-page `pick-*` walk in the select log is this walker."""
+        dispatch = self._dispatch(self.ROSTER)
+        dispatch.selected_label_matches = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.click_row_by_text("Driver Manager Unification"))
+        dispatch.scroll_by.assert_not_called()
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+
     def test_an_open_project_without_its_row_refuses_instead_of_walking(self):
         dispatch = self._dispatch(self.COLLAPSED)
         dispatch.selected_label_matches = Mock(return_value=False)
