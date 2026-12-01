@@ -444,6 +444,7 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.project = "Harness"
         dispatch.audit = Mock()
         dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
         dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
         dispatch.frame = Mock(return_value="frame")
         rows = [{"text": "B Harness", "y": 96},
@@ -457,6 +458,67 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.click_exact_row.assert_called_once()
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("identify-scoped-unique", steps)
+
+
+class IdentifyBindsVisibleRowTests(unittest.TestCase):
+    """F-SEARCH-BIND-01: the search identify walker binds the visible row.
+
+    Search log liveness-20261201-200513-0d7e2f37 (2026-12-01 20:14:54Z): the
+    identify walk read 18 unrelated rows a page (``Auditing Al Breakthrough F``,
+    ``Recover Interrupted Server``, ...), scrolled, and repeated until the 480 s
+    phase budget died. The select walkers bind the roster already on screen;
+    the search walkers must do the same, and their page walk must be bounded
+    by the remaining phase budget instead of walking the sidebar tail.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B BigEnergyCo", "x": 10, "x1": 160, "y": 110},
+        {"text": "BigEnergyCo Full Burndown", "x": 20, "x1": 210, "y": 140},
+        {"text": "Ra Auditing Al Breakthrou", "x": 20, "x1": 210, "y": 170},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0d7e2f37"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
+        dispatch.settled_roster = Mock(return_value=("frame", self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
+        dispatch.read_lines = Mock(return_value=[])
+        return dispatch
+
+    def test_identify_route_binds_the_visible_row_without_a_page_walk(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.identify_by_route())
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.settled_roster.assert_not_called()
+
+    def test_identify_route_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        self.assertFalse(dispatch.identify_by_route(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
+
+    def test_identify_content_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        with patch.object(dispatch_module, "LANE_MARKERS", {"0d7e2f37": ("466", "467")}):
+            self.assertFalse(dispatch.identify_by_content(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
 
 
 class SidebarTopSettleTests(unittest.TestCase):
