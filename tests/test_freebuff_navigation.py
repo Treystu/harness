@@ -667,6 +667,53 @@ class ComposerForeignPreservedTests(unittest.TestCase):
         self.assertNotIn('"clear-foreign-composer"', source)
 
 
+class PickerProvesLaneSelectionTests(unittest.TestCase):
+    """F-ROUTE-PIN-01: a click the app does not turn into this lane is a refusal.
+
+    Roster and click record from liveness-20261201-173847-2ae32937: the pick
+    clicked `SCMessenger` while the lane row read `Ra Driver Manager Unr`, the
+    row never became the selected session, and prepare then refused on the
+    exact-route guard. The picker itself must not report success for that click.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 100},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 210, "y": 130},
+        {"text": "Ra Driver Manager Unr", "x": 20, "x1": 195, "y": 160},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 190},
+        {"text": "B civicscope(cloud)", "x": 10, "x1": 180, "y": 220},
+        {"text": "Ra CivicScope Verificati", "x": 20, "x1": 195, "y": 250},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 280},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 310},
+        {"text": "SCMessenger Lane B", "x": 20, "x1": 175, "y": 340},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = "SCMessenger"
+        dispatch.project = "SCMessenger"
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=False)
+        return dispatch
+
+    def test_an_unproven_selection_is_not_reported_as_a_pick(self):
+        dispatch = self._dispatch()
+        picked = dispatch.navigate_by_unique_prefix(narrow=False)
+        self.assertFalse(picked)
+        self.assertEqual(dispatch.click_exact_row.call_count, 1)
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("prefix-pick-unproven-selection", steps)
+        self.assertNotIn("prefix-pick-proven", steps)
+
+
 class ComposerRelayProseTests(unittest.TestCase):
     """The relay may not announce a clear the cured path never performs."""
 
@@ -794,8 +841,10 @@ class PickPassTests(unittest.TestCase):
         dispatch._census_prefix_walk = Mock(return_value=(True, [(8, "Lane 2")]))
         dispatch.scroll_sidebar_to_top = Mock(return_value="top")
         row = {"text": "Lane 2", "x": 100, "x1": 300, "y": 200}
-        dispatch.settled_roster = Mock(return_value=("frame", [row]))
+        heading = {"text": "B Harness", "x": 100, "x1": 200, "y": 150}
+        dispatch.settled_roster = Mock(return_value=("frame", [heading, row]))
         dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=False))
         dispatch.click_exact_row.assert_called_once()
@@ -933,6 +982,7 @@ class NarrowedPrefixWalkTests(unittest.TestCase):
         dispatch.read_roster = Mock(return_value=rows)
         dispatch.click_exact_row = Mock()
         dispatch.click_roster_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         dispatch.project_of_row = Mock(return_value="Harness")
         return dispatch
 
@@ -1025,7 +1075,8 @@ class NarrowedPrefixWalkTests(unittest.TestCase):
         The exhaustive scroll walk now runs before any not-found verdict, and it
         is the census that decides.
         """
-        dispatch = self._dispatch(rows=[{"text": "Lane 1"}], typed="", locate_error=True)
+        dispatch = self._dispatch(rows=[{"text": "B Harness"}, {"text": "Lane 1"}],
+                                  typed="", locate_error=True)
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=True))
         dispatch.click_roster_row.assert_not_called()
@@ -1949,6 +2000,7 @@ class TierPrecheckTests(unittest.TestCase):
         dispatch.narrow_session_list = Mock(return_value=("frame", [
             {"text": "Lane 2"}, {"text": "Lane 2 Waist Composition Mission Brief"}]))
         dispatch.click_roster_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         dispatch._census_prefix_walk = Mock(
             side_effect=AssertionError("the exhaustive walk must not run"))
         self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=True))

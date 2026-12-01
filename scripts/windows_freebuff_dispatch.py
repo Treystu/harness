@@ -2143,6 +2143,40 @@ class Dispatch:
                                "size": list(frame.size)})
         return row
 
+    def _click_proven_lane_row(self, step, frame, rows, name):
+        """Click a session row only when it is the lane and the app selects it.
+
+        A settled roster can still carry the project's own heading (its icon
+        glyph is not always read), and a click on a heading collapses a section
+        instead of selecting a session. Measured 2026-12-01
+        (liveness-20261201-173847-2ae32937): the pick clicked `SCMessenger`
+        while the lane row read `Ra Driver Manager Unr`; the click never became
+        the selected session and prepare then refused on the exact-route guard.
+        That refusal is right, but the picker reported success for the click that
+        caused it. Now a click succeeds only when the census binds exactly one
+        session row and the app's own selection becomes this lane; otherwise it
+        is a refusal and no further click is issued from it.
+        """
+        found, heading = self.session_candidates(rows, name, self.project)
+        if len(found) != 1:
+            self.audit.append("escalation", step_id=f"{step}-refused",
+                              reason=f"{name!r} is not one provable session row "
+                                     f"({len(found)} candidates); no click issued",
+                              label=self.label, heading=bool(heading))
+            return False
+        row = found[0]
+        self.click_exact_row(step, frame, row)
+        time.sleep(1.2)
+        if not self.selected_label_matches(wait=8):
+            self.audit.append("escalation", step_id=f"{step}-unproven-selection",
+                              reason="the clicked row did not become this lane's "
+                                     "selected session; no further click",
+                              row=row["text"], label=self.label)
+            return False
+        self.audit.append("verification", step_id=f"{step}-proven",
+                          row=row["text"], label=self.label)
+        return True
+
     def click_roster_row(self, step, frame, rows, label):
         matches = [row for row in rows if self.row_matches(row["text"], label)]
         if len(matches) > 1:
@@ -3051,6 +3085,12 @@ class Dispatch:
                 if picked is not None:
                     self.click_roster_row("narrow-pick", frame, rows, picked[1])
                     time.sleep(1.2)
+                    if not self.selected_label_matches(wait=8):
+                        self.audit.append("escalation", step_id="narrow-pick-unproven-selection",
+                                          reason="the narrowed row did not become this "
+                                                 "lane's selected session; no further click",
+                                          row=picked[1], label=self.label)
+                        return False
                     return True
                 self.audit.append("escalation", step_id="narrow-no-unique-row",
                                   label=self.label,
@@ -3091,9 +3131,7 @@ class Dispatch:
                 self.audit.append("verification", step_id="prefix-pick-census-row",
                                   row=row["text"], census_page=page,
                                   same_position=same)
-                self.click_exact_row("prefix-pick", frame, row)
-                time.sleep(1.2)
-                return True
+                return self._click_proven_lane_row("prefix-pick", frame, rows, name)
             if not self.scroll_by(f"prefix-pick-scroll-{index}", frame, [196, 850], -400):
                 frame = self.frame(f"prefix-pick-{index}-recapture")
             time.sleep(0.9)
