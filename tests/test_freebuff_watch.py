@@ -3811,7 +3811,9 @@ class SensorHoldReleaseTests(unittest.TestCase):
                 "fingerprint": fingerprint}), encoding="utf-8")
 
             def _probe(out, thread, audit, phases, **kwargs):
-                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                target = Path(out) / "probe-surface"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
                 return True
 
             with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
