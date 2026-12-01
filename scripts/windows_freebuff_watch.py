@@ -3389,6 +3389,26 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         # than typing a second continuation over the same stop.
         released = clear_lane_holds(state_dir, lane)
         if released:
+            # F-BIND-SESSION-01: a duty is announced claimable only for a lane
+            # that can bind a session of record right now. Measured 2026-12-01:
+            # 20:02:33Z this path yielded `9ecc3453` ("1 held duty(ies) are
+            # claimable again") and the claim at 20:05:07Z refused with "no
+            # session of record could be verified for this lane" -- the
+            # announcement was the claimable gate, and it never ran the one
+            # check the claim gate needs. Bind first; an unbound lane surfaces
+            # as blocked-by-bind with the named reason instead.
+            bound_uuid, bind_detail = bind_duty_session(lane)
+            if not bound_uuid:
+                for duty_id in sorted(released):
+                    hold_duty(state_dir, str(duty_id), str(duty_id), lane,
+                              f"blocked-by-bind: {bind_detail}",
+                              fingerprint=f"bind:{bind_detail}")
+                issue_comment(
+                    f"Vision standing restart / `{lane}`: {len(released)} duty(ies) "
+                    f"stay held -- blocked-by-bind ({bind_detail}). The lane has no "
+                    "session of record, so every claim would be refused; the duty "
+                    "is owed, not claimable, until the lane is bound.")
+                return "blocked-unbound"
             stamp = now.strftime("%Y%m%d-%H%M%S")
             checkpoint(f"hold-released-{stamp}-{lane}.json", {
                 "rule": "standing-liveness", "thread": lane, "state": "released",

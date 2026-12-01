@@ -3684,3 +3684,50 @@ class StoreClaimGateWiringTests(unittest.TestCase):
                 ok, _why, _first, lease = watch.store_claim("dyn-1-lane", 1, "lane")
                 self.assertTrue(ok)
                 self.assertEqual(lease.sha, "0" * 40)
+
+
+class BindBeforeClaimableTests(unittest.TestCase):
+    """F-BIND-SESSION-01: an unbound lane is never announced claimable.
+
+    Measured 2026-12-01: at 20:02:33Z the standing restart yielded `9ecc3453`
+    ("its turn ended and 1 held duty(ies) are claimable again"), and the claim
+    at 20:05:07Z refused with "bind:no session of record could be verified for
+    this lane" -- `bind_duty_session` had neither a live nor a recorded UUID.
+    A lane that cannot bind must surface the duty as blocked-by-bind, never a
+    claimable that dies at the claim gate.
+    """
+
+    def _run(self):
+        from scripts import windows_freebuff_watch as watch
+        comments, holds = [], []
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "local_control_state",
+                                 return_value={"enabled": True, "watched_lanes": ("9ecc3453",)}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"9ecc3453": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "clear_lane_holds",
+                                 return_value=["dyn-7304665092"]), \
+                    patch.object(watch, "bind_duty_session",
+                                 return_value=("", "no session of record could be verified for this lane")) as bind, \
+                    patch.object(watch, "hold_duty",
+                                 side_effect=lambda *a, **k: holds.append(a[1])), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "_monitor_enabled", return_value=False):
+                result = watch.poll_lane_liveness_restarts((), now=datetime.now(timezone.utc))
+        return result, comments, holds, bind
+
+    def test_an_unbindable_lane_is_held_by_bind_not_announced(self):
+        result, comments, holds, bind = self._run()
+        self.assertEqual(result, "blocked-unbound")
+        self.assertTrue(bind.called)
+        self.assertEqual(holds, ["dyn-7304665092"])
+        joined = " ".join(comments)
+        self.assertNotIn("claimable again", joined)
+        self.assertIn("blocked-by-bind", joined)
+        self.assertIn("9ecc3453", joined)

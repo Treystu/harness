@@ -3150,7 +3150,7 @@ class Dispatch:
                           reason="the candidate row was not on any page when re-walked")
         return False
 
-    def identify_by_content(self, limit=8):
+    def identify_by_content(self, limit=8, deadline=None):
         """Pick the lane whose own transcript carries the marker the order names.
 
         BigEnergyCo has five sessions that all open with its name, so the name
@@ -3161,9 +3161,21 @@ class Dispatch:
         markers = LANE_MARKERS.get(self.thread, ())
         if not markers:
             return False
+        # F-SEARCH-BIND-01: bind the row already on screen first, and never
+        # spend a page past the phase's remaining budget. Measured 2026-12-01
+        # 20:14:54Z (liveness-20261201-200513-0d7e2f37): this walk read 18
+        # unrelated rows a page and scrolled until the 480 s phase budget died.
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         frame = self.scroll_sidebar_to_top()
         seen, hits = [], []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the markers were read")
+                return False
             try:
                 frame, rows = self.settled_roster(f"content-{page}", SIDEBAR, attempts=4)
             except RuntimeError as error:
@@ -3252,7 +3264,7 @@ class Dispatch:
             frame = self.frame(f"pick-{page}-after")
         return False
 
-    def identify_by_route(self, limit=8):
+    def identify_by_route(self, limit=8, deadline=None):
         """Open candidate sessions until the app's own route names the pinned thread.
 
         Configured session names are ours; the app's are not always the same
@@ -3262,6 +3274,12 @@ class Dispatch:
         opening its candidates and reading what the app says it opened.
         """
         wanted = self._norm(self.session_name)
+        # F-SEARCH-BIND-01: same visible-row-first bind and bounded walk as
+        # identify_by_content (see its docstring for the measured failure).
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         # Opening a candidate types nothing, so this stays available in the
         # select phase; the callers (search and select) are the ones that run
         # before a draft exists, and send never calls it.
@@ -3269,6 +3287,10 @@ class Dispatch:
         frame = self.scroll_sidebar_to_top()
         seen = []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the lane was bound")
+                return False
             try:
                 frame, rows = self.settled_roster(f"identify-{page}", SIDEBAR, attempts=3)
             except RuntimeError as error:
