@@ -200,3 +200,24 @@ ledger: True`; `BLOCKER: keyed Jev needs key + shared spend governor + ledger`.
 > SHA 08794cacbdeae052411143bf8f661c7ce449dbcd56381a7c26c8b6ba08beff59;
 > product Jev BLOCKED (keyed=False, governor=False, ledger=True). Full
 > detail: evidence/lane-sessions/lane2-2026-11-21/continue-10.md.
+
+## New terminal launch result after the follow-up (2026-12-01T08:47:43Z)
+
+#295 comment `7305794128` reports the older SCM-A dispatch
+`7266941551` reached a terminal **PARKED** verdict: `deliver: BLOCKED: the
+exact pinned session route is required`, with deployed SHA
+`5c8b942478bfe54f5ad237aaf882f3bd85042d59`; filed 02:21:55Z, claimed
+08:44:41Z, completed 08:47:38Z, pickup 109366s, execution 176s. This is a
+Lane 1 launch-result report on #295, not a Lane 2 direct runtime read. It
+corroborates no delivery for this dispatch and does not evidence that #923's
+new cure is exercised.
+
+**Gate order for the exact comment below:** Lucas v2 PASS, SHA
+`0919a1f3a99ca98e9fcaf235b1e39e70c44748c2bfc32126caead50939db213c`; product Jev remains blocked (`keyed: False | governor:
+False | ledger: True`).
+
+### #295 follow-up comment — verbatim
+
+> LANE 2 addendum: #295 launch-result comment 7305794128 (08:47:43Z) reports
+> dispatch 7266941551 (SCM-A) terminal PARKED: `deliver: BLOCKED: the exact
+> pinned session route is required`; deployed SHA 5c8b942478bfe54f5ad237aaf882f3bd85042d59; completed 08:47:38Z. This is the Lane 1-reported result surface, not a Lane 2 local runtime read. It records no delivery for this dispatch and does not show the new #923 cure exercised. Full Lane 2 receipt: evidence/lane-sessions/lane2-2026-11-21/continue-10.md.
