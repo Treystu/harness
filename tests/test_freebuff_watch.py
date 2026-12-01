@@ -1137,13 +1137,16 @@ class FreebuffWatchTests(unittest.TestCase):
                 self.assertTrue(watch.poll_dynamic_dispatches({"claim-dyn-990002-antigravity.json"}, now=now))
             mission = execute.call_args.args[2]
             self.assertEqual(mission["thread"], watch.SCM_THREAD)
-            self.assertEqual(mission["text"], "STEER SCMessenger\n")
-            self.assertEqual(mission["prompt_file"], "scmessenger.md")
+            self.assertEqual(mission["text"],
+                             f"STEER {watch.SESSIONS[watch.SCM_THREAD][0]}\n")
+            self.assertEqual(mission["prompt_file"], "driver-manager-unification.md")
             self.assertEqual(write.call_args_list[0].args[0], "claim-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[1].args[0], "ack-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[0], "result-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[1]["prompt_sha256"],
-                             hashlib.sha256(b"STEER SCMessenger\n").hexdigest())
+                             hashlib.sha256(
+                                 f"STEER {watch.SESSIONS[watch.SCM_THREAD][0]}\n"
+                                 .encode("utf-8")).hexdigest())
 
     def test_a_dispatch_that_designates_its_own_text_sends_that_text(self):
         """Custom oversight text is the primary claimable shape.

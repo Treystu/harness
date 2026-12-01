@@ -147,7 +147,15 @@ DISK_POINTER = ("Run D-007 from Treystu/slow-lane-ledger. Read "
 SESSIONS = {
     THREAD: ("Lane 1", CONTINUATION),
     DISK_THREAD: ("Disk Audit", CONTINUATION),
-    SCM_THREAD: ("SCMessenger", CONTINUATION),
+    # F-LANE-IDENTITY-01: the owner retitled 2ae32937's session to the Driver
+    # Manager work and moved it under DriverUnificationVerification. The roster
+    # this title is bound to (settled 2026-12-01T18:20:33Z, 21 rows) reads
+    # `B DriverUnificationVerification` + `Ra Driver Manager UnV *` (the app's
+    # active row), while `SCMessenger`/`SCMessenger Lane B` are a different
+    # project's chats. The old title made every walk click that unrelated chat.
+    # The title is the owner-confirmed reading of that row; the picker still
+    # proves the app's own selection before prepare.
+    SCM_THREAD: ("Driver Manager Unification", CONTINUATION),
     VISION_THREAD: ("Vision Driver Standup and Audit", CONTINUATION),
     **{thread: (label, CONTINUATION) for thread, label in BURN_SESSIONS.items()},
 }
@@ -159,7 +167,7 @@ PROJECT_OF = {
     THREAD: "Harness",
     VISION_THREAD: "GitHub",
     DISK_THREAD: "GitHub",
-    SCM_THREAD: "SCMessenger",
+    SCM_THREAD: "DriverUnificationVerification",
     "0319b9f6": "SCMessenger",
     "9ecc3453": "Harness",
     "918dad1a": "Harness",
@@ -169,6 +177,7 @@ PROJECT_OF = {
     "26646448": "Agensi Skills Local",
 }
 PROJECT_HEADINGS = ("GitHub", "harness CLOUD", "Harness", "SCMessenger",
+                    "DriverUnificationVerification",
                     "Kalshi-Trader", "BigEnergyCo CLOUD", "BigEnergyCo",
                     "Agensi Skills Local", "agensi-skills", "civicscope(cloud)")
 COMPOSER = (630, 918, 1550, 1110)
@@ -2962,7 +2971,8 @@ class Dispatch:
         """
         exact, family = [], []
         for row in rows:
-            if not self._prefix_matches(row["text"], self.session_name):
+            if not (self._prefix_matches(row["text"], self.session_name)
+                    or self.row_matches(row["text"], self.session_name)):
                 continue
             heading = self.project_of_row(rows, row)
             if heading == self.project:
