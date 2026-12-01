@@ -2014,6 +2014,75 @@ def clear_duty_hold(state_dir, item):
     return True
 
 
+SENSOR_HOLD_PREFIX = "ui-unreadable:"
+
+
+def _record_hold_probe(state_dir, item, check, reading, detail):
+    """Keep every probe's verdict on disk: a release without a recorded probe
+    reading would be a fabricated clean."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    record = {"item": item, "check": check, "detail": str(detail)[:200],
+              "reading": reading if isinstance(reading, dict) else None,
+              "at": _utc_stamp(datetime.now(timezone.utc))}
+    name = f"hold-probe-{item}-{stamp}.json"
+    try:
+        (Path(state_dir) / name).write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    checkpoint(name, record)
+    return record
+
+
+def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
+    """F-HOLD-RELEASE-01: re-probe a sensor-class hold and release it only if
+    the named reading now reads.
+
+    Measured 2026-12-01: `dyn-7304230745-315608d2` sat "terminal HELD
+    (ui-unreadable:control-row-unattributed)" for 17 re-observations across an
+    idle, unblocked machine, and `dyn-7304665092-9ecc3453" held on
+    "bind:no session of record" for 22 - a hold whose only exits were a session
+    rotation or an owner revocation, so a sensor fault froze the lane forever.
+
+    The probe is a fresh, read-only phase child that takes exactly the named
+    reading again. Release requires all of: a fresh `surface.json`, `reads`
+    true, and a band that is not the unattributed control row - an unattributed
+    row is never readable, so the hold stands.
+    """
+    fingerprint = str((hold or {}).get("fingerprint") or "")
+    if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
+        return False
+    check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    out = Path(state_dir) / item
+    surface = out / "surface.json"
+    started = time.time()
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        surface.unlink(missing_ok=True)
+        run_phases(out, thread, AuditLog(out / "probe.jsonl"), ("probe-surface",),
+                   standing=True, timeout=timeout)
+    except (OSError, RuntimeError, UncertainDriverExit) as error:
+        _record_hold_probe(state_dir, item, check, None, f"probe failed: {error}")
+        return False
+    try:
+        reading = json.loads(surface.read_text(encoding="utf-8"))
+        fresh = surface.stat().st_mtime >= started - 2
+    except (OSError, ValueError, TypeError):
+        _record_hold_probe(state_dir, item, check, None, "the probe wrote no surface.json")
+        return False
+    _record_hold_probe(state_dir, item, check, reading,
+                       "fresh probe" if fresh else "the probe file predates this probe")
+    if not fresh or reading.get("reads") is not True \
+            or reading.get("band_source") == "control-row":
+        return False
+    clear_duty_hold(Path(state_dir), item)
+    issue_comment(
+        f"Hold released / `{item}` (`{thread}`): a fresh probe of `{check}` reads "
+        f"(composer={reading.get('composer')!r}, band_source={reading.get('band_source')!r}); "
+        "the duty is claimable again and the probe is recorded in hold-probe-*.json.")
+    return True
+
+
 def poll_sleep_violations(known, *, limit=3):
     """File every capped in-turn wait once, from the guard's own marker.
 
@@ -3586,7 +3655,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # and the hold and send nothing. A turn-class hold moves at the
             # boundary (above); an unverifiable surface moves by a rotation, a
             # release at the control surface, or a revocation (above).
-            continue
+            # F-HOLD-RELEASE-01: a sensor-class hold also moves when the reading
+            # it named reads again - re-probed here, on this still tick, and
+            # released only from a fresh recording that actually reads.
+            if release_sensor_hold_if_reads(state_dir, item, thread, hold):
+                hold = {}
+            else:
+                continue
         # A deferral receipt is not a delivery: the re-arm marker keeps the
         # duty owed, so the at-most-once receipt check must not read it as
         # spoken for.
