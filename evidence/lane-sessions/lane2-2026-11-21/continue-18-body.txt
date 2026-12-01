@@ -65,3 +65,9 @@ Per-PR context tallies at this read:
 
 - **Lucas Gate v2: PASS** on this exact text (category 5 applicable; other typed categories N/A; bias floors met; `model_called: false`).
 - **Product Jev: UNAVAILABLE** — `keyed: False | governor: False | ledger: True`. Factual status, not a gated ruling.
+
+## 6. Receipts and push
+
+- Push through the platform's connected git: `ee30923..04e2d03` on `freebuff/dd7daf0d70253bde4832d672`, exit 0, remote head equal to local at that commit. That commit carries this body and `continue-18.md`.
+- A second push on the same branch carries this exact filed text plus `gates_continue_18.py` / `gates-continue-18.json`; its range and result are recorded in `continue-18.md` in that commit.
+
