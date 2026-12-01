@@ -66,24 +66,29 @@ open PR bodies.
 
 ## 5. Gates
 
-`gates_continue_19.py` → `gates-continue-19.json`:
+`gates_continue_19.py` → `gates-continue-19.json`. Final run is on the exact
+posted bytes:
 
 ```
 keyed: False | governor: False | ledger: True
-lucas pass [] 706f68b27e35e74b75ad2de266ebb251a3341bfa5e6659e0f670d3bafe3c1f10
+lucas pass [] e233876bfcb3c51bbec924cdc1788d74ffc5081a977a692c9bc209952d4cf2f0
 ```
 
-Lucas v2 PASS on the local body bytes (category 5 at 9.5; others N/A with
-reasons; bias floors met; `model_called: false`). Product Jev unavailable →
-factual status, not a gated ruling.
+Lucas v2 PASS (category 5 at 9.5; others N/A with reasons; bias floors met;
+`model_called: false`). A first run had passed the same content with a doubled
+trailing newline (`706f68b2…`); the file was then normalised to the single
+terminating newline the posted text carries, and the gate re-run on those bytes
+produced `e233876b…`. Product Jev unavailable → factual status, not a gated
+ruling.
 
 ## 6. Filed
 
 - **Canonical #295 comment `7307430373`**, 2026-12-01T09:56:25Z, posted once.
-- Fidelity: posted 10,199 chars vs local 10,200 — GitHub stripped one trailing
-  newline; equal after `rstrip("\n")`, both stripped SHA-256
-  `4c653196845997b6a0f30ebdce3b685d2407c39b71b675dccfdc3cafbbfe207c`.
-  Recorded as equal-after-strip, not byte-identical.
+- Fidelity: posted body and `continue-19-body.txt` are now **byte-identical**,
+  10,199 chars, SHA-256
+  `e233876bfcb3c51bbec924cdc1788d74ffc5081a977a692c9bc209952d4cf2f0`. (At
+  post time the local file carried one extra trailing newline; GitHub stripped
+  it. That delta is the only one that ever existed, and it is now closed.)
 - Push 1: `f9aee8e..affe7ab` (draft body), exit 0.
 - Push 2 carries this receipt, the gate output and the exact filed body; its
-  range is appended below at commit time.
+  range is appended below by the commit that adds that line.

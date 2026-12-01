@@ -7,7 +7,7 @@
     "failing_categories": [],
     "failing_bias_checks": [],
     "model_called": false,
-    "artifact_sha256": "706f68b27e35e74b75ad2de266ebb251a3341bfa5e6659e0f670d3bafe3c1f10"
+    "artifact_sha256": "e233876bfcb3c51bbec924cdc1788d74ffc5081a977a692c9bc209952d4cf2f0"
   },
   "_meta": {
     "site": "lane2_continue_19",
