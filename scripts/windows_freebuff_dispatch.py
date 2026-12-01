@@ -749,6 +749,38 @@ def control_state(frame):
     return "arrow", warm
 
 
+def placeholder_hit(text):
+    """The composer placeholder this read matches, or ``None``.
+
+    Matching is segment-wise, not anchored to the entry's opening characters.
+    Measured 2026-12-01 (#844 c.7304284328): the app's own hint was read as
+    ``send a message to continue. Bsk Freebuff... Use / for commands, @ for
+    files`` - the OCR engine slipped ``Ask`` into ``Bsk`` - so a first-18-char
+    anchor missed it and an EMPTY composer was classified ``occupied``, which
+    is what produced ``control-row-unattributed`` on that surface. A squashed
+    segment of at least 12 characters is stable against that class of slip.
+    """
+    squashed = squash_text(text)
+    if not squashed:
+        return None
+    for entry in COMPOSER_PLACEHOLDERS:
+        for chunk in str(entry).replace(",", ".").split("."):
+            part = squash_text(chunk)
+            if len(part) >= 12 and part in squashed:
+                return entry
+    return None
+
+
+def composer_text_is_empty(text):
+    """Is this composer-line read the app saying "nothing typed here"?
+
+    The app draws an empty input as blank or as its own placeholder hint, so a
+    read that is blank or placeholder-shaped is emptiness - not a draft. Pure,
+    so the rule can be pinned by a test against captured control-row evidence.
+    """
+    return not squash_text(text) or placeholder_hit(text) is not None
+
+
 def surface_reading(frame, text, *, warm=None, digest="", control=None):
     """Classify one surface read. Pure: the OCR text is the only content input.
 
@@ -769,9 +801,7 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
     pane = [marker for marker in PANE_BLEED_MARKERS if squash_text(marker) in squashed]
     ad = [marker for marker in AD_SURFACE_MARKERS if squash_text(marker) in squashed]
     running_text = [marker for marker in RUNNING_TEXT_MARKERS if marker in squashed]
-    placeholder = next(
-        (entry for entry in COMPOSER_PLACEHOLDERS
-         if squash_text(entry)[:18] and squash_text(entry)[:18] in squashed), None)
+    placeholder = placeholder_hit(text)
     if pane:
         composer = "pane-bleed"
     elif ad:
@@ -3904,6 +3934,46 @@ class Dispatch:
                           band=list(region), source=source)
         return region
 
+    def _resolve_control_row(self, frame, band):
+        """The input's own line, when only the control row could be anchored.
+
+        ``input_row_band`` derives the row from the chip's box with a fixed
+        height and gap, so a layout where the chip sits high puts the band on
+        the transcript's tail; that read was then refused as unattributed and
+        the delivery never happened (measured 2026-12-01, duty 918dad1a). The
+        app draws an empty input as blank or as its own placeholder, so the row
+        that belongs to the input is the candidate that reads empty. Each
+        candidate is a distinct offset measured on this frame, and only
+        emptiness is decisive: if every candidate reads content, the text sits
+        on the input's line and is a draft, which stays a refusal.
+
+        Returns ``(band, text)`` for a resolved row, else ``None``.
+        """
+        height = band[3] - band[1]
+        if height <= 0:
+            return None
+        width, frame_height = frame.size
+        for shift in (-height, -height // 2, height // 2, height):
+            top = band[1] + shift
+            bottom = band[3] + shift
+            if top < 0 or bottom > frame_height:
+                continue
+            candidate = (band[0], top, band[2], bottom)
+            try:
+                lines = self.read_line_boxes("deliver-row-resolve", frame, candidate, scale=3)
+            except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+                self.audit.append("escalation", step_id="row-resolve-failed",
+                                  reason=str(error)[:200])
+                continue
+            candidate_text = " ".join(line.get("text") or "" for line in lines)
+            self.audit.append("verification", step_id="row-resolve-candidate",
+                              band=list(candidate), shift=shift,
+                              empty=composer_text_is_empty(candidate_text),
+                              text=candidate_text[:80])
+            if composer_text_is_empty(candidate_text):
+                return candidate, candidate_text
+        return None
+
     def measure_surface(self, frame):
         """One surface read: control state, column-clipped composer text, digest.
 
@@ -3939,6 +4009,21 @@ class Dispatch:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
             text, error = "", str(exc)[:200]
             self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
+        if band_source == "control-row" and not composer_text_is_empty(text):
+            # The control-row band is a fixed strip derived from the chip's box,
+            # so on a layout where the chip sits high it lands on the
+            # transcript's tail instead of the input's line - and the delivery
+            # was refused as unattributed (measured 2026-12-01,
+            # dyn-...-918dad1a: it read the previous message's prose). Resolve
+            # the row instead of refusing the strip: the input's line is the
+            # candidate that reads empty. A row that reads content on EVERY
+            # candidate is a draft and stays a refusal.
+            resolved = self._resolve_control_row(frame, band)
+            if resolved is not None:
+                band, text = resolved
+                crop = frame.crop(band).convert("RGB")
+                digest = hashlib.sha256(crop.tobytes()).hexdigest()
+                band_source = "control-row-resolved"
         running = self.control_running(frame)
         control = "absent" if running is None else ("running" if running else "arrow")
         reading = surface_reading(frame, text, digest=digest, control=control)
@@ -4026,8 +4111,10 @@ class Dispatch:
                         "control-row-unattributed", reading, probes, budget,
                         "the control-row strip read text that cannot be "
                         "attributed to the input "
-                        f"({reading['text'][:120]!r}); the composer's own "
-                        "line was not isolated, so the composer was not read",
+                        f"({reading['text'][:120]!r}); every candidate offset "
+                        "for the input's own line read content, so the text is "
+                        "on the composer's line and is treated as a draft - "
+                        "the composer was not read and nothing was sent",
                         refusal_class="MISREAD")
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
