@@ -2054,7 +2054,10 @@ def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
         return False
     check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
     out = Path(state_dir) / item
-    surface = out / "surface.json"
+    # The phase child's evidence dir is <item>/<phase>; the probe writes its
+    # verdict there (measured 22:20:40Z: reading <item>/surface.json found
+    # nothing while the child had written <item>/probe-surface/surface.json).
+    surface = out / "probe-surface" / "surface.json"
     started = time.time()
     try:
         out.mkdir(parents=True, exist_ok=True)
