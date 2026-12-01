@@ -3784,3 +3784,72 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
         execute.assert_not_called()
         self.assertFalse(any("executing now" in text for text in comments),
                          "a deferred duty never acks as executing")
+
+
+class SensorHoldReleaseTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a sensor-class hold moves when its reading reads.
+
+    Captured records (2026-12-01): "terminal HELD (ui-unreadable:
+    control-row-unattributed)" observed 17x for `dyn-7304230745-315608d2` and
+    "terminal HELD (bind:no session of record could be verified for this lane)"
+    22x for `dyn-7304665092-9ecc3453`, while the machine was idle and unblocked
+    and the same duty had been "unclaimed for 170017 s while waiting for owner
+    desktop idle". Release requires a fresh probe that reads; an unattributed
+    control row holds, and a bind-class hold is never touched here.
+    """
+
+    ITEM = "dyn-7304230745-315608d2"
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+
+            def _probe(out, thread, audit, phases, **kwargs):
+                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+                released = watch.release_sensor_hold_if_reads(
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+            stored = list(state_dir.glob(f"hold-probe-{item}-*.json"))
+            recorded = json.loads(stored[0].read_text(encoding="utf-8")) if stored else None
+        return released, clear, probe, recorded
+
+    def test_a_fresh_probe_that_reads_releases_the_hold(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True, "composer": "empty", "band_source": "lane"})
+        self.assertTrue(released)
+        self.assertTrue(probe.called)
+        clear.assert_called_once()
+        self.assertTrue(recorded["reading"]["reads"])
+
+    def test_an_unattributed_row_keeps_the_hold(self):
+        released, clear, _probe, recorded = self._run(
+            {"reads": False, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+        self.assertFalse(recorded["reading"]["reads"])
+
+    def test_a_reading_that_still_calls_the_row_attributed_is_not_readable(self):
+        released, clear, _probe, _recorded = self._run(
+            {"reads": True, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+
+    def test_a_bind_class_hold_is_never_probed(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True}, fingerprint="bind:no session of record could be verified for this lane")
+        self.assertFalse(released)
+        probe.assert_not_called()
+        clear.assert_not_called()
+        self.assertIsNone(recorded)

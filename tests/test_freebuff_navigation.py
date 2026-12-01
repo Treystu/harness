@@ -2481,3 +2481,39 @@ class ForegroundDeferTests(unittest.TestCase):
                 dispatch.require_foreground(attempts=1, timeout=0)
         self.assertIn("is not the foreground window", str(caught.exception))
         activate.assert_not_called()  # an owner surface is never taken
+
+
+class ControlRowProbeTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a held sensor fault is re-read, never assumed clean.
+
+    Captured 2026-12-01T21:34:47Z in the driver's own store record for
+    `dyn-7304230745-315608d2`: "terminal HELD (ui-unreadable:
+    control-row-unattributed)", re-observed 17 times on an idle, unblocked
+    machine. The release may only come from a fresh probe where the reading
+    that fault named actually reads - an unattributed control row never does.
+    """
+
+    def _dispatch(self, reading):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.output = tempfile.mkdtemp()
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.measure_surface = Mock(return_value=reading)
+        return dispatch
+
+    def test_an_unattributed_control_row_is_never_readable(self):
+        dispatch = self._dispatch({"composer": "occupied", "band_source": "control-row",
+                                   "control": "idle", "text": "the lane's own prose"})
+        verdict = dispatch.probe_control_row()
+        self.assertFalse(verdict["reads"])
+        self.assertTrue(verdict["unattributed"])
+        self.assertEqual(verdict["band_source"], "control-row")
+        written = json.loads((Path(dispatch.output) / "surface.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, verdict)
+
+    def test_an_attributed_surface_reads(self):
+        dispatch = self._dispatch({"composer": "empty", "band_source": "lane",
+                                   "control": "idle", "text": ""})
+        verdict = dispatch.probe_control_row()
+        self.assertTrue(verdict["reads"])
+        self.assertFalse(verdict["unattributed"])

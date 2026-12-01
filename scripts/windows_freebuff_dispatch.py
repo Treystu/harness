@@ -1422,6 +1422,38 @@ class Dispatch:
                                               "pseudoconsolewindow"}
         return console or title.strip().casefold().endswith("python.exe")
 
+    def probe_control_row(self):
+        """Read the deliver surface once, without input, for a held sensor fault.
+
+        F-HOLD-RELEASE-01. A hold filed as ``ui-unreadable:control-row-unattributed``
+        names a reading, not a permanent state. This probe takes exactly that
+        reading again - ``measure_surface`` on a fresh frame, no click and no
+        type - and answers one question: does the control-row strip still carry
+        text that cannot be attributed to the input? An unattributed row is NOT
+        readable, so ``reads`` is false and the hold stands.
+        """
+        frame = self.frame("probe-surface")
+        reading = self.measure_surface(frame)
+        unattributed = (reading.get("composer") == "occupied"
+                        and reading.get("band_source") == "control-row")
+        verdict = {"check": "control-row-unattributed",
+                   "reads": not unattributed,
+                   "unattributed": bool(unattributed),
+                   "composer": reading.get("composer"),
+                   "band_source": reading.get("band_source"),
+                   "control": reading.get("control"),
+                   "at": datetime.now(timezone.utc).isoformat()}
+        self.audit.append("verification", step_id="probe-surface",
+                          reads=verdict["reads"], composer=verdict["composer"],
+                          band_source=verdict["band_source"])
+        try:
+            (Path(self.output) / "surface.json").write_text(
+                json.dumps(verdict, sort_keys=True), encoding="utf-8")
+        except (OSError, TypeError):
+            pass
+        print(f"Platform state: probe-surface {json.dumps(verdict, sort_keys=True)}")
+        return verdict
+
     def require_foreground(self, attempts=6, timeout=8.0):
         """FreeBuff must hold the foreground; obtain and prove it before giving up.
 
@@ -6191,6 +6223,7 @@ def main():
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
                                            "send", "deliver", "lane-liveness",
+                                           "probe-surface",
                                            "steer-prepare", "steer-send", "observe-running",
                                            "vision-resume", "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
@@ -6280,6 +6313,11 @@ def main():
                                        queue_when_busy=args.queue_when_busy)
         elif args.phase == "lane-liveness":
             print(f"Platform state: lane-liveness {json.dumps(dispatch.probe_liveness())}")
+        elif args.phase == "probe-surface":
+            # F-HOLD-RELEASE-01: a fresh read of the surface a held sensor
+            # fault named. Read-only by construction: the probe clicks and
+            # types nothing, and writes its verdict to surface.json.
+            dispatch.probe_control_row()
         elif args.phase == "prepare":
             # The old refusal for SCMessenger's composer is gone: prepare now
             # proves the composer route and reads the draft back, and send
