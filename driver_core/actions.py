@@ -252,6 +252,21 @@ class Vocabulary:
     def __len__(self):
         return len(self._actions)
 
+    def __iter__(self):
+        """The declared actions, in declaration order.
+
+        Additive, and the only thing this class was missing for a caller that
+        compares registries: ``names()`` re-sorts, ``actions()`` returns the
+        private tuple, and without ``__iter__`` even ``set(vocabulary)`` raised
+        ``TypeError: 'Vocabulary' object is not iterable``, so nothing could
+        compare the declared vocabulary with an executor table at all.
+        """
+        return iter(self._actions)
+
+    def __contains__(self, name):
+        """Whether ``name`` is a declared action (exact, like ``resolve``)."""
+        return name in self._by_name
+
     def __repr__(self):
         return f"Vocabulary({self.id!r}, {self.version!r}, {len(self)} actions)"
 
