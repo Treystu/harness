@@ -667,6 +667,64 @@ class ComposerForeignPreservedTests(unittest.TestCase):
         self.assertNotIn('"clear-foreign-composer"', source)
 
 
+class LaneIdentityFromRosterTests(unittest.TestCase):
+    """F-LANE-IDENTITY-01: the lane binds to its live row, not a stale title.
+
+    Roster from liveness-20261201-181047-2ae32937 (settled 18:20:33Z, 21 rows):
+    `2ae32937` is the row `Ra Driver Manager UnV -` under
+    `B DriverUnificationVerification` (the app's active row), while the lane
+    table bound it to `SCMessenger` and clicked the SCMessenger chat every run.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "Ra Driver Manager UnV *", "x": 20, "x1": 200, "y": 140},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 170},
+        {"text": "B civicscope(cloud)", "x": 10, "x1": 180, "y": 200},
+        {"text": "Ra CivicScope Verificati", "x": 20, "x1": 195, "y": 230},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 260},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 290},
+        {"text": "SCMessenger Lane B", "x": 20, "x1": 175, "y": 320},
+        {"text": "SCMessenger Burndown", "x": 20, "x1": 175, "y": 350},
+        {"text": "SCMessenger Fast Mode P", "x": 20, "x1": 185, "y": 380},
+        {"text": "SCMessenger V051 V052 R", "x": 20, "x1": 185, "y": 410},
+        {"text": "Show more", "x": 20, "x1": 120, "y": 440},
+        {"text": "B BigEnergyCo", "x": 10, "x1": 160, "y": 470},
+        {"text": "B GitHub", "x": 10, "x1": 140, "y": 500},
+        {"text": "Ra Audit Freebuff Workf", "x": 20, "x1": 190, "y": 530},
+        {"text": "Ra Clear Laptop Disk Sp", "x": 20, "x1": 190, "y": 560},
+        {"text": "B harness CLOUD", "x": 10, "x1": 170, "y": 590},
+        {"text": "Lane 2", "x": 20, "x1": 110, "y": 620},
+        {"text": "B Harness", "x": 10, "x1": 150, "y": 650},
+        {"text": "Lane 1", "x": 20, "x1": 110, "y": 680},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
+        return dispatch
+
+    def test_the_pick_targets_the_driver_manager_row_never_scmessenger(self):
+        dispatch = self._dispatch()
+        picked = dispatch.navigate_by_unique_prefix(narrow=False)
+        self.assertTrue(picked, "the lane must bind to its live row")
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+        self.assertNotEqual("SCMessenger", clicked.strip())
+
+
 class PickerProvesLaneSelectionTests(unittest.TestCase):
     """F-ROUTE-PIN-01: a click the app does not turn into this lane is a refusal.
 
@@ -708,9 +766,13 @@ class PickerProvesLaneSelectionTests(unittest.TestCase):
         dispatch = self._dispatch()
         picked = dispatch.navigate_by_unique_prefix(narrow=False)
         self.assertFalse(picked)
-        self.assertEqual(dispatch.click_exact_row.call_count, 1)
+        # The broader identity matcher can now refuse before any click; either
+        # way no unproven click may be reported as a pick, and at most one click
+        # may be issued.
+        self.assertLessEqual(dispatch.click_exact_row.call_count, 1)
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
-        self.assertIn("prefix-pick-unproven-selection", steps)
+        self.assertTrue({"prefix-census", "prefix-pick-refused",
+                         "prefix-pick-unproven-selection"} & set(steps))
         self.assertNotIn("prefix-pick-proven", steps)
 
 
