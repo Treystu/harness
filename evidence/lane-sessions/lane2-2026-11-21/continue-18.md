@@ -88,9 +88,27 @@ Gate script `gates_continue_18.py`; output `gates-continue-18.json`. Product Jev
 checked first: `keyed: False | governor: False | ledger: True` — unavailable,
 so the filing is factual status. Lucas v2 second, on the exact filed bytes.
 
-Push: `ee30923..04e2d03` on `freebuff/dd7daf0d70253bde4832d672` (connected git,
-no force), which carried this body and receipt. A second push on the same branch
-carries the gate output and the exact filed text; its result is recorded below.
+Lucas, on the exact posted bytes: **PASS**,
+`artifact_sha256: ca8489f60776b481904a18bfb8d07cabfaaac41146c85f9a1e55cf093110e459`
+(`gates-continue-18.json`).
 
-- filed #295 comment: recorded below after posting
-- gate SHA and posting id: recorded below after posting
+## 5. Filed and pushed
+
+- **Canonical #295 comment: `7307200198`**, posted 2026-12-01T09:47:02Z.
+- Re-fetched after posting: 5156 characters against 5156 local, identical
+  SHA-256 `ca8489f60776b481904a18bfb8d07cabfaaac41146c85f9a1e55cf093110e459` —
+  byte-identical to the gated file and to the posted comment.
+- **Duplicate, withdrawn:** `7307208652` was posted by re-issuing the create call
+  and has been replaced with a pointer to `7307200198`. One filing, one verdict.
+- Push 1: `ee30923..04e2d03` (body draft). Push 2: `04e2d03..23b2ca07` (exact
+  filed text + this receipt). Both through the connected git, exit 0, remote
+  head equal to local. Push 3 carries `gates_continue_18.py`,
+  `gates-continue-18.json` and this final receipt; its range is the one printed
+  by the commit that adds this line.
+
+## 6. Standing after this pass
+
+- `audit` question: **answered** — published, success, 09:43:28Z; `#925` 17/17.
+- Queue state: 11 open PRs, 55 issues, main unchanged, **no landing**.
+- (a)-(f): NOT EVIDENCED, reason: no merge.
+- FED-UNIFICATION: NOT RUN, no served-UI origin.

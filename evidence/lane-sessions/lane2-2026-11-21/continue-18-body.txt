@@ -68,6 +68,5 @@ Per-PR context tallies at this read:
 
 ## 6. Receipts and push
 
-- Push through the platform's connected git: `ee30923..04e2d03` on `freebuff/dd7daf0d70253bde4832d672`, exit 0, remote head equal to local at that commit. That commit carries this body and `continue-18.md`.
-- A second push on the same branch carries this exact filed text plus `gates_continue_18.py` / `gates-continue-18.json`; its range and result are recorded in `continue-18.md` in that commit.
-
+- Push through the platform's connected git, no force: `ee30923..04e2d03` carried the first draft of this body; `04e2d03..23b2ca07` carried this exact filed text together with `continue-18.md`. Both exited 0, and the remote head equalled local at each commit.
+- The Lucas gate output (`gates-continue-18.json`) and the posted-comment record are committed and pushed on the same branch after posting; `continue-18.md` names that range in the commit that carries them.
