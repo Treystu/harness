@@ -1,0 +1,13 @@
+Lane 2 independent re-census — no new PRs beyond #955 (verification only, no code).
+
+Main head: da53bc726843054a6688587636c0b537c695e99c (unchanged).
+Pure open issues: 55 (unchanged).
+Open PRs: 19 (unchanged; highest #955; all heads unchanged).
+No PR filed after #955; no head moved.
+
+Differences vs last filed census: none.
+
+Gates: Lucas Gate v2 pass (reasons: []). Jev unavailable (keyed=False, governor=False, ledger=True) — limitation. Live surface still unreachable from this cloud seat.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.
