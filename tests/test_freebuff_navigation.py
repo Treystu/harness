@@ -1648,6 +1648,98 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         self.assertEqual(dispatch._selection_reading["census"], "unreadable")
         self.assertIn("did not settle", dispatch._selection_reading["detail"])
         self.assertIn("census=unreadable", dispatch.selection_reading())
+    def disk_bind_dispatch(self, rows, highlighted, walked=None):
+        """A Disk Audit derive for the f90f01e9 bind path, with no desktop."""
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "f90f01e9"
+        dispatch.label = "Disk Audit"
+        dispatch.project = "GitHub"
+        dispatch.audit = Mock()
+        dispatch.routes = Mock(return_value=[])
+        dispatch.require_foreground = Mock(return_value=1)
+        dispatch.yes = Mock()
+        dispatch.require_cached_session = Mock()
+        dispatch.settled_roster = Mock(return_value=("frame", list(rows)))
+        dispatch.highlighted_row = Mock(return_value=highlighted)
+        dispatch.find_highlighted_row = Mock(return_value=walked)
+        return dispatch
+
+    def run_disk_bind(self, dispatch):
+        clock = iter(range(0, 64))
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()), \
+                patch("scripts.windows_freebuff_dispatch.time.monotonic",
+                      Mock(side_effect=lambda: next(clock) * 10.0)):
+            dispatch.verify_lane(Mock())
+
+    def test_disk_audit_binds_its_open_lane_when_the_heading_is_out_of_frame(self):
+        """Dispatch 7270029324 parked deliver three times on "could not be bound".
+
+        The app's own highlighted row was the Disk Audit lane and its title read
+        exactly, but the project heading above it had scrolled out of the frame,
+        so the strict project comparison found no candidate and refused a lane
+        that was already open. The heading-less rule is the one already measured
+        for `selected_label_matches` (2026-11-27, dyn-7226817360): the row's own
+        exact title decides, and only when nothing else in the frame carries it.
+        """
+        row = {"text": "Ra Disk Audit", "x": 72, "x1": 330, "y": 290}
+        dispatch = self.disk_bind_dispatch([row], dict(row))
+        self.run_disk_bind(dispatch)
+        sources = [call.kwargs.get("source") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("heading outside the frame; no rival row carries this name", sources)
+        dispatch.yes.assert_called_once()
+        dispatch.require_cached_session.assert_called_once()
+
+    def test_disk_audit_bind_walks_to_the_selection_before_refusing(self):
+        """A list scrolled away from the open lane still proves its selection.
+
+        The in-frame census cannot see the row at all here, so the bind takes
+        one bounded, read-only walk of the project list. It is still only ever
+        the app's own selected row that binds: the walk found this lane, and the
+        audit names which proof carried it.
+        """
+        row = {"text": "Ra Disk Audit", "x": 72, "x1": 330, "y": 290}
+        other = [{"text": "B SCMessenger", "x": 60, "x1": 200, "y": 250},
+                 {"text": "Ra SCMessenger", "x": 72, "x1": 330, "y": 290}]
+        dispatch = self.disk_bind_dispatch(other, None, walked=dict(row))
+        self.run_disk_bind(dispatch)
+        sources = [call.kwargs.get("source") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("bounded highlight walk", sources)
+        dispatch.find_highlighted_row.assert_called_once()
+        dispatch.yes.assert_called_once()
+
+    def test_disk_audit_refusal_names_every_reading_and_sends_nothing(self):
+        """The refusal states what it read instead of only "could not be bound"."""
+        other = [{"text": "B SCMessenger", "x": 60, "x1": 200, "y": 250},
+                 {"text": "Ra SCMessenger", "x": 72, "x1": 330, "y": 290}]
+        dispatch = self.disk_bind_dispatch(other, None)
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_disk_bind(dispatch)
+        message = str(caught.exception)
+        self.assertIn("could not be bound to the active session", message)
+        self.assertIn("routes=0, census=2 rows", message)
+        self.assertIn("highlighted=None", message)
+        self.assertIn("project='GitHub'", message)
+        dispatch.yes.assert_not_called()
+        dispatch.require_cached_session.assert_not_called()
+
+    def test_a_heading_less_bind_with_a_rival_title_is_still_refused(self):
+        """Without a heading the name must be unique; a rival refuses the bind."""
+        first = {"text": "Ra Disk Audit", "x": 72, "x1": 330, "y": 290}
+        second = {"text": "Ra Disk Audit", "x": 72, "x1": 330, "y": 320}
+        dispatch = self.disk_bind_dispatch([first, second], dict(first))
+        with self.assertRaisesRegex(RuntimeError, "could not be bound"):
+            self.run_disk_bind(dispatch)
+        dispatch.yes.assert_not_called()
+        dispatch.require_cached_session.assert_not_called()
+
+    def test_the_disk_selection_under_another_project_is_still_refused(self):
+        """A readable heading that is not this lane's project refuses, as before."""
+        heading = {"text": "B SCMessenger", "x": 60, "x1": 200, "y": 250}
+        row = {"text": "Ra Disk Audit", "x": 72, "x1": 330, "y": 290}
+        dispatch = self.disk_bind_dispatch([heading, row], dict(row))
+        with self.assertRaisesRegex(RuntimeError, "could not be bound"):
+            self.run_disk_bind(dispatch)
+        dispatch.yes.assert_not_called()
 
     def test_lookup_local_session_uuid_reads_partitions_readonly(self):
         with tempfile.TemporaryDirectory() as tmp:
