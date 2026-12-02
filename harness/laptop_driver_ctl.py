@@ -324,6 +324,70 @@ def _git_head(driver_root: str) -> str:
     return res.stdout.strip() if res.returncode == 0 else ""
 
 
+def _head_published(driver_root: str, sha: str) -> bool:
+    """Is this HEAD published on origin/main, not merely checked out (R13)?
+
+    The tick installs and executes the home for the checkout's HEAD, so a
+    checkout left on a feature branch pinned unreviewed code. Measured
+    2026-11-30 (`aa7c3ada`, #295 c.7273296665) and again 2026-12-02
+    (`dd8b7b20`), when this path installed and adopted a home for a head the
+    watch's own adoption guard was refusing at the same moment. A stale
+    remote-tracking ref is not evidence of unreachability (measured
+    2026-11-25), so the cheap ancestor test runs first and only a refusal pays
+    for one targeted fetch and a re-test.
+    """
+    if not sha:
+        return False
+    kwargs = {"capture_output": True, "text": True, "check": False}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    def ancestor():
+        try:
+            res = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", sha, "origin/main"],
+                cwd=driver_root, timeout=10, **kwargs)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return res.returncode == 0
+
+    if ancestor():
+        return True
+    try:
+        fetched = subprocess.run(
+            ["git", "fetch", "--quiet", "--no-tags", "origin", "main"],
+            cwd=driver_root, timeout=60, **kwargs)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if fetched.returncode != 0:
+        return False
+    return ancestor()
+
+
+def _held_home(module):
+    """The last verified home STATUS recorded, or None.
+
+    R13's intent is that the running home stays where it is, so an unmerged
+    checkout keeps executing published bytes instead of being rebuilt from a
+    branch. Only a pin that verifies is held; anything else is a refusal.
+    """
+    try:
+        prior = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    home = str(prior.get("runtime_home") or "").strip()
+    if not home:
+        return None
+    path = Path(home)
+    try:
+        pin = module.read_pin(path)
+        if pin and module.verify(path, pin)[0]:
+            return path, str(pin.get("sha") or "")
+    except Exception:
+        return None
+    return None
+
+
 def _runtime_home_module(driver_root: str):
     """The G4 producer from the driver checkout, or ``None`` when absent.
 
@@ -371,6 +435,16 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     registry = (Path(raw_registry) if raw_registry
                 else Path(driver_root) / "dispatch" / "laptop-driver" / "standing-prompts")
     registry_arg = registry if registry.is_dir() else None
+    if not _head_published(driver_root, sha):
+        detail = (f"refused {sha[:12]}: HEAD is not published on origin/main (R13); "
+                  "an unmerged checkout is not a pin")
+        held = _held_home(module)
+        if held is not None:
+            covered, pin_sha = held
+            return (str(covered), "held",
+                    f"{detail}; holding the verified home {covered.name}",
+                    pin_sha or sha)
+        return driver_root, "unpublished", f"{detail}; no verified home to hold", sha
     home = home_root / sha[:12]
     try:
         pin = module.read_pin(home)
@@ -637,6 +711,36 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             os.environ["HARNESS_DRIVER_CONTROL_FILE"] = str(CONTROL_PATH)
             os.environ["HARNESS_DRIVER_DRIVER_ROOT"] = str(driver_root)
             execute_root, runtime_state, runtime_detail, head_sha = pinned_runtime_root(driver_root)
+            if runtime_state == "unpublished":
+                # R13 on the executing path: an unmerged checkout is not a pin,
+                # and there is no verified home to keep running. Refuse by name
+                # instead of installing a home nobody reviewed.
+                err = "unpublished: " + (runtime_detail or
+                                         "HEAD is not published on origin/main")
+                failures = int(prior.get("consecutive_failures") or 0) + 1
+                alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(
+                    control, 4, err, failures)
+                _append_log(f"[{now}] ERROR {err}")
+                _atomic_write_json(STATUS_PATH, {
+                    "state": "error",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": 4,
+                    "last_error": err,
+                    "consecutive_failures": failures,
+                    "alerted_failure": alerted,
+                })
+                if echo:
+                    print(err, file=sys.stderr)
+                return 4
+            if runtime_state == "held":
+                _append_log(f"[{now}] pin-held {head_sha[:12]}: {runtime_detail}")
             # R10: the pin is not deployed until the scheduler runs it. Measured
             # 2026-11-30: the merged pin was adopted into the runtime home while
             # run-watch.py on disk was still the previous build, so the cure ran
