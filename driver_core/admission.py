@@ -17,20 +17,21 @@ path never touches the network.
 """
 from __future__ import annotations
 
-import subprocess
+from . import osal
 
 #: The only branch a pin may come from.
 PUBLISHED_REF = "origin/main"
 
 
 def _git(root, *args, timeout=10):
-    """Run one git command in ``root``; ``None`` when it cannot answer."""
-    try:
-        done = subprocess.run(["git", "-C", str(root), *args],
-                              capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode != 0:
+    """Run one git command in ``root``; ``None`` when it cannot answer.
+
+    The child is launched through :func:`driver_core.osal.run`, the package's
+    only OS boundary, so this module stays free of subprocess and platform
+    probes (tests/test_driver_core/test_declarations.py enforces that).
+    """
+    done = osal.run(["git", "-C", str(root), *args], timeout=timeout)
+    if not done.ok:
         return None
     return done.stdout.strip()
 
