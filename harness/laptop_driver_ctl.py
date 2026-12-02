@@ -980,40 +980,8 @@ def _log_tail(max_lines: int = 8) -> list[str]:
 
 
 def _pid_alive(pid) -> bool:
-    """True when ``pid`` names a live process.
-
-    Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still read
-    state=running_tick, exit_code=null, so a dead driver read healthy until the
-    next tick rewrote the record. control.json is the truth for enabled/disabled;
-    the tick record needs liveness to be truthful at all.
-    """
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.windll.kernel32
-        # PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE.
-        handle = kernel32.OpenProcess(0x1000, False, pid)
-        if not handle:
-            return False
-        try:
-            code = wintypes.DWORD()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return False
-            return code.value == 259
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+    """The OS boundary owns the probe (osal.pid_alive); this keeps the call readable."""
+    return osal.pid_alive(pid)
 
 
 def driver_watch_status() -> dict:

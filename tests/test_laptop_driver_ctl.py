@@ -168,6 +168,14 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertIs(stopped["tick_alive"], False)
         self.assertIn("pid 999999", stopped["status_detail"])
 
+    def test_the_real_pid_probe_reads_a_live_and_a_dead_pid(self):
+        # The three assertions above patch the predicate; this exercises it.
+        from harness import osal
+        self.assertTrue(osal.pid_alive(os.getpid()))
+        self.assertFalse(osal.pid_alive(2147483646))
+        self.assertFalse(osal.pid_alive(None))
+        self.assertFalse(osal.pid_alive(0))
+
     def test_install_materializes_standalone_wrappers_and_cli_runs_without_key(self):
         out = io.StringIO()
         with patch("sys.stdout", out):
