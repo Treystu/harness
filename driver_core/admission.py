@@ -18,7 +18,6 @@ path never touches the network.
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 #: The only branch a pin may come from.
 PUBLISHED_REF = "origin/main"
