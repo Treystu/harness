@@ -1,0 +1,26 @@
+Lane 2 independent verification — PRs #924, #925, #928-#935 at exact heads (verification only, no code).
+
+Method (per lane protocol): for each PR, git archive <head> and git archive <parent> into scratch trees under .l2scratch (inside the chat workspace; /tmp refused by run_terminal_command). Apply only the tests/ hunk to the parent tree via `git diff <parent> <head> -- tests/` + `patch -p1`. Run the touched suite in both trees with PYTHONPATH=<tree>, pytest 9.2.0 (+pillow). Parent SHA = PR base for open PRs (17a04fa4); for the merged #925, merge^1 (7ade2450). No worktrees created (lane protocol forbids them). Scratch removed after use? Retained for this turn's audit; venv retained.
+
+Main head at filing: 596931afd0bd2124a735fac42cf6939c69af2008 (moved since last census 7ade2450; new merges #926,#927,#936-#940 and #925). Open PR count now 16 (685,792,837,892,924,928,929,930,931,932,933,934,935,941,943, plus new #950-#953 = 20? re-census owed next tick). #925 and #949 now merged.
+
+Results (head / parent):
+- #924 5c8b9424: 44 passed / 4 failed+40 passed (ArrowFreeSubmit 4 new tests). HEAD GREEN / PARENT RED.
+- #925 746655d1 (merged): 336p+8s / 22f+314p+8s. HEAD GREEN / PARENT RED (post-merge).
+- #928 7a6e341a: 10p / 9f+1p. HEAD GREEN / PARENT RED.
+- #929 c319faa9: 12p / 7f+5p. HEAD GREEN / PARENT RED.
+- #930 64a5df14: 8p / collection ERROR (driver_budget absent at parent). HEAD GREEN / PARENT RED.
+- #931 e529b057: 7p / collection ERROR (fault_dump absent). HEAD GREEN / PARENT RED.
+- #932 5d24545d: 4p / 3f+1p. HEAD GREEN / PARENT RED.
+- #933 3261639d: 9p / 9p. PIN-ONLY (not a cure; contract already held). Reported honestly, not a green invented.
+- #934 31bc26a2: 11p / collection ERROR (registry_parity absent). HEAD GREEN / PARENT RED.
+- #935 c4da4463: 8p / collection ERROR (driver_budget absent). HEAD GREEN / PARENT RED. Supersedes #930.
+
+Baseline: full suite at pin 7ade245093784f790c5e305f723a131efa964dde → 8928 passed, 46 skipped, 1 warning, 1389 subtests passed, exit 0 (365.29s). Recorded so later changes have a baseline.
+
+Gates: Lucas Gate v2 pass (reasons: []) on every verdict text above. Jev unavailable here (keyed=False, governor=False, ledger=True) — recorded as limitation, not a disposition. Live driver surface still not reachable from this cloud seat (no X server, no status.json, bind refusal, loopback-only UI); owner-seat items remain: land #941→#943→#949 (audit pending on #949), re-pin, status.json read-back, register count correction (55 vs 60 mirror).
+
+Per-PR verdict files: evidence/lane-sessions/lane2-2026-12-02/prs-924-935/prNNN-comment.txt (verbatim intended PR comments). API comment posting remains blocked by unauthenticated cloud; oversight executes from authenticated tools tonight.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

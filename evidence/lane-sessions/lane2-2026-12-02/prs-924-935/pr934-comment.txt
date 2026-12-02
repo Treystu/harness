@@ -1,0 +1,14 @@
+Lane 2 independent verification at exact head.
+
+PR #934 — feat(driver-core): registry parity guard for vocabulary vs executors
+Head SHA: 31bc26a2bfe01eb61355d930f73e554c82b0979b
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_registry_parity.py (added)
+
+Head: 11 passed.
+Parent (tests-only patch applied): collection ERROR — ModuleNotFoundError: No module named 'driver_core.registry_parity' (added by this PR; absent at parent).
+
+Verdict: HEAD GREEN / PARENT RED (collection-level). Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

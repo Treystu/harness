@@ -1,0 +1,16 @@
+Lane 2 independent verification at exact head (verification only, no code).
+
+PR #924 — fix(driver): an invisible send arrow is not a condition of a send (item 12 step 3b)
+Head SHA: 5c8b942478bfe54f5ad237aaf882f3bd85042d59
+Parent (pre-cure): 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_surface_preflight.py
+Method: git archive head + parent; apply only tests/ hunk to parent (patch -p1); run touched suite in each tree with PYTHONPATH=<tree>, pytest 9.2.0, pillow present.
+
+Head: 44 passed.
+Parent (tests-only patch applied): 4 failed, 40 passed.
+Failing at parent: PreflightRefusalTests::test_an_absent_control_on_an_empty_row_is_the_arrow_free_surface; ArrowFreeSubmitTests::test_an_arrow_free_send_does_not_demand_the_outline; ::test_an_empty_row_with_an_unreadable_control_is_accepted; ::test_the_sender_submits_with_return_when_the_parameters_say_so.
+
+Verdict: HEAD GREEN / PARENT RED (4 new tests). Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — recorded as limitation, not a disposition.

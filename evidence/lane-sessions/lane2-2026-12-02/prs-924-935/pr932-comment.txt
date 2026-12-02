@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #932 — fix(driver): D-TIMEOUT cure
+Head SHA: 5d24545de23192f096ca1d28d10fa01c569854bb
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_timeout_reap_verdict.py (added)
+
+Head: 4 passed.
+Parent (tests-only patch applied): 3 failed, 1 passed.
+Failing at parent: TimeoutReapVerdictTests::test_a_reaped_timeout_still_reports_124_and_reaped; ::test_a_timeout_that_cannot_reap_reports_not_reaped; ::test_existing_construction_sites_keep_their_meaning.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

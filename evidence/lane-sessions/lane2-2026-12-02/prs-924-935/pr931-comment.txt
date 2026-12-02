@@ -1,0 +1,14 @@
+Lane 2 independent verification at exact head.
+
+PR #931 — fix(driver): faulthandler cure
+Head SHA: e529b057d6d9f4d16d7c748d27df8b4811840191
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_faulthandler_optin.py (added)
+
+Head: 7 passed.
+Parent (tests-only patch applied): collection ERROR — ImportError: cannot import name 'fault_dump' from 'harness' (harness/fault_dump.py added by this PR; absent at parent).
+
+Verdict: HEAD GREEN / PARENT RED (collection-level). Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

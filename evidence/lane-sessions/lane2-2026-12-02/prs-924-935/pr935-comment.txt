@@ -1,0 +1,14 @@
+Lane 2 independent verification at exact head.
+
+PR #935 — fix(budget): D-CONST watch-only single-sourcing (supersedes #930)
+Head SHA: c4da44630159fade9b68c4161947177d96a273f2
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_tick_envelope_source.py (added)
+
+Head: 8 passed.
+Parent (tests-only patch applied): collection ERROR — ImportError: cannot import name 'driver_budget' from 'harness' (harness/driver_budget.py added by this PR; absent at parent).
+
+Verdict: HEAD GREEN / PARENT RED (collection-level). Cure verified at exact head. Supersedes #930 per its title.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

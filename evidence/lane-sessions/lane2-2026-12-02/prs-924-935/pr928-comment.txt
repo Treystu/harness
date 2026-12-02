@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #928 — fix(driver): reclaim a lease whose holder is provably gone, with a receipt
+Head SHA: 7a6e341a1ab552e94d115e02361ae59e0fae305b
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_orphan_lease.py (added)
+
+Head: 10 passed.
+Parent (tests-only patch applied): 9 failed, 1 passed.
+Failing at parent: test_gate_reclaims_a_provably_dead_holder_and_admits_the_next; test_pid_alive_reads_this_process_and_refuses_a_bogus_pid; (+7).
+
+Verdict: HEAD GREEN / PARENT RED (9 of 10 fail at parent). Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

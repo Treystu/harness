@@ -1,0 +1,14 @@
+Lane 2 independent verification at exact head.
+
+PR #933 — test(ctl): pin the emitted-script baseline contract (and retract the 24-failure claim)
+Head SHA: 3261639de9237f0ce2c1dc511500632c6f159e09
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_laptop_driver_ctl_emitted_contract.py (added; tests-only PR, no product change)
+
+Head: 9 passed.
+Parent (tests-only patch applied): 9 passed.
+
+Verdict: NOT A CURE PR. Contract already held at parent (pin-only). No head-green/parent-red delta; the PR's value is pinning the baseline and retracting the 24-failure claim, not fixing a regression. Reported honestly as pin-only rather than inventing a green.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

@@ -1,0 +1,17 @@
+Lane 2 independent verification at exact head (verification only, no code).
+
+PR #925 — fix(driver): the surface geometry and the lane's address are measured, not pinned
+State: MERGED (merge commit 6e7b65b2cd20d721ca2bd121a30f0eedc9f97539, merged 2026-12-02T10:24:12Z). Post-merge verdict.
+Head SHA (cure): 746655d18e5065e882b10fc1c3262c519cf6c7be
+Parent (pre-cure, merge^1): 7ade245093784f790c5e305f723a131efa964dde
+Touched suites: tests/test_freebuff_restart_reliability.py, tests/test_freebuff_watch.py, tests/test_live_layout.py, tests/test_surface_preflight.py
+Method: same archive + tests-only-patch + pytest 9.2.0.
+
+Head: 336 passed, 8 skipped.
+Parent (tests-only patch applied): 22 failed, 314 passed, 8 skipped.
+Failing at parent include ArrowFreeSubmitTests (2) plus restart/watch/layout regressions introduced by the cure.
+
+Verdict: HEAD GREEN / PARENT RED (22 failures cured). Post-merge landing verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation, not a disposition.

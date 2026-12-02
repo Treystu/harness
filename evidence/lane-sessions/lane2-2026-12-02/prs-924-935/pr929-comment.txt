@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #929 — fix(stop): F7 STOP suite, taskkill verdict, interlock body
+Head SHA: c319faa90f715f79569b08857a8c0f41d1f2f02c
+Parent: 17a04fa4d659909e8e5157dc4f91acf91efc83f1
+Touched suite: tests/test_stop_kill_layer.py (added)
+
+Head: 12 passed.
+Parent (tests-only patch applied): 7 failed, 5 passed.
+Failing at parent: InterlockBodyTests::test_an_empty_error_still_produces_a_body; ::test_the_body_names_the_condition_and_the_release; (+5).
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.
