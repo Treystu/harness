@@ -1206,11 +1206,18 @@ class RegistryPinTests(unittest.TestCase):
         repo_root = Path(watch.__file__).resolve().parent.parent
         root = repo_root / "dispatch" / "laptop-driver" / "standing-prompts"
         expected = {
-            # Lane 1 carries the 2026-11-30 sleep cap as of 2026-12-02. Its
-            # 2026-11-22 admitted bytes remain pinned below as history, so the
-            # migration record survives the edit instead of being overwritten.
+            # Every registered prompt is pinned: the ten rows of the #960 table
+            # cannot drift without this test failing.
             "lane-1.md": "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3",
             "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
+            "scm-lane-b.md": "b97634bebcffe03c3e9b4c261e32a746628b9540373759ea517c0fd954ac13b8",
+            "lane-2.md": "3cb098a920cfb468a7dfe6e885be108d5f50b2e01c1de7f5b116d290831db00b",
+            "harness-audit.md": "7d08d9624479c9ea095f81cd75ccbd5cb9215cc892f8bf408d5d86060a064242",
+            "audit-workspace.md": "b326ed9f8043a8b25f3e5b96831779a944b3c7f2ff55efe5a49f626a1516cae7",
+            "bigenergyco.md": "595714d8c4daa543d48933d614f526e32d941676943da08e8c9c88c9c77290e8",
+            "bigenergyco-full-burndown.md": "3a4e471d7ac8ca76f26de5d77bd2cc2a05e71669bfd00ce14967eb3efaaf6eb6",
+            "driver-fixes-verify.md": "cc69bf0ef9d7f4e2360a12017581e392fc4544907c68ed7db373ceb258411b63",
+            "driver-manager-unification.md": "bbf66ba1f7716c66fef93be80b72f3ede82163e781d939795ff9f5ec19e8cbb8",
         }
         for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
                      "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md",
