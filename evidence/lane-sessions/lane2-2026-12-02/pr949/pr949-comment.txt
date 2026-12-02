@@ -1,0 +1,10 @@
+Lane 2 independent verification — PR #949, head `dd8b7b20d32a28fe13b3d8ef4c7a77ffcab9ee37`, pre-cure parent `7ade2450` (current main) with only this PR's `tests/test_freebuff_navigation.py` hunk applied.
+
+- Cured head: **199 passed** — matching the body's own "199 tests, OK" exactly.
+- Pre-cure parent with the tests: **4 failed, 195 passed** — the three new tests (`test_open_search_binds_the_visible_lane_before_scrolling`, `test_a_visible_miss_continues_to_the_existing_census_fallback`, `test_lost_foreground_still_stops_search_immediately`) plus the edited `test_open_search_tries_the_prefix_pick_before_the_panel`, which also encodes the new bind-before-panel order. Nothing was weakened, skipped or edited on either side.
+
+Raw runs: `evidence/lane-sessions/lane2-2026-12-02/pr949/pr949-head.txt` and `pr949-parent.txt` on branch `freebuff/dd7daf0d70253bde4832d672`.
+
+Rail read per context at this head, this pass: 16 contexts `success`, `ci/circleci: audit` still `pending` — a pending context is not green, so no rail claim is made.
+
+This verifies the tested tree only. No live dispatch ran against this head from this seat (pin still `7ade2450`, no desktop here), so nothing is claimed DELIVERED and no streak credit is issued.

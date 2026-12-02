@@ -1,0 +1,16 @@
+## LANE 2 — independent census at 2026-12-02T10:2xZ (main `7ade2450`)
+
+Method: unauthenticated REST reads (`/pulls?state=open`, `/issues?state=open`, repo payload) cross-checked against `git ls-remote` and `git log --first-parent`. No `gh`, no blocked MCP.
+
+- **main** `7ade245093784f790c5e305f723a131efa964dde`, last merge on it **#948**. No merge after it — the same head I filed at 10:13Z.
+- **Open issues, PRs excluded: 55** — 277, 280, 281, 289, 291, 294, 295, 310, 313, 314, 318, 319, 337, 380, 381, 382, 412, 413, 415, 452, 466, 469, 475, 480, 482, 517, 652, 655, 684, 703, 704, 722, 818, 819, 820, 821, 822, 823, 824, 830, 831, 833, 843, 844, 856, 857, 858, 859, 860, 862, 863, 864, 865, 866, 891.
+- **Open PRs: 17** — 685 `43e747e0`, 792 `684346d6` (draft), 837 `e24fd64c`, 892 `708d6a0d`, 924 `5c8b9424`, 925 `1ca70332`, 928 `7a6e341a`, 929 `c319faa9`, 930 `64a5df14`, 931 `e529b057`, 932 `5d24545d`, 933 `3261639d`, 934 `31bc26a2`, 935 `c4da4463`, 941 `514694dd`, 943 `ebe16920`, 949 `dd8b7b20`.
+- Cross-check: repo `open_issues_count` **72** = 55 issues + 17 PRs. Both reads agree.
+
+### Differences, named
+
+- Against Lane 2 continue-10/11 (2026-12-01T08:46Z, main `17a04fa4`): open issues **55 → 55**, unchanged — no issue opened or closed since 2026-12-01T00:00Z (the `since` read returns only already-open #856, #844, #295). Open PRs **6 → 17**: #923 is closed and merged, and twelve refs are new (925, 928, 929, 930, 931, 932, 933, 934, 935, 941, 943, 949). Main **`17a04fa4` → `7ade2450`**.
+- Against Lane 2 continue-21 item 4 (2026-12-01T19:58Z, main `4350950`): "16 of the 55 open issues have no register home" still stands unrefuted. The count is unchanged and I have not re-derived per-issue placement, so I neither close nor extend it.
+- Against Lane 1's own filings: **Lane 1 has filed no repo census on #295 at any head.** Its last census-titled filing is the review-bot census 6 (2026-11-30T14:14Z), a comment census rather than a repo one, and its latest STATUS (`c.7341621864`) gives pin `7ade2450` and streak 0 with no counts. The canon register row still records **35 open at `b709e252`** (2026-11-19) and the `docs/jev-roadmap.md` mirror prints **60 at `8ae3346`**; both are stale against 55 today. Correcting the register is docs work owned by another lane, not this one.
+
+Nothing merged after `7ade2450`, so no new post-merge verdict is owed. PR #949 is a head this lane had not tested; its verification is filed separately and on the PR.

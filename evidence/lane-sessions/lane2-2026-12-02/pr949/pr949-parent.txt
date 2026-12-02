@@ -1,0 +1,118 @@
+........................................................................ [ 36%]
+.......FFFF............................................................. [ 72%]
+.......................................................                  [100%]
+=================================== FAILURES ===================================
+_ PanelFirstSearchTests.test_a_visible_miss_continues_to_the_existing_census_fallback _
+
+self = <tests.test_freebuff_navigation.PanelFirstSearchTests testMethod=test_a_visible_miss_continues_to_the_existing_census_fallback>
+
+    def test_a_visible_miss_continues_to_the_existing_census_fallback(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=False)
+        dispatch.navigate_by_unique_prefix = Mock(return_value=True)
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+>       dispatch._bind_visible_lane_row.assert_called_once_with()
+
+tests/test_freebuff_navigation.py:1161: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <Mock id='140554864835904'>, args = (), kwargs = {}
+
+    def assert_called_once_with(self, /, *args, **kwargs):
+        """assert that the mock was called exactly once and that that call was
+        with the specified arguments."""
+        if not self.call_count == 1:
+            msg = ("Expected '%s' to be called once. Called %s times.%s"
+                   % (self._mock_name or 'mock',
+                      self.call_count,
+                      self._calls_repr()))
+>           raise AssertionError(msg)
+E           AssertionError: Expected 'mock' to be called once. Called 0 times.
+
+/usr/lib/python3.12/unittest/mock.py:955: AssertionError
+__ PanelFirstSearchTests.test_lost_foreground_still_stops_search_immediately ___
+
+self = <tests.test_freebuff_navigation.PanelFirstSearchTests testMethod=test_lost_foreground_still_stops_search_immediately>
+
+    def test_lost_foreground_still_stops_search_immediately(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(
+            side_effect=dispatch_module.ForegroundLost("FreeBuff lost foreground"))
+        dispatch.navigate_by_unique_prefix = Mock()
+>       with self.assertRaises(dispatch_module.ForegroundLost):
+E       AssertionError: ForegroundLost not raised
+
+tests/test_freebuff_navigation.py:1171: AssertionError
+_ PanelFirstSearchTests.test_open_search_binds_the_visible_lane_before_scrolling _
+
+self = <tests.test_freebuff_navigation.PanelFirstSearchTests testMethod=test_open_search_binds_the_visible_lane_before_scrolling>
+
+    def test_open_search_binds_the_visible_lane_before_scrolling(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        dispatch.navigate_by_unique_prefix = Mock()
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+>       dispatch._bind_visible_lane_row.assert_called_once_with()
+
+tests/test_freebuff_navigation.py:1150: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <Mock id='140554864741936'>, args = (), kwargs = {}
+
+    def assert_called_once_with(self, /, *args, **kwargs):
+        """assert that the mock was called exactly once and that that call was
+        with the specified arguments."""
+        if not self.call_count == 1:
+            msg = ("Expected '%s' to be called once. Called %s times.%s"
+                   % (self._mock_name or 'mock',
+                      self.call_count,
+                      self._calls_repr()))
+>           raise AssertionError(msg)
+E           AssertionError: Expected 'mock' to be called once. Called 0 times.
+
+/usr/lib/python3.12/unittest/mock.py:955: AssertionError
+_ PanelFirstSearchTests.test_open_search_tries_the_prefix_pick_before_the_panel _
+
+self = <tests.test_freebuff_navigation.PanelFirstSearchTests testMethod=test_open_search_tries_the_prefix_pick_before_the_panel>
+
+    def test_open_search_tries_the_prefix_pick_before_the_panel(self):
+        # Measured 2026-11-28: the prefix pick is the route that actually selects
+        # a clipped row (five picks across three claims); the panel and the walk
+        # are fallbacks behind it.
+        dispatch = self._search_dispatch()
+        dispatch.navigate_by_unique_prefix = Mock(return_value=False)
+        dispatch.navigate_by_panel_exact = Mock(return_value=True)
+        dispatch.open_search()
+        dispatch.navigate_by_unique_prefix.assert_called_once()
+        dispatch.navigate_by_panel_exact.assert_called_once()
+        dispatch.navigate_by_session_list.assert_not_called()
+        # Measured on dyn-7227021046: from the state the previous claim left
+        # behind, the panel route was unavailable, so the phase must reset first.
+        dispatch.scroll_sidebar_to_top.assert_called_once()
+>       dispatch._bind_visible_lane_row.assert_called_once_with()
+
+tests/test_freebuff_navigation.py:1142: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <Mock id='140554864745440'>, args = (), kwargs = {}
+
+    def assert_called_once_with(self, /, *args, **kwargs):
+        """assert that the mock was called exactly once and that that call was
+        with the specified arguments."""
+        if not self.call_count == 1:
+            msg = ("Expected '%s' to be called once. Called %s times.%s"
+                   % (self._mock_name or 'mock',
+                      self.call_count,
+                      self._calls_repr()))
+>           raise AssertionError(msg)
+E           AssertionError: Expected 'mock' to be called once. Called 0 times.
+
+/usr/lib/python3.12/unittest/mock.py:955: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::PanelFirstSearchTests::test_a_visible_miss_continues_to_the_existing_census_fallback
+FAILED tests/test_freebuff_navigation.py::PanelFirstSearchTests::test_lost_foreground_still_stops_search_immediately
+FAILED tests/test_freebuff_navigation.py::PanelFirstSearchTests::test_open_search_binds_the_visible_lane_before_scrolling
+FAILED tests/test_freebuff_navigation.py::PanelFirstSearchTests::test_open_search_tries_the_prefix_pick_before_the_panel
+4 failed, 195 passed in 5.17s
