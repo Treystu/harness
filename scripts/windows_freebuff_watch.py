@@ -40,7 +40,18 @@ api = _DEFAULT_RUNNER_API
 # Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with no
 # state written and ``consecutive_failures`` still 0, so a dead driver looked
 # healthy. A step that runs past this envelope is a named failure, never health.
-TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1200") or 1200)
+# The name, the parse and both declared fallbacks live in one module, so the
+# envelope cannot be half-known by whichever process happened to read it first.
+# Imported defensively: this file also runs as a bare script, where the package
+# root is not on ``sys.path``.
+try:
+    from harness.driver_budget import (
+        STANDALONE_WATCH_FALLBACK_SECONDS, tick_envelope_seconds)
+except ImportError:  # pragma: no cover - bare-script invocation
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from harness.driver_budget import (
+        STANDALONE_WATCH_FALLBACK_SECONDS, tick_envelope_seconds)
+TICK_ENVELOPE_SECONDS = tick_envelope_seconds(STANDALONE_WATCH_FALLBACK_SECONDS)
 TICK_STARTED = time.monotonic()
 
 
