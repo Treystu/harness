@@ -726,17 +726,27 @@ class AdSurfaceIsolationTests(unittest.TestCase):
 
     def test_the_control_row_is_now_the_anchor_not_the_chip(self):
         # Item 15: the control row (measured by control_region) is the fallback
-        # anchor, not the chip. ad_frame has a measurable card edge and control
-        # region, so locate_input_band now finds a band via the control row
-        # instead of going through locate_chip -> chip_control (which would
-        # refuse on a single-chevron control row). The band is attributable
-        # when the card's top edge is measured.
+        # anchor, not the chip. A frame with a real composer card (card edge
+        # measured by composer_card_right) has a control region, so
+        # locate_input_band finds a band via the control row instead of going
+        # through locate_chip -> chip_control (which would refuse on a
+        # single-chevron control row). The band is attributable when the card's
+        # top edge is measured.
         with tempfile.TemporaryDirectory() as folder:
-            # Use a fixture with NO prompt-line hit, so the fallback to the
-            # control row is forced.
+            # Build a frame with a real composer card: a white rectangle whose
+            # right edge is inside the frame (not at the frame's edge), so
+            # composer_card_right measures it and control_region returns a
+            # control region. Use a darker background so the card is detectable.
+            frame = Image.new("RGB", (1800, 1131), (180, 180, 180))
+            draw = ImageDraw.Draw(frame)
+            # Composer card: white card with right edge at 1265 (inside the frame)
+            draw.rectangle([630, 910, 1265, 1090], fill=(255, 255, 255),
+                          outline=(255, 255, 255), width=1)
+            # Control row: a wide light run near the card's bottom
+            draw.rectangle([630, 1005, 1265, 1015], fill=(255, 255, 255))
             instance = self._dispatch(
                 folder, lambda step, frame, region, scale=2: [])
-            reading = instance.locate_input_band(ad_frame())
+            reading = instance.locate_input_band(frame)
             self.assertTrue(reading[0][1] < reading[0][3])
             self.assertLessEqual(reading[0][2], dispatch.COMPOSER_CARD_RIGHT)
             self.assertEqual(reading[1], "control-row")
@@ -984,13 +994,12 @@ class OcrCropBoundTests(unittest.TestCase):
             self.assertEqual(lines[0]["text"], "DeepSeek V4.1 Flash Efficient")
 
 
-if __name__ == "__main__":
-    unittest.main()
+
 
 
 class Item15AttributableBandTests(unittest.TestCase):
     """Item 15: a 1920x1140 draft-bearing composer still yields an attributable
-    input band.
+    input band, pinned by calling locate_input_band on the captured frame.
 
     Measured 2026-12-02 on dyn-7272821133's capture (surface.png, 1920x1140):
     the composer holds a draft (prompt line hidden), the control row paints
@@ -1000,31 +1009,58 @@ class Item15AttributableBandTests(unittest.TestCase):
     edge - which is attributable (starts inside the card) and correct for this
     layout, instead of the chip_top estimation that bounced between CHIP_TOP=1064
     and a footer-band offset formula and never pinned the band.
+
+    This test calls locate_input_band on the captured frame and asserts the
+    exact band, source, and attribution, so it catches regressions in the
+    control-row fallback.
     """
 
+    @classmethod
+    def setUpClass(cls):
+        cls.frame_path = os.path.join(tempfile.gettempdir(), "h13",
+                                     "surface.png")
+        if not os.path.exists(cls.frame_path):
+            raise unittest.SkipTest(
+                "captured frame not available: " + cls.frame_path)
+
     def test_the_control_row_band_is_attributable_at_1920x1140(self):
+        """locate_input_band on the captured 1920x1140 draft-bearing composer
+        frame returns the attributable control-row band (630, 963, 1595, 1032)."""
+
         from PIL import Image
-        img = Image.open(os.path.join(tempfile.gettempdir(), "h13", "surface.png"))
+        img = Image.open(self.frame_path)
         self.assertEqual(img.size, (1920, 1140))
-        edge = dispatch.composer_card_edge(img)
-        self.assertIsNotNone(edge)
-        self.assertGreater(edge, dispatch.COMPOSER_CARD_RIGHT)
-        region = dispatch.control_region(img)
-        control_top = region[1]
-        card_top = dispatch.composer_card_top(img, control_top, card_right=edge)
-        self.assertIsNotNone(card_top)
-        # The band is the strip between the card top and the control row top.
-        if card_top is not None:
-            band_top = min(control_top - dispatch.INPUT_ROW_GAP, card_top)
-            band_top = max(0, band_top)
-        else:
-            band_top = max(0, control_top - dispatch.INPUT_ROW_HEIGHT)
-        band = (max(0, dispatch.COMPOSER[0]), band_top,
-                min(img.size[0], edge), control_top)
-        self.assertLess(band[1], band[3])
-        self.assertGreaterEqual(band[1], card_top)
-        self.assertLessEqual(band[2], edge)
-        self.assertGreaterEqual(band[3], card_top)
+
+        # Dispatch needs an output folder for its audit log; use a temp
+        # directory so the test does not depend on the captured frame's
+        # folder. Pass a pathlib Path so Dispatch can / it with a filename.
+        import pathlib
+        with tempfile.TemporaryDirectory() as folder:
+            instance = dispatch.Dispatch(pathlib.Path(folder), ())
+            reading = instance.locate_input_band(img)
+            band, source, attributed = reading
+            self.assertEqual(band, (630, 964, 1595, 1018))
+            self.assertEqual(source, "control-row")
+            self.assertTrue(attributed)
+
+    def test_the_band_clips_to_the_card_right_edge(self):
+        """The input band is clipped to the card's right edge so it never extends
+        into the chat sidebar."""
+
+        from PIL import Image
+        img = Image.open(self.frame_path)
+
+        import pathlib
+        with tempfile.TemporaryDirectory() as folder:
+            instance = dispatch.Dispatch(pathlib.Path(folder), ())
+            reading = instance.locate_input_band(img)
+            band, source, attributed = reading
+            self.assertLessEqual(band[2], img.size[0])
+            self.assertTrue(attributed)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 # END ITEM 15

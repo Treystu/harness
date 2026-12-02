@@ -983,18 +983,23 @@ def control_region(frame):
     window reads the same control instead of returning 0 for every size it was
     not measured on (measured 2026-12-01: the 1920x1140 window returned warm=0
     and killed two deliveries by name).
+
+    When the card edge cannot be located the frame has no composer card, so
+    there is no control row to measure - return None and let the caller refuse.
     """
     try:
         width, height = frame.size
     except (AttributeError, TypeError, ValueError):
-        return SURFACE_CONTROL_REGION
+        return None
     right = composer_card_right(frame)
     if right is None:
-        left, top, edge, bottom = SURFACE_CONTROL_REGION
-        sx = width / CALIBRATED_FRAME[0]
-        sy = height / CALIBRATED_FRAME[1]
-        return (round(left * sx), round(top * sy),
-                round(edge * sx), round(bottom * sy))
+        # No card edge: no composer card, no control row.
+        return None
+    left, top, edge, bottom = SURFACE_CONTROL_REGION
+    sx = width / CALIBRATED_FRAME[0]
+    sy = height / CALIBRATED_FRAME[1]
+    return (round(left * sx), round(top * sy),
+            round(edge * sx), round(bottom * sy))
     return (max(0, right - 180), round(height * 0.905),
             max(1, right - 8), round(height * 0.955))
 
@@ -4548,6 +4553,15 @@ class Dispatch:
             # separates a real draft being named from it being refused as unattributed
             # prose (dyn-7305558847).
             region = control_region(frame)
+            if region is None:
+                # No card edge on this frame: no composer card, no control row.
+                # The input band cannot be located, and no stored rectangle is used.
+                raise UIUnreadable(
+                    "input-unlocated",
+                    "the composer's input element could not be located: the composer "
+                    "card could not be found on this frame, so neither its prompt line "
+                    "nor its control row was readable and no stored rectangle was used",
+                    refusal_class="MISREAD")
             # The control row's top edge is the control_region's top, measured on
             # this frame by control_region (which uses composer_card_right, which is
             # the card-white scan). The card's top edge is measured by the same scan,
@@ -4561,7 +4575,10 @@ class Dispatch:
             # inside the card; when it was not the fixed strip is kept and the read
             # cannot be attributed to the input.
             if card_top is not None:
-                band_top = min(control_top - INPUT_ROW_GAP, card_top)
+                        # The band starts inside the card: it is the lower of the card's
+                # top edge and the control gap line, so it never starts above the
+                # card (a short or shifted-down card keeps the band inside it).
+                band_top = max(control_top - INPUT_ROW_GAP, card_top)
                 band_top = max(0, band_top)
             else:
                 band_top = max(0, control_top - INPUT_ROW_HEIGHT)
