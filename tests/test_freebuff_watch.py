@@ -1855,6 +1855,11 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             watch._POLL_STATS["conditional_304s"] = 0
             try:
                 with patch.dict("os.environ", {
+                        # Isolate the R6 filing ledger too: under the coverage
+                        # battery sys.argv is not unittest, so an unisolated
+                        # test shares the live ledger and a prior run's id
+                        # suppresses this post.
+                        "HARNESS_DRIVER_WATCH_DIR": tmp,
                         "HARNESS_DRIVER_MONITOR_STATE": str(state_path),
                         # A unit test must never rotate or post on the real queue.
                         "HARNESS_FREEBUFF_QUEUE_STATE": str(Path(tmp) / "queue.json")}), \
