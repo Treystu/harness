@@ -709,12 +709,16 @@ class FreebuffWatchTests(unittest.TestCase):
         """Cure for the 2026-11-25 silence: a pushed head whose remote-tracking
         ref lagged read as unpushed and every tick returned before its first
         checkpoint. A mismatch now fetches once and re-reads instead."""
-        with patch.object(watch, "_head_pair", side_effect=[
+        with patch.object(watch, "_pinned_head", return_value=None), \
+             patch.object(watch, "_lands_on_main", return_value=True), \
+             patch.object(watch, "_head_pair", side_effect=[
                 ("ok", "a" * 40, "b" * 40), ("ok", "a" * 40, "a" * 40)]), \
              patch.object(watch, "refresh_upstream", return_value=True) as fetch_mock:
             self.assertEqual(watch.worktree_head(refresh=True), "a" * 40)
         fetch_mock.assert_called_once()
-        with patch.object(watch, "_head_pair", return_value=("ok", "a" * 40, "b" * 40)), \
+        with patch.object(watch, "_pinned_head", return_value=None), \
+             patch.object(watch, "_lands_on_main", return_value=True), \
+             patch.object(watch, "_head_pair", return_value=("ok", "a" * 40, "b" * 40)), \
              patch.object(watch, "refresh_upstream", return_value=False):
             self.assertIsNone(watch.worktree_head(refresh=True))
 
@@ -3962,10 +3966,11 @@ class SensorHoldReleaseTests(unittest.TestCase):
 
 class InterlockReleaseTests(unittest.TestCase):
     """Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was written
-    when the Disk Audit delivery blocked at 13:10:22Z and never released, so every
-    tick from 13:10:36Z through 18:46:40Z refused with a message that named no
-    file, and no verb existed to write the release. The refusal has to name the
-    stuck checkpoint and the release that clears it, or the ledger only grows.
+    at 12:57:56Z by the observe-running path (its body: "observe-running: driver
+    tree termination unverified") and never released, so every tick from 13:10:36Z
+    through 18:46:40Z refused with a message that named no file, and no verb
+    existed to write the release. The refusal has to name the stuck checkpoint and
+    the release that clears it, or the ledger only grows.
     """
 
     STUCK = "interlock-dyn-7270029324-f90f01e9.json"
@@ -3990,13 +3995,24 @@ class InterlockReleaseTests(unittest.TestCase):
 
     def test_release_writes_the_matching_checkpoint(self):
         written = []
-        with patch.object(watch, "checkpoint",
-                          lambda name, event: written.append((name, event))):
-            release = watch.release_interlock(self.STUCK, "delivery blocked; the action is over")
+        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append((name, event))):
+            release = watch.release_interlock(self.STUCK, "the action is over")
         self.assertEqual(release, self.STUCK_RELEASE)
         self.assertEqual(written[0][0], self.STUCK_RELEASE)
         self.assertEqual(written[0][1]["interlock"], self.STUCK)
         self.assertEqual(written[0][1]["state"], "released")
+
+    def test_release_refuses_a_checkpoint_that_is_not_in_the_ledger(self):
+        # A typo must not write a release that later reads as evidence.
+        written = []
+        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append(name)):
+            with self.assertRaises(ValueError):
+                watch.release_interlock("interlock-dyn-7270029324-f90f01e0.json")
+        self.assertEqual(written, [])
 
     def test_release_refuses_a_release_checkpoint(self):
         with self.assertRaises(ValueError):
@@ -4009,3 +4025,43 @@ class InterlockReleaseTests(unittest.TestCase):
                 patch("builtins.print") as printed:
             self.assertEqual(watch._cli(["--list-interlocks"]), 0)
         printed.assert_called_once_with(self.STUCK)
+
+    def test_cli_release_writes_the_pair_and_prints_it(self):
+        written = []
+        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append(name)), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(
+                ["--release-interlock", self.STUCK, "--reason", "action is over"]), 0)
+        self.assertEqual(written, [self.STUCK_RELEASE])
+        printed.assert_called_once_with(self.STUCK_RELEASE)
+
+
+class PinLandsOnMainTests(unittest.TestCase):
+    """Measured 2026-12-02: cutting a cure branch made HEAD its own upstream, so
+    ``worktree_head`` returned an unmerged commit (daefde35) and every claim would
+    have stamped a wrong pin. The R13 guard lived only on the adoption path.
+    """
+
+    HEAD = "a" * 40
+
+    def test_a_pushed_but_unmerged_head_is_refused(self):
+        with patch.object(watch, "_pinned_head", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_lands_on_main", return_value=False):
+            self.assertIsNone(watch.worktree_head())
+
+    def test_a_landed_head_is_returned(self):
+        with patch.object(watch, "_pinned_head", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_lands_on_main", return_value=True):
+            self.assertEqual(watch.worktree_head(), self.HEAD)
+
+    def test_the_refusal_names_origin_main(self):
+        with patch.object(watch, "_runtime_pin", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_lands_on_main", return_value=False):
+            detail = watch.head_refusal_detail()
+        self.assertIn("origin/main", detail)
+        self.assertIn(self.HEAD[:8], detail)

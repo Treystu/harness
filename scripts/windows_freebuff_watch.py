@@ -877,16 +877,42 @@ def refresh_upstream():
     return fetched.returncode == 0
 
 
+def _origin_main():
+    """The local ``origin/main`` sha, or empty when the ref cannot be read."""
+    result = subprocess.run(["git", "rev-parse", "origin/main"], cwd=runtime_root(),
+                            capture_output=True, text=True, timeout=5, check=False,
+                            **_hidden_subprocess_kwargs())
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _lands_on_main(sha):
+    """True when ``sha`` is contained in ``origin/main``.
+
+    Measured 2026-12-02: after the cure branch was cut, HEAD tracked
+    ``origin/fix/interlock-release-named``, so HEAD == upstream and the gate
+    returned an unmerged commit - the R13 wrong-pin class, whose ancestor guard
+    lived only on the adoption path. A branch head is its own upstream; only a
+    head that lands on main is a pin.
+    """
+    base = _origin_main()
+    if not base or not sha:
+        return False
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base],
+                            cwd=runtime_root(), timeout=5, check=False,
+                            **_hidden_subprocess_kwargs())
+    return result.returncode == 0
+
+
 def worktree_head(*, refresh=False):
     pinned = _pinned_head()
     if pinned:
         return pinned
     status, head, upstream = _head_pair()
-    if status == "ok" and head == upstream:
+    if status == "ok" and head == upstream and _lands_on_main(head):
         return head
     if refresh and refresh_upstream():
         status, head, upstream = _head_pair()
-        if status == "ok" and head == upstream:
+        if status == "ok" and head == upstream and _lands_on_main(head):
             return head
     return None
 
@@ -907,6 +933,9 @@ def head_refusal_detail():
         return "uncommitted changes under scripts/ in the driver worktree"
     if status == "unreadable-upstream":
         return "the driver worktree has no readable upstream branch"
+    if head and head == upstream:
+        return (f"HEAD {head[:8]} is published at upstream {upstream[:8]} but does not land on "
+                "origin/main; the driver only runs a landed pin")
     return f"HEAD {head[:8]} is not published at upstream {upstream[:8]}"
 
 
@@ -4718,10 +4747,11 @@ INTERLOCK_RELEASED_PREFIX = "interlock-released-"
 def unreleased_interlocks(known):
     """Every interlock checkpoint with no matching release, sorted by name.
 
-    Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was recorded
-    when the Disk Audit delivery blocked at 13:10:22Z, was never released, and
-    every tick from 13:10:36Z through 18:46:40Z refused with a message naming no
-    file - while no code path existed to write the release.
+    Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was written at
+    12:57:56Z by the observe-running path (its body reads "observe-running: driver
+    tree termination unverified"), was never released, and every tick from
+    13:10:36Z through 18:46:40Z refused with a message that named no file - while
+    no code path existed to write the release.
     """
     names = known or ()
     offenders = []
@@ -4748,10 +4778,17 @@ def interlock_refusal_detail(offenders):
             f"release it by writing {releases}")
 
 
-def release_interlock(name, reason=""):
-    """Write the release checkpoint matching ``name`` and return its name."""
+def release_interlock(name, reason="", known=None):
+    """Write the release checkpoint matching ``name`` and return its name.
+
+    The target is read from the ledger first: a typo must not write a release for
+    a checkpoint that does not exist, which would later read as evidence.
+    """
     if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
         raise ValueError(f"not an interlock checkpoint: {name}")
+    ledger = checkpoints() if known is None else known
+    if name not in ledger:
+        raise ValueError(f"no such interlock checkpoint in the ledger: {name}")
     release = interlock_release_name(name)
     checkpoint(release, {"state": "released", "interlock": name, "reason": reason})
     return release
