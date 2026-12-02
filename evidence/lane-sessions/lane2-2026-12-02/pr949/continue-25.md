@@ -64,7 +64,10 @@ labelled as a limitation, not a disposition.
 
 ## 7. Push
 
-Recorded below after the push.
+- Range `3355f48..2cd7055` on `freebuff/dd7daf0d70253bde4832d672`
+  (platform connected git, no force).
+- Local `2cd7055e52537978c080e994f9e95a1cc190d405`; remote read with `ls-remote`
+  the same value — matched; tree clean.
 
 ## 8. Scratch
 
