@@ -24,6 +24,13 @@ from harness.errors import HarnessError
 from scripts import windows_focus
 
 
+def _reap(child):
+    """Kill if needed and wait, so a test never leaves a Popen to GC."""
+    if child.poll() is None:
+        child.kill()
+    child.wait(timeout=10)
+
+
 def _git(root, *args):
     return subprocess.run(["git", *args], cwd=root, check=True,
                           capture_output=True, text=True)
@@ -142,7 +149,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def test_stop_terminates_the_recorded_child_before_reporting_stopped(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        self.addCleanup(lambda: child.poll() is None and child.kill())
+        self.addCleanup(_reap, child)
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._write("control.json", {"enabled": True, "paused": False, "updated_by": "cli"})
         self._write("status.json", {"state": "running_tick", "pid": child.pid,
@@ -158,7 +165,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def test_stop_refuses_to_kill_a_pid_that_is_not_the_recorded_tick(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        self.addCleanup(lambda: child.poll() is None and child.kill())
+        self.addCleanup(_reap, child)
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._write("control.json", {"enabled": True, "paused": False, "updated_by": "cli"})
         self._write("status.json", {"state": "running_tick", "pid": child.pid,
@@ -169,7 +176,8 @@ class WatchControlIntegrationTests(unittest.TestCase):
         self.assertFalse(result["child_gone"])
         self.assertEqual(result["state"], "stop-pending")
         self.assertIn("does not match the recorded tick", result["child_kill_refusal"])
-        child.kill()
+        _reap(child)
+        self.assertFalse(process.pid_alive(child.pid))
 
     def test_stopped_is_not_reported_until_the_child_is_gone(self):
         self._write("control.json", {"enabled": True, "paused": False, "updated_by": "cli"})
