@@ -6,17 +6,21 @@ fixtures only -- status, census and capture -- while every desktop entry point
 the driver owns is tripwired to raise:
 
 * ``scripts.windows_focus.activate_exact`` (``SetForegroundWindow``),
-* ``scripts.windows_notepad_window.WindowsWindowScreen.capture`` and
-  ``capture_isolated`` (the frame worker),
+* ``FreeBuffWindow.discover``/``candidates``/``_visible`` (window
+  enumeration),
+* ``WindowsWindowScreen.capture`` and ``capture_isolated`` (the frame worker),
+* ``Dispatch.click``, ``Dispatch.type_literal`` and ``Dispatch.open_tab_matches``
+  (input and tab selection),
 * ``harness.osal.open_url`` and ``webbrowser.open`` (browser/tab hand-off).
 
 A probe that touches any of them fails by name instead of moving the desktop.
 The probes are the ones the queue actually runs: ``driver_watch_status`` reads
-``status.json``, ``surface_reading``/``control_state`` classify a
-PIL fixture, and ``composer_control_box`` measures the composer on that frame.
-No process is spawned, no window is enumerated and no frame is captured.
+``status.json``, ``surface_reading``/``control_state`` classify a PIL fixture,
+and ``composer_card_right`` measures the card edge on that frame.
+No process is spawned and no frame is captured.
 """
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -27,20 +31,12 @@ from harness import laptop_driver_ctl
 from harness import osal
 from scripts import windows_focus
 from scripts import windows_freebuff_dispatch as dispatch
+from scripts.windows_freebuff_capture import FreeBuffWindow
 from scripts.windows_notepad_window import WindowsWindowScreen
 
 
 class DesktopTripwire:
-    """Every desktop entry point the driver owns, replaced by a recorder."""
-
-    ENTRY_POINTS = (
-        "windows_focus.activate_exact",
-        "dispatch.activate_exact",
-        "WindowsWindowScreen.capture",
-        "WindowsWindowScreen.capture_isolated",
-        "osal.open_url",
-        "webbrowser.open",
-    )
+    """Every desktop entry point a probe could reach, replaced by a recorder."""
 
     def __init__(self):
         self.hits = []
@@ -55,9 +51,16 @@ class DesktopTripwire:
         self._patches = [
             patch.object(windows_focus, "activate_exact", self._trip("windows_focus.activate_exact")),
             patch.object(dispatch, "activate_exact", self._trip("dispatch.activate_exact")),
+            patch.object(FreeBuffWindow, "discover", self._trip("FreeBuffWindow.discover")),
+            patch.object(FreeBuffWindow, "candidates", self._trip("FreeBuffWindow.candidates")),
+            patch.object(FreeBuffWindow, "_visible", self._trip("FreeBuffWindow._visible")),
             patch.object(WindowsWindowScreen, "capture", self._trip("WindowsWindowScreen.capture")),
             patch.object(WindowsWindowScreen, "capture_isolated",
                          self._trip("WindowsWindowScreen.capture_isolated")),
+            patch.object(dispatch.Dispatch, "click", self._trip("Dispatch.click")),
+            patch.object(dispatch.Dispatch, "type_literal", self._trip("Dispatch.type_literal")),
+            patch.object(dispatch.Dispatch, "open_tab_matches",
+                         self._trip("Dispatch.open_tab_matches")),
             patch.object(osal, "open_url", self._trip("osal.open_url")),
             patch("webbrowser.open", self._trip("webbrowser.open")),
         ]
@@ -106,7 +109,7 @@ class StatusProbeContainmentTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="harness-containment-")
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, True))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.watch = Path(self.tmp) / "driver-watch"
         self.watch.mkdir(parents=True)
         env = patch.dict("os.environ", {
@@ -125,8 +128,10 @@ class StatusProbeContainmentTests(unittest.TestCase):
         with DesktopTripwire() as wire:
             reading = laptop_driver_ctl.driver_watch_status()
         self.assertEqual(wire.hits, [])
+        # The probe read the record it was pointed at; the state vocabulary is
+        # the status reader's contract, not this containment test's.
         self.assertEqual(reading["pid"], 30536)
-        self.assertIn(reading["state"], ("running_tick", "tick-died"))
+        self.assertEqual(reading["control_file"], str(self.watch / "control.json"))
 
 
 class FixtureCensusContainmentTests(unittest.TestCase):
@@ -135,17 +140,17 @@ class FixtureCensusContainmentTests(unittest.TestCase):
     def test_a_fixture_census_is_classified_without_the_desktop(self):
         frame = _fixture_frame()
         with DesktopTripwire() as wire:
-            reading = dispatch.surface_reading(frame, "", warm=0)
+            reading = dispatch.surface_reading(frame, "")
             control = dispatch.control_state(frame)
             card_right = dispatch.composer_card_right(frame)
             band = dispatch.control_region(frame)
         self.assertEqual(wire.hits, [])
-        self.assertIsInstance(reading, dict)
-        self.assertIn(control[0], ("running", "arrow", "absent"))
-        self.assertEqual(len(band), 4)
-        # The fixture draws the card's own right edge, so the census measures
-        # it without ever asking the window for a frame.
+        # The fixture draws the warm send disc and the card edge, so the
+        # classification must find them on the fixture alone.
+        self.assertEqual(reading["control"], "running")
+        self.assertEqual(control[0], "running")
         self.assertEqual(card_right, 1595)
+        self.assertEqual(band, (1415, 1032, 1587, 1089))
 
     def test_the_capture_entry_point_is_tripwired_and_never_needed(self):
         """Belt and braces: the tripwire itself is live, so silence means something."""
