@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -1567,9 +1568,27 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         d2.identity_by_continuation = Mock(return_value=False)
         d2.audit = Mock()
         d2.phase = "send"
-        with self.assertRaisesRegex(RuntimeError, "exact pinned session route"):
-            d2.verify_session_identity()
-        d2.navigate_by_session_list.assert_not_called()
+        # Item 12 step 1 (#295): the send phase never re-opens the lane, but the
+        # lane's registry entry can resolve it. A registry that names a different
+        # session is not evidence, so the named refusal still stands.
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder) / "session-registry.json"
+            registry.write_text(json.dumps({
+                dispatch.SCM_THREAD: {
+                    "lane": dispatch.SCM_THREAD,
+                    "uuid": dispatch.PINNED_UUIDS[dispatch.SCM_THREAD]}}),
+                encoding="utf-8")
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(registry)}):
+                d2.verify_session_identity()
+            d2.navigate_by_session_list.assert_not_called()
+            registry.write_text(json.dumps({
+                dispatch.SCM_THREAD: {"lane": dispatch.SCM_THREAD,
+                                     "uuid": "deadbeef-0000-4000-8000-000000000000"}}),
+                encoding="utf-8")
+            d2.selected_exact_session = Mock(return_value=False)
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(registry)}):
+                with self.assertRaisesRegex(RuntimeError, "exact pinned session route"):
+                    d2.verify_session_identity()
 
         d3 = object.__new__(Dispatch)
         d3.text = "continue in full"
@@ -2782,7 +2801,10 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         # The stamps are wall-clock at claim; only the shape is asserted here.
         self.assertIsInstance(result["pickup_seconds"], int)
         self.assertGreaterEqual(result["pickup_seconds"], 0)
-        self.assertEqual(result["execution_seconds"], 0)
+        # Wall-clock seconds, so sub-second work can cross a second boundary
+        # (this assertion was exact and flaked 2 runs in 3 on 2026-12-01). The
+        # shape is the contract: seconds, not a stall.
+        self.assertIn(result["execution_seconds"], (0, 1))
 
 
 class ActivityGuardAttributionTests(unittest.TestCase):
