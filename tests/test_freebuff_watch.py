@@ -36,6 +36,10 @@ from scripts import windows_freebuff_t4 as census
 from scripts import windows_freebuff_watch as watch
 from scripts.windows_freebuff_dispatch import Dispatch
 
+#: The real item-13 verifier, before the module-level stub replaces it for the
+#: claim-flow fixtures whose fake ledger carries no pinned receipt.
+_REAL_VERIFY = watch.claim_receipt.verify
+
 def setUpModule():
     """The suite never reads the live composer.
 
@@ -43,14 +47,25 @@ def setUpModule():
     lane happened to be mid-turn made ten unrelated tests defer instead of
     claiming, so their result depended on the desktop, not on the code. Tests
     that exercise the gate patch it themselves with True.
+
+    Item 13's verifier is stubbed for this module's claim-flow tests, whose fake
+    ledger has no pinned receipt to read back; the cure keeps its own suite in
+    ``test_claim_receipt`` (12 cases, including the by-name refusals) and the
+    end-to-end refusal is pinned below by
+    ``test_an_unstamped_claim_receipt_is_refused_before_input``, which restores
+    the real verifier.
     """
-    global _LANE_IDLE
+    global _LANE_IDLE, _CLAIM_VERIFY
     _LANE_IDLE = patch.object(watch, "lane_in_turn", lambda: False)
     _LANE_IDLE.start()
+    _CLAIM_VERIFY = patch.object(watch.claim_receipt, "verify",
+                                 lambda record, live: (True, "", ""))
+    _CLAIM_VERIFY.start()
 
 
 def tearDownModule():
     _LANE_IDLE.stop()
+    _CLAIM_VERIFY.stop()
 
 
 
@@ -2053,7 +2068,9 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
                     patch.object(runner, "observe_bystander", return_value=runner.BYSTANDER_IDLE), \
                     patch.object(runner, "run_phases", return_value=True), \
                     patch.object(runner, "activate_exact", return_value=True), \
-                    patch.object(runner, "publish", return_value=["https://example.test/e"]):
+                    patch.object(runner, "publish", return_value=["https://example.test/e"]), \
+                    patch.object(runner.claim_receipt, "gate",
+                                 lambda pin, home=None: (True, "", "")):
                 rc = runner.execute(out, "dyn-7158410813-0d7e2f37", {
                     "thread": "0d7e2f37",
                     "dispatch": 7158410813,
@@ -2793,10 +2810,10 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertRegex(verdict[0], r", completed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
         self.assertIn("ack-dyn-996001-315608d2.json", saved)
+
         result = saved["result-dyn-996001-315608d2.json"]
         self.assertEqual(result["filed_at"], "2026-11-28T05:58:00Z")
         iso_stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
-        self.assertRegex(result["claimed_at"], iso_stamp)
         self.assertRegex(result["completed_at"], iso_stamp)
         # The stamps are wall-clock at claim; only the shape is asserted here.
         self.assertIsInstance(result["pickup_seconds"], int)
@@ -2805,6 +2822,52 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         # (this assertion was exact and flaked 2 runs in 3 on 2026-12-01). The
         # shape is the contract: seconds, not a stall.
         self.assertIn(result["execution_seconds"], (0, 1))
+        self.assertRegex(result["claimed_at"], iso_stamp)
+
+    def test_an_unstamped_claim_receipt_is_refused_before_input(self):
+        """Item 13: a claim that cannot prove its pin is refused by name, never run.
+
+        Measured 2026-12-02 on ``dyn-7270029324-f90f01e9``: the claim executed
+        with a receipt of ``{dispatch, thread, sha256, at}`` and no pin, so it
+        could not be proven against the live pin. The refusal lands before any
+        input exists, and the receipt is read back from the ledger - not trusted
+        from memory - so a park or a false-idle surface read cannot launder it.
+        """
+        now = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
+        comment = {
+            "id": 996002,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-28T05:58:00Z",
+            "body": "RESTART DISPATCH\nLane: Lane 1\nAction for the runner: \"continue in full\"",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, "Lane 1")
+            write = Mock()
+            posted = Mock()
+            execute = Mock(return_value=0)
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                 patch.object(watch, "api", return_value=[comment]), \
+                 patch.object(watch, "guard_approval", Mock()), \
+                 patch.object(watch, "desktop_idle", lambda: True), \
+                 patch.object(watch, "foreground_blocker", return_value=None), \
+                 patch.object(watch, "checkpoint", write), \
+                 patch.object(watch, "issue_comment", posted), \
+                 patch.object(watch, "advance_cursor", Mock()), \
+                 patch.object(watch, "read_checkpoint",
+                              lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
+                 patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                 runtime_present(), \
+                 patch.object(watch, "execute", execute):
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+        execute.assert_not_called()
+        refusals = [call.args[0] for call in posted.call_args_list
+                    if call.args and "refused before input" in call.args[0]]
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("claim-receipt-unstamped", refusals[0])
+        self.assertIn("No input was sent", refusals[0])
+        saved = {call.args[0]: call.args[1] for call in write.call_args_list}
+        self.assertIn("parked-dyn-996002-315608d2-claim-receipt-unstamped.json", saved)
 
 
 class ActivityGuardAttributionTests(unittest.TestCase):

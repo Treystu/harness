@@ -18,6 +18,7 @@ from driver_core.observation import GUI, Target
 from driver_core.osal import _WindowsWindowApi
 
 from .windows_freebuff_capture import FreeBuffWindow
+from . import claim_receipt
 from . import driver_state_store
 from .windows_focus import activate_exact
 from .windows_freebuff_dispatch import (
@@ -601,6 +602,17 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         audit.append("escalation", step_id="store-claim-refused", reason=held_why)
         raise RuntimeError(
             f"the runner will not execute a duty it does not hold: {held_why}")
+    # Item 13: this process executes from the materialized home, so its own path
+    # is the authority on which bytes run. A dispatch whose claim pin does not
+    # match that home - or that carries no pin at all - is refused here, before
+    # any window is touched: an unstamped claim is never submitted.
+    pin_ok, pin_why, pin_detail = claim_receipt.gate(mission.get("pin"))
+    audit.append("verification" if pin_ok else "escalation",
+                 step_id="claim-pin-verified" if pin_ok else "claim-pin-refused",
+                 state=pin_why or "stamped", detail=pin_detail,
+                 head_sha=str((mission.get("pin") or {}).get("head_sha") or "")[:12])
+    if not pin_ok:
+        raise RuntimeError(f"{pin_why}: {pin_detail}; no desktop action taken")
     ack_timing = f" (filed {filed_at}, claimed {claimed_at})" if filed_at else f" (claimed {claimed_at})"
     if not mission.get("skip_pre_ack"):
         post_queue_comment(f"Vision restart ack #{dispatch_id}: `{mission['thread']}`, "
