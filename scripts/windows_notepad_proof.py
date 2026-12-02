@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from driver_core import osal, policy
+from driver_core.activation import activation_refusal
 from driver_core.actions import DEFAULT_VOCABULARY, MUTATING, Action, Vocabulary
 from driver_core.audit import AuditLog
 from driver_core.config import Settings
@@ -113,6 +114,10 @@ def require_vision(verification):
 
 
 def prove(goal, output, destination, key):
+    refusal = activation_refusal()
+    if refusal:
+        print(f"FAIL preflight: {refusal}")
+        return 2
     settings = Settings(
         jev_api_key=key, allow_write=True, launch_app_enabled=True,
         screen_enabled=True, vision_verify_enabled=True,

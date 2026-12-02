@@ -1855,6 +1855,11 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             watch._POLL_STATS["conditional_304s"] = 0
             try:
                 with patch.dict("os.environ", {
+                        # Isolate the R6 filing ledger too: under the coverage
+                        # battery sys.argv is not unittest, so an unisolated
+                        # test shares the live ledger and a prior run's id
+                        # suppresses this post.
+                        "HARNESS_DRIVER_WATCH_DIR": tmp,
                         "HARNESS_DRIVER_MONITOR_STATE": str(state_path),
                         # A unit test must never rotate or post on the real queue.
                         "HARNESS_FREEBUFF_QUEUE_STATE": str(Path(tmp) / "queue.json")}), \
@@ -2048,6 +2053,7 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
                     patch.object(watch, "checkpoint", Mock()), \
                     patch.object(watch, "issue_comment", side_effect=posted.append), \
                     patch.object(watch, "advance_cursor", Mock()), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     runtime_present():
                 result = watch.poll_dynamic_dispatches(known, now=now)
                 self.assertEqual(result, "deferred")
@@ -2870,6 +2876,9 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                  patch.object(watch, "read_checkpoint",
                               lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
                  patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                 patch.object(watch, "_claim_store",
+                              lambda: watch.driver_state_store.Store(
+                                  root=Path(tmp) / "claim-state", sha="0" * 40)), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
@@ -3858,6 +3867,10 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
             claimed.append(args)
             return True, "", False, object()
 
+        # The probe now refuses to activate while stopped/isolated, so a test that
+        # wants a clear foreground says so instead of relying on the probe taking
+        # the owner's focus (measured 2026-12-02 20:28:55Z: that reliance stole
+        # focus during this suite).
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
                     patch.object(watch, "api", return_value=[dispatch]), \
@@ -3867,6 +3880,7 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
                                  side_effect=lambda text: comments.append(text)), \
                     patch.object(watch, "execute", Mock()) as execute, \
                     patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     patch.object(watch, "require_driver_runtime", Mock()), \
                     patch.object(watch, "lane_prompt", return_value=(
                         {"text": "continue in full", "sha256": "x", "file": "f",
