@@ -1,0 +1,17 @@
+Lane 2 independent verification at exact head.
+
+PR #955 — fix(driver): composer input anchor targets the send disc, not the microphone
+Head SHA: a8d0f89beafeba53768b41a0a2ab41dce14e560f
+Parent: 596931afd0bd2124a735fac42cf6939c69af2008 (actual merge-base; PR is behind main and its GitHub-reported base da53bc7 is not an ancestor of the head)
+Touched suite: tests/test_surface_preflight.py (modified)
+
+Head: 52 passed.
+Parent (tests-only patch applied): 7 failed, 45 passed.
+Failing at parent: LiveComposerAnchorTests (7 named) — missing composer_control_box/boxes_overlap/etc. on dispatch.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Note: GitHub base da53bc7 (current main) is not an ancestor of a8d0f89; verification used the true parent 596931a. PR #955 has not absorbed #954 (OCR crop) and will need rebase before merge.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

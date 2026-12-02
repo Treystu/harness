@@ -1,0 +1,23 @@
+Lane 2 independent verification — PRs #954-#955 at exact heads (verification only, no code).
+
+Main head at filing: da53bc726843054a6688587636c0b537c695e99c (advanced from 57c57ce via merge of #954). Open issues: 55 pure (unchanged). Open PRs: 19 (unchanged count; #954 now merged, #955 remains open and behind main).
+
+Differences vs last filed census (57c57ce):
+- Main advanced 57c57ce -> da53bc7 (merge #954).
+- #954 moved from open to merged.
+- #955 still open but based on 596931a (not rebased onto #954); GitHub-reported base da53 is not an ancestor of its head.
+
+Parent for this batch: #954 parent = 57c57ce (merge^1); #955 parent = 596931a (true merge-base; not GitHub base).
+
+Results (head / parent):
+- #954 58cbea1 (merged, da53bc7): 47p / 2f+45p. HEAD GREEN / PARENT RED.
+- #955 a8d0f89 (open): 52p / 7f+45p. HEAD GREEN / PARENT RED.
+
+Baseline unchanged: 7ade2450 -> 8928 passed, 46 skipped, 1 warning, 1389 subtests, exit 0.
+
+Gates: Lucas Gate v2 pass (reasons: []) on every verdict. Jev unavailable (keyed=False, governor=False, ledger=True) — limitation. Live surface still unreachable from this cloud seat.
+
+Per-PR verdict files: evidence/lane-sessions/lane2-2026-12-02/prs-954-955/pr954-comment.txt, pr955-comment.txt. API posting blocked; oversight executes tonight.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

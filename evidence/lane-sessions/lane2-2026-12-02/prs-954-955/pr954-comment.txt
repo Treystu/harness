@@ -1,0 +1,16 @@
+Lane 2 independent verification at exact head (post-merge).
+
+PR #954 — fix(driver): the OCR crop is bounded, so a wide window keeps its anchors
+Head SHA: 58cbea1f60d3dcac7cd09d35f1a8571372bf84fc
+Parent (merge^1): 57c57cedad0ed682b4d3dc81a40b5540f720886c
+Merged: yes (merge commit da53bc726843054a6688587636c0b537c695e99c = current main)
+Touched suite: tests/test_surface_preflight.py (modified)
+
+Head: 47 passed.
+Parent (tests-only patch applied): 2 failed, 45 passed.
+Failing at parent: OcrCropBoundTests (2 named: full-width band read/maps back; upscale capped at engine width) — missing OCR_MAX_WIDTH/ocr_scale on dispatch.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.
