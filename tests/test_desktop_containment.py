@@ -2,8 +2,8 @@
 
 Measured requirement (2026-12-02): the running work must never switch the
 owner's window or browser tab. Three probe families are exercised here against
-fixtures only -- status, census and capture -- while every desktop entry point
-the driver owns is tripwired to raise:
+fixtures only -- status, census and capture -- while the desktop entry points
+these probe families could reach are tripwired to raise:
 
 * ``scripts.windows_focus.activate_exact`` (``SetForegroundWindow``),
 * ``FreeBuffWindow.discover``/``candidates``/``_visible`` (window
