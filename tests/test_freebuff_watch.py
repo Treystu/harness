@@ -2876,6 +2876,9 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                  patch.object(watch, "read_checkpoint",
                               lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
                  patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                 patch.object(watch, "_claim_store",
+                              lambda: watch.driver_state_store.Store(
+                                  root=Path(tmp) / "claim-state", sha="0" * 40)), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
