@@ -1205,7 +1205,10 @@ class RegistryPinTests(unittest.TestCase):
     def test_every_ledger_prompt_is_present_with_its_ledger_bytes(self):
         root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
         expected = {
-            "lane-1.md": "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c",
+            # Lane 1 carries the 2026-11-30 sleep cap as of 2026-12-02. Its
+            # 2026-11-22 admitted bytes remain pinned below as history, so the
+            # migration record survives the edit instead of being overwritten.
+            "lane-1.md": "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3",
             "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
         }
         for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
@@ -1216,6 +1219,25 @@ class RegistryPinTests(unittest.TestCase):
             # checkout is CRLF. Compare the normalized bytes.
             data = (root / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+
+    def test_the_lane_1_migration_record_keeps_its_admitted_bytes(self):
+        """The prompt was edited; its admitted 2026-11-22 bytes were not.
+
+        ``history/`` sits outside the registry loader's ``*.md`` glob, so the
+        archive cannot be resolved as a lane prompt; it exists only so the
+        digest the ledger recorded still verifies after a text change.
+        """
+        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        archived = root / "history" / "lane-1-2026-11-22.md"
+        self.assertTrue(archived.is_file())
+        data = archived.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(),
+            "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c")
+        # And the archive is not a second registration of the lane.
+        lanes = sorted(path.stem for path in root.glob("*.md") if path.is_file())
+        self.assertNotIn("lane-1-2026-11-22", lanes)
+        self.assertEqual(len([name for name in lanes if name == "lane-1"]), 1)
 
 
 if __name__ == "__main__":
