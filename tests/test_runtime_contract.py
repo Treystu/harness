@@ -374,6 +374,19 @@ class ActivationAuthorityTests(unittest.TestCase):
         self.assertIsNone(output)
         self.assertIn("stopped or paused", detail)
 
+    def test_a_watch_dir_stop_refuses_activation(self):
+        """The ctl reads WATCH_DIR/control.json; activation must read it too.
+
+        With CONTROL_FILE unset and WATCH_DIR pointing at a stopped record,
+        the old resolver returned the home default and allowed the change.
+        """
+        self._write({"enabled": False, "paused": False,
+                     "updated_by": "owner-stop-via-codex"})
+        with patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": self.tmp}):
+            os.environ.pop("HARNESS_DRIVER_CONTROL_FILE", None)
+            self.assertIn("stopped or paused", activation.activation_refusal())
+            self.assertEqual(ctl.control_path(), activation.control_path())
+
 
 class OsalWindowFocusStopTests(unittest.TestCase):
     def test_the_native_window_api_refuses_before_touching_user32(self):

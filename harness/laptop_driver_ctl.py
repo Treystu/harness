@@ -867,7 +867,9 @@ def watch_dir() -> Path:
 
 
 def control_path() -> Path:
-    return watch_dir() / "control.json"
+    """Delegate to the one STOP-record resolver activation surfaces read."""
+    from driver_core.activation import control_path as activation_control_path
+    return activation_control_path()
 
 
 def status_path() -> Path:

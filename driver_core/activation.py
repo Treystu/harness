@@ -38,9 +38,22 @@ DEFAULT_CONTROL_PATH = Path.home() / ".harness" / "driver-watch" / "control.json
 
 
 def control_path():
-    """The control record this process consults."""
+    """The control record this process consults.
+
+    The ctl resolves the record under ``HARNESS_DRIVER_WATCH_DIR``; if this
+    function looked only at ``HARNESS_DRIVER_CONTROL_FILE`` and the home
+    default, a watch-dir STOP would be read by the ctl and ignored by every
+    activation surface (proved on 2026-12-02). One resolver, in the order the
+    ctl itself uses: the watch dir's ``control.json``, then an explicit
+    ``HARNESS_DRIVER_CONTROL_FILE``, then the home default.
+    """
+    watch = os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip()
+    if watch:
+        return Path(watch) / "control.json"
     raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    return Path(raw) if raw else DEFAULT_CONTROL_PATH
+    if raw:
+        return Path(raw)
+    return DEFAULT_CONTROL_PATH
 
 
 def activation_refusal():
