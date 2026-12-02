@@ -1580,7 +1580,7 @@ def d12_coverage_doc(base):
              "--ref", base, "--out", out],
             cwd=str(ROOT), capture_output=True, text=True, timeout=1200, env=env)
         if r.returncode != 0:
-            tail = (r.stdout + r.stderr).strip()[-800:]
+            tail = (r.stdout + r.stderr).strip()[-6000:]
             return None, f"traced battery exited {r.returncode}: {tail}"
         doc = _coverage_doc(out)
         return _merge_ui_coverage(doc, f"traced battery at merge-base {base[:10]}")
