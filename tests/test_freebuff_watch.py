@@ -2048,6 +2048,7 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
                     patch.object(watch, "checkpoint", Mock()), \
                     patch.object(watch, "issue_comment", side_effect=posted.append), \
                     patch.object(watch, "advance_cursor", Mock()), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     runtime_present():
                 result = watch.poll_dynamic_dispatches(known, now=now)
                 self.assertEqual(result, "deferred")
@@ -3858,6 +3859,10 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
             claimed.append(args)
             return True, "", False, object()
 
+        # The probe now refuses to activate while stopped/isolated, so a test that
+        # wants a clear foreground says so instead of relying on the probe taking
+        # the owner's focus (measured 2026-12-02 20:28:55Z: that reliance stole
+        # focus during this suite).
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
                     patch.object(watch, "api", return_value=[dispatch]), \
@@ -3867,6 +3872,7 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
                                  side_effect=lambda text: comments.append(text)), \
                     patch.object(watch, "execute", Mock()) as execute, \
                     patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     patch.object(watch, "require_driver_runtime", Mock()), \
                     patch.object(watch, "lane_prompt", return_value=(
                         {"text": "continue in full", "sha256": "x", "file": "f",

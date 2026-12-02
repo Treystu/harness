@@ -50,51 +50,15 @@ IS_POSIX = not IS_WINDOWS
 
 
 def pid_alive(pid) -> bool:
-    """True when ``pid`` names a live process.
+    """One probe for every surface: driver_core.process owns pid liveness.
 
     Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still read
     state=running_tick, exit_code=null, so a dead driver read healthy until the
-    next tick rewrote the record. A pid can be reused, so this is a liveness
-    probe for the pid, not proof that the recorded process still owns the record.
+    next tick rewrote the record. The implementation moved to driver_core so the
+    ctl, the watcher and Lane 1's #963 cannot grow three different answers.
     """
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if IS_WINDOWS:
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE,
-                                                ctypes.POINTER(wintypes.DWORD))
-        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        # PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE.
-        handle = kernel32.OpenProcess(0x1000, False, pid)
-        if not handle:
-            return False
-        try:
-            code = wintypes.DWORD()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return False
-            return code.value == 259
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # alive, owned by another user
-    except OSError:
-        return False
-    return True
+    from driver_core.process import pid_alive as _pid_alive
+    return _pid_alive(pid)
 
 # Windows binds honour SO_REUSEADDR by letting a second socket take over a
 # live loopback port, which would hand the UI (and its auth token) to another

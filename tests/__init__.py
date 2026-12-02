@@ -39,6 +39,28 @@ LEDGER_ISOLATION_PATH = os.path.join(LEDGER_ISOLATION_DIR, "ledger.jsonl")
 
 os.environ["HARNESS_LEDGER"] = LEDGER_ISOLATION_PATH
 
+#: The suite must never move the operator's foreground. Measured 2026-12-02
+#: 20:28:55Z: a watch-suite run called ``foreground_blocker``, which called
+#: ``SetForegroundWindow`` on the real FreeBuff window while the owner was typing
+#: in ChatGPT (focus-requests.jsonl: caller=windows_freebuff_watch.py:1190,
+#: granted=true, control.json enabled=false since 19:50:39Z). The activation path
+#: now refuses while this flag is set, so a test that forgets its desktop seam
+#: fails to move focus instead of taking it. Focus traces go to a temp file for
+#: the same reason the ledger does.
+FOCUS_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-focus-")
+os.environ["HARNESS_DRIVER_NO_DESKTOP_ACTIVATION"] = "1"
+os.environ["HARNESS_DRIVER_FOCUS_TRACE"] = os.path.join(
+    FOCUS_ISOLATION_DIR, "focus-requests.jsonl")
+
+#: The live control record is an owner artifact: on this laptop it has said
+#: enabled=false since 19:50:39Z, and a suite that reads it treats every wait as
+#: stopped. Pin an enabled control for the process so the stop gate is exercised
+#: only by tests that set their own record.
+CONTROL_ISOLATION_PATH = os.path.join(FOCUS_ISOLATION_DIR, "driver-control.json")
+with open(CONTROL_ISOLATION_PATH, "w", encoding="utf-8") as _control_handle:
+    _control_handle.write('{"enabled": true, "paused": false, "updated_by": "tests"}')
+os.environ["HARNESS_DRIVER_CONTROL_FILE"] = CONTROL_ISOLATION_PATH
+
 #: Operator home and state directory (#656). A test that forgets its own
 #: isolation must still not be able to write the live operator tree, so both
 #: anchors are pinned per process, for the same reason as the ledger path:

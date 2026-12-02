@@ -676,29 +676,11 @@ def _head_reachable_from_origin_main(root, sha):
     fetch and one re-test. The fetch is skipped on the common path, so a tick
     that resolves an unchanged pin never touches the network.
     """
-    if not sha:
-        return False
-
-    def ancestor():
-        try:
-            done = subprocess.run(
-                ["git", "-C", str(root), "merge-base", "--is-ancestor", sha, "origin/main"],
-                capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return done.returncode == 0
-
-    if ancestor():
-        return True
-    try:
-        fetched = subprocess.run(
-            ["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin", "main"],
-            capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    if fetched.returncode != 0:
-        return False
-    return ancestor()
+    # One rule for the scheduled wrapper, the watcher and the ctl: driver_core owns
+    # the published-main admission test, including its one targeted fetch on a
+    # refusal. A second copy is how a branch head became its own upstream.
+    from driver_core.admission import lands_on_main
+    return lands_on_main(root, sha)
 
 
 def _record_pin_refused(sha):
@@ -1149,7 +1131,7 @@ def lane_in_turn():
 
 
 def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD_LIMIT_SECONDS,
-                          idle=None, sleep=None, clock=None):
+                          idle=None, sleep=None, clock=None, stopped=None):
     """Hold for owner activity, then resume -- never park on the first movement.
 
     Returns True once ``quiet_seconds`` of no external input have passed, and
@@ -1159,12 +1141,25 @@ def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD
     idle = idle or desktop_idle
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
+    stopped = stopped or _driver_stopped
     started = clock()
     while not idle():
+        # A stop that lands mid-hold must end the wait: the tick may not wake up
+        # and take the foreground after the owner stopped it (measured
+        # 2026-12-02: a tick started at 19:49:29Z was still holding when the
+        # owner stopped the driver at 19:50:39Z).
+        if stopped():
+            return False
         if clock() - started >= limit_seconds:
             return False
         sleep(5)
     return True
+
+
+def _driver_stopped():
+    """True while the recorded control is stopped or paused."""
+    control = local_control_state()
+    return (not control["enabled"]) or control["paused"]
 
 
 def foreground_blocker():
@@ -1177,7 +1172,7 @@ def foreground_blocker():
         return None
     from driver_core import osal
     from .windows_freebuff_capture import FreeBuffWindow
-    from .windows_focus import activate_exact
+    from .windows_focus import activate_exact, activation_refusal
 
     pids = FreeBuffWindow.processes()
     api_win = osal._WindowsWindowApi()
@@ -1205,7 +1200,9 @@ def foreground_blocker():
         title = api_win.title_of(hwnd) or "" if hwnd else "no visible FreeBuff window"
         return (hwnd, _pid_of(hwnd) if hwnd else 0, title or "no visible FreeBuff window")
     target_hwnd, _ = candidates[0]
-    if activate_exact(target_hwnd, api_win.foreground):
+    # A probe may not take focus while the driver is stopped, paused or isolated:
+    # this exact call stole the owner's focus from a test run at 20:28:55Z.
+    if not activation_refusal() and activate_exact(target_hwnd, api_win.foreground):
         return None
     holder = int(api_win.foreground() or 0)
     holder_pid = _pid_of(holder) if holder else 0
