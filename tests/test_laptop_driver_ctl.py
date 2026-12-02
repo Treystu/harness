@@ -802,6 +802,9 @@ class ShimAdoptionTests(unittest.TestCase):
         }), encoding="utf-8")
         (self.watch / "run-watch.py").mkdir()
         namespace = self._namespace()
+        # This test is about the shim contract, not publication: hold the R13
+        # guard open so a fake HEAD reaches the shim path under test.
+        namespace["_head_published"] = lambda root, sha: True
         exit_code = namespace["run_tick"](force=True, echo=False)
         self.assertEqual(exit_code, 3)
         status = json.loads((self.watch / "status.json").read_text(encoding="utf-8"))
