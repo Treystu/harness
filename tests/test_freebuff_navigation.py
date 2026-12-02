@@ -444,6 +444,7 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.project = "Harness"
         dispatch.audit = Mock()
         dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
         dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
         dispatch.frame = Mock(return_value="frame")
         rows = [{"text": "B Harness", "y": 96},
@@ -457,6 +458,67 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.click_exact_row.assert_called_once()
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("identify-scoped-unique", steps)
+
+
+class IdentifyBindsVisibleRowTests(unittest.TestCase):
+    """F-SEARCH-BIND-01: the search identify walker binds the visible row.
+
+    Search log liveness-20261201-200513-0d7e2f37 (2026-12-01 20:14:54Z): the
+    identify walk read 18 unrelated rows a page (``Auditing Al Breakthrough F``,
+    ``Recover Interrupted Server``, ...), scrolled, and repeated until the 480 s
+    phase budget died. The select walkers bind the roster already on screen;
+    the search walkers must do the same, and their page walk must be bounded
+    by the remaining phase budget instead of walking the sidebar tail.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B BigEnergyCo", "x": 10, "x1": 160, "y": 110},
+        {"text": "BigEnergyCo Full Burndown", "x": 20, "x1": 210, "y": 140},
+        {"text": "Ra Auditing Al Breakthrou", "x": 20, "x1": 210, "y": 170},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0d7e2f37"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
+        dispatch.settled_roster = Mock(return_value=("frame", self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
+        dispatch.read_lines = Mock(return_value=[])
+        return dispatch
+
+    def test_identify_route_binds_the_visible_row_without_a_page_walk(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.identify_by_route())
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.settled_roster.assert_not_called()
+
+    def test_identify_route_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        self.assertFalse(dispatch.identify_by_route(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
+
+    def test_identify_content_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        with patch.object(dispatch_module, "LANE_MARKERS", {"0d7e2f37": ("466", "467")}):
+            self.assertFalse(dispatch.identify_by_content(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
 
 
 class SidebarTopSettleTests(unittest.TestCase):
@@ -1058,6 +1120,7 @@ class PanelFirstSearchTests(unittest.TestCase):
         dispatch.window.api.foreground = Mock(return_value="h")
         dispatch.frame = Mock(return_value="frame")
         dispatch.require_foreground = Mock()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
         dispatch.navigate_by_session_list = Mock(side_effect=AssertionError("walk"))
         dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
         return dispatch
@@ -1076,6 +1139,39 @@ class PanelFirstSearchTests(unittest.TestCase):
         # Measured on dyn-7227021046: from the state the previous claim left
         # behind, the panel route was unavailable, so the phase must reset first.
         dispatch.scroll_sidebar_to_top.assert_called_once()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+
+    def test_open_search_binds_the_visible_lane_before_scrolling(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        dispatch.navigate_by_unique_prefix = Mock()
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.scroll_sidebar_to_top.assert_not_called()
+        dispatch.navigate_by_unique_prefix.assert_not_called()
+        dispatch.navigate_by_panel_exact.assert_not_called()
+
+    def test_a_visible_miss_continues_to_the_existing_census_fallback(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=False)
+        dispatch.navigate_by_unique_prefix = Mock(return_value=True)
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.scroll_sidebar_to_top.assert_called_once()
+        dispatch.navigate_by_unique_prefix.assert_called_once()
+        dispatch.navigate_by_panel_exact.assert_not_called()
+
+    def test_lost_foreground_still_stops_search_immediately(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(
+            side_effect=dispatch_module.ForegroundLost("FreeBuff lost foreground"))
+        dispatch.navigate_by_unique_prefix = Mock()
+        with self.assertRaises(dispatch_module.ForegroundLost):
+            dispatch.open_search()
+        dispatch.scroll_sidebar_to_top.assert_not_called()
+        dispatch.navigate_by_unique_prefix.assert_not_called()
 
     def test_a_pick_stops_the_route_choice(self):
         dispatch = self._search_dispatch()
@@ -2384,3 +2480,184 @@ class RendererBootTransitionTests(unittest.TestCase):
         dispatch.renderer_point.assert_not_called()
         steps = [call.args[0] for call in dispatch.audit.append.call_args_list]
         self.assertNotIn("renderer-stale-boot", steps)
+
+
+class ForegroundDeferTests(unittest.TestCase):
+    """F-FOREGROUND-01: a foreground that cannot be taken defers, never parks.
+
+    Measured 2026-12-01T20:53:27Z on `4350950c`:
+    ``parked: query: BLOCKED: identify-scroll-1: executor failed: FreeBuff is
+    not the foreground window; held by hwnd 6294132 pid 19540 title 'Chat —
+    Muse - Google Chrome'``. Chrome being in front is the owner's normal state;
+    the app must be activated and retried, and a failure must defer the duty
+    (runner rc 75, watch "deferred") instead of resetting the streak.
+    """
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.standing = True
+        dispatch.window = Mock()
+        dispatch.window.require_window = Mock(return_value=42)
+        dispatch.window.api = Mock()
+        dispatch.window.api.foreground = Mock(return_value=991)
+        dispatch.transient_holder = Mock(return_value=False)
+        dispatch.describe = Mock(
+            return_value="hwnd 991 pid 19540 title 'Chat — Muse - Google Chrome'")
+        return dispatch
+
+    def test_a_foreign_holder_defers_the_duty_instead_of_parking(self):
+        dispatch = self._dispatch()
+        with patch("scripts.windows_freebuff_dispatch.activate_exact",
+                   return_value=False) as activate, \
+                patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaises(dispatch_module.Deferred) as caught:
+                dispatch.require_foreground(attempts=1, timeout=0)
+        self.assertIn("is not the foreground window", str(caught.exception))
+        activate.assert_not_called()  # an owner surface is never taken
+
+
+class ControlRowProbeTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a held sensor fault is re-read, never assumed clean.
+
+    Captured 2026-12-01T21:34:47Z in the driver's own store record for
+    `dyn-7304230745-315608d2`: "terminal HELD (ui-unreadable:
+    control-row-unattributed)", re-observed 17 times on an idle, unblocked
+    machine. The release may only come from a fresh probe where the reading
+    that fault named actually reads - an unattributed control row never does.
+    """
+
+    def _dispatch(self, reading):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.output = tempfile.mkdtemp()
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.measure_surface = Mock(return_value=reading)
+        return dispatch
+
+    def test_an_unattributed_control_row_is_never_readable(self):
+        dispatch = self._dispatch({"composer": "occupied", "band_source": "control-row",
+                                   "control": "idle", "text": "the lane's own prose"})
+        verdict = dispatch.probe_control_row()
+        self.assertFalse(verdict["reads"])
+        self.assertTrue(verdict["unattributed"])
+        self.assertEqual(verdict["band_source"], "control-row")
+        written = json.loads((Path(dispatch.output) / "surface.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, verdict)
+
+    def test_an_attributed_surface_reads(self):
+        dispatch = self._dispatch({"composer": "empty", "band_source": "lane",
+                                   "control": "idle", "text": ""})
+        verdict = dispatch.probe_control_row()
+        self.assertTrue(verdict["reads"])
+        self.assertFalse(verdict["unattributed"])
+
+
+class Item12SendReceiptTests(unittest.TestCase):
+    """Item-12: the act's own receipt proves the send, not an OCR read-back.
+
+    Reset #0's cause was a delivery that had to be proven by reading the
+    composer again: on 2026-12-01 the standing duty `dyn-7304230745-315608d2`
+    sat `terminal HELD (ui-unreadable:control-row-unattributed)` for 17
+    re-observations while the machine was idle and unblocked. A receipt that
+    stamps the pin proves the act; a receipt that does not is a refusal, never
+    an inference.
+    """
+
+    PIN = "576e0297e668668ea879b7d730333e4cec45bdda"
+    STALE = "728fe5d5" + "0" * 32
+    THREAD = "315608d2"
+    PROMPT = "a" * 64
+
+    def receipt(self, **over):
+        record = dispatch_module.send_receipt(
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+        record.update(over)
+        return record
+
+    def verify(self, record, **over):
+        kwargs = {"pin": self.PIN, "thread": self.THREAD, "prompt_sha256": self.PROMPT}
+        kwargs.update(over)
+        return dispatch_module.verify_send_receipt(record, **kwargs)
+
+    def test_a_receipt_that_names_the_live_pin_proves_the_act(self):
+        ok, why = self.verify(self.receipt())
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "")
+
+    def test_no_receipt_refuses_even_when_the_pin_matches(self):
+        for missing in (None, {}):
+            ok, why = self.verify(missing)
+            self.assertFalse(ok)
+            self.assertIn("send-receipt-missing", why)
+
+    def test_a_receipt_stamping_a_stale_pin_refuses(self):
+        ok, why = self.verify(self.receipt(pin=self.STALE))
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-mismatch", why)
+
+    def test_an_act_with_no_pinned_bytes_cannot_be_proven(self):
+        ok, why = self.verify(self.receipt(), pin="")
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-unknown", why)
+
+    def test_a_receipt_for_another_thread_prompt_or_channel_refuses(self):
+        cases = [({"thread": "918dad1a"}, "send-receipt-thread-mismatch"),
+                 ({"prompt_sha256": "b" * 64}, "send-receipt-prompt-mismatch"),
+                 ({"channel": "clicked"}, "send-receipt-channel-unknown"),
+                 ({"pin": ""}, "send-receipt-unstamped")]
+        for over, expected in cases:
+            ok, why = self.verify(self.receipt(**over))
+            self.assertFalse(ok, over)
+            self.assertIn(expected, why)
+
+    def test_the_stamp_is_read_from_the_executing_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(True, "matches the pin")):
+                self.assertEqual(dispatch_module.live_pin(), self.PIN)
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(False, "drift")):
+                self.assertEqual(dispatch_module.live_pin(), "")
+
+    def standing_send(self, tmp):
+        dispatch = object.__new__(Dispatch)
+        dispatch.output = Path(tmp)
+        dispatch.audit = Mock()
+        dispatch.thread = self.THREAD
+        dispatch.text = "the approved prompt"
+        dispatch.standing = True
+        return dispatch
+
+    def test_a_standing_send_with_no_pin_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                with self.assertRaises(RuntimeError) as caught:
+                    dispatch.record_send_receipt("send")
+            self.assertIn("send-receipt-pin-unknown", str(caught.exception))
+
+    def test_a_standing_send_records_a_receipt_stamping_the_live_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=self.PIN):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], self.PIN)
+            self.assertEqual(record["thread"], self.THREAD)
+            self.assertEqual(record["channel"], "arrow")
+            written = json.loads((Path(tmp) / f"send-receipt-{self.THREAD}.json")
+                                 .read_text(encoding="utf-8"))
+            self.assertEqual(written["pin"], self.PIN)
+            steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+            self.assertIn("send-send-receipt", steps)
+
+    def test_a_launch_send_still_records_its_receipt_without_gating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            dispatch.standing = False
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], "")
+            self.assertTrue((Path(tmp) / f"send-receipt-{self.THREAD}.json").is_file())

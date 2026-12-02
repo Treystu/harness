@@ -36,8 +36,18 @@ CLICK = Action("click_freebuff", MUTATING, "click_freebuff", ("control", "point"
                "Click the vision-verified FreeBuff control.", "gui")
 TYPE = Action("type_freebuff", MUTATING, "type_freebuff", ("text",),
               "Type the exact approved continuation into the empty verified composer.", "gui")
+#: How a send submits. ``arrow`` clicks the composer's own send control;
+#: ``return-key`` presses Return on the composer's keyboard channel, the only
+#: submit available when that control cannot be read (measured 2026-12-01: the
+#: live 1920x1140 window paints warm=0 in every control region, so each delivery
+#: on it is arrow-free). The mode is a declared parameter, never instance state:
+#: the send runs in its own child process and does not inherit the preflight's
+#: flag, and a key the action does not declare is refused by
+#: ``Action.check_params`` before the executor runs at all - which is exactly how
+#: the arrow-free submit died ("undeclared parameter(s) ['submit']").
+SEND_SUBMIT_MODES = ("arrow", "return-key")
 SEND = Action("send_freebuff", MUTATING, "send_freebuff",
-              ("thread", "text", "control", "point", "size"),
+              ("thread", "text", "control", "point", "size", "submit"),
               "Send the exact authorized draft in the verified session once.", "gui")
 QUERY = Action("query_freebuff", MUTATING, "query_freebuff", ("thread", "text", "control"),
                "Search FreeBuff for the exact existing session title.", "gui")
@@ -119,6 +129,81 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
                 if match:
                     return match.group(1).lower()
     return None
+def session_registry_path():
+    """Where this host records each lane's current session of record.
+
+    The watch resolves the same file from its pinned runtime home; a dispatch
+    runs from the driver checkout, where ``runtime_root().parent`` is the
+    repository's parent directory - the registry then read as absent (measured
+    2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``). The
+    installed home is stable from both, and the environment override is kept so
+    a test or a second install can address its own registry.
+    """
+    override = os.environ.get("HARNESS_SESSION_REGISTRY", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".harness" / "driver-watch" / "session-registry.json"
+
+
+def recorded_session_uuid(lane):
+    """The lane's session of record, from the registry and its append-only history."""
+    path = session_registry_path()
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        registry = {}
+    entry = registry.get(str(lane)) if isinstance(registry, dict) else None
+    if isinstance(entry, dict) and entry.get("uuid"):
+        return str(entry["uuid"]).lower()
+    try:
+        lines = path.with_suffix(".jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("lane") == str(lane)
+                and record.get("uuid")):
+            return str(record["uuid"]).lower()
+    return ""
+
+
+def record_session_uuid(lane, session_uuid, *, source):
+    """Record the session this dispatch proved, for the next claim to resolve.
+
+    A lane whose local store carries no record yet could never be bound - Lane 2
+    ``9ecc3453`` held with "no session of record" while it was open and running
+    (measured 2026-11-30 08:16Z). The dispatch is the only component that can
+    prove a session from the app itself, so its proof becomes the registry entry
+    the watch reads at the next claim.
+    """
+    uuid = str(session_uuid or "").strip().lower()
+    if not uuid:
+        return None
+    path = session_registry_path()
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        registry = {}
+    if not isinstance(registry, dict):
+        registry = {}
+    entry = {"lane": str(lane), "uuid": uuid, "source": source,
+             "dispatch": None,
+             "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    registry[str(lane)] = entry
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(registry, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        with open(path.with_suffix(".jsonl"), "a", encoding="utf-8") as history:
+            history.write(json.dumps(entry, sort_keys=True) + "\n")
+    except OSError:
+        return None
+    return entry
+
+
 BURN_SESSIONS = {
     "0d7e2f37": "BigEnergyCo Full Burndown",
     "7d4a9b14": "Kalshi Paper Burndown",
@@ -562,7 +647,8 @@ def launch_after_project(surface, row, name, mission, carrier, *, observation=25
         json.dump({"project": name, "carrier": carrier, "step": "launch-send"}, handle)
     surface.act("launch-send-once", SEND,
                 {"thread": name, "text": mission, "control": f"{name} Send (up arrow)",
-                 "point": send_point, "size": list(frame.size)})
+                 "point": send_point, "size": list(frame.size),
+                 "submit": "arrow"})
     for attempt in range(1, 4):
         time.sleep(observation // 3)
         current = surface.frame(f"launch-response-{attempt}")
@@ -723,11 +809,174 @@ def squash_text(value):
                    if character.isalnum())
 
 
+#: The frame the stored surface rectangles were measured on. It is the
+#: calibration for the ratios below and the fallback when a frame carries no
+#: card edge - never a gate: every read measures the frame it was given.
+CALIBRATED_FRAME = (1800, 1131)
+
+
+def composer_card_right(frame, *, min_run=200,
+                       ratio_rows=(0.905, 0.915, 0.925, 0.94, 0.955)):
+    """The composer card's own right edge, measured on this frame, or None.
+
+    The card is near-white and the page behind it is not, so the control row
+    carries the widest light run in the composer's lower band. Measured
+    2026-12-01: the live 1920x1140 window ends that run at 1595 on every
+    sampled row, while the stored rectangle's 1265 sits inside the card - a
+    send target built on 1265 aims at the model chip, not the control.
+
+    A run that reaches the frame's own edge is not a card edge (a uniform
+    fixture, or a card drawn full width on the calibrated layout), so this
+    returns None and the calibrated rectangle is used instead.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+    best = 0
+    for ratio in ratio_rows:
+        y = max(0, min(height - 1, round(height * ratio)))
+        try:
+            raw = rgb.crop((0, y, width, y + 1)).tobytes()
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if not isinstance(raw, (bytes, bytearray)):
+            # A stub frame (a Mock, a closed window) is not a card edge; the
+            # calibrated rectangle is used instead of raising out of the read.
+            return None
+        run = start = 0
+        for x in range(width):
+            index = x * 3
+            light = (raw[index] >= 238 and raw[index + 1] >= 238
+                     and raw[index + 2] >= 238)
+            if light:
+                if run == 0:
+                    start = x
+                run += 1
+                continue
+            if run >= min_run:
+                best = max(best, start + run - 1)
+            run = 0
+        if run >= min_run:
+            best = max(best, start + run - 1)
+    if best and best < width - 40:
+        return best
+    return None
+
+
+#: How much of the composer's own span must be card-white for a row to count
+#: as inside the card, and how far above the control row to look. Measured
+#: 2026-12-01 on all three captures: a card row reads 0.88-1.00 of the span as
+#: card white, a draft row dips to 0.34 at worst (the glyphs), and a row of the
+#: page above the card reads exactly 0.00 - the page is tinted, not white, the
+#: same distinction the card-right detector uses.
+CARD_ROW_FRACTION = 0.15
+CARD_TOP_SCAN_ROWS = 400
+
+
+def composer_card_top(frame, control_top, *, card_right=None,
+                      fraction=CARD_ROW_FRACTION, scan=CARD_TOP_SCAN_ROWS):
+    """The composer card's own top edge, measured on this frame, or None.
+
+    The composer is a bordered card whose interior is white while the page
+    behind it is tinted, so walking up from the control row through card-white
+    rows ends at the card's top edge: 1920x1140 measures 937 and 963 on two
+    captures, 1800x1131 measures 910 (2026-12-01).
+
+    This is what makes a control-row read attributable. The band above the
+    control row is the input's own text area only if it starts inside the card;
+    a band that starts above it samples the transcript's tail, which is why a
+    real draft in the composer was refused as ``control-row-unattributed`` on
+    dyn-7305558847 (band top 908 against a card top of 937). A frame with no
+    measurable edge - a stub frame, or a card drawn to the frame's own top -
+    returns None, and the caller keeps the fixed strip and cannot attribute
+    what it reads.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
+    left = max(0, min(COMPOSER[0] + 10, width - 1))
+    right = max(left + 1, min(width, edge, COMPOSER[0] + 560))
+    span = right - left
+    if span < 40:
+        return None
+    try:
+        lowest = int(control_top) - 1
+    except (TypeError, ValueError):
+        return None
+    lowest = max(0, min(height - 1, lowest))
+    top = None
+    for y in range(lowest, max(-1, lowest - scan), -1):
+        try:
+            raw = rgb.crop((left, y, right, y + 1)).tobytes()
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not isinstance(raw, (bytes, bytearray)):
+            return None
+        light = 0
+        for index in range(0, len(raw) - 2, 3):
+            if (raw[index] >= 238 and raw[index + 1] >= 238
+                    and raw[index + 2] >= 238):
+                light += 1
+        if light / span < fraction:
+            break
+        top = y
+    else:
+        # Card-white rows ran to the top of the scan: no page separates the
+        # card from what is above it, so the edge was never measured.
+        return None
+    return top
+
+
+def composer_card_edge(frame):
+    """The card's right edge on this frame, calibrated when no edge is visible."""
+    measured = composer_card_right(frame)
+    return measured if measured is not None else COMPOSER_CARD_RIGHT
+
+
+def control_region(frame):
+    """The composer's control region on this frame, measured, never size-gated.
+
+    On the calibrated 1800x1131 captures the control sits in
+    ``SURFACE_CONTROL_REGION`` with the card edge at 1265. Here the region is
+    the card's last 180 px on a ratio band of the frame's height, so a resized
+    window reads the same control instead of returning 0 for every size it was
+    not measured on (measured 2026-12-01: the 1920x1140 window returned warm=0
+    and killed two deliveries by name).
+    """
+    try:
+        width, height = frame.size
+    except (AttributeError, TypeError, ValueError):
+        return SURFACE_CONTROL_REGION
+    right = composer_card_right(frame)
+    if right is None:
+        left, top, edge, bottom = SURFACE_CONTROL_REGION
+        sx = width / CALIBRATED_FRAME[0]
+        sy = height / CALIBRATED_FRAME[1]
+        return (round(left * sx), round(top * sy),
+                round(edge * sx), round(bottom * sy))
+    return (max(0, right - 180), round(height * 0.905),
+            max(1, right - 8), round(height * 0.955))
+
+
 def control_warm(frame):
-    """Warm pixels in the composer's control region (0 when geometry differs)."""
-    if frame.size != (1800, 1131):
+    """Warm pixels in the composer's control region, measured per frame."""
+    try:
+        raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
+    except (AttributeError, TypeError, ValueError):
         return 0
-    raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
     return sum(1 for index in range(0, len(raw), 3)
                if raw[index] - raw[index + 2] >= 40
                and raw[index] >= 150 and raw[index + 1] < 140)
@@ -748,7 +997,7 @@ def control_state(frame):
     if warm >= SURFACE_ARROW_MIN_WARM:
         return "arrow", warm
     try:
-        raw = frame.crop(SURFACE_CONTROL_REGION).convert("RGB").tobytes()
+        raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
     except (AttributeError, TypeError, ValueError):
         return "absent", warm
     reds = raw[0::3]
@@ -1022,10 +1271,15 @@ def message_column_right(frame, *, floor=40.0, dominance=3.0, search=(0.45, 0.98
         return width
     top_score, top_x = max(scores)
     competing = [score for score, x in scores if abs(x - top_x) > 3]
-    if top_score < floor:
-        return width
-    if competing and top_score < dominance * max(competing):
-        return width
+    if top_score < floor or (competing and top_score < dominance * max(competing)):
+        # No dominant column edge: with the in-app pane closed the frame's own
+        # width is not the message column, and a send target built on it lands
+        # outside the composer card (measured 2026-12-01 on 1920x1140: the card
+        # ends at 1595 while the frame is 1920). The card's own edge is the
+        # column, and the frame width is only the last resort when no card is
+        # visible at all.
+        measured = composer_card_right(frame)
+        return measured if measured is not None else width
     return top_x
 
 
@@ -1041,27 +1295,32 @@ def send_control_region(column_right, chip_box, *, inset=16, span=71, rise=12, d
 
 
 def composer_text_region(box, size, *, grow_right=420, pad=(12, 14, 12, 34),
-                         card_right=COMPOSER_CARD_RIGHT):
+                         card_right=None):
     """The composer's text row, grown from its prompt line's own box.
 
     The right edge stops at the composer card's own edge: the adjacent pane and
     the client's ad slot live outside it, and a strip that crosses the edge is
     what read 'loginwithbitbuclskills' as composer text (R1, #295 c.7265897201).
+    ``card_right`` is measured on the caller's frame (``composer_card_edge``);
+    the stored constant is only the fallback when no frame was measured.
     """
     left, top, right, bottom = box
     width, height = size
+    edge = COMPOSER_CARD_RIGHT if card_right is None else int(card_right)
     return (max(0, left - pad[0]), max(0, top - pad[1]),
-            min(width, card_right, right + grow_right), min(height, bottom + pad[3]))
+            min(width, edge, right + grow_right), min(height, bottom + pad[3]))
 
 
-def clip_to_card(region, card_right=COMPOSER_CARD_RIGHT):
+def clip_to_card(region, card_right=None):
     """A stored rectangle, clipped to the composer card's own right edge.
 
     Used only where no semantic anchor could be read: even then the sample can
-    never reach the pane or the ad column (R1, #295 c.7265897201).
+    never reach the pane or the ad column (R1, #295 c.7265897201). ``card_right``
+    is the edge measured on the frame; the stored constant is the fallback.
     """
     left, top, right, bottom = region
-    return (left, top, min(right, card_right), bottom)
+    edge = COMPOSER_CARD_RIGHT if card_right is None else int(card_right)
+    return (left, top, min(right, edge), bottom)
 
 
 def input_band_from_anchor(box, size, *, card_right=COMPOSER_CARD_RIGHT,
@@ -1081,16 +1340,26 @@ def input_band_from_anchor(box, size, *, card_right=COMPOSER_CARD_RIGHT,
 
 
 def input_row_band(control_box, size, *, card_right=COMPOSER_CARD_RIGHT,
-                   height=INPUT_ROW_HEIGHT, gap=INPUT_ROW_GAP):
+                   card_top=None, height=INPUT_ROW_HEIGHT, gap=INPUT_ROW_GAP):
     """The input band derived from the composer's control row.
 
     The fallback anchor for a composer whose own prompt line is hidden by a
     draft: the control row is drawn by the app, sits inside the card, and is
     below the Sponsored card, so the band it derives still isolates the input.
+
+    ``card_top`` is the card's own top edge when the frame carried one. With it
+    the band starts inside the card - the input's own text area - instead of a
+    fixed height above the control, which reached 42 px above the card on the
+    live window and sampled the transcript's tail (dyn-7305558847: band top 908,
+    card top 937). Without it the fixed strip is kept, and the read it produces
+    cannot be attributed to the input.
     """
     width, _height = size
     bottom = max(0, int(control_box[1]) - gap)
-    top = max(0, bottom - height)
+    if card_top is None:
+        top = max(0, bottom - height)
+    else:
+        top = max(0, min(int(card_top), bottom))
     return (max(0, COMPOSER[0]), top, min(width, card_right), bottom)
 
 
@@ -1286,6 +1555,85 @@ class LaneTurnBoundary(RuntimeError):
     """
 
 
+SEND_RECEIPT_PREFIX = "send-receipt-"
+
+
+def live_pin():
+    """The pin the executing bytes carry, or "" when these bytes are not the pin.
+
+    Item-12: a receipt is only proof when the stamp it carries is the pin the
+    act ran under. The home that is executing is the pin (the watch installs a
+    verified home per commit and points ``HARNESS_DRIVER_RUNTIME_ROOT`` at it),
+    so the stamp is read from the same bytes - never from a summary.
+    """
+    try:
+        import driver_runtime_home
+    except ImportError:  # the package form used by tests and the watch
+        from . import driver_runtime_home
+
+    roots = [Path(os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT") or ""),
+             Path(__file__).resolve().parent.parent]
+    for root in roots:
+        try:
+            if not root or not root.is_dir():
+                continue
+            pin = driver_runtime_home.read_pin(root)
+            if pin and driver_runtime_home.verify(root, pin)[0]:
+                return str(pin.get("sha") or "").strip()
+        except Exception:
+            continue
+    return ""
+
+
+def send_receipt(*, thread, pin, prompt_sha256, channel, composer_sha256="",
+                 control="", at=None):
+    """The act's own receipt: what was sent, from which pinned bytes, how.
+
+    Item-12 replaces the post-send OCR read-back as the proof of the act. The
+    receipt is written by the send itself, so it exists exactly when the act
+    ran, and it stamps the pin, the thread, the approved prompt's digest and the
+    submit channel - the facts a verifier can check without reading the surface.
+    """
+    return {"thread": str(thread), "pin": str(pin or ""),
+            "prompt_sha256": str(prompt_sha256 or ""),
+            "channel": str(channel or ""),
+            "composer_sha256": str(composer_sha256 or ""),
+            "control": str(control or ""),
+            "at": at or datetime.now(timezone.utc).isoformat()}
+
+
+def verify_send_receipt(record, *, pin, thread, prompt_sha256):
+    """Prove the act from its receipt and stamp; refuse by name otherwise.
+
+    Returns ``(ok, reason)``. A receipt that names no pin, another pin, another
+    thread or another prompt proves a different act than the one claimed, so it
+    is a refusal - never an inference. ``pin`` is the live pin; when it is empty
+    the executing bytes are not the pinned bytes and nothing is proven.
+    """
+    if not isinstance(record, dict) or not record:
+        return False, ("send-receipt-missing: no receipt proves the act; refused "
+                       "(item-12: a claim is never counted on an inferred send)")
+    if not pin:
+        return False, ("send-receipt-pin-unknown: the executing bytes carry no "
+                       "verified pin, so no receipt can be checked against it; refused")
+    stamped = str(record.get("pin") or "")
+    if not stamped:
+        return False, "send-receipt-unstamped: the receipt names no pin; refused"
+    if stamped != str(pin):
+        return False, (f"send-receipt-pin-mismatch: the receipt stamps {stamped[:12]!r} but "
+                       f"the live pin is {str(pin)[:12]!r}; refused")
+    if str(record.get("thread") or "") != str(thread):
+        return False, ("send-receipt-thread-mismatch: the receipt names "
+                       f"{record.get('thread')!r} but this act is {str(thread)!r}; refused")
+    if str(record.get("prompt_sha256") or "") != str(prompt_sha256 or ""):
+        return False, ("send-receipt-prompt-mismatch: the receipt's prompt digest is not "
+                       "the approved prompt; refused")
+    if str(record.get("channel") or "") not in ("arrow", "return-key", "queue"):
+        return False, (f"send-receipt-channel-unknown: {record.get('channel')!r} is not a "
+                       "proven submit channel; refused")
+    return True, ""
+
+
 class UIUnreadable(RuntimeError):
     """The surface could not be verified; terminal, and never a retry.
 
@@ -1422,6 +1770,38 @@ class Dispatch:
                                               "pseudoconsolewindow"}
         return console or title.strip().casefold().endswith("python.exe")
 
+    def probe_control_row(self):
+        """Read the deliver surface once, without input, for a held sensor fault.
+
+        F-HOLD-RELEASE-01. A hold filed as ``ui-unreadable:control-row-unattributed``
+        names a reading, not a permanent state. This probe takes exactly that
+        reading again - ``measure_surface`` on a fresh frame, no click and no
+        type - and answers one question: does the control-row strip still carry
+        text that cannot be attributed to the input? An unattributed row is NOT
+        readable, so ``reads`` is false and the hold stands.
+        """
+        frame = self.frame("probe-surface")
+        reading = self.measure_surface(frame)
+        unattributed = (reading.get("composer") == "occupied"
+                        and reading.get("band_source") == "control-row")
+        verdict = {"check": "control-row-unattributed",
+                   "reads": not unattributed,
+                   "unattributed": bool(unattributed),
+                   "composer": reading.get("composer"),
+                   "band_source": reading.get("band_source"),
+                   "control": reading.get("control"),
+                   "at": datetime.now(timezone.utc).isoformat()}
+        self.audit.append("verification", step_id="probe-surface",
+                          reads=verdict["reads"], composer=verdict["composer"],
+                          band_source=verdict["band_source"])
+        try:
+            (Path(self.output) / "surface.json").write_text(
+                json.dumps(verdict, sort_keys=True), encoding="utf-8")
+        except (OSError, TypeError):
+            pass
+        print(f"Platform state: probe-surface {json.dumps(verdict, sort_keys=True)}")
+        return verdict
+
     def require_foreground(self, attempts=6, timeout=8.0):
         """FreeBuff must hold the foreground; obtain and prove it before giving up.
 
@@ -1441,6 +1821,9 @@ class Dispatch:
             # Name the holder: an unnamed park cannot be resolved from its evidence.
             self.audit.append("escalation", step_id=f"foreground-{attempt}", expected=hwnd,
                               holder=current, holder_detail=self.describe(current))
+            # A standing run never takes the foreground from an owner surface
+            # (the guard is a proof, not a preference); the holder it may
+            # reclaim is a verified transient console.
             if self.standing and not self.transient_holder(current):
                 break
             if not activate_exact(hwnd, self.window.api.foreground):
@@ -1457,7 +1840,12 @@ class Dispatch:
             if time.monotonic() >= deadline:
                 break
         current = self.window.api.foreground()
-        raise RuntimeError(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
+        # F-FOREGROUND-01: measured 2026-12-01T20:53:27Z (identify-scroll-1),
+        # Chrome held the foreground and this raised RuntimeError, which the
+        # runner files as "parked" and the streak reads as a reset. Nothing was
+        # typed and the owner's focus was never taken, so the duty is owed, not
+        # failed: Deferred (rc 75) makes the watch retry on the next still tick.
+        raise Deferred(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
 
     def hold_for_owner(self, step, where):
         """G1: genuine owner input HOLDS the episode; it does not park it.
@@ -1638,6 +2026,41 @@ class Dispatch:
 
             self.composer_renderer = self.with_renderer("composer", hit, type_all)
 
+    def record_send_receipt(self, step):
+        """Item-12: the send writes its own receipt; a standing send needs it.
+
+        Measured 2026-12-01: the standing duty `dyn-7304230745-315608d2` was
+        held on `ui-unreadable:control-row-unattributed` because delivery had to
+        be proven by reading the composer again. The receipt proves the act from
+        the act itself - pin, thread, prompt digest, submit channel - so a send
+        is never counted on a surface that could not be read, and a send that
+        cannot produce a stamped receipt is refused by name instead.
+        """
+        digest = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+        channel = "return-key" if getattr(self, "_arrow_free_submit", False) else "arrow"
+        record = send_receipt(thread=self.thread, pin=live_pin(), prompt_sha256=digest,
+                              channel=channel)
+        self.send_receipt_record = record
+        path = Path(self.output) / f"{SEND_RECEIPT_PREFIX}{self.thread}.json"
+        try:
+            path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                            encoding="utf-8")
+        except (OSError, TypeError) as error:
+            self.audit.append("escalation", step_id=f"{step}-receipt-write",
+                              reason=str(error)[:200])
+            if self.standing:
+                raise RuntimeError(f"send-receipt-unwritable: {error}") from error
+            return record
+        # Verified against the live pin, not against the receipt's own copy: a
+        # receipt that stamps a pin the bytes do not carry proves nothing.
+        ok, why = verify_send_receipt(record, pin=live_pin(), thread=self.thread,
+                                      prompt_sha256=digest)
+        self.audit.append("verification", step_id=f"{step}-send-receipt", ok=ok,
+                          reason=why[:200], pin=record["pin"][:12], channel=channel)
+        if not ok and self.standing:
+            raise RuntimeError(why)
+        return record
+
     def send(self, action, params):
         if params["thread"] != self.thread or params["text"] != self.text:
             raise RuntimeError("the thread or text differs from the approved continuation")
@@ -1664,7 +2087,12 @@ class Dispatch:
             self.audit.append("escalation", step_id="send-window-reanchor",
                               reason="the executor's identity pass outlasted the window; the composer re-read unchanged")
             self.send_deadline = time.monotonic() + 60
-        if getattr(self, "_arrow_free_submit", False):
+        submit_mode = params.get("submit") or "arrow"
+        if submit_mode not in SEND_SUBMIT_MODES:
+            raise RuntimeError(
+                f"unknown submit mode {submit_mode!r}: a send submits with "
+                f"{' or '.join(SEND_SUBMIT_MODES)}")
+        if submit_mode == "return-key":
             # item 12 step 3b: submit with the Return key and verify by the
             # composer reading empty again - the same two facts queue_submit
             # accepts, and the only ones available when the arrow is invisible.
@@ -1722,6 +2150,8 @@ class Dispatch:
         note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
+        if action.name == SEND.name:
+            self.record_send_receipt(step)
 
     def frame(self, step):
         try:
@@ -3150,7 +3580,7 @@ class Dispatch:
                           reason="the candidate row was not on any page when re-walked")
         return False
 
-    def identify_by_content(self, limit=8):
+    def identify_by_content(self, limit=8, deadline=None):
         """Pick the lane whose own transcript carries the marker the order names.
 
         BigEnergyCo has five sessions that all open with its name, so the name
@@ -3161,9 +3591,21 @@ class Dispatch:
         markers = LANE_MARKERS.get(self.thread, ())
         if not markers:
             return False
+        # F-SEARCH-BIND-01: bind the row already on screen first, and never
+        # spend a page past the phase's remaining budget. Measured 2026-12-01
+        # 20:14:54Z (liveness-20261201-200513-0d7e2f37): this walk read 18
+        # unrelated rows a page and scrolled until the 480 s phase budget died.
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         frame = self.scroll_sidebar_to_top()
         seen, hits = [], []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the markers were read")
+                return False
             try:
                 frame, rows = self.settled_roster(f"content-{page}", SIDEBAR, attempts=4)
             except RuntimeError as error:
@@ -3252,7 +3694,7 @@ class Dispatch:
             frame = self.frame(f"pick-{page}-after")
         return False
 
-    def identify_by_route(self, limit=8):
+    def identify_by_route(self, limit=8, deadline=None):
         """Open candidate sessions until the app's own route names the pinned thread.
 
         Configured session names are ours; the app's are not always the same
@@ -3262,6 +3704,12 @@ class Dispatch:
         opening its candidates and reading what the app says it opened.
         """
         wanted = self._norm(self.session_name)
+        # F-SEARCH-BIND-01: same visible-row-first bind and bounded walk as
+        # identify_by_content (see its docstring for the measured failure).
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         # Opening a candidate types nothing, so this stays available in the
         # select phase; the callers (search and select) are the ones that run
         # before a draft exists, and send never calls it.
@@ -3269,6 +3717,10 @@ class Dispatch:
         frame = self.scroll_sidebar_to_top()
         seen = []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the lane was bound")
+                return False
             try:
                 frame, rows = self.settled_roster(f"identify-{page}", SIDEBAR, attempts=3)
             except RuntimeError as error:
@@ -3476,6 +3928,19 @@ class Dispatch:
         self.require_foreground()
         if self.thread == VISION_THREAD and self.standing:
             self.open_vision_seat()
+            return
+        # Search must try the row already visible before the top-reset can move
+        # it offscreen. The shared bind uses the scoped census and selection
+        # proof; only a proven selection ends search here. A miss continues into
+        # the existing census/fallback paths, which may see rows below the fold.
+        try:
+            visible = self._bind_visible_lane_row()
+        except ForegroundLost:
+            raise
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="search-visible-bind", reason=str(error))
+            visible = None
+        if visible:
             return
         # Each claim starts from whatever the previous one left behind. Measured
         # 2026-11-27 (dyn-7227021046): the prior run had scrolled the list deep,
@@ -4014,12 +4479,20 @@ class Dispatch:
         because a rectangle read off one layout is exactly what sampled the ad
         (measured 2026-11-29/30; #295 c.7265897201).
 
-        Returns ``(band, source)``; raises ``UIUnreadable('input-unlocated')``.
+        Returns ``(band, source, attributed)``; raises
+        ``UIUnreadable('input-unlocated')``. ``attributed`` says whether the band
+        provably is the input's own text area. A prompt-line band is, because the
+        app drew its prompt inside it. A control-row band is only when the card's
+        own top edge was measured on this frame, so the band starts inside the
+        card instead of in the transcript above it - the difference between a
+        real draft being named and being refused as unattributable prose.
         """
+        edge = composer_card_edge(frame)
+        card_top = None
         hit = self.prompt_hit(frame, step=f"{step}-prompt")
         if hit is not None:
-            band = input_band_from_anchor(hit["box"], frame.size)
-            source = "prompt-line"
+            band = input_band_from_anchor(hit["box"], frame.size, card_right=edge)
+            source, attributed = "prompt-line", True
         else:
             chip = self.locate_chip(frame)
             if chip is None:
@@ -4029,11 +4502,15 @@ class Dispatch:
                     "prompt line nor its control row was readable on this frame, so "
                     "the input was not read and no stored rectangle was used",
                     refusal_class="MISREAD")
-            band = input_row_band(chip[1], frame.size)
+            card_top = composer_card_top(frame, chip[1][1], card_right=edge)
+            band = input_row_band(chip[1], frame.size, card_right=edge,
+                                  card_top=card_top)
             source = "control-row"
+            attributed = card_top is not None
         self.audit.append("verification", step_id="composer-input-located",
-                          band=list(band), source=source)
-        return band, source
+                          band=list(band), source=source,
+                          attributed=attributed, card_top=card_top)
+        return band, source, attributed
 
     def input_text_region(self, frame, step="composer-input"):
         """The input's band on this frame, card-clipped when it cannot be located.
@@ -4043,9 +4520,10 @@ class Dispatch:
         recorded so the miss is named rather than silent.
         """
         try:
-            region, source = self.locate_input_band(frame, step=step)
+            region, source, _attributed = self.locate_input_band(
+                frame, step=step)
         except UIUnreadable as error:
-            region, source = clip_to_card(COMPOSER_TEXT), "unlocated"
+            region, source = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame)), "unlocated"
             self.audit.append("escalation", step_id=f"{step}-unlocated",
                               reason=str(error)[:200])
         self.composer_text_region = region
@@ -4110,11 +4588,13 @@ class Dispatch:
         # Sponsored card on a layout it had not been measured on (R1, #295
         # c.7265897201). The band is now derived from the input's own anchor.
         locate_error = ""
+        attributed = False
         try:
-            band, band_source = self.locate_input_band(frame)
+            band, band_source, attributed = self.locate_input_band(frame)
             input_located = True
         except UIUnreadable as error:
-            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW), "unlocated"
+            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW,
+                                            composer_card_edge(frame)), "unlocated"
             input_located = False
             locate_error = str(error)[:200]
             self.audit.append("escalation", step_id="surface-input-unlocated",
@@ -4148,6 +4628,7 @@ class Dispatch:
         reading = surface_reading(frame, text, digest=digest, control=control)
         reading["band"] = list(band)
         reading["band_source"] = band_source
+        reading["band_attributed"] = bool(attributed)
         reading["input_located"] = input_located
         reading["locate_error"] = locate_error
         reading["ocr_error"] = error
@@ -4217,7 +4698,8 @@ class Dispatch:
                     "rectangle that includes the client's ad slot",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
-                if reading.get("band_source") == "control-row":
+                if (reading.get("band_source") == "control-row"
+                        and not reading.get("band_attributed")):
                     # R19 (#295): the control-row band is a fixed strip, not
                     # the input's own line - it can hold the transcript's tail
                     # (measured 2026-11-30, dyn-7287174198: the lane's own
@@ -4226,6 +4708,10 @@ class Dispatch:
                     # retry class, never as a foreign draft: parking the
                     # delivery on unattributed prose starved the fleet, and
                     # clearing against it acts on a composer that is empty.
+                    # When the card's own top edge was measured, the band starts
+                    # inside the card and the text provably is the input's, so
+                    # that read is attributed instead: a real draft is named
+                    # (composer-not-empty) and preserved, never "unattributed".
                     raise self._surface_fault(
                         "control-row-unattributed", reading, probes, budget,
                         "the control-row strip read text that cannot be "
@@ -4379,6 +4865,7 @@ class Dispatch:
         finally:
             self.require_empty_surface = False
             self.queue_ok = False
+            self._arrow_free_submit = False
 
     def own_draft_visible(self, frame=None):
         """Does the input hold a window of this dispatch's own approved text?"""
@@ -4597,7 +5084,8 @@ class Dispatch:
             return None
         box = hit["box"]
         point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
-        region = composer_text_region(box, frame.size)
+        region = composer_text_region(box, frame.size,
+                                      card_right=composer_card_edge(frame))
         self.audit.append("verification", step_id="composer-prompt-located",
                           box=list(box), region=list(region))
         return point, region
@@ -4672,6 +5160,11 @@ class Dispatch:
             if matched:
                 self.audit.append("verification", step_id="active-session-id", exact_id=matched[0],
                                   exposed=sessions[:8])
+                # The route is the app's own statement of the open session, so
+                # it is also the strongest thing to record: the next claim then
+                # resolves this lane by registry UUID even if the store cannot
+                # be read (item 12 step 1, #295).
+                record_session_uuid(self.thread, matched[0], source="dispatch-route")
                 return
             self.audit.append("escalation", step_id="active-session-id", exposed=sessions[:8],
                               reason="no exposed route is the pinned thread; trying the selection")
@@ -4708,6 +5201,28 @@ class Dispatch:
                                   pinned_uuid=derived_uuid)
                 return
             if self.identity_by_continuation():
+                return
+            # Item 12 step 1 (#295): the lane's registry entry IS its address.
+            # A dead accessibility tree and an unreadable selection ring are not
+            # evidence of the wrong session, and refusing on them left SCM-A held
+            # with "the exact pinned session route is required" while its registry
+            # entry agreed with the pinned UUID.
+            recorded = recorded_session_uuid(self.thread)
+            # One rule, applied consistently (#295 route cure): the registry's
+            # session of record was written from the app's own evidence at a
+            # verified binding, and bind_duty_session already accepts it when the
+            # live read is unavailable - "the registry's session ... stands
+            # unchanged". This check demanded a SECOND source that also agreed, so
+            # a lane whose app store could not be read this cycle was refused with
+            # its registry entry sitting right there: measured 2026-12-01,
+            # dyn-7266941551, SCM-A held on "the exact pinned session route is
+            # required" while its registry entry was intact. A live read that
+            # DISAGREES still holds - that is rotation - and no address is invented.
+            if recorded and (not derived_uuid or recorded == str(derived_uuid).lower()):
+                self.audit.append("verification", step_id="active-session-id",
+                                  route_fallback="registry-session-of-record",
+                                  thread=self.thread, project=self.project,
+                                  pinned_uuid=derived_uuid)
                 return
             raise RuntimeError("the exact pinned session route is required for this standing dispatch")
         if not sessions and (getattr(self, "post_send", False)
@@ -5261,16 +5776,34 @@ class Dispatch:
             return None
         box = hits[0]["box"]
         point = [round((box[0] + box[2]) / 2), round((box[1] + box[3]) / 2)]
-        region = composer_text_region(box, frame.size)
+        region = composer_text_region(box, frame.size,
+                                      card_right=composer_card_edge(frame))
         self.audit.append("verification", step_id="composer-staged-located",
                           box=list(box), region=list(region))
         return point, region
 
     def send_region(self, frame):
-        """The Send control's own region on this frame, or the stored one."""
+        """The Send control's own region: the card's end on this frame.
+
+        The column edge is measured (``message_column_right`` falls back to the
+        card's own edge when the pane is closed), so the target can never be
+        built outside the card - measured 2026-12-01, the full-width fallback put
+        it at 1849 on a 1920 window whose card ends at 1595.
+        """
         located = self.locate_chip(frame)
         if located is None:
-            return SEND_CONTROL
+            # No chip to hang the row on: the card's own edge is the only
+            # measurement, and a frame that cannot be measured (a stub, a closed
+            # window) keeps the stored control instead of guessing one from the
+            # frame's width.
+            right = composer_card_right(frame)
+            if right is None:
+                return SEND_CONTROL
+            region = send_control_region(right, (0, control_region(frame)[1]))
+            self.audit.append("verification", step_id="send-control-region",
+                              region=list(region),
+                              source="the card edge without a model chip")
+            return region
         region = send_control_region(message_column_right(frame), located[1])
         self.audit.append("verification", step_id="send-control-region",
                           region=list(region), source="the composer's control row")
@@ -5551,6 +6084,41 @@ class Dispatch:
         self.audit.append("verification", step_id="deferred-send", target=self.thread,
                           reason=why)
 
+    def send_arrow_point(self, frame, region, *, arrow_free=False):
+        """The send arrow's own point, or None when the submit is the Return key.
+
+        The arrow's own pixels answer this, and they answer it exactly: the
+        outline is located in the send control's own region. Asking a model
+        first parked a staged, identity-verified draft on a 0.31 guess
+        (measured 2026-11-27, dyn-7229043019), which is the same defect the
+        composer routes already cured. The model is asked only when there is no
+        outline to measure at all.
+
+        ``arrow_free`` is item 12 step 3b (#295): the preflight accepted the
+        surface with the control unreadable (warm=0 on two duties at once,
+        measured 2026-12-01), so the submission is the Return key and the arrow
+        is evidence, never a condition. Demanding the outline here made an
+        arrow-free receipt unreachable - every send still ended on "the verified
+        Send button outline could not be located".
+        """
+        if arrow_free:
+            self.audit.append("verification", step_id="send-arrow-skipped",
+                              region=list(region),
+                              reason="the arrow-free preflight accepted this surface")
+            return None
+        point = _send_arrow_bbox(frame, region=region)
+        if point is None:
+            self.yes("verify-send-arrow", frame,
+                     "Does this image show a white button containing a black upward arrow?",
+                     region=region)
+            point = _send_arrow_bbox(frame, region=region)
+            if point is None:
+                raise RuntimeError("the verified Send button outline could not be located")
+        else:
+            self.audit.append("verification", step_id="send-arrow-outline",
+                              point=list(point)[:2], source="the send control's own pixels")
+        return point
+
     def send_draft(self):
         pointer = self.text == DISK_POINTER
         operation = "steer" if pointer else "send"
@@ -5598,17 +6166,9 @@ class Dispatch:
         # (measured 2026-11-27, dyn-7229043019), which is the same defect the
         # composer routes already cured. The model is asked only when there is no
         # outline to measure at all.
-        point = _send_arrow_bbox(frame, region=region)
-        if point is None:
-            self.yes("verify-send-arrow", frame,
-                     "Does this image show a white button containing a black upward arrow?",
-                     region=region)
-            point = _send_arrow_bbox(frame, region=region)
-            if point is None:
-                raise RuntimeError("the verified Send button outline could not be located")
-        else:
-            self.audit.append("verification", step_id="send-arrow-outline",
-                              point=list(point)[:2], source="the send control's own pixels")
+        point = self.send_arrow_point(
+            frame, region,
+            arrow_free=bool(getattr(self, "_arrow_free_submit", False)))
         if pointer:
             control = f"{self.label} queue arrow"
             send_text = self.text
@@ -5618,8 +6178,13 @@ class Dispatch:
         else:
             control = f"{self.label} Send (up arrow)"
             send_text = self.text
+        # The send runs in its own child process, so the preflight's flag does
+        # not travel with it: the submit mode is part of the approved parameters
+        # instead of instance state, and every send names one.
         params = {"thread": self.thread, "text": send_text, "control": control,
-                  "point": point, "size": list(frame.size)}
+                  "point": point, "size": list(frame.size),
+                  "submit": ("return-key" if getattr(self, "_arrow_free_submit", False)
+                             else "arrow")}
         self.require_foreground()
         if self.thread in BURN_SESSIONS or self.thread == SCM_THREAD:
             # Identity, not the route alone: a dead accessibility tree must not
@@ -5803,7 +6368,7 @@ class Dispatch:
         # R1: the input's own band, anchored on the app's prompt line when it is
         # readable and on its control row when a draft hides it. The stored
         # rectangle is only ever the card-clipped fallback, never the read.
-        input_region = clip_to_card(COMPOSER_TEXT)
+        input_region = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame))
         if located is not None:
             point, self.composer_text_region = located
             input_region = self.composer_text_region
@@ -5815,7 +6380,8 @@ class Dispatch:
             input_region = self.input_text_region(frame, "composer-input")
             banner_lines = self.read_lines("composer-expired-banner", frame, EXPIRED_BANNER_REGION)
             staged_lines = self.read_lines("composer-staged-mission", frame,
-                                           clip_to_card((640, 745, 1530, 1048)))
+                                           clip_to_card((640, 745, 1530, 1048),
+                                                        composer_card_edge(frame)))
             if expired_with_staged_mission(banner_lines, staged_lines):
                 self.audit.append("verification", step_id="composer-expired-staged-mission",
                                   source="exact OCR, not a model choice")
@@ -6001,8 +6567,6 @@ class Dispatch:
         claim a duty mid-turn (22:14:52Z), fail the deliver window and arm the
         runner every ~10 s. The cue is now read where the composer puts it.
         """
-        if frame.size != (1800, 1131):
-            raise RuntimeError("unsupported frame geometry for the running-turn cue")
         # Measured 2026-11-30: a running turn paints 1231 warm pixels here and
         # an idle send arrow 219. The old 120 threshold counted the arrow, so
         # an idle lane read as mid-turn; that misread is what STATUS 35/36
@@ -6161,6 +6725,7 @@ def main():
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
                                            "send", "deliver", "lane-liveness",
+                                           "probe-surface",
                                            "steer-prepare", "steer-send", "observe-running",
                                            "vision-resume", "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
@@ -6250,6 +6815,11 @@ def main():
                                        queue_when_busy=args.queue_when_busy)
         elif args.phase == "lane-liveness":
             print(f"Platform state: lane-liveness {json.dumps(dispatch.probe_liveness())}")
+        elif args.phase == "probe-surface":
+            # F-HOLD-RELEASE-01: a fresh read of the surface a held sensor
+            # fault named. Read-only by construction: the probe clicks and
+            # types nothing, and writes its verdict to surface.json.
+            dispatch.probe_control_row()
         elif args.phase == "prepare":
             # The old refusal for SCMessenger's composer is gone: prepare now
             # proves the composer route and reads the draft back, and send

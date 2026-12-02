@@ -19,6 +19,7 @@ from pathlib import Path
 
 from driver_core.audit import AuditLog
 
+from . import claim_receipt
 from . import driver_runtime_home
 from . import driver_state_store
 from . import freebuff_queue
@@ -2014,6 +2015,97 @@ def clear_duty_hold(state_dir, item):
     return True
 
 
+SENSOR_HOLD_PREFIX = "ui-unreadable:"
+
+
+def _record_hold_probe(state_dir, item, check, reading, detail):
+    """Keep every probe's verdict on disk: a release without a recorded probe
+    reading would be a fabricated clean."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    record = {"item": item, "check": check, "detail": str(detail)[:200],
+              "reading": reading if isinstance(reading, dict) else None,
+              "at": _utc_stamp(datetime.now(timezone.utc))}
+    name = f"hold-probe-{item}-{stamp}.json"
+    try:
+        (Path(state_dir) / name).write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    checkpoint(name, record)
+    return record
+
+
+def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
+    """F-HOLD-RELEASE-01: re-probe a sensor-class hold and release it only if
+    the named reading now reads.
+
+    Measured 2026-12-01: `dyn-7304230745-315608d2` sat "terminal HELD
+    (ui-unreadable:control-row-unattributed)" for 17 re-observations across an
+    idle, unblocked machine, and `dyn-7304665092-9ecc3453" held on
+    "bind:no session of record" for 22 - a hold whose only exits were a session
+    rotation or an owner revocation, so a sensor fault froze the lane forever.
+
+    The probe is a fresh, read-only phase child that takes exactly the named
+    reading again. Release requires all of: a fresh `surface.json`, `reads`
+    true, and a band that is not the unattributed control row - an unattributed
+    row is never readable, so the hold stands.
+    """
+    fingerprint = str((hold or {}).get("fingerprint") or "")
+    if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
+        return False
+    check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    out = Path(state_dir) / item
+    # The phase child's evidence dir is <item>/<phase>; the probe writes its
+    # verdict there (measured 22:20:40Z: reading <item>/surface.json found
+    # nothing while the child had written <item>/probe-surface/surface.json).
+    surface = out / "probe-surface" / "surface.json"
+    started = time.time()
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        surface.unlink(missing_ok=True)
+        run_phases(out, thread, AuditLog(out / "probe.jsonl"), ("probe-surface",),
+                   standing=True, timeout=timeout)
+    except (OSError, RuntimeError, UncertainDriverExit) as error:
+        _record_hold_probe(state_dir, item, check, None, f"probe failed: {error}")
+        return False
+    try:
+        reading = json.loads(surface.read_text(encoding="utf-8"))
+        fresh = surface.stat().st_mtime >= started - 2
+    except (OSError, ValueError, TypeError):
+        _record_hold_probe(state_dir, item, check, None, "the probe wrote no surface.json")
+        return False
+    _record_hold_probe(state_dir, item, check, reading,
+                       "fresh probe" if fresh else "the probe file predates this probe")
+    if not fresh or reading.get("reads") is not True \
+            or reading.get("band_source") == "control-row":
+        return False
+    clear_duty_hold(Path(state_dir), item)
+    issue_comment(
+        f"Hold released / `{item}` (`{thread}`): a fresh probe of `{check}` reads "
+        f"(composer={reading.get('composer')!r}, band_source={reading.get('band_source')!r}); "
+        "the duty is claimable again and the probe is recorded in hold-probe-*.json.")
+    return True
+
+
+def sensor_hold_from_refusal(reason):
+    """The hold a store refusal names, as a hold record, when it is sensor-class.
+
+    R3 put a terminal hold in the store as well as on disk, so a duty can be
+    refused with "terminal HELD (ui-unreadable:...)" while no ``hold-*.json``
+    marker exists. Measured 2026-12-01T22:01:10Z: `dyn-7304230745-315608d2`
+    reached 29 refusals with no probe, because the release path only looked at
+    the marker file.
+    """
+    text = str(reason or "")
+    marker = "terminal HELD ("
+    if marker not in text:
+        return {}
+    inner = text.split(marker, 1)[1].rsplit(")", 1)[0].strip()
+    if not inner.startswith(SENSOR_HOLD_PREFIX):
+        return {}
+    return {"fingerprint": inner}
+
+
 def poll_sleep_violations(known, *, limit=3):
     """File every capped in-turn wait once, from the guard's own marker.
 
@@ -2299,11 +2391,22 @@ def clear_lane_holds(state_dir, lane):
 
 
 def session_registry_path():
-    """Where this host records each lane's current session of record."""
+    """Where this host records each lane's current session of record.
+
+    With a pinned runtime home this is that home's parent. Without one the
+    watch runs from a checkout, where ``runtime_root().parent`` is the
+    repository's parent directory and the registry silently read as empty
+    (measured 2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``
+    while the installed registry held three lanes). The installed watch home is
+    stable from every process, and the environment override still wins.
+    """
     override = os.environ.get("HARNESS_SESSION_REGISTRY")
     if override:
         return Path(override)
-    return runtime_root().parent / "session-registry.json"
+    pinned = os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT", "").strip()
+    if pinned:
+        return Path(pinned).parent / "session-registry.json"
+    return DEFAULT_CONTROL_PATH.parent / "session-registry.json"
 
 
 def session_of_record(lane):
@@ -2396,7 +2499,15 @@ def bind_duty_session(lane, *, dispatch=None):
         # of rotation, but it is also not a verification. Say which it is.
         return recorded, ("the app's local store could not be read this claim; "
                           f"the registry's session {recorded[:8]} stands unchanged")
-    return "", "no session of record could be verified for this lane"
+    # Nothing is known yet - not a rotation, not a conflict. Item 12 step 1
+    # (#295) resolves identity by registry UUID, and the only component that can
+    # prove one from the app is the dispatch: it verifies the open session
+    # before it types and records it, so this claim proceeds unbound and the
+    # next one resolves. Holding here deadlocked every lane the local store had
+    # not seen yet (measured 2026-11-30: Lane 2 held with "no session of record"
+    # while it was open and running).
+    return "", ("unbound-first-binding: nothing is recorded for this lane yet; "
+                "the dispatch proves the open session before it types and records it")
 
 
 def duty_lanes_pending(state_dir):
@@ -2834,8 +2945,12 @@ def _claim_launch(parsed, known, state_dir):
             issue_comment(f"Vision watch #{cid} / launch `{project}` not claimed: "
                           f"{claimed_why}. No input was sent.")
         return False
-    checkpoint(f"claim-{item}.json",
-               {"dispatch": cid, "project": project, "sha256": parsed["digest"]})
+    # Item 13: the receipt names the pin the launch will execute, read from the
+    # home this tick runs, so a launch claim is provable without a status read.
+    launch_claim = claim_receipt.receipt(cid, parsed["thread"], parsed["digest"],
+                                         home=runtime_root(), slug=slug)
+    launch_claim["project"] = project
+    checkpoint(f"claim-{item}.json", launch_claim)
     if isinstance(known, set):
         known.add(f"claim-{item}.json")
     issue_comment(
@@ -3389,6 +3504,26 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         # than typing a second continuation over the same stop.
         released = clear_lane_holds(state_dir, lane)
         if released:
+            # F-BIND-SESSION-01: a duty is announced claimable only for a lane
+            # that can bind a session of record right now. Measured 2026-12-01:
+            # 20:02:33Z this path yielded `9ecc3453` ("1 held duty(ies) are
+            # claimable again") and the claim at 20:05:07Z refused with "no
+            # session of record could be verified for this lane" -- the
+            # announcement was the claimable gate, and it never ran the one
+            # check the claim gate needs. Bind first; an unbound lane surfaces
+            # as blocked-by-bind with the named reason instead.
+            bound_uuid, bind_detail = bind_duty_session(lane)
+            if not bound_uuid:
+                for duty_id in sorted(released):
+                    hold_duty(state_dir, str(duty_id), str(duty_id), lane,
+                              f"blocked-by-bind: {bind_detail}",
+                              fingerprint=f"bind:{bind_detail}")
+                issue_comment(
+                    f"Vision standing restart / `{lane}`: {len(released)} duty(ies) "
+                    f"stay held -- blocked-by-bind ({bind_detail}). The lane has no "
+                    "session of record, so every claim would be refused; the duty "
+                    "is owed, not claimable, until the lane is bound.")
+                return "blocked-unbound"
             stamp = now.strftime("%Y%m%d-%H%M%S")
             checkpoint(f"hold-released-{stamp}-{lane}.json", {
                 "rule": "standing-liveness", "thread": lane, "state": "released",
@@ -3566,7 +3701,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # and the hold and send nothing. A turn-class hold moves at the
             # boundary (above); an unverifiable surface moves by a rotation, a
             # release at the control surface, or a revocation (above).
-            continue
+            # F-HOLD-RELEASE-01: a sensor-class hold also moves when the reading
+            # it named reads again - re-probed here, on this still tick, and
+            # released only from a fresh recording that actually reads.
+            if release_sensor_hold_if_reads(state_dir, item, thread, hold):
+                hold = {}
+            else:
+                continue
         # A deferral receipt is not a delivery: the re-arm marker keeps the
         # duty owed, so the at-most-once receipt check must not read it as
         # spoken for.
@@ -3641,27 +3782,55 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 f"dispositioned {_utc_stamp(datetime.now(timezone.utc))})")
             return True
         age_s = _age_seconds(parsed, now)
-        if not desktop_idle():
-            if age_s > 300:
-                report_stale_pickup(known, cid, thread, age_s, "waiting for owner desktop idle")
-            heartbeat(known, "waiting for owner desktop idle", current_evidence())
-            return "deferred"
+        # Mode (d): an external foreground lock (a security prompt, another
+        # app's modal) keeps the one-shot claim unspent; nothing is claimed and
+        # nothing is typed until it clears.
         blocker = foreground_blocker()
         if blocker is not None:
             report_foreground_blocked(known, cid, thread, blocker)
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
             return "deferred"
+        # F-DESKTOP-IDLE-01: measured 2026-12-01T21:04:38Z, duty #7263199512 /
+        # `315608d2` was "unclaimed after 170017s (>300s) while waiting for
+        # owner desktop idle". The claim is a GitHub ack plus a lease stamp and
+        # types nothing, so the desktop is never consulted before it: take the
+        # lease first, then hold only the input phase.
         # R3: the store's lease is the claim. A terminal HELD or another
         # claimant's live lease refuses here, before the claim file exists.
         claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
+        if not claimed_ok:
+            # F-HOLD-RELEASE-01: the hold may live only in the store (R3), with
+            # no marker file. If the refusal names a sensor-class reading, probe
+            # it and retry the claim once when the fresh read reads.
+            store_hold = sensor_hold_from_refusal(claimed_why)
+            if store_hold and release_sensor_hold_if_reads(state_dir, item, thread, store_hold):
+                claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
         if not claimed_ok:
             if refusal_first:
                 issue_comment(
                     f"Vision watch #{cid} / `{thread}` not claimed: {claimed_why}. "
                     "No input was sent; the duty's state is in the C1 store.")
             continue
-        checkpoint(claim, {"dispatch": cid, "thread": thread, "sha256": parsed["digest"]})
+        if not desktop_idle():
+            # The lease was taken, so the claim is proven on this pin; the
+            # input waits. Release it so the next still tick re-claims instead
+            # of stranding the duty on an at-most-once claim file that was
+            # never written.
+            store_outcome(lease, item, "deferred", cid=cid, thread=thread,
+                          detail="desktop busy: lease released, no input sent")
+            if age_s > 300:
+                report_stale_pickup(known, cid, thread, age_s,
+                                    "waiting for owner desktop idle")
+            heartbeat(known, "claimed; waiting for owner desktop idle", current_evidence())
+            return "deferred"
+        # R4 + item 13: adoption runs BEFORE the receipt is written, so the
+        # receipt names the home the phases will actually execute. Written after
+        # adoption, the receipt can never describe a pin that changed under it.
+        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True, exclude=item)
+        claim_record = claim_receipt.receipt(cid, thread, parsed["digest"],
+                                             home=runtime_root())
+        checkpoint(claim, claim_record)
         if isinstance(known, set):
             known.add(claim)
         # Pickup discipline (oversight 7157864331): ACK ON CLAIM, as an
@@ -3679,12 +3848,37 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         issue_comment(
             f"Vision watch ack #{cid} / `{thread}`: claimed {_utc_stamp(claimed_at)} "
             f"(filed {parsed.get('filed_at') or 'unknown'}); executing now.")
+        # Item 13 gate: read the receipt back from the ledger and verify it
+        # against a fresh read of the executing home. A claim that cannot prove
+        # its pin - unstamped, unknown, or stale - is refused by name here,
+        # before any input exists, and the lease is released so the duty is not
+        # stranded on an unprovable claim.
+        live = claim_receipt.pin_of(runtime_root())
+        try:
+            written = read_checkpoint(claim)
+        except (RuntimeError, ValueError):
+            written = {}
+        stamped_ok, stamped_why, stamped_detail = claim_receipt.verify(written, live)
+        if not stamped_ok:
+            store_outcome(lease, item, "held", cid=cid, thread=thread,
+                          detail=f"{stamped_why}: {stamped_detail}")
+            parked_name = f"parked-{item}-{stamped_why}.json"
+            checkpoint(parked_name, {"dispatch": cid, "thread": thread,
+                                     "state": f"parked: {stamped_why}",
+                                     "detail": stamped_detail,
+                                     "live_pin": live})
+            if isinstance(known, set):
+                known.add(parked_name)
+            issue_comment(
+                f"Vision watch #{cid} / `{thread}` refused before input: "
+                f"{stamped_why} - {stamped_detail}. No input was sent; the claim "
+                "receipt could not prove the pin it was taken on.")
+            return True
         out = state_dir / item
         # Per claim, not only per process: a home installed while this tick
         # holds the lock must be the one the phase child executes.
         # R4: adoption at this claim is allowed, because this tick owns the
         # lease; any OTHER live lease freezes the pin for this tick.
-        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True, exclude=item)
         # A repeat of a hold that is already filed is silence, not a filing.
         silent = False
         try:
@@ -3702,6 +3896,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 "prompt_file": prompt["file"],
                 "prompt_lane": prompt["lane"],
                 "prompt_source": prompt.get("source") or "registry",
+                # Item 13: the runner verifies this stamp against its own home
+                # before it touches the desktop, so a stale or stripped pin
+                # stops the execution rather than being discovered afterwards.
+                "pin": claim_record.get("pin") or {},
             }
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
@@ -3734,8 +3932,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             runner_executes = duty_runner_executes(marker) or (
                 parsed.get("kind") == "launch-duty"
                 and delivery_already_failed(out, state_dir, item, since=since))
+            rotated = binding_detail.startswith("the lane's session of record rotated")
             if (not runner_executes and parsed.get("kind") == "launch-duty"
-                    and not bound):
+                    and not bound and rotated):
                 _hold, first = hold_duty(state_dir, item, cid, thread, binding_detail,
                                          fingerprint=f"bind:{binding_detail}",
                                          claim=claim)

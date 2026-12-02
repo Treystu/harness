@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -35,6 +36,10 @@ from scripts import windows_freebuff_t4 as census
 from scripts import windows_freebuff_watch as watch
 from scripts.windows_freebuff_dispatch import Dispatch
 
+#: The real item-13 verifier, before the module-level stub replaces it for the
+#: claim-flow fixtures whose fake ledger carries no pinned receipt.
+_REAL_VERIFY = watch.claim_receipt.verify
+
 def setUpModule():
     """The suite never reads the live composer.
 
@@ -42,14 +47,25 @@ def setUpModule():
     lane happened to be mid-turn made ten unrelated tests defer instead of
     claiming, so their result depended on the desktop, not on the code. Tests
     that exercise the gate patch it themselves with True.
+
+    Item 13's verifier is stubbed for this module's claim-flow tests, whose fake
+    ledger has no pinned receipt to read back; the cure keeps its own suite in
+    ``test_claim_receipt`` (12 cases, including the by-name refusals) and the
+    end-to-end refusal is pinned below by
+    ``test_an_unstamped_claim_receipt_is_refused_before_input``, which restores
+    the real verifier.
     """
-    global _LANE_IDLE
+    global _LANE_IDLE, _CLAIM_VERIFY
     _LANE_IDLE = patch.object(watch, "lane_in_turn", lambda: False)
     _LANE_IDLE.start()
+    _CLAIM_VERIFY = patch.object(watch.claim_receipt, "verify",
+                                 lambda record, live: (True, "", ""))
+    _CLAIM_VERIFY.start()
 
 
 def tearDownModule():
     _LANE_IDLE.stop()
+    _CLAIM_VERIFY.stop()
 
 
 
@@ -1567,9 +1583,27 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         d2.identity_by_continuation = Mock(return_value=False)
         d2.audit = Mock()
         d2.phase = "send"
-        with self.assertRaisesRegex(RuntimeError, "exact pinned session route"):
-            d2.verify_session_identity()
-        d2.navigate_by_session_list.assert_not_called()
+        # Item 12 step 1 (#295): the send phase never re-opens the lane, but the
+        # lane's registry entry can resolve it. A registry that names a different
+        # session is not evidence, so the named refusal still stands.
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder) / "session-registry.json"
+            registry.write_text(json.dumps({
+                dispatch.SCM_THREAD: {
+                    "lane": dispatch.SCM_THREAD,
+                    "uuid": dispatch.PINNED_UUIDS[dispatch.SCM_THREAD]}}),
+                encoding="utf-8")
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(registry)}):
+                d2.verify_session_identity()
+            d2.navigate_by_session_list.assert_not_called()
+            registry.write_text(json.dumps({
+                dispatch.SCM_THREAD: {"lane": dispatch.SCM_THREAD,
+                                     "uuid": "deadbeef-0000-4000-8000-000000000000"}}),
+                encoding="utf-8")
+            d2.selected_exact_session = Mock(return_value=False)
+            with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(registry)}):
+                with self.assertRaisesRegex(RuntimeError, "exact pinned session route"):
+                    d2.verify_session_identity()
 
         d3 = object.__new__(Dispatch)
         d3.text = "continue in full"
@@ -2034,7 +2068,9 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
                     patch.object(runner, "observe_bystander", return_value=runner.BYSTANDER_IDLE), \
                     patch.object(runner, "run_phases", return_value=True), \
                     patch.object(runner, "activate_exact", return_value=True), \
-                    patch.object(runner, "publish", return_value=["https://example.test/e"]):
+                    patch.object(runner, "publish", return_value=["https://example.test/e"]), \
+                    patch.object(runner.claim_receipt, "gate",
+                                 lambda pin, home=None: (True, "", "")):
                 rc = runner.execute(out, "dyn-7158410813-0d7e2f37", {
                     "thread": "0d7e2f37",
                     "dispatch": 7158410813,
@@ -2774,15 +2810,64 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertRegex(verdict[0], r", completed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
         self.assertIn("ack-dyn-996001-315608d2.json", saved)
+
         result = saved["result-dyn-996001-315608d2.json"]
         self.assertEqual(result["filed_at"], "2026-11-28T05:58:00Z")
         iso_stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
-        self.assertRegex(result["claimed_at"], iso_stamp)
         self.assertRegex(result["completed_at"], iso_stamp)
         # The stamps are wall-clock at claim; only the shape is asserted here.
         self.assertIsInstance(result["pickup_seconds"], int)
         self.assertGreaterEqual(result["pickup_seconds"], 0)
-        self.assertEqual(result["execution_seconds"], 0)
+        # Wall-clock seconds, so sub-second work can cross a second boundary
+        # (this assertion was exact and flaked 2 runs in 3 on 2026-12-01). The
+        # shape is the contract: seconds, not a stall.
+        self.assertIn(result["execution_seconds"], (0, 1))
+        self.assertRegex(result["claimed_at"], iso_stamp)
+
+    def test_an_unstamped_claim_receipt_is_refused_before_input(self):
+        """Item 13: a claim that cannot prove its pin is refused by name, never run.
+
+        Measured 2026-12-02 on ``dyn-7270029324-f90f01e9``: the claim executed
+        with a receipt of ``{dispatch, thread, sha256, at}`` and no pin, so it
+        could not be proven against the live pin. The refusal lands before any
+        input exists, and the receipt is read back from the ledger - not trusted
+        from memory - so a park or a false-idle surface read cannot launder it.
+        """
+        now = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
+        comment = {
+            "id": 996002,
+            "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-11-28T05:58:00Z",
+            "body": "RESTART DISPATCH\nLane: Lane 1\nAction for the runner: \"continue in full\"",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, "Lane 1")
+            write = Mock()
+            posted = Mock()
+            execute = Mock(return_value=0)
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                 patch.object(watch, "api", return_value=[comment]), \
+                 patch.object(watch, "guard_approval", Mock()), \
+                 patch.object(watch, "desktop_idle", lambda: True), \
+                 patch.object(watch, "foreground_blocker", return_value=None), \
+                 patch.object(watch, "checkpoint", write), \
+                 patch.object(watch, "issue_comment", posted), \
+                 patch.object(watch, "advance_cursor", Mock()), \
+                 patch.object(watch, "read_checkpoint",
+                              lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
+                 patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                 runtime_present(), \
+                 patch.object(watch, "execute", execute):
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+        execute.assert_not_called()
+        refusals = [call.args[0] for call in posted.call_args_list
+                    if call.args and "refused before input" in call.args[0]]
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("claim-receipt-unstamped", refusals[0])
+        self.assertIn("No input was sent", refusals[0])
+        saved = {call.args[0]: call.args[1] for call in write.call_args_list}
+        self.assertIn("parked-dyn-996002-315608d2-claim-receipt-unstamped.json", saved)
 
 
 class ActivityGuardAttributionTests(unittest.TestCase):
@@ -3684,3 +3769,184 @@ class StoreClaimGateWiringTests(unittest.TestCase):
                 ok, _why, _first, lease = watch.store_claim("dyn-1-lane", 1, "lane")
                 self.assertTrue(ok)
                 self.assertEqual(lease.sha, "0" * 40)
+
+
+class BindBeforeClaimableTests(unittest.TestCase):
+    """F-BIND-SESSION-01: an unbound lane is never announced claimable.
+
+    Measured 2026-12-01: at 20:02:33Z the standing restart yielded `9ecc3453`
+    ("its turn ended and 1 held duty(ies) are claimable again"), and the claim
+    at 20:05:07Z refused with "bind:no session of record could be verified for
+    this lane" -- `bind_duty_session` had neither a live nor a recorded UUID.
+    A lane that cannot bind must surface the duty as blocked-by-bind, never a
+    claimable that dies at the claim gate.
+    """
+
+    def _run(self):
+        from scripts import windows_freebuff_watch as watch
+        comments, holds = [], []
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "local_control_state",
+                                 return_value={"enabled": True, "watched_lanes": ("9ecc3453",)}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"9ecc3453": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "clear_lane_holds",
+                                 return_value=["dyn-7304665092"]), \
+                    patch.object(watch, "bind_duty_session",
+                                 return_value=("", "no session of record could be verified for this lane")) as bind, \
+                    patch.object(watch, "hold_duty",
+                                 side_effect=lambda *a, **k: holds.append(a[1])), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "_monitor_enabled", return_value=False):
+                result = watch.poll_lane_liveness_restarts((), now=datetime.now(timezone.utc))
+        return result, comments, holds, bind
+
+    def test_an_unbindable_lane_is_held_by_bind_not_announced(self):
+        result, comments, holds, bind = self._run()
+        self.assertEqual(result, "blocked-unbound")
+        self.assertTrue(bind.called)
+        self.assertEqual(holds, ["dyn-7304665092"])
+        joined = " ".join(comments)
+        self.assertNotIn("claimable again", joined)
+        self.assertIn("blocked-by-bind", joined)
+        self.assertIn("9ecc3453", joined)
+
+
+class ClaimBeforeDesktopIdleTests(unittest.TestCase):
+    """F-DESKTOP-IDLE-01: a claim never waits for the owner's desktop.
+
+    Measured 2026-12-01T21:04:38Z: "Vision watch 7093801996 pickup SLA ALERT on
+    #7263199512 / `315608d2`: unclaimed after 170017s (>300s) while waiting for
+    owner desktop idle." A claim is a GitHub ack plus a lease stamp and types
+    nothing, so a busy desktop must hold only the input phase.
+    """
+
+    DISPATCH = {
+        "id": 7263199512, "user": {"id": None},
+        "created_at": "2026-12-01T20:40:00Z",
+        "body": ("RESTART DISPATCH — Lane 1, episode L1-STOP-1099\n"
+                 'Runner action requested: restart with "continue in full".\n'),
+    }
+
+    def test_the_lease_is_taken_before_the_desktop_is_asked_anything(self):
+        from scripts import windows_freebuff_watch as watch
+        now = datetime(2026, 12, 1, 21, 4, tzinfo=timezone.utc)
+        dispatch = dict(self.DISPATCH)
+        dispatch["user"] = {"id": watch.OWNER_ID}
+        claimed, comments = [], []
+
+        def _claim(*args, **kwargs):
+            claimed.append(args)
+            return True, "", False, object()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "api", return_value=[dispatch]), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "execute", Mock()) as execute, \
+                    patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "require_driver_runtime", Mock()), \
+                    patch.object(watch, "lane_prompt", return_value=(
+                        {"text": "continue in full", "sha256": "x", "file": "f",
+                         "lane": "315608d2", "source": "registry"}, False)), \
+                    patch.object(watch, "lane_in_turn", return_value=False), \
+                    patch.object(watch, "heartbeat", Mock()), \
+                    patch.object(watch, "report_stale_pickup", Mock()), \
+                    patch.object(watch, "store_outcome", Mock()), \
+                    patch.object(watch, "store_claim", side_effect=_claim):
+                result = watch.poll_dynamic_dispatches(set(), now=now)
+        self.assertTrue(claimed, "the lease must be taken before desktop_idle is consulted")
+        self.assertEqual(result, "deferred")
+        execute.assert_not_called()
+        self.assertFalse(any("executing now" in text for text in comments),
+                         "a deferred duty never acks as executing")
+
+
+class SensorHoldReleaseTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a sensor-class hold moves when its reading reads.
+
+    Captured records (2026-12-01): "terminal HELD (ui-unreadable:
+    control-row-unattributed)" observed 17x for `dyn-7304230745-315608d2` and
+    "terminal HELD (bind:no session of record could be verified for this lane)"
+    22x for `dyn-7304665092-9ecc3453`, while the machine was idle and unblocked
+    and the same duty had been "unclaimed for 170017 s while waiting for owner
+    desktop idle". Release requires a fresh probe that reads; an unattributed
+    control row holds, and a bind-class hold is never touched here.
+    """
+
+    ITEM = "dyn-7304230745-315608d2"
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+
+            def _probe(out, thread, audit, phases, **kwargs):
+                target = Path(out) / "probe-surface"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+                released = watch.release_sensor_hold_if_reads(
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+            stored = list(state_dir.glob(f"hold-probe-{item}-*.json"))
+            recorded = json.loads(stored[0].read_text(encoding="utf-8")) if stored else None
+        return released, clear, probe, recorded
+
+    def test_a_fresh_probe_that_reads_releases_the_hold(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True, "composer": "empty", "band_source": "lane"})
+        self.assertTrue(released)
+        self.assertTrue(probe.called)
+        clear.assert_called_once()
+        self.assertTrue(recorded["reading"]["reads"])
+
+    def test_an_unattributed_row_keeps_the_hold(self):
+        released, clear, _probe, recorded = self._run(
+            {"reads": False, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+        self.assertFalse(recorded["reading"]["reads"])
+
+    def test_a_reading_that_still_calls_the_row_attributed_is_not_readable(self):
+        released, clear, _probe, _recorded = self._run(
+            {"reads": True, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+
+    def test_a_bind_class_hold_is_never_probed(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True}, fingerprint="bind:no session of record could be verified for this lane")
+        self.assertFalse(released)
+        probe.assert_not_called()
+        clear.assert_not_called()
+        self.assertIsNone(recorded)
+
+    def test_a_store_only_sensor_hold_is_named_and_probed(self):
+        from scripts import windows_freebuff_watch as watch
+        # R3 keeps a terminal hold in the store too, so the refusal is the only
+        # record when no hold-*.json marker exists (measured 22:01:10Z, 29x).
+        hold = watch.sensor_hold_from_refusal(
+            "terminal HELD (ui-unreadable:control-row-unattributed)")
+        self.assertEqual(hold.get("fingerprint"), "ui-unreadable:control-row-unattributed")
+        self.assertEqual(watch.sensor_hold_from_refusal("terminal HELD (bind:no session of record)"), {})
+        self.assertEqual(watch.sensor_hold_from_refusal("a live claim held by another claimant"), {})

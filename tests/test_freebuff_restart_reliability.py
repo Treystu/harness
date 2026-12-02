@@ -577,13 +577,22 @@ class SessionOfRecordTests(unittest.TestCase):
             self.assertEqual(bound[:8], "aaaa1111")
             self.assertIn("registry", detail)
 
-    def test_no_session_evidence_anywhere_holds_rather_than_guesses(self):
+    def test_no_session_evidence_anywhere_is_a_first_binding_not_a_hold(self):
+        """Item 12 step 1 (#295): an unknown lane resolves, it does not deadlock.
+
+        Lane 2 ``9ecc3453`` held with "no session of record" while it was open
+        and running (2026-11-30 08:16Z) because the watch demanded a UUID it had
+        no way to prove. Nothing is bound here, so nothing is guessed: the
+        claim proceeds and the dispatch - the only component that can prove the
+        open session - records the UUID the next claim resolves.
+        """
         with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
                 patch.object(watch, "checkpoint"), \
                 patch.object(watch, "lookup_local_session_uuid", return_value=None):
             bound, detail = watch.bind_duty_session("315608d2", dispatch=7)
             self.assertEqual(bound, "")
-            self.assertIn("no session of record", detail)
+            self.assertTrue(detail.startswith("unbound-first-binding"), detail)
+            self.assertNotIn("no session of record", detail)
 
 
 class LaneLivenessRestartTests(unittest.TestCase):
