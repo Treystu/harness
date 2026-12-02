@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #953 — fix(driver): bind Disk Audit from the app own selection, not only a visible heading
+Head SHA: 093c7c4ea99fb8d26943edc9e1ccc14d9f6a7a36
+Parent: 596931afd0bd2124a735fac42cf6939c69af2008
+Touched suite: tests/test_freebuff_navigation.py (modified, +93)
+
+Head: 204 passed.
+Parent (tests-only patch applied): 3 failed, 201 passed.
+Failing at parent: FreebuffSessionWalkAndDispatchFixTests::test_disk_audit_bind_walks_to_the_selection_before_refusing; ::test_disk_audit_binds_its_open_lane_when_the_heading_is_out_of_frame; ::test_disk_audit_refusal_names_every_reading_and_sends_nothing.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

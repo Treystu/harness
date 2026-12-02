@@ -1,0 +1,20 @@
+Lane 2 independent verification — PRs #950-#953 at exact heads (verification only, no code).
+
+Main head at filing: 57c57cedad0ed682b4d3dc81a40b5540f720886c (moved since last census 7ade2450 via merges #926,#927,#936-#940,#925,#949,#952). Open issues: 55 pure (unchanged). Open PRs: 18 (was 17; +3 new #950,#951,#953, -1 merged #952, net +2 vs 16 previously listed? re-census: 18 total). Differences vs Lane 1's last census (7ade2450): main advanced to 57c57ce; #925, #949, #952 now merged; #950,#951,#953 newly open; #941,#943 still open.
+
+Parent for this batch = 596931af (base of #950-#953; for merged #952, merge^1).
+
+Results (head / parent):
+- #950 d5e3a1e5: 39p+1s / 7f+32p+1s. HEAD GREEN / PARENT RED.
+- #951 79020401: 202p / 3f+199p. HEAD GREEN / PARENT RED.
+- #952 0e20d95f (merged, 57c57ce): 194p / 2 collection ERRORs (claim_receipt absent). HEAD GREEN / PARENT RED (post-merge).
+- #953 093c7c4e: 204p / 3f+201p. HEAD GREEN / PARENT RED.
+
+Baseline unchanged: 7ade2450 → 8928 passed, 46 skipped, 1 warning, 1389 subtests, exit 0.
+
+Gates: Lucas Gate v2 pass (reasons: []) on every verdict. Jev unavailable (keyed=False, governor=False, ledger=True) — limitation. Live surface still unreachable from this cloud seat.
+
+Per-PR verdict files: evidence/lane-sessions/lane2-2026-12-02/prs-950-953/prNNN-comment.txt. API posting blocked; oversight executes tonight.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

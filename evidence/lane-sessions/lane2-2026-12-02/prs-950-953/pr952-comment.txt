@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head (post-merge).
+
+PR #952 — fix(driver): the claim proves the pin it was taken on (item 13)
+State: MERGED (merge commit 57c57cedad0ed682b4d3dc81a40b5540f720886c = current main, merged 2026-12-02T11:44:08Z).
+Head SHA (cure): 0e20d95f32470838064f14f7a033736f3446b20f
+Parent (pre-cure, merge^1): 596931afd0bd2124a735fac42cf6939c69af2008
+Touched suites: tests/test_claim_receipt.py (added), tests/test_freebuff_watch.py (modified)
+
+Head: 194 passed.
+Parent (tests-only patch applied): 2 collection ERRORs — ImportError cannot import 'claim_receipt' from scripts (added by this PR); AttributeError module 'scripts.windows_freebuff_watch' has no attribute 'claim_receipt'.
+
+Verdict: HEAD GREEN / PARENT RED (collection-level; feature module absent at parent). Post-merge landing verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #950 — fix(driver): the tick refuses an unmerged HEAD instead of pinning it
+Head SHA: d5e3a1e5ffdaad64aa0e402a28f1002c3de2cb71
+Parent: 596931afd0bd2124a735fac42cf6939c69af2008
+Touched suite: tests/test_laptop_driver_ctl.py (modified)
+
+Head: 39 passed, 1 skipped.
+Parent (tests-only patch applied): 7 failed, 32 passed, 1 skipped.
+Failing at parent: UnpublishedHeadTests (3 named) + 4.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.

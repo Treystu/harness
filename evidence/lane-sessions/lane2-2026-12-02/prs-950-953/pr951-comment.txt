@@ -1,0 +1,15 @@
+Lane 2 independent verification at exact head.
+
+PR #951 — fix(driver): the selection refusal names the census it read
+Head SHA: 79020401e1a968f9715de8074ae84021074a472c
+Parent: 596931afd0bd2124a735fac42cf6939c69af2008
+Touched suite: tests/test_freebuff_navigation.py (modified, +59)
+
+Head: 202 passed.
+Parent (tests-only patch applied): 3 failed, 199 passed.
+Failing at parent: FreebuffSessionWalkAndDispatchFixTests::test_an_unreadable_census_is_named_as_unreadable; ::test_the_exact_selection_probe_records_what_it_saw; ::test_the_selection_refusal_names_the_census_it_read.
+
+Verdict: HEAD GREEN / PARENT RED. Cure verified at exact head.
+
+Lucas Gate v2: pass (reasons: []).
+Jev: unavailable (keyed=False, governor=False, ledger=True) — limitation.
