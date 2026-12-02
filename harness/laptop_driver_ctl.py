@@ -1004,8 +1004,10 @@ def driver_watch_status() -> dict:
     running_record = tick_state in ("running_tick", "running") and tick.get("exit_code") is None
     tick_alive = _pid_alive(tick.get("pid")) if (running_record and tick.get("pid")) else None
     tick_dead = tick_alive is False
-    if enabled and tick_dead:
-        # A dead pid with a running record is not health: name it, never report it.
+    if enabled and not paused and tick_dead:
+        # A dead pid with a running record is not health: name it, never report
+        # it. A pause is the owner's act and outranks the tick record; the
+        # detail still names the dead pid, so the pause does not hide it.
         effective = "tick-died"
     return {
         "state": effective,

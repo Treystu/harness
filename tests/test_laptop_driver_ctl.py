@@ -502,6 +502,66 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class DeadTickNegativeControlTests(unittest.TestCase):
+    """The dead-tick reader must not over-report: only a live watch's running
+    record with a dead pid is a dead tick.
+
+    These are the negative controls #963 carried; they are rebased onto the
+    merged-cure vocabulary (``tick_alive``/``status_detail``) so the behaviour
+    survives the supersede.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-dead-tick-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "logs" / "driver-watch.log"),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def _write(self, enabled, paused, tick):
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": enabled, "paused": paused}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps(tick), encoding="utf-8")
+
+    def test_a_paused_watch_keeps_its_own_state_and_names_the_dead_pid(self):
+        """The owner's pause is the state; the dead pid is detail, not a verdict.
+
+        Measured 2026-12-02: #958's reader promotes a dead running record to
+        ``tick-died`` even while paused, overriding the pause. The pause is the
+        owner's act and must win; the detail still names the pid.
+        """
+        self._write(True, True, {"state": "running_tick", "enabled": True,
+                                 "pid": 999999, "exit_code": None})
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "paused")
+        self.assertIs(status["tick_alive"], False)
+        self.assertIn("pid 999999", status["status_detail"])
+
+    def test_a_settled_tick_with_a_dead_pid_is_not_a_dead_tick(self):
+        self._write(True, False, {"state": "done", "enabled": True,
+                                  "pid": 999999, "exit_code": 0})
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "done")
+        self.assertIsNone(status["tick_alive"])
+        self.assertEqual(status["status_detail"], "")
+
+    def test_a_running_tick_with_no_pid_is_unproven_not_dead(self):
+        self._write(True, False, {"state": "running_tick", "enabled": True,
+                                  "pid": None, "exit_code": None})
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "running_tick")
+        self.assertIsNone(status["tick_alive"])
+        self.assertEqual(status["status_detail"], "")
+
+
 class WedgedTickReapTests(unittest.TestCase):
     """R8: a tick that outlives its envelope is reaped and named, never healthy.
 
