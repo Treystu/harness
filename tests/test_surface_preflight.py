@@ -1,0 +1,814 @@
+"""Surface integrity before any send: the two captured failures, and the accept path.
+
+Fixtures are the readings measured on the pinned parser's own OCR path against
+the two frames the deliver phase captured while it reached
+``clear-foreign-composer``:
+
+* 2026-11-30T00:55:16Z  attempts/dyn-7263199512-315608d2-2026-11-30T005412Z
+* 2026-11-30T01:00:42Z  attempts/dyn-7263199512-315608d2-2026-11-30T010042Z
+
+Both are running turns (warm=1231). The "foreign text" the clear refused
+("Log in with Bitbucket Cloud", "Protected by reCAPTCHA") is the adjacent
+in-app browser pane, read because the composer band was never clipped: the
+column-edge detector fell back to the full 1800 px width. The idle send arrow
+paints 219 warm pixels, and the old running rule counted 120, so an idle lane
+read as mid-turn too.
+"""
+import itertools
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+
+from scripts import windows_freebuff_dispatch as dispatch
+
+PANE_TEXT = (
+    "Mission pass 1 O Stop mission ning 48:31 Plan Mission Skills Build "
+    "DeepSeek V4.1 Flash Efficient Local O Log in with GitHub "
+    "Log in with Bitbucket Cloud By logging in or signing up, you are "
+    "our SaaS Agreement and Privacy Policy Protected by reCAPTCHA."
+)
+IDLE_TEXT = ""  # the composer's own row on both captures read blank
+
+
+def frame_with_warm(count):
+    image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+    left, top, right, bottom = dispatch.SURFACE_CONTROL_REGION
+    if count:
+        draw = ImageDraw.Draw(image)
+        # A block of exactly `count` warm pixels at the control position.
+        side = int(count ** 0.5)
+        draw.rectangle([left + 40, top + 20, left + 40 + side, top + 20 + side],
+                       fill=(226, 98, 40))
+    return image
+
+
+class CapturedSurfaceTests(unittest.TestCase):
+    def test_a_running_turn_is_refused_by_name(self):
+        reading = dispatch.surface_reading(frame_with_warm(1231), PANE_TEXT,
+                                           digest="d" * 64)
+        self.assertEqual(reading["control"], "running")
+        self.assertEqual(reading["composer"], "pane-bleed")
+        self.assertIn("bitbucket", reading["pane"])
+
+    def test_the_idle_arrow_is_not_a_running_turn(self):
+        # 219 warm pixels is the send arrow; the old 120 threshold counted it.
+        arrow = frame_with_warm(219)
+        self.assertFalse(dispatch.Dispatch.stop_visible(arrow))
+        state, warm = dispatch.control_state(arrow)
+        self.assertEqual(state, "arrow")
+        self.assertGreaterEqual(warm, 200)
+        square = frame_with_warm(1231)
+        self.assertTrue(dispatch.Dispatch.stop_visible(square))
+        state, warm = dispatch.control_state(square)
+        self.assertEqual(state, "running")
+        self.assertGreaterEqual(warm, 1000)
+
+    def test_pane_text_never_reads_as_composer_text(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), PANE_TEXT)
+        self.assertEqual(reading["composer"], "pane-bleed")
+        self.assertNotEqual(reading["composer"], "occupied")
+
+    def test_an_empty_row_with_a_placeholder_is_empty(self):
+        reading = dispatch.surface_reading(
+            frame_with_warm(219), "Ask Freebuff... Use / for commands, @ for files")
+        self.assertEqual(reading["composer"], "empty")
+        self.assertIsNotNone(reading["placeholder"])
+
+    def test_an_app_running_marker_is_a_running_lane(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), "O Stop mission")
+        self.assertEqual(reading["composer"], "lane-running")
+
+    def test_real_composer_text_is_occupied(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+        self.assertEqual(reading["composer"], "occupied")
+
+
+class ComposerClearPassTests(unittest.TestCase):
+    """The clear must empty the editor it actually faces, not a fixed burst."""
+
+    def _instance(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.label = "lane"
+        instance.composer_renderer = 11
+        instance.renderer_alive = lambda handle: True
+        instance.user = Mock()
+        instance.user.PostMessageW.return_value = True
+        return instance
+
+    def test_a_draft_longer_than_one_burst_is_cleared_in_passes(self):
+        """Measured 11:17Z on 73d281c8: 320 backspaces left a 700-char draft's
+        tail, and the clear refused a composer it could have emptied."""
+        instance = self._instance()
+        instance._CLEAR_BACKSPACES = 4
+        instance._clear_readback = Mock(side_effect=[
+            (False, "-ead 2:12:19\"). Change not", None),
+            (True, "", "Ask Freebuff... Use / for commands, @ for files")])
+        instance.clear_composer("own-draft-clear", {"control": "lane composer"})
+        cleared = [c.kwargs for c in instance.audit.append.call_args_list
+                   if c.kwargs.get("step_id") == "composer-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(cleared[0]["passes"], 2)
+        self.assertEqual(cleared[0]["characters"], 8)
+        self.assertEqual(instance.user.PostMessageW.call_count, 24)
+
+    def test_a_draft_that_survives_every_pass_still_refuses_by_name(self):
+        instance = self._instance()
+        instance._CLEAR_BACKSPACES = 4
+        instance._CLEAR_PASSES = 3
+        instance._clear_readback = Mock(return_value=(False, "still there", None))
+        instance._dismiss_with_keys = Mock()
+        with self.assertRaises(RuntimeError) as caught:
+            instance.clear_composer("own-draft-clear", {"control": "lane composer"})
+        self.assertIn("composer-clear-refused", str(caught.exception))
+        steps = [c.kwargs.get("step_id") for c in instance.audit.append.call_args_list]
+        self.assertNotIn("composer-cleared", steps)
+
+
+class PreflightRefusalTests(unittest.TestCase):
+    def _instance(self, folder, readings):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: frame_with_warm(1231)
+        queue = list(readings)
+        instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
+        instance.prepare_draft = Mock(side_effect=AssertionError("prepared on a bad surface"))
+        instance.send_draft = Mock(side_effect=AssertionError("sent on a bad surface"))
+        # No leftover draft on these surfaces: the own-draft probe reads an
+        # empty input band and finds nothing of its own to adopt.
+        instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
+        instance.read_lines = Mock(return_value=[])
+        return instance
+
+    def _running(self):
+        reading = dispatch.surface_reading(frame_with_warm(1231), PANE_TEXT)
+        reading["row_sha256"] = "row"
+        return reading
+
+    def _arrow(self, row="row", text=""):
+        reading = dispatch.surface_reading(frame_with_warm(219), text)
+        reading["row_sha256"] = row
+        return reading
+
+    def test_each_captured_timestamp_refuses_within_two_probes(self):
+        for stamp in ("2026-11-30T00:55:16Z", "2026-11-30T01:00:42Z"):
+            with tempfile.TemporaryDirectory() as folder:
+                instance = self._instance(folder, [self._running()])
+                with self.assertRaises(dispatch.UIUnreadable) as caught:
+                    instance.surface_preflight(budget=20.0, poll=0)
+                error = caught.exception
+                self.assertEqual(error.check, "lane-in-turn", stamp)
+                receipt = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt["fault"], "UI_UNREADABLE")
+                self.assertEqual(receipt["check"], "lane-in-turn")
+                self.assertLessEqual(receipt["probes"], 2, stamp)
+                self.assertLessEqual(receipt["budget_seconds"], 20.0)
+                self.assertGreaterEqual(receipt["observed"]["warm"], 1000, stamp)
+                instance.prepare_draft.assert_not_called()
+
+    def test_a_verified_empty_surface_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._arrow(), self._arrow()])
+            instance.prepare_draft = Mock()
+            instance.send_draft = Mock()
+            instance.deliver_when_free(wait_seconds=5, poll=0)
+            instance.prepare_draft.assert_called_once()
+            instance.send_draft.assert_called_once()
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified")
+            self.assertEqual(receipt["reading"]["control"], "arrow")
+
+    def _turn(self):
+        """A running turn with the composer row blank (no pane text in the band)."""
+        reading = dispatch.surface_reading(frame_with_warm(1231), "")
+        reading["row_sha256"] = "row"
+        return reading
+
+    def test_a_launch_duty_waits_the_turn_out_and_sends_at_the_boundary(self):
+        """The gate receipt on #295 (c.7264792576) authorises this wait.
+
+        `deliver_when_free` used to clamp its window to the 20 s probe budget and
+        refuse the first `running` read, so the duty never reached the boundary
+        (every attempt: probes 1, 3 s). Waiting is not accepting: the send still
+        needs the arrow, an empty row and a row that repeats.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(
+                folder, [self._turn(), self._turn(),
+                         self._arrow(), self._arrow()])
+            instance.prepare_draft = Mock()
+            instance.send_draft = Mock()
+            instance.deliver_when_free(wait_seconds=5, poll=0)
+            instance.prepare_draft.assert_called_once()
+            instance.send_draft.assert_called_once()
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified")
+            self.assertEqual(receipt["probes"], 4)
+            self.assertEqual(receipt["reading"]["control"], "arrow")
+
+    def test_the_boundary_wait_is_bounded_and_never_accepts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.5, poll=0, await_boundary=True)
+            self.assertEqual(caught.exception.check, "lane-in-turn")
+            instance.prepare_draft.assert_not_called()
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["fault"], "UI_UNREADABLE")
+            self.assertEqual(record["check"], "lane-in-turn")
+            # It waited the turn out rather than refusing the first read.
+            self.assertGreater(record["probes"], 1)
+
+    def test_a_launch_duty_still_refuses_an_occupied_composer_at_once(self):
+        """Only the turn is waited out; every other refusal stays decisive."""
+        with tempfile.TemporaryDirectory() as folder:
+            reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+            reading["row_sha256"] = "row"
+            instance = self._instance(folder, [reading])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=5.0, poll=0, await_boundary=True)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["probes"], 1)
+
+    def test_a_launch_duty_queues_when_the_turn_outlasts_the_window(self):
+        """The queue half of #295 c.7264792576: a long turn is not a wall.
+
+        Measured 09:33Z on efca1b38: lane 1 in one long turn refused every
+        launch duty (``lane-in-turn``, warm=1231, waited 300 s) and the duty
+        re-armed forever. A verified-empty composer inside the card's column,
+        with the control painting the running state and the row repeating, is
+        the app's queue state; the send is the Return key, not the stop disc.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn(), self._turn()])
+            instance.prepare_draft = Mock()
+            instance.queue_submit = Mock(return_value={"state": "queued"})
+            instance.send_draft = Mock(side_effect=AssertionError("clicked the stop disc"))
+            instance.deliver_when_free(wait_seconds=5, poll=0, queue_when_busy=True)
+            instance.prepare_draft.assert_called_once()
+            instance.queue_submit.assert_called_once()
+            instance.send_draft.assert_not_called()
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified-queue")
+            self.assertEqual(receipt["reading"]["control"], "running")
+            self.assertEqual(receipt["reading"]["composer"], "empty")
+
+    def test_a_queue_submit_is_accepted_only_when_the_composer_empties(self):
+        with tempfile.TemporaryDirectory() as folder:
+            occupied = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            occupied["row_sha256"] = "row"
+            queued = self._turn()
+            instance = self._instance(folder, [occupied, queued])
+            instance.clear_composer = Mock()
+            with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()):
+                outcome = instance.queue_submit()
+            self.assertEqual(outcome["state"], "queued")
+            instance.clear_composer.assert_not_called()
+
+    def test_a_refused_queue_clears_the_draft_and_names_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            first["row_sha256"] = "row"
+            kept = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
+            kept["row_sha256"] = "row"
+            instance = self._instance(folder, [first, kept])
+            instance.clear_composer = Mock()
+            with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()), \
+                    patch.object(dispatch.time, "sleep", return_value=None), \
+                    patch.object(dispatch.time, "monotonic", side_effect=[0, 0, 99]):
+                with self.assertRaises(dispatch.UIUnreadable) as caught:
+                    instance.queue_submit()
+            self.assertEqual(caught.exception.check, "queue-refused")
+            instance.clear_composer.assert_called_once()
+
+    def test_the_queue_receipt_outranks_a_model_guess_about_the_editor(self):
+        """Measured 09:55Z on d91e9cee: the badge question answered 0.1 and parked
+        the duty after the anchored band had already read the editor empty twice."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.queue_ok = True
+        instance.scoped_input = True
+        instance.standing = False
+        instance.text = "DELIVERY-PROOF x"
+        instance.label = "Lane 1"
+        instance.recovering = True
+        instance.reestablish_if_reloaded = Mock()
+        class _Frame:
+            size = (1800, 1131)
+
+        instance.settle_view = Mock(return_value=_Frame())
+        instance.frame = Mock(return_value=_Frame())
+        instance.verify_lane = Mock()
+        instance.verify_tier = Mock()
+        instance.turn_running = Mock(return_value=True)
+        instance.locate_placeholder = Mock(return_value=None)
+        instance.input_text_region = Mock(return_value=(630, 900, 1265, 1010))
+        instance.read_lines = Mock(return_value=[])
+        instance.expired_with_staged_mission = Mock(return_value=False)
+        instance.composer_written_route = Mock(return_value=None)
+        instance.yes = Mock(side_effect=AssertionError("asked the model about a badge"))
+        instance.locate_exact_text = Mock(return_value=[700, 950])
+        instance.act = Mock()
+        instance.verify_draft = Mock()
+        with patch.object(dispatch.time, "sleep", return_value=None):
+            instance.prepare_draft()
+        instance.yes.assert_not_called()
+        steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
+        self.assertIn("composer-empty-primary", steps)
+        focus = [call for call in instance.act.call_args_list
+                 if call.args and call.args[0] == "focus-verified-composer"]
+        self.assertEqual(focus[0].args[2]["point"], [700, 950])
+
+    def test_a_scrolled_draft_is_read_by_its_visible_window(self):
+        """Measured 10:10Z on 07c3d979: the editor held the prompt and showed its
+        tail; the whole-text ratio refused it and parked a delivered duty."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 4a8f2c61 - post exactly one comment on issue 295 "
+                "in Treystu/harness and put two timer reads taken at least 20 "
+                "seconds apart each quoting the session remaining value")
+        visible = "at least 20 seconds apart each quoting the session remaining value"
+        instance.read_lines = Mock(return_value=[visible])
+        self.assertTrue(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+        instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
+        self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+
+    def test_a_garbled_middle_window_is_read_as_the_draft(self):
+        """Measured 17:36Z on a3069ca0 (DELIVERY-PROOF-12, deliver.jsonl):
+        the typed draft's retry read was a middle window with one OCR
+        garble inside it ('timerread11436hangenothingelse' for
+        'timer read 1: 14:36', 'timer read 2: 14:14'). Change') and its
+        last line clipped by the band, so it was neither an exact window
+        nor the target's tail, and verify_draft refused a draft the
+        cleanup path then identified as this dispatch's own by a
+        50-character run. A shared run of 30+ normalised characters is
+        the same proof at the fidelity the read actually has."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Post exactly one comment on issue #295 in Treystu/harness "
+                "(gh issue comment 295 --repo Treystu/harness --body-file "
+                "<file>). Its first line must be exactly:\n"
+                "DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Below that line put two timer reads taken at least 20 "
+                "seconds apart, each quoting the \"Session remaining\" value "
+                "your session shows (for example: \"timer read 1: 14:36\", "
+                "\"timer read 2: 14:14\"). Change nothing else in the "
+                "repository for this duty and do not open a PR.")
+        instance.read_lines = Mock(return_value=[
+            "your session shows (for example: \"timer read 1: 14:36hange "
+            "nothing else in the repository for this duty and do not"])
+        self.assertTrue(instance.saw_text("read-exact-draft-retry", None, (0, 0, 1, 1), text))
+        steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
+        self.assertIn("read-exact-draft-retry-run-window", steps)
+
+    def test_a_short_run_does_not_verify_a_draft(self):
+        """The run floor is the gate: a reading that shares only a short
+        generic run with the wanted text is not the draft."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        text = ("DELIVERY-PROOF 7c4d2e91-dd6b76bb\n"
+                "Post exactly one comment on issue #295 in Treystu/harness. "
+                "Change nothing else in the repository for this duty and "
+                "do not open a PR.")
+        instance.read_lines = Mock(return_value=[
+            "a note to post exactly one comment when ready, nothing more"])
+        self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
+
+    def test_a_leftover_own_draft_is_cleared_and_a_foreign_one_is_not(self):
+        """Measured 10:22Z on 80951801: duty -03's parked draft made duty -04
+        refuse FOREIGN_TEXT. A window of the approved text is our own draft."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = ("DELIVERY-PROOF 9d1c7e02 - post exactly one comment on "
+                             "issue 295 in Treystu/harness and put two timer reads")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "post exactly one comment on issue 295 in Treystu/harness and put two"])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.act.assert_called_once()
+            self.assertEqual(instance.act.call_args.args[0], "focus-verified-composer")
+            instance.clear_composer.assert_called_once()
+            instance.clear_composer.reset_mock()
+            instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
+            self.assertFalse(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_not_called()
+
+    def test_the_editors_own_word_drops_still_identify_our_draft(self):
+        """Measured 10:36Z on a5316adb: the OCR dropped three words and the exact
+        window test missed the draft it had typed itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = ("DELIVERY-PROOF c73e5f10 - post exactly one comment on "
+                             "issue 295; two timer reads at least 20 seconds apart, "
+                             "each quoting the \"Session remaining\" value your "
+                             "session shows (for example: timer read 1: 12:41)")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                'at least 20 seconds apart, each quoting the "Session session shows '
+                '(for example: "timer read 1: 12:41", "timer read 2: g'])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
+    def test_a_previous_dutys_nonce_marks_its_leftover_draft_as_ours(self):
+        """Measured 11:02Z on 033f0843: duty -03's draft read back garbled past
+        any run test, but its nonce survived, and it is this channel's draft."""
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._turn()])
+            instance.text = "DELIVERY-PROOF e4b8a1c6-033f0843 - post exactly one comment"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                '8f2c61-07c3d979Post exactly one 1: 12:41", "timer read ling else in '
+                                "the repository for this duty and do not open a PR."])
+            self.assertTrue(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
+    def test_a_previous_dutys_prompt_left_in_the_editor_is_its_own_source(self):
+        """Measured 13:47Z on 974af7de: duty -08's prompt stayed in the editor
+        when its send failed and duty -09 refused it as FOREIGN_TEXT, because
+        identity was only ever asked of the current dispatch's text. The runner
+        writes each duty's approved prompt to `prompt.txt`, so the earlier
+        duty's own bytes are the proof that the leftover is channel text."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "DELIVERY-PROOF a17f5c93-73d281c8\nPost exactly one comment on "
+                "issue #295 in Treystu/harness. Change nothing else in the "
+                "repository for this duty and do not open a PR.", encoding="utf-8")
+            deliver = runner / "dyn-7280323808-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
+                             "comment on issue #295 in Treystu/harness.")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=["is duty and do not o"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+            # A window that is in no earlier prompt is still foreign text.
+            instance.read_lines = Mock(return_value=["some other sentence entirely"])
+            self.assertFalse(instance.own_draft_visible())
+
+    def test_a_previous_dutys_garbled_window_is_still_its_own_source(self):
+        """Measured 14:51Z on a3069ca0 (DELIVERY-PROOF-11): the leftover in
+        Lane 1's editor refused as FOREIGN_TEXT although the visible window
+        was the channel's own gate-law text, because OCR garbles the ends of
+        a scrolled window, so the reading is never an exact substring of the
+        earlier prompt - the exact-only test refused the very text the
+        channel typed. The current dispatch's text is judged by a run test
+        for this reason; an earlier duty's text earns the same standard."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "GATE RECEIPT - Lucas Gate first, then Jev, receipt recorded "
+                "before execution; a PASS executes without asking. Post "
+                "exactly one comment on issue #295.", encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
+                             "comment on issue #295 in Treystu/harness.")
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "decision packets recorded before execution; a pass executes "
+                "without asking; a fail"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+            instance.clear_own_draft()
+            instance.clear_composer.assert_called_once()
+
+    def test_a_previous_duty_beyond_the_old_window_is_still_found(self):
+        """The source duty rotates out of a five-folder corpus within one
+        busy hour of duties and restarts; the search covers the day's runs,
+        so an older leftover is still identified as channel text."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7270000001-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "Continue the burndown from the next unfinished item and "
+                "file STATUS at every turn boundary.", encoding="utf-8")
+            for index in range(8):
+                newer = runner / f"dyn-727000001{index}-315608d2"
+                newer.mkdir()
+                (newer / "prompt.txt").write_text(
+                    f"Unrelated duty number {index} about other work entirely.",
+                    encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = "DELIVERY-PROOF b33f1d42-974af7de short"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "from the next unfinished item and file STATUS"])
+            self.assertTrue(instance.own_draft_visible())
+            steps = [call.kwargs.get("step_id")
+                     for call in instance.audit.append.call_args_list]
+            self.assertIn("own-draft-prior-duty", steps)
+
+    def test_a_short_shared_phrase_does_not_identify_a_draft_as_ours(self):
+        """The run floor is the gate: prose that merely shares a short
+        generic phrase with an earlier duty's prompt is still foreign text
+        and is never cleared on that evidence."""
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Path(folder)
+            old = runner / "dyn-7276756070-315608d2"
+            old.mkdir()
+            (old / "prompt.txt").write_text(
+                "Post exactly one comment on issue #295 in Treystu/harness. "
+                "Change nothing else in the repository for this duty.",
+                encoding="utf-8")
+            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
+            deliver.mkdir(parents=True)
+            instance = self._instance(str(deliver), [self._turn()])
+            instance.text = "DELIVERY-PROOF b33f1d42-974af7de short"
+            instance.clear_composer = Mock()
+            instance.act = Mock()
+            instance.standing = ""
+            instance.read_lines = Mock(return_value=[
+                "please post exactly one comment when you can, thanks so much"])
+            self.assertFalse(instance.own_draft_visible())
+            instance.clear_own_draft()
+            instance.clear_composer.assert_not_called()
+
+
+
+
+    def test_one_empty_frame_is_not_a_surface(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first = frame_with_warm(219)
+            second = frame_with_warm(219).copy()
+            second.putpixel((700, 1000), (0, 0, 0))
+            frames = itertools.cycle([first, second])
+            instance = self._instance(folder, [self._arrow("row")])
+            instance.frame = lambda step: next(frames)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "surface-unstable")
+            instance.prepare_draft.assert_not_called()
+
+    def test_an_absent_control_on_an_empty_row_is_the_arrow_free_surface(self):
+        """The ordered item-12 cure: an absent arrow submits with Return.
+
+        Measured 2026-12-01 on the live 1920x1140 window: an empty composer with
+        the control reading `absent` (warm=0) is exactly the frame two duties
+        died on. The send is the Return key, so an empty row that repeats is the
+        whole preflight - but a single read is still not a verified surface, and
+        a running control is never admitted here (it stays `lane-in-turn`).
+        """
+        reading = dispatch.surface_reading(frame_with_warm(0), "")
+        reading["row_sha256"] = "row"
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [reading, dict(reading)])
+            receipt = instance.surface_preflight(budget=5.0, poll=0)
+            self.assertEqual(receipt["state"], "surface-verified-arrow-free")
+            self.assertEqual(receipt["probes"], 2)
+            instance.prepare_draft.assert_not_called()
+
+    def test_occupied_text_is_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._arrow(text="continue in full")])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            record = json.loads((Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertIn("continue in full", record["observed"]["text"])
+            # Text in the composer is decisive: no second probe, no budget spent.
+            self.assertEqual(record["probes"], 1)
+
+
+
+AD_ROW = (700, 870, 1180, 900)
+PROMPT_ROW = (650, 962, 1000, 998)
+AD_COPY = "Log in with Bitbl Skills Sponsored"
+
+
+def ad_frame():
+    """A frame carrying a Sponsored card directly above the composer."""
+    image = Image.new("RGB", (1800, 1131), (252, 250, 248))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([AD_ROW[0], AD_ROW[1], AD_ROW[2], AD_ROW[3]],
+                   outline=(214, 214, 214))
+    return image
+
+
+class AdSurfaceIsolationTests(unittest.TestCase):
+    """R1 (#295 c.7265897201): the input read is anchored, never a pixel region.
+
+    The owner identified the delivery blocker as the client's Sponsored card -
+    "Log in with Bitbl Skills..." - rendered directly above the composer. The
+    old read was a stored rectangle, so rotating ad copy came back as composer
+    text and select-all+delete could never clear it. These tests pin the
+    replacement behaviour: the band is derived from an anchor the app itself
+    draws and never starts above it, ad copy is its own refusal class, and a
+    frame with no anchor is refused by name instead of sampled.
+    """
+
+    def _dispatch(self, folder, lines):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: ad_frame()
+        instance.read_line_boxes = lines
+        return instance
+
+    @staticmethod
+    def _lines(seen):
+        def read(step, frame, region, scale=2):
+            seen.append((step, tuple(region)))
+            left, top, right, bottom = region
+            out = []
+            if top <= AD_ROW[1] and bottom >= AD_ROW[3]:
+                out.append({"text": AD_COPY, "box": AD_ROW})
+            if top <= PROMPT_ROW[1] and bottom >= PROMPT_ROW[3]:
+                out.append({"text": "Ask Freebuff... Use / for commands, @ for files",
+                            "box": PROMPT_ROW})
+            return out
+        return read
+
+    def test_the_band_never_starts_above_its_anchor(self):
+        band = dispatch.input_band_from_anchor(PROMPT_ROW, (1800, 1131))
+        self.assertLess(band[1], PROMPT_ROW[1])
+        self.assertGreater(band[1], AD_ROW[3])  # the ad row is outside the read
+        self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
+
+    def test_the_control_row_anchor_also_sits_below_the_ad(self):
+        # Live geometry on 0d89c20c: the chip sits at y=1064 under a toolbar at
+        # 1020-1030, so the band stops above the toolbar and below the ad.
+        band = dispatch.input_row_band((660, 1064, 820, 1078), (1800, 1131))
+        self.assertEqual(band[1], 900)
+        self.assertEqual(band[3], 1010)
+        # The band starts at the ad row's bottom edge: no ad pixel is inside it.
+        self.assertGreaterEqual(band[1], AD_ROW[3])
+        self.assertLessEqual(band[2], dispatch.COMPOSER_CARD_RIGHT)
+        self.assertLess(band[0], 660)
+
+    def test_a_stored_rectangle_cannot_cross_the_card_edge(self):
+        clipped = dispatch.clip_to_card(dispatch.COMPOSER_TEXT)
+        self.assertLessEqual(clipped[2], dispatch.COMPOSER_CARD_RIGHT)
+        grown = dispatch.composer_text_region(PROMPT_ROW, (1800, 1131))
+        self.assertLessEqual(grown[2], dispatch.COMPOSER_CARD_RIGHT)
+
+    def test_ad_copy_is_its_own_class_not_composer_text(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), AD_COPY)
+        self.assertEqual(reading["composer"], "ad-surface")
+        self.assertIn("bitbl", reading["ad"])
+        self.assertNotEqual(reading["composer"], "occupied")
+
+    def test_the_real_read_isolates_the_input_and_never_sees_the_ad(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seen = []
+            instance = self._dispatch(folder, self._lines(seen))
+            reading = instance.measure_surface(ad_frame())
+            self.assertTrue(reading["input_located"])
+            self.assertEqual(reading["band_source"], "prompt-line")
+            self.assertEqual(reading["composer"], "empty")
+            self.assertEqual(reading["ad"], [])
+            self.assertNotIn("bitbl", reading["text"].casefold())
+            # The band the input text was read through starts below the ad row.
+            input_bands = [region for step, region in seen
+                           if not step.endswith("-prompt")]
+            self.assertTrue(input_bands)
+            for region in input_bands:
+                self.assertGreater(region[1], AD_ROW[3])
+
+    def test_a_frame_without_an_anchor_is_refused_not_sampled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._dispatch(
+                folder, lambda step, frame, region, scale=2: [])
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.locate_input_band(ad_frame())
+            self.assertEqual(caught.exception.check, "input-unlocated")
+            self.assertEqual(caught.exception.refusal_class, "MISREAD")
+            reading = instance.measure_surface(ad_frame())
+            self.assertFalse(reading["input_located"])
+            self.assertLessEqual(reading["band"][2], dispatch.COMPOSER_CARD_RIGHT)
+
+
+class RefusalTaxonomyTests(unittest.TestCase):
+    """AD_SURFACE and FOREIGN_TEXT are distinct classes (#295 c.7265897201)."""
+
+    def _instance(self, folder, reading):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: frame_with_warm(219)
+        instance.measure_surface = lambda frame: dict(reading)
+        instance.prepare_draft = Mock()
+        instance.send_draft = Mock()
+        return instance
+
+    def test_ad_surface_files_as_ad_surface(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), AD_COPY)
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "AD_SURFACE")
+            self.assertEqual(caught.exception.refusal_class, "AD_SURFACE")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "AD_SURFACE")
+            self.assertEqual(record["observed"]["composer"], "ad-surface")
+            instance.prepare_draft.assert_not_called()
+
+    def test_real_input_text_still_files_as_foreign_text(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "FOREIGN_TEXT")
+
+    # R19 (#295): the measured 2026-11-30 re-pin read (run dyn-7287174198):
+    # the control-row band [630,900,1265,1010] read Lane 1's own conversation
+    # prose - a status sentence about a promotion gate - and the single word
+    # "promoted" filed the delivery as AD_SURFACE. The Sponsored card's
+    # measured copy is "Log in with Bitbl Skills Sponsored"; "promoted" is
+    # ordinary prose in this fleet's work product, not ad evidence.
+    MEASURED_PROSE = (
+        "vision PASS on rendered surfaces + scope flush items closed or "
+        "promote when met, verify live on production, keep the readines "
+        "on the promoted state.")
+
+    def test_promoted_prose_is_not_an_ad_surface(self):
+        reading = dispatch.surface_reading(frame_with_warm(219), self.MEASURED_PROSE)
+        self.assertEqual(reading["ad"], [])
+        self.assertEqual(reading["composer"], "occupied")
+
+    def test_control_row_prose_files_as_misread_not_foreign_text(self):
+        # The control-row strip is a fixed band, not the input's own line:
+        # text sampled through it cannot be attributed to the input, so it
+        # files as a MISREAD (the retry class), never as a foreign draft.
+        reading = dispatch.surface_reading(frame_with_warm(219), self.MEASURED_PROSE)
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        reading["band_source"] = "control-row"
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "control-row-unattributed")
+            self.assertEqual(caught.exception.refusal_class, "MISREAD")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "MISREAD")
+
+    def test_prompt_line_occupied_still_files_as_foreign_text(self):
+        # The prompt-line band IS the input's own line: text read through it
+        # is attributable, and the FOREIGN_TEXT protection is unchanged.
+        reading = dispatch.surface_reading(frame_with_warm(219), "continue in full")
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        reading["band_source"] = "prompt-line"
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+
+
+if __name__ == "__main__":
+    unittest.main()

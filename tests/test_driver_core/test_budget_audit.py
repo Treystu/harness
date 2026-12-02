@@ -11,13 +11,16 @@ import multiprocessing
 import os
 import tempfile
 import threading
+import time
+import traceback
 import unittest
 
 from driver_core.audit import (
     AuditError, AuditLog, GENESIS, MemoryAuditLog, _canonical, digest,
 )
 from driver_core.budget import Budget
-from driver_core.errors import BudgetRefused
+from driver_core.errors import BudgetRefused, OsalError
+from driver_core.osal import audit_path_lock
 
 
 def _append_audit_record_in_process(path, start, results, kind):
@@ -26,8 +29,28 @@ def _append_audit_record_in_process(path, start, results, kind):
         record = AuditLog(path).append("capture", step_id=kind)
         results.put(("ok", record["seq"]))
     except Exception as exc:
-        results.put(("error", type(exc).__name__, str(exc)))
+        # A child that dies must hand back the reason it died: the exit code
+        # alone made a real failure unreadable (2026-11-28, [0, 1, 0]).
+        results.put(("error", type(exc).__name__, str(exc), traceback.format_exc()))
         raise
+
+
+def _hold_raw_byte_lock(sidecar, ready):
+    """Hold byte 0 of an already-known sidecar without seeding it."""
+    import msvcrt
+
+    with open(sidecar, "a+b") as handle:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        ready.set()
+        time.sleep(1.5)
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _hold_audit_lock_in_process(path, seconds, ready):
+    with audit_path_lock(path):
+        ready.set()
+        time.sleep(seconds)
 
 
 class ReservationTests(unittest.TestCase):
@@ -465,9 +488,15 @@ class AuditChainTests(unittest.TestCase):
                 process.join(timeout=5)
 
         self.assertFalse(any(process.is_alive() for process in processes))
-        self.assertEqual([process.exitcode for process in processes], [0, 0, 0])
+        # Read what the children said before judging their exit codes: the
+        # reason a child died is in this queue, and an assertion that names
+        # only [0, 1, 0] is the defect this line exists to prevent.
         outcomes = [results.get(timeout=30) for _ in processes]
-        self.assertEqual([outcome[0] for outcome in outcomes], ["ok"] * 3)
+        self.assertEqual(
+            [process.exitcode for process in processes], [0, 0, 0],
+            f"child outcomes: {outcomes!r}")
+        self.assertEqual([outcome[0] for outcome in outcomes], ["ok"] * 3,
+                         f"child outcomes: {outcomes!r}")
         self.assertCountEqual([outcome[1] for outcome in outcomes], [0, 1, 2])
         reopened = AuditLog(self.path)
         self.assertTrue(reopened.verify().ok)
@@ -649,6 +678,79 @@ class StepScopeTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertAlmostEqual(budget.spent, 0.10)
         self.assertAlmostEqual(seen["ok"], 0.05)
+
+
+class AuditLockWaitTests(unittest.TestCase):
+    """The audit sidecar lock is waited for, not sampled once.
+
+    ``msvcrt.LK_LOCK`` gives up after ten one-second attempts and raises
+    ``OSError: [Errno 36] Resource deadlock avoided`` (driver_core/osal.py:145
+    before this change). Held past that budget - which a loaded machine does
+    while another worker appends - a spawned appender died with exit 1, which is
+    how ``test_separate_processes_serialize_concurrent_appends`` came to read
+    ``[0, 1, 0]`` on 2026-11-28 with the child's reason discarded.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = os.path.join(self.directory.name, "audit.jsonl")
+
+    def _start_holder(self, seconds):
+        context = multiprocessing.get_context("spawn")
+        ready = context.Event()
+        holder = context.Process(
+            target=_hold_audit_lock_in_process, args=(self.path, seconds, ready))
+        holder.start()
+        self.addCleanup(lambda: (holder.terminate(), holder.join(timeout=10)))
+        self.assertTrue(ready.wait(timeout=30), "the lock holder never started")
+        return holder
+
+    def test_a_lock_held_past_the_old_ten_second_budget_is_waited_out(self):
+        self._start_holder(11.0)
+        started = time.monotonic()
+        record = AuditLog(self.path).append("capture", step_id="waited")
+        elapsed = time.monotonic() - started
+        self.assertGreater(elapsed, 10.0,
+                           "the old one-shot LK_LOCK budget was not exercised")
+        self.assertEqual(record["seq"], 0)
+        self.assertEqual(len(AuditLog(self.path).read_all()), 1)
+
+    @unittest.skipUnless(os.name == "nt", "byte-range locks are a Windows concern")
+    def test_seeding_the_sidecar_is_not_a_race(self):
+        """Measured 2026-11-28: a spawned appender died with
+        `PermissionError: [Errno 13]` at `handle.flush()` while seeding the
+        sidecar, because another child already held the byte it was writing.
+        An empty sidecar can still be locked, so a failed seed is not an error."""
+        sidecar = os.path.normcase(
+            os.path.realpath(os.path.abspath(self.path))) + ".lock"
+        open(sidecar, "wb").close()  # empty: the seeding path runs
+        context = multiprocessing.get_context("spawn")
+        ready = context.Event()
+        holder = context.Process(target=_hold_raw_byte_lock, args=(sidecar, ready))
+        holder.start()
+        self.addCleanup(lambda: (holder.terminate(), holder.join(timeout=10)))
+        self.assertTrue(ready.wait(timeout=30), "the raw lock holder never started")
+        started = time.monotonic()
+        with audit_path_lock(self.path):
+            held_for = time.monotonic() - started
+        holder.join(timeout=30)
+        self.assertEqual(holder.exitcode, 0)
+        self.assertGreaterEqual(held_for, 0.5,
+                                "the lock was taken while another process held it")
+
+    def test_a_wait_past_the_deadline_is_named_not_silent(self):
+        self._start_holder(3.0)
+        started = time.monotonic()
+        with self.assertRaises(OsalError) as caught:
+            with audit_path_lock(self.path, timeout=0.3):
+                self.fail("the lock was taken while another process held it")
+        elapsed = time.monotonic() - started
+        message = str(caught.exception)
+        self.assertIn("stayed held for 0.3s", message)
+        # The lock names its normalised sidecar path, not the caller's spelling.
+        self.assertIn(os.path.basename(self.path).lower(), message.lower())
+        self.assertLess(elapsed, 3.0)
 
 
 if __name__ == "__main__":

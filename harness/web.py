@@ -32,6 +32,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any, Dict, List, Optional
 
 from .errors import HarnessError, ToolCancelled
 from .events import current_cancel_check, emit
@@ -373,6 +374,19 @@ def _candidate_matches_subject(result, label):
     return str(label).lower() in blob.lower()
 
 
+def _final_page_matches_subject(page, subject):
+    """True when a FETCHED page names the subject in its final URL or content.
+
+    Candidate admission judges the search snippet; this asks the same question
+    again after the fetch, against the page the fetch actually landed on and
+    the text it would deliver (#343). A candidate whose page redirects away, or
+    whose page never names the subject, cannot lend its text to that subject.
+    """
+    blob = " ".join(str(page.get(k) or "")
+                    for k in ("url", "title", "text"))
+    return str(subject).lower() in blob.lower()
+
+
 def admit_candidates(query, results):
     """Admit search hits individually against the query's named subject.
 
@@ -705,21 +719,213 @@ def fetch_url(url, allowed_hosts, timeout=12.0, max_chars=6000,
             "text": text}
 
 
-def gather_web_context(prompt: str, *, allowed_hosts=DEFAULT_FETCH_HOSTS, allow_any_public=False, named_hosts=None, fetch_url_fn=None, search_web_fn=None, find_urls_fn=None, extract_query_fn=None, max_sources=3):
+#: What part of a source an evidence item is (#660, line 2 of the #343
+#: acceptance list). Every source gathered here records one of these, so the
+#: model is never handed a search excerpt labelled as page content.
+EVIDENCE_SNIPPET = "snippet"
+EVIDENCE_RENDERED = "rendered"
+_EVIDENCE_WORDS = {EVIDENCE_SNIPPET: "snippet", EVIDENCE_RENDERED: "rendered page"}
+
+
+def evidence_provenance(source: Dict[str, Any]) -> Optional[str]:
+    """Which part of the source this evidence item is, or ``None``.
+
+    The recorded field wins, because a producer knows what it read. The kind
+    is only a fallback for sources persisted before the field existed: a
+    search hit is a snippet and a fetched page is its rendered body. An
+    unrecognised recorded value is not guessed at -- a mislabelled item is
+    worse than an unlabelled one.
+    """
+    recorded = str(source.get("evidence") or "").strip()
+    if recorded:
+        # A producer said what it read; if that is not a part we know, the
+        # honest answer is "unlabelled", never a guess from the kind.
+        return recorded if recorded in (EVIDENCE_SNIPPET,
+                                       EVIDENCE_RENDERED) else None
+    kind = str(source.get("kind") or "")
+    if kind == "search":
+        return EVIDENCE_SNIPPET
+    if kind == "fetch":
+        return EVIDENCE_RENDERED
+    return None
+
+
+def source_label(source: Dict[str, Any]) -> str:
+    """The label the model reads for one source, naming what was read."""
+    kind = str(source.get("kind") or "").strip()
+    provenance = evidence_provenance(source)
+    if provenance is None:
+        return kind or "source"
+    words = _EVIDENCE_WORDS[provenance]
+    if not kind or kind in words.split():
+        return f"search {words}" if provenance == EVIDENCE_SNIPPET else words
+    return f"{kind} {words}"
+
+
+#: #660 line 1: the result kinds the shared reviewer judges. A browser site
+#: drive is rendered evidence for a named target, not a search result.
+_REVIEWED_KINDS = ("fetch", "search")
+
+
+class ReviewedSources(list):
+    """The admitted sources plus the reviewer's billed cost (row 78).
+
+    A list keeps every existing consumer's shape; the cost is an attribute so
+    the request lifecycle can accumulate it without a second return channel.
+    """
+
+    def __init__(self, items=(), *, cost: float = 0.0):
+        super().__init__(items)
+        self.cost = float(cost or 0.0)
+
+
+def apply_result_review(prompt: str, sources: List[Dict[str, Any]], policy, *,
+                        site: str = "web-results",
+                        task_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Bar rejected, uncertain, and unreviewed results from the evidence.
+
+    One admission point for every retrieval path (#660 line 1). A result the
+    shared reviewer marks rejected or uncertain -- or that the reviewer never
+    saw because it could not answer at all -- is absent from the returned
+    list, not down-ranked. Each exclusion is emitted with its verdict and
+    reason; the outage is also disclosed as an ``EVIDENCE REVIEW`` entry the
+    model reads, per the oversight fail-closed ruling (7078539288).
+
+    A page the request itself named is admitted by naming: it already passed
+    the deterministic URL and subject gates at gather time, so its recorded
+    verdict says exactly that instead of pretending a review happened.
+    """
+    ordered = list(sources)
+    candidates = [s for s in ordered
+                  if s.get("ok") and str(s.get("kind") or "") in _REVIEWED_KINDS]
+    if not candidates:
+        return ReviewedSources(ordered)
+    for source in candidates:
+        if source.get("pinned"):
+            source["review"] = {"verdict": "relevant", "probability": 1.0,
+                                "reason": "named by the request"}
+    reviewable = [s for s in candidates if not s.get("pinned")]
+    if not reviewable:
+        return ReviewedSources(ordered)
+    evaluate = getattr(policy, "evaluate_result_relevance", None)
+    if not callable(evaluate):
+        emit("web_result_review_unavailable", site=site,
+             reason="reviewer_absent", results=len(reviewable))
+        # Fail closed: withhold the reviewable results and surface an outage
+        # evidence block instead of admitting them unreviewed (#77).
+        out = [s for s in ordered
+               if s.get("pinned") or id(s) not in {id(x) for x in reviewable}]
+        out.append({"kind": "reviewer", "ok": False, "review": "outage",
+                    "excluded": len(reviewable),
+                    "note": ("result reviewer unavailable (reviewer_absent): "
+                             "{} result(s) withheld, not admitted "
+                             "unreviewed".format(len(reviewable)))})
+        return ReviewedSources(out)
+    try:
+        _result, structural = evaluate(
+            prompt, reviewable, site=site, task_id=task_id)
+    except ToolCancelled:
+        raise
+    except Exception as exc:  # advisory gate: never kill the answer lane
+        structural = {"results": [], "outage": True,
+                      "outage_reason": "{}: {}".format(
+                          type(exc).__name__, exc)}
+    # The policy settles this charge in the governor; the request lifecycle
+    # needs the receipt too, so the cost travels beside the sources (row 78).
+    review_cost = float(structural.get("cost") or 0.0)
+    verdicts = list(structural.get("results") or [])
+    outage = bool(structural.get("outage"))
+    if not verdicts and outage:
+        verdicts = [{"verdict": "unreviewed",
+                     "reason": str(structural.get("outage_reason") or "")}
+                    for _ in reviewable]
+    kept = set()
+    for index, source in enumerate(reviewable):
+        verdict = verdicts[index] if index < len(verdicts) else {}
+        name = str(verdict.get("verdict") or "uncertain")
+        source["review"] = {"verdict": name,
+                            "probability": verdict.get("probability"),
+                            "reason": str(verdict.get("reason") or "")}
+        if name == "relevant":
+            kept.add(id(source))
+        else:
+            emit("web_result_excluded", site=site, url=source.get("url"),
+                 verdict=name, probability=verdict.get("probability"),
+                 reason=str(verdict.get("reason") or ""))
+    candidate_ids = {id(s) for s in candidates}
+    out = [s for s in ordered
+           if id(s) not in candidate_ids or s.get("pinned")
+           or id(s) in kept]
+    emit("web_results_reviewed", site=site, reviewed=len(reviewable),
+         kept=len(kept), excluded=len(reviewable) - len(kept),
+         outage=outage)
+    if outage:
+        reason = str(structural.get("outage_reason") or "reviewer unavailable")
+        emit("web_result_review_outage", site=site, reason=reason,
+             excluded=len(reviewable))
+        out.append({"kind": "reviewer", "ok": False, "review": "outage",
+                    "excluded": len(reviewable),
+                    "note": ("result reviewer unavailable (" + reason + "): "
+                             "{} result(s) withheld, not admitted "
+                             "unreviewed".format(len(reviewable)))})
+    return ReviewedSources(out, cost=review_cost)
+
+
+def gather_web_context(prompt: str, *, allowed_hosts=DEFAULT_FETCH_HOSTS, allow_any_public=False, named_hosts=None, fetch_url_fn=None, search_web_fn=None, find_urls_fn=None, extract_query_fn=None, max_sources=3, plan=None, approval=None, request_id="", capabilities=None, now=None):
     """Single-owner web evidence gathering for one chat turn.
 
     Fetches allowlisted URLs in the prompt (one per URL, up to max_sources);
     if none succeed, falls back to one search. If search results include
     pages on allowed_hosts, automatically fetches the primary page so deep
     text evidence is available to the model.
+
+    #342: when a ``plan`` is supplied, this function transports only that
+    plan's exact accepted actions (:func:`harness.research_plan.execute_plan`)
+    and never derives a query from the prompt. A plan that is not accepted
+    executes zero searches and zero fetches.
     """
     from typing import Dict, List, Any
+    if plan is not None:
+        from .research_plan import execute_plan
+
+        # #783: bind the fetch policy into the fetch callable so the default
+        # transport (fetch_url, which requires allowed_hosts) receives the
+        # allowlist, the any-public exemption and the named hosts exactly as
+        # the legacy path does. An injected one-argument callable (test double)
+        # is left alone.
+        _fetch = (fetch_url_fn if fetch_url_fn is not None else fetch_url)
+        if _fetch is fetch_url or fetch_url_fn is None:
+            _named = {h.lower() for h in (named_hosts or [])}
+            def _bound_fetch(url):
+                host = (urllib.parse.urlsplit(url).hostname or "").lower()
+                if allow_any_public or host in _named:
+                    return fetch_url(url, allowed_hosts=allowed_hosts,
+                                     allow_any_public=True)
+                return fetch_url(url, allowed_hosts=allowed_hosts)
+            _fetch = _bound_fetch
+
+        execution = execute_plan(
+            plan, approval, request_id=request_id, prompt=prompt,
+            capabilities=(capabilities if capabilities is not None
+                          else ("search", "fetch")),
+            search_fn=(search_web_fn if search_web_fn is not None
+                       else search_web),
+            fetch_fn=_fetch,
+            now=now)
+        emit("research_plan_executed", state=execution.state,
+             search_calls=execution.search_calls,
+             fetch_calls=execution.fetch_calls,
+             plan_hash=execution.plan_hash, reason=execution.reason)
+        return [dict(source) for source in execution.sources]
     fetch_fn = fetch_url_fn if fetch_url_fn is not None else fetch_url
     search_fn = search_web_fn if search_web_fn is not None else search_web
     find_fn = find_urls_fn if find_urls_fn is not None else find_urls
     extract_fn = extract_query_fn if extract_query_fn is not None else extract_query
     sources: List[Dict[str, Any]] = []
     named = {h.lower() for h in (named_hosts or [])}
+    # A query that names one site has a subject every fetched page must still
+    # name after the fetch; without one the gate stays inert (#343).
+    subject = _subject_core_label(extract_fn(prompt))
     urls = find_fn(prompt)[:max_sources]
     if urls:
         for u in urls:
@@ -737,6 +943,8 @@ def gather_web_context(prompt: str, *, allowed_hosts=DEFAULT_FETCH_HOSTS, allow_
                 body = str(page.get("text") or "")
                 if body.strip():
                     sources.append({"kind": "fetch", "ok": True,
+                                    "evidence": EVIDENCE_RENDERED,
+                                    "pinned": True,
                                     "url": page["url"],
                                     "title": page["title"], "text": body})
                 else:
@@ -779,13 +987,20 @@ def gather_web_context(prompt: str, *, allowed_hosts=DEFAULT_FETCH_HOSTS, allow_
                                         allow_any_public=True)
                     else:
                         page = fetch_fn(r_url, allowed_hosts=allowed_hosts)
-                    sources.append({"kind": "fetch", "ok": True, "url": page["url"], "title": page["title"], "text": page["text"]})
-                    continue
+                    if subject and not _final_page_matches_subject(page, subject):
+                        # The fetched page (after any redirect) is not about the
+                        # named subject: keep the admitted snippet as the
+                        # evidence instead of promoting unrelated page text.
+                        emit("web_fetch", phase="reject", url=page.get("url"),
+                             reason="off_subject_page")
+                    else:
+                        sources.append({"kind": "fetch", "ok": True, "evidence": EVIDENCE_RENDERED, "url": page["url"], "title": page["title"], "text": page["text"]})
+                        continue
                 except ToolCancelled:
                     raise
                 except Exception:
                     pass
-            sources.append({"kind": "search", "ok": True, "url": r["url"], "title": r["title"], "text": r["snippet"]})
+            sources.append({"kind": "search", "ok": True, "evidence": EVIDENCE_SNIPPET, "url": r["url"], "title": r["title"], "text": r["snippet"]})
     except HarnessError as e:
         sources.append({"kind": "search", "ok": False, "note": str(e)})
     return sources

@@ -1,0 +1,772 @@
+"""Hermetic tests for laptop driver watch operator control (CLI, server API, installer)."""
+
+from datetime import datetime, timedelta, timezone
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from harness import cli, laptop_driver_ctl
+from harness.errors import HarnessError
+from harness.server import make_server
+from tests.test_server import _request
+
+
+class WatchLockBoundTests(unittest.TestCase):
+    """Measured 2026-11-29: the 22:06:29Z tick hung holding watch.lock and four
+    ticks logged "skipped", so a pin installed at 22:21 could not be adopted.
+    The bound is what makes the lock unable to outlive its tick.
+    """
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_lock_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def test_a_holder_past_the_bound_is_expired(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertTrue(expired("8544 2026-11-29T22:06:29Z", now))
+
+    def test_a_holder_inside_the_bound_is_not(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertFalse(expired("8544 2026-11-29T22:18:29Z", now))
+
+    def test_an_unreadable_stamp_never_expires_a_live_holder(self):
+        from datetime import datetime, timezone
+        expired = self._namespace()["lock_expired"]
+        now = datetime(2026, 11, 29, 22, 30, tzinfo=timezone.utc)
+        self.assertFalse(expired("", now))
+        self.assertFalse(expired("not a stamp", now))
+        self.assertFalse(expired("0 2026-11-29T00:00:00Z", now))
+
+    def test_the_bound_covers_the_longest_phase_budget(self):
+        namespace = self._namespace()
+        self.assertGreater(namespace["LOCK_BOUND_SECONDS"], 780)
+
+
+class LaptopDriverWatchControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-watch-ctl-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.log_path = Path(self.tmp) / "logs" / "driver-watch.log"
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        # run_tick inserts the driver root and its pinned home into sys.path and
+        # imports the watch from there. A temp path or a cached scripts package
+        # left behind makes later tests import another tree's modules (measured:
+        # two registry tests failed only under full discovery), so the import
+        # state is restored with the test.
+        self._path_snapshot = list(sys.path)
+        self.addCleanup(self._restore_import_state)
+
+    def _restore_import_state(self):
+        sys.path[:] = self._path_snapshot
+        for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+            del sys.modules[key]
+
+    def test_status_and_state_transitions_start_pause_resume_stop(self):
+        initial = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(initial["state"], "stopped")
+        self.assertFalse(initial["enabled"])
+
+        started = laptop_driver_ctl.driver_watch_control("start", driver_root=self.tmp)
+        self.assertEqual(started["state"], "running")
+        self.assertTrue(started["enabled"])
+        self.assertFalse(started["paused"])
+        self.assertEqual(started["driver_root"], self.tmp)
+
+        paused = laptop_driver_ctl.driver_watch_control("pause")
+        self.assertEqual(paused["state"], "paused")
+        self.assertTrue(paused["paused"])
+
+        resumed = laptop_driver_ctl.driver_watch_control("resume")
+        self.assertEqual(resumed["state"], "running")
+        self.assertFalse(resumed["paused"])
+
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.write_text("line1\nline2\n", encoding="utf-8")
+        checked = laptop_driver_ctl.driver_watch_control("status")
+        self.assertEqual(checked["state"], "running")
+        run_once = laptop_driver_ctl.driver_watch_control("run-once")
+        self.assertEqual(run_once["state"], "running")
+        stopped = laptop_driver_ctl.driver_watch_control("stop")
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertEqual(stopped["log_tail"], ["line1", "line2"])
+
+    def test_default_paths_and_disabled_scheduler_fallback(self):
+        with patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": "", "HARNESS_DRIVER_LOG_PATH": "", "HARNESS_DRIVER_WATCH_NO_SCHEDULER": ""}):
+            self.assertEqual(laptop_driver_ctl.watch_dir(), Path.home() / ".harness" / "driver-watch")
+            self.assertEqual(laptop_driver_ctl.log_path(), Path.home() / ".harness" / "logs" / "driver-watch.log")
+            self.assertEqual(laptop_driver_ctl._scheduler_enabled(), laptop_driver_ctl.osal.IS_WINDOWS)
+        self.assertEqual(laptop_driver_ctl._run_ps("Get-Date"), "")
+
+    def test_unreadable_control_file_and_invalid_action_fail_closed(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_bytes(
+            b'\xef\xbb\xbf{"enabled": true, "paused": false}\n'
+        )
+        bom_status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(bom_status["state"], "running")
+
+        (self.watch_dir / "control.json").write_text("{bad json", encoding="utf-8")
+        st = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(st["state"], "stopped")
+        with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
+            laptop_driver_ctl.driver_watch_control("bogus")
+
+    def test_install_materializes_standalone_wrappers_and_cli_runs_without_key(self):
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            rc = cli.main(["driver-watch", "install", "--driver-root", self.tmp, "--json"])
+        self.assertEqual(rc, 0)
+        payload = json.loads(out.getvalue())
+        self.assertTrue(Path(payload["runner"]).is_file())
+        self.assertTrue(Path(payload["vbs"]).is_file())
+        self.assertTrue(Path(payload["ps1"]).is_file())
+        self.assertTrue(Path(payload["cmd"]).is_file())
+        vbs_text = Path(payload["vbs"]).read_text(encoding="utf-8")
+        self.assertIn("watch-hidden.vbs", vbs_text)
+        # The launcher has to compile: four adjacent quotes made the scheduled
+        # task exit 1 with "Expected end of statement" (measured 2026-11-28,
+        # Last Result 1 while ticks fired). Quotes are built with Chr(34).
+        self.assertNotIn('""""', vbs_text)
+        self.assertIn("Chr(34)", vbs_text)
+        self.assertIn("sh.Run cmd, 0, False", vbs_text)
+
+        out2 = io.StringIO()
+        with patch("sys.stdout", out2):
+            rc2 = laptop_driver_ctl.run_cli(["status"])
+        self.assertEqual(rc2, 0)
+        self.assertIn("driver-watch state=", out2.getvalue())
+
+    def test_windows_scheduler_paths_run_hidden_and_handle_errors(self):
+        ok_proc = laptop_driver_ctl.osal.CommandResult(0, "Ready\n", "")
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+             patch.object(laptop_driver_ctl.osal, "run", return_value=ok_proc) as run_mock:
+            self.assertEqual(laptop_driver_ctl._task_state("HarnessLaptopDriverWatch"), "Ready")
+            for act in ("start", "stop", "run-once"):
+                laptop_driver_ctl._set_task_state(act)
+        cmd = run_mock.call_args.args[0]
+        self.assertIn("-WindowStyle", cmd)
+        self.assertIn("Hidden", cmd)
+
+        bad_proc = laptop_driver_ctl.osal.CommandResult(1, "", "Access is denied")
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+             patch.object(laptop_driver_ctl.osal, "run", return_value=bad_proc):
+            with self.assertRaisesRegex(HarnessError, "scheduled task command failed"):
+                laptop_driver_ctl._run_ps("Get-Date")
+
+    def test_install_registers_logon_and_repeating_task_and_updates_driver_root(self):
+        ok_proc = laptop_driver_ctl.osal.CommandResult(0, "Ready\n", "")
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+             patch.object(laptop_driver_ctl.osal, "run", return_value=ok_proc) as run_mock:
+            res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+            self.assertTrue(res["task_registered"])
+            self.assertEqual(res["task_state"], "Ready")
+            res2 = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp + "_next")
+            self.assertTrue(res2["task_registered"])
+        scripts_called = "\n".join(c.args[0][-1] for c in run_mock.call_args_list)
+        self.assertIn("-AtLogOn", scripts_called)
+        self.assertIn("-RepetitionInterval", scripts_called)
+        self.assertIn("Register-ScheduledTask", scripts_called)
+        self.assertIn("Disable-ScheduledTask", scripts_called)
+        ctl = json.loads((self.watch_dir / "control.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(ctl["driver_root"], self.tmp + "_next")
+        self.assertEqual(laptop_driver_ctl.driver_watch_status()["consecutive_failures"], 0)
+
+    def test_materialized_run_watch_py_covers_states_rotation_lock_and_alerts(self):
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
+        runner_path = Path(res["runner"])
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_run_watch_mod", str(runner_path))
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "",
+        }):
+            spec.loader.exec_module(mod)
+            # 1. Paused control
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": True, "driver_root": self.tmp}),
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.run_tick(), 0)
+            self.assertEqual(json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))["state"], "paused")
+
+            # 2. Stopped control
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": False, "paused": False, "driver_root": self.tmp}),
+                encoding="utf-8",
+            )
+            self.assertEqual(mod.run_tick(), 0)
+            self.assertEqual(json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))["state"], "stopped")
+
+            # 3. Missing driver_root triggers error + failure counter + rate-limited alert
+            missing_root = str(Path(self.tmp) / "does-not-exist")
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": False, "driver_root": missing_root, "repo": "Treystu/harness", "dispatch_issue": 684}),
+                encoding="utf-8",
+            )
+            fake_gh = laptop_driver_ctl.osal.CommandResult(0, "ok", "")
+            with patch.object(mod.subprocess, "run", return_value=fake_gh) as sub_mock:
+                self.assertEqual(mod.run_tick(), 2)
+                st = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+                self.assertEqual(st["state"], "error")
+                self.assertEqual(st["consecutive_failures"], 1)
+                self.assertTrue(st["alerted_failure"])
+                self.assertTrue(sub_mock.called)
+
+            # 4. Log rotation + active tick calling mocked scripts.windows_freebuff_watch.main()
+            scripts_dir = Path(self.tmp) / "scripts"
+            scripts_dir.mkdir(parents=True, exist_ok=True)
+            (scripts_dir / "__init__.py").write_text("", encoding="utf-8")
+            (scripts_dir / "windows_freebuff_watch.py").write_text(
+                "def main():\n    print('mock watch tick')\n    return 0\n",
+                encoding="utf-8",
+            )
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            self.log_path.write_bytes(b"x" * (mod.MAX_LOG_BYTES + 10))
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
+                encoding="utf-8",
+            )
+            with patch.dict(sys.modules, {k: v for k, v in sys.modules.items() if not k.startswith("scripts")}):
+                for key in list(sys.modules):
+                    if key == "scripts" or key.startswith("scripts."):
+                        del sys.modules[key]
+                self.assertEqual(mod.run_tick(force=True, echo=True), 0)
+            st_ok = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+            self.assertEqual(st_ok["state"], "idle_watching")
+            self.assertEqual(st_ok["consecutive_failures"], 0)
+            self.assertFalse(st_ok["alerted_failure"])
+            self.assertTrue(self.log_path.with_suffix(".log.1").is_file())
+
+    def test_server_watch_endpoints_require_auth_when_configured_and_control_state(self):
+        httpd = make_server("127.0.0.1", 0, auth_token="secret-tok")
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close(), thread.join(timeout=10)))
+
+        def call(method, path, body=None, token=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            try:
+                headers = {"Authorization": f"Bearer {token}"} if token else {}
+                return _request(conn, method, path, body=body, headers=headers)
+            finally:
+                conn.close()
+
+        code, _ = call("GET", "/api/driver/watch/status")
+        self.assertEqual(code, 401)
+
+        code, data = call("GET", "/api/driver/watch/status", token="secret-tok")
+        self.assertEqual(code, 200)
+        self.assertEqual(data["state"], "stopped")
+
+        code, data = call("POST", "/api/driver/watch/control", {"action": "start"}, token="secret-tok")
+        self.assertEqual(code, 200)
+        self.assertEqual(data["state"], "running")
+
+        code, err = call("POST", "/api/driver/watch/control", {"action": "invalid"}, token="secret-tok")
+        self.assertEqual(code, 400)
+        self.assertIn("unsupported driver-watch action", err["error"])
+
+    def test_a_pinned_runtime_home_is_materialized_and_executed_instead_of_the_dev_tree(self):
+        """G4: the tick executes committed code copied out of the dev tree, so an
+        edit in progress there is never the watch's input (12 refusals 2026-11-27)."""
+        import importlib.util
+
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
+        spec = importlib.util.spec_from_file_location("test_run_watch_pin", res["runner"])
+        mod = importlib.util.module_from_spec(spec)
+        scripts = Path(self.tmp) / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "__init__.py").write_text("", encoding="utf-8")
+        (scripts / "windows_freebuff_watch.py").write_text(
+            "def main():\n    print('DEV TREE RAN')\n    return 0\n", encoding="utf-8")
+        (scripts / "driver_runtime_home.py").write_text(FAKE_PRODUCER, encoding="utf-8")
+        home_root = Path(self.tmp) / "homes"
+        with patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(home_root),
+        }):
+            spec.loader.exec_module(mod)
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
+                encoding="utf-8")
+            for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+                del sys.modules[key]
+            with patch.object(mod, "_git_head", return_value="b" * 40):
+                self.assertEqual(mod.run_tick(force=True), 0)
+        status_json = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status_json["runtime_state"], "pinned")
+        self.assertEqual(status_json["head_sha"], "b" * 40)
+        home = home_root / ("b" * 12)
+        self.assertEqual(status_json["runtime_home"], str(home))
+        # Default registry location does not exist here, so the home is pinned
+        # without one - named as absent rather than guessed at.
+        self.assertEqual((home / "registry-arg.txt").read_text(encoding="utf-8"), "")
+        log = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("PINNED HOME RAN", log)
+        self.assertNotIn("DEV TREE RAN", log)
+
+    def test_the_registry_directory_is_pinned_into_the_home_and_refreshed(self):
+        """G13: the claim path reads prompts from the home, so the controller has
+        to put them there - and a registration change must not need a new commit."""
+        import importlib.util
+
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
+        spec = importlib.util.spec_from_file_location("test_run_watch_registry", res["runner"])
+        mod = importlib.util.module_from_spec(spec)
+        scripts = Path(self.tmp) / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "__init__.py").write_text("", encoding="utf-8")
+        (scripts / "windows_freebuff_watch.py").write_text(
+            "def main():\n    print('PINNED HOME RAN')\n    return 0\n", encoding="utf-8")
+        (scripts / "driver_runtime_home.py").write_text(FAKE_PRODUCER, encoding="utf-8")
+        registry = Path(self.tmp) / "ledger-prompts"
+        registry.mkdir()
+        (registry / "lane-1.md").write_bytes(b"steer\n")
+        home_root = Path(self.tmp) / "homes"
+        env = {"HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+               "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+               "HARNESS_DRIVER_RUNTIME_HOME": str(home_root),
+               "HARNESS_DRIVER_REGISTRY_DIR": str(registry)}
+        with patch.dict(os.environ, env):
+            spec.loader.exec_module(mod)
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
+                encoding="utf-8")
+            for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+                del sys.modules[key]
+            with patch.object(mod, "_git_head", return_value="d" * 40):
+                self.assertEqual(mod.run_tick(force=True), 0)
+                home = home_root / ("d" * 12)
+                self.assertEqual((home / "registry-arg.txt").read_text(encoding="utf-8"), str(registry))
+                self.assertFalse((home / "registry-refreshed.txt").exists())
+                # A second tick reuses the pin but re-copies the registry, so a
+                # lane added or removed in the ledger takes effect at once.
+                self.assertEqual(mod.run_tick(force=True), 0)
+                self.assertEqual((home / "registry-refreshed.txt").read_text(encoding="utf-8"), str(registry))
+
+    def _seed_shim_templates(self):
+        """A driver root that the watch may run carries the ctl module.
+
+        R10 verifies the scheduler's shim against the templates in
+        ``harness/laptop_driver_ctl.py`` at the pinned checkout, so a fake root
+        that stands in for a checkout has to carry that file or the tick is
+        right to refuse it.
+        """
+        target = Path(self.tmp) / "harness"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copyfile(laptop_driver_ctl.__file__, target / "laptop_driver_ctl.py")
+        scripts = Path(self.tmp) / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        init = scripts / "__init__.py"
+        if not init.exists():
+            init.write_text("", encoding="utf-8")
+        shutil.copyfile(Path(laptop_driver_ctl.__file__).parent.parent / "scripts" /
+                        "driver_scheduler.py", scripts / "driver_scheduler.py")
+
+    def test_a_checkout_without_the_producer_reports_unavailable_and_keeps_working(self):
+        import importlib.util
+
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
+        spec = importlib.util.spec_from_file_location("test_run_watch_pinless", res["runner"])
+        mod = importlib.util.module_from_spec(spec)
+        scripts = Path(self.tmp) / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "__init__.py").write_text("", encoding="utf-8")
+        (scripts / "windows_freebuff_watch.py").write_text(
+            "def main():\n    print('DEV TREE RAN')\n    return 0\n", encoding="utf-8")
+        with patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(Path(self.tmp) / "homes"),
+        }):
+            spec.loader.exec_module(mod)
+            (self.watch_dir / "control.json").write_text(
+                json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
+                encoding="utf-8")
+            for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+                del sys.modules[key]
+            with patch.object(mod, "_git_head", return_value="c" * 40):
+                self.assertEqual(mod.run_tick(force=True), 0)
+        status_json = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status_json["runtime_state"], "unavailable")
+        self.assertIn("driver_runtime_home.py", status_json["runtime_detail"])
+        self.assertIn("DEV TREE RAN", self.log_path.read_text(encoding="utf-8"))
+
+
+FAKE_PRODUCER = "\n".join([
+    "import json",
+    "from pathlib import Path",
+    "",
+    "def read_pin(home):",
+    "    path = Path(home) / '.runtime-pin.json'",
+    "    if not path.is_file():",
+    "        return None",
+    "    return json.loads(path.read_text(encoding='utf-8'))",
+    "",
+    "def verify(home, pin=None):",
+    "    return True, 'fake'",
+    "",
+    "def install(source, home, sha=None, registry=None):",
+    "    scripts = Path(home) / 'scripts'",
+    "    scripts.mkdir(parents=True, exist_ok=True)",
+    "    (scripts / '__init__.py').write_text('', encoding='utf-8')",
+    "    watch = 'def main():\\n    print(\"PINNED HOME RAN\")\\n    return 0\\n'",
+    "    (scripts / 'windows_freebuff_watch.py').write_text(watch, encoding='utf-8')",
+    "    (Path(home) / 'registry-arg.txt').write_bytes(str(registry or '').encode('utf-8'))",
+    "    pin = {'sha': sha or 'b' * 40, 'manifest': {}}",
+    "    (Path(home) / '.runtime-pin.json').write_text(json.dumps(pin), encoding='utf-8')",
+    "    return pin",
+    "",
+    "def refresh_registry(home, source):",
+    "    (Path(home) / 'registry-refreshed.txt').write_bytes(str(source).encode('utf-8'))",
+    "    return read_pin(home) or {'sha': 'b' * 40}",
+]) + "\n"
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class WedgedTickReapTests(unittest.TestCase):
+    """R8: a tick that outlives its envelope is reaped and named, never healthy.
+
+    Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with
+    2723 s of CPU and no state written; 23 consecutive ticks logged "skipped"
+    (02:44:28Z-03:28:28Z), the reap never fired because the holder's byte lock
+    made the lock file unreadable (OSError -> "" -> "not expired"), and
+    ``consecutive_failures`` stayed 0 the whole time.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-wedge-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True, exist_ok=True)
+        # The log follows the watch dir too: a subprocess write into the live
+        # ~/.harness/logs/driver-watch.log put a fake "skipped" line against a
+        # temp lock into the production log at 08:38:16Z, which then read like
+        # a real wedge during RCA.
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "driver-watch.log")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_wedge_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def _heartbeat(self, pid, started):
+        (self.watch / "watch-tick.json").write_text(
+            json.dumps({"pid": pid, "started_at": started, "state": "running"}),
+            encoding="utf-8")
+
+    def test_the_heartbeat_is_the_evidence_when_the_lock_file_cannot_be_read(self):
+        now = datetime.now(timezone.utc)
+        self._heartbeat(4242, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        stamp, source = self._namespace()["_holder_stamp"]()
+        self.assertEqual(source, "heartbeat")
+        self.assertEqual(stamp.split()[0], "4242")
+
+    def test_an_expired_heartbeat_is_reaped_and_named_with_its_evidence(self):
+        old = datetime.now(timezone.utc) - timedelta(hours=1)
+        self._heartbeat(999999, old.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        message = self._namespace()["_expire_lock"](bound_seconds=60)
+        self.assertIn("tick-wedged", message)
+        self.assertIn("heartbeat", message)
+        reaped = list(self.watch.glob("tick-reaped-*.json"))
+        self.assertEqual(len(reaped), 1)
+        record = json.loads(reaped[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["state"], "tick-wedged")
+        self.assertEqual(record["pid"], 999999)
+        self.assertEqual(record["source"], "heartbeat")
+        self.assertGreater(record["age_seconds"], 3000)
+        self.assertEqual(record["bound_seconds"], 60)
+
+    def test_a_fresh_heartbeat_is_not_reaped(self):
+        now = datetime.now(timezone.utc)
+        self._heartbeat(4242, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(self._namespace()["_expire_lock"](bound_seconds=60), "")
+        self.assertEqual(list(self.watch.glob("tick-reaped-*.json")), [])
+
+    def test_the_tick_envelope_fires_before_the_hard_lock_bound(self):
+        namespace = self._namespace()
+        self.assertLess(namespace["TICK_ENVELOPE_SECONDS"],
+                        namespace["LOCK_BOUND_SECONDS"])
+
+    def test_the_stamp_age_is_the_reap_evidence(self):
+        namespace = self._namespace()
+        now = datetime(2026, 11, 30, 3, 35, tzinfo=timezone.utc)
+        age = namespace["_stamp_age_seconds"]("24284 2026-11-30T02:42:28Z", now)
+        self.assertEqual(age, 3152)
+        self.assertEqual(namespace["_stamp_age_seconds"]("", now), -1)
+
+    @unittest.skipUnless(os.name == "nt", "platform: the lock is an msvcrt byte range")
+    def test_a_skipped_tick_is_recorded_where_it_can_be_read(self):
+        import msvcrt
+
+        namespace = self._namespace()
+        (self.watch / "control.json").write_text(json.dumps(
+            {"enabled": True, "paused": False, "driver_root": self.tmp}), encoding="utf-8")
+        handle = (self.watch / "watch.lock").open("a+", encoding="utf-8")
+        self.addCleanup(handle.close)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        self.assertEqual(namespace["run_tick"](force=False, echo=False), 0)
+        skips = json.loads((self.watch / "watch-skips.json").read_text(encoding="utf-8"))
+        self.assertEqual(skips["skipped_ticks"], 1)
+        self.assertIn("lock_age_seconds", skips)
+        self.assertIn("bound_seconds", skips)
+
+class ShimAdoptionTests(unittest.TestCase):
+    """R10: adopting a pin must carry the file the scheduler actually runs.
+
+    Measured 2026-11-30: the merged pin was adopted into the runtime home while
+    ``~/.harness/driver-watch/run-watch.py`` was still the previous build. The
+    cure ran in tests and in the pinned home, the scheduled task kept executing
+    old code, the log said ``tick ok``, ``consecutive_failures`` stayed 0 - the
+    R8 shape, in the one file that decides what runs. These pin the proof and
+    the refusal.
+    """
+
+    REPO = str(Path(laptop_driver_ctl.__file__).resolve().parents[1])
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-shim-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True, exist_ok=True)
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(self.watch / "runtime"),
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "watch.log"),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self, task=None):
+        namespace = {"__name__": "run_watch_shim_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        if task is not None:
+            namespace["_task_entry"] = lambda: task
+        return namespace
+
+    def _install_shim(self, namespace):
+        shim, launcher, _detail = namespace["_pinned_shim_templates"](self.REPO)
+        (self.watch / "run-watch.py").write_text(shim, encoding="utf-8")
+        (self.watch / "watch-hidden.vbs").write_text(launcher, encoding="utf-8")
+
+    FOUND_TASK = ("found", 'Task To Run: wscript.exe //B //Nologo "C:\\Users\\x\\watch-hidden.vbs"')
+
+    def test_a_matching_shim_is_left_alone(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        self._install_shim(namespace)
+        before = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        verdict = namespace["_ensure_shim"]("a" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "match")
+        self.assertEqual(verdict["found_sha"], verdict["expected_sha"])
+        self.assertEqual((self.watch / "run-watch.py").read_text(encoding="utf-8"), before)
+        self.assertTrue(verdict["reap_present"])
+
+    def test_a_drifted_shim_is_replaced_from_the_pin(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        (self.watch / "run-watch.py").write_text("# the previous build\n", encoding="utf-8")
+        verdict = namespace["_ensure_shim"]("b" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "repaired")
+        self.assertIn("shim", verdict["repaired"])
+        self.assertEqual(verdict["found_sha"], verdict["expected_sha"])
+        installed = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        self.assertIn("_holder_stamp", installed)
+        self.assertIn("tick-wedged", installed)
+        self.assertIn("_ensure_shim", installed)
+
+    def test_a_missing_shim_is_installed(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        verdict = namespace["_ensure_shim"]("c" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "repaired")
+        self.assertTrue((self.watch / "run-watch.py").is_file())
+
+    def test_a_shim_that_cannot_be_rewritten_is_a_named_failure(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        (self.watch / "run-watch.py").mkdir()
+        verdict = namespace["_ensure_shim"]("d" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("could not be rewritten", verdict["detail"])
+        self.assertIn("expected_sha", verdict)
+        self.assertIn("found_sha", verdict)
+
+    def test_a_missing_task_is_a_named_failure(self):
+        namespace = self._namespace(task=("missing", "ERROR: The system cannot find the file specified."))
+        self._install_shim(namespace)
+        verdict = namespace["_ensure_shim"]("e" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("cannot be verified", verdict["detail"])
+        self.assertIn("missing", verdict["detail"])
+
+    def test_a_task_that_runs_something_else_is_a_named_failure(self):
+        namespace = self._namespace(task=("found", "Task To Run: powershell.exe -File other.ps1"))
+        self._install_shim(namespace)
+        verdict = namespace["_ensure_shim"]("f" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("runs something else", verdict["detail"])
+        self.assertIn("other.ps1", verdict["task_entry"])
+
+    def test_a_shim_without_the_reap_fails_even_when_the_hash_matches(self):
+        namespace = self._namespace(task=self.FOUND_TASK)
+        self._install_shim(namespace)
+        namespace["SHIM_REQUIRED_MARKERS"] = ("marker-the-deployed-shim-cannot-carry",)
+        verdict = namespace["_ensure_shim"]("0" * 40, self.REPO)
+        self.assertEqual(verdict["state"], "failed")
+        self.assertIn("carries no reap", verdict["detail"])
+
+    def test_the_platform_without_a_task_is_not_a_failure(self):
+        namespace = self._namespace(task=("platform", "no scheduled task here"))
+        self._install_shim(namespace)
+        self.assertEqual(namespace["_ensure_shim"]("1" * 40, self.REPO)["state"], "match")
+
+    def test_the_pinned_templates_carry_the_reap(self):
+        namespace = self._namespace()
+        shim, launcher, detail = namespace["_pinned_shim_templates"](self.REPO)
+        self.assertEqual(detail, "")
+        self.assertIn("_holder_stamp", shim)
+        self.assertIn("tick-reaped", shim)
+        self.assertIn("run-watch.py", launcher)
+
+    def test_the_tick_counts_a_shim_failure_and_writes_its_evidence(self):
+        (self.watch / "control.json").write_text(json.dumps({
+            "enabled": True, "paused": False, "driver_root": self.REPO,
+        }), encoding="utf-8")
+        (self.watch / "status.json").write_text(json.dumps({
+            "consecutive_failures": 2,
+        }), encoding="utf-8")
+        (self.watch / "run-watch.py").mkdir()
+        namespace = self._namespace()
+        exit_code = namespace["run_tick"](force=True, echo=False)
+        self.assertEqual(exit_code, 3)
+        status = json.loads((self.watch / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["state"], "error")
+        self.assertEqual(status["exit_code"], 3)
+        self.assertEqual(status["consecutive_failures"], 3)
+        self.assertEqual(status["shim_state"], "failed")
+        self.assertTrue(status["shim_detail"])
+        records = sorted(self.watch.glob("tick-shim-drift-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        for field in ("pid", "expected_sha", "found_sha", "source", "bound_seconds", "detail"):
+            self.assertIn(field, evidence)
+        self.assertEqual(evidence["source"], "installed-file")
+        self.assertEqual(evidence["bound_seconds"], namespace["SHIM_DRIFT_BOUND_SECONDS"])
+
+
+class PinnedShimProofTests(unittest.TestCase):
+    """R10 bootstrap: the pinned watch proves and repairs the shim it runs from.
+
+    The own measured failure mode (2026-11-30) was a verified runtime home next to
+    a ``run-watch.py`` that predated it, so the check cannot live only in the
+    shim: a shim that predates the check would never run it.
+    """
+
+    REPO = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-shim-proof-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch = Path(self.tmp) / "driver-watch"
+        self.watch.mkdir(parents=True)
+        self.runtime = Path(self.tmp) / "home"
+        self.runtime.mkdir(parents=True)
+
+    def _env(self):
+        return patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch),
+            "HARNESS_DRIVER_RUNTIME_ROOT": str(self.runtime),
+            "HARNESS_DRIVER_DRIVER_ROOT": str(self.REPO),
+        })
+
+    def _watch_module(self):
+        from scripts import windows_freebuff_watch
+        return windows_freebuff_watch
+
+    def test_outside_the_scheduler_there_is_nothing_to_prove(self):
+        from scripts import windows_freebuff_watch
+        with patch.dict(os.environ, {"HARNESS_DRIVER_WATCH_DIR": str(self.watch)}, clear=False):
+            os.environ.pop("HARNESS_DRIVER_RUNTIME_ROOT", None)
+            self.assertTrue(windows_freebuff_watch._scheduler_runs_the_pin())
+
+    def test_the_pinned_watch_repairs_a_drifted_shim_and_records_it(self):
+        (self.watch / "run-watch.py").write_text("print('old build')\n", encoding="utf-8")
+        with self._env():
+            self.assertTrue(self._watch_module()._scheduler_runs_the_pin())
+        installed = (self.watch / "run-watch.py").read_text(encoding="utf-8")
+        for marker in laptop_driver_ctl._RUN_WATCH_PY and (
+                "_holder_stamp", "tick-reaped", "tick-wedged", "_ensure_shim"):
+            self.assertIn(marker, installed)
+        records = sorted(self.watch.glob("tick-shim-repaired-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(evidence["state"], "repaired")
+        self.assertEqual(evidence["expected_sha"], evidence["found_sha"])
+        self.assertIn("shim", evidence["repaired"])
+
+    def test_a_shim_that_cannot_be_written_is_refused_and_named(self):
+        (self.watch / "run-watch.py").mkdir()
+        with self._env():
+            self.assertFalse(self._watch_module()._scheduler_runs_the_pin())
+        records = sorted(self.watch.glob("tick-shim-drift-*.json"))
+        self.assertEqual(len(records), 1)
+        evidence = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(evidence["state"], "failed")
+        self.assertRegex(evidence["detail"], "!=|could not")
+        self.assertTrue(evidence["expected_sha"])
+        self.assertEqual(evidence["found_sha"], "")
+
+    def test_main_returns_three_so_the_shim_counts_the_failure(self):
+        (self.watch / "run-watch.py").mkdir()
+        with self._env(), patch.object(sys, "argv", ["windows_freebuff_watch.py"]):
+            self.assertEqual(self._watch_module().main(), 3)
+
+    def test_a_launcher_that_spells_the_shim_with_separators_still_matches(self):
+        """The vbs builds the path with backslashes; a POSIX root spells it '/'.
+
+        CircleCI ubuntu reported ``repaired`` for a matching shim on 2026-11-30
+        because the proof compared the path literally.
+        """
+        from scripts import driver_scheduler
+        shim = Path("/tmp/x/driver-watch/run-watch.py")
+        self.assertTrue(driver_scheduler.launcher_calls_shim(
+            r'sh.Run "pythonw.exe" "\tmp\x\driver-watch\run-watch.py"', shim))
+        self.assertTrue(driver_scheduler.launcher_calls_shim(
+            'sh.Run "pythonw.exe" "/tmp/x/driver-watch/run-watch.py"', shim))
+        self.assertFalse(driver_scheduler.launcher_calls_shim(
+            r'sh.Run "pythonw.exe" "C:\other\run-watch.py"', shim))

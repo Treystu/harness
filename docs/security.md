@@ -98,7 +98,7 @@ is unchanged and still no sandbox.
   operating-system sandbox. In particular, an explicitly approved verification
   command still runs as the Harness process user, as described below.
 
-- **Authentication.** The `harness serve` (default `127.0.0.1:8767`; `--port` to override, e.g. `8800`) and `harness desktop` (default `127.0.0.1:8766`) entrypoints
+- **Authentication.** The `harness serve` and `harness desktop` entrypoints share one loopback default, `127.0.0.1:8767`, owned by `harness.config.ui_port()` (`HARNESS_UI_PORT`, or `--port` per command, e.g. `8800`)
   require a per-user UI token by default: `/api/status` and all other `/api/*`
   routes return `401` unauthenticated and `200` only when authenticated. See
   [ui-acceptance.md](ui-acceptance.md) for the complete first-use modal, pairing,
@@ -230,6 +230,17 @@ A surface (GUI card, MCP tool, agent intent) MUST keep these conditions:
    `AutonomyLedger`; if the ledger fails mid-run the report is still returned
    with `audit_failed=True` and the run stops. Surface `audit_failed`,
    `rollback_hints` and `leftovers` to the operator.
+
+Module layout (#310 split). The provisioning core is being separated by trust
+boundary: the vocabulary and the typed plan now live in
+`harness/provision_plan.py`, the pure, side-effect-free seam that imports
+nothing from `harness/provision.py` and never launches a process or touches a
+temporary file (`tests/test_provision_split_310.py` pins both). Callers import
+`Step`, `Plan`, `plan_from_dict` or `render_plan` from that owner directly;
+the repository forbids re-export facades, so there is exactly one import path
+per name. The approval gate, the executor, the argv allowlist and the planner
+move to their own modules in later slices. None of the conditions above change
+with the layout: a smaller module does not get a weaker gate.
 
 What the module enforces regardless: an argv allowlist (no shell, sudo,
 deletion, formatting, registry edits, local-file or URL installs); every step

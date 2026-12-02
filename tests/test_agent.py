@@ -7,7 +7,8 @@ from unittest.mock import MagicMock, patch
 
 from harness.agent import AutonomousAgent
 from harness.request_intent import classify_prompt_intent
-from harness.history import get_default_history_dir, load_chat_history, save_chat_turn
+from harness.history import (get_default_history_dir, load_chat_checkpoint,
+                             load_chat_history, save_chat_turn)
 from harness.jev import JevEvaluationResult
 from harness.config import (
     DEFAULT_MAX_COST,
@@ -23,6 +24,7 @@ from harness.repo_scope import (
     enumerate_repo_files,
 )
 from tests._fake import FakeTransport, _gov
+from tests._researchplan import AcceptingPlanPolicy as _accepting_plan_policy
 
 
 # The agent suite must remain hermetic on CI: production governor_for correctly
@@ -529,6 +531,16 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
     cannot perform. Web evidence is attached only when the run opts in, and
     every source (or failure) is disclosed to the model and in provenance."""
 
+    def setUp(self):
+        # #342: this lane retrieves only behind a plan a native judgment
+        # accepted. The reviewer is the double; the proposal, the gate and
+        # validate_plan are the production ones.
+        from tests._researchplan import AcceptingPlanPolicy
+        patcher = patch("harness.jev_policy.policy_for",
+                        return_value=AcceptingPlanPolicy())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _agent(self, hdir):
         return AutonomousAgent(history_dir=hdir)
 
@@ -547,10 +559,45 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
         self.assertIn("NO web tools", sysmsg)
         self.assertIn("NO internet access", sysmsg)
 
-    def test_all_fetches_failed_falls_back_to_search(self):
-        # The fetch-failed incident: a URL-prompt turn where the fetch died
-        # left the model with ONLY the failure note. Now a search follows so
-        # the turn still carries evidence, with the FAILED fetch kept honest.
+    def test_recorded_mixed_search_case_is_filtered_at_the_request_entry(self):
+        # #343 recorded case: an audit of www.freeoffgridcalculator.com whose
+        # search answered with one calculator hit beside a Microsoft Exchange
+        # mailbox-audit hit. Driven through the real chat request path with the
+        # real parser and gate; only the HTTP seam is patched.
+        from harness.errors import HarnessError as _HE
+        page = (
+            '<html><body><ol id="b_results">'
+            '<li class="b_algo"><h2>'
+            '<a href="https://www.freeoffgridcalculator.com/">'
+            'Free Off Grid Calculator</a></h2><p>solar sizing</p></li>'
+            '<li class="b_algo"><h2>'
+            '<a href="https://learn.microsoft.com/exchange/audit">'
+            'Audit mailbox permissions in Exchange Online</a></h2>'
+            '<p>mailbox audit</p></li></ol></body></html>').encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = self._agent(Path(tmp))
+            with patch("harness.web._http_get",
+                       return_value=(200, page,
+                                     "https://www.bing.com/search?q=x")), \
+                 patch("harness.web.fetch_url",
+                       side_effect=_HE("web fetch HTTP 404")), \
+                 patch("harness.conversation_lifecycle.chat_routed",
+                       return_value=(200, self._mock_resp())) as mc, \
+                 patch("harness.conversation_lifecycle.governor_for",
+                       return_value=(None, MagicMock())):
+                agent.run_prompt(
+                    "audit www.freeoffgridcalculator.com for user friendliness",
+                    session_id="w343", web=True)
+                sysmsg = mc.call_args[1]["messages"][0]["content"]
+        self.assertIn("freeoffgridcalculator", sysmsg)
+        self.assertNotIn("Exchange", sysmsg)
+        self.assertNotIn("mailbox", sysmsg)
+
+    def test_a_failed_fetch_ends_insufficient_instead_of_a_derived_search(self):
+        # #342: the accepted plan for a URL-only request names that fetch and
+        # nothing else, so a dead fetch cannot silently become a prompt-wide
+        # search. The failure is still disclosed; the turn carries no
+        # evidence and says so rather than inventing a query.
         with tempfile.TemporaryDirectory() as tmp:
             agent = self._agent(Path(tmp))
             with patch("harness.web.fetch_url",
@@ -558,7 +605,7 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
                  patch("harness.web.search_web",
                        return_value=[{"url": "https://www.anthropic.com/rz",
                                       "title": "Riemann",
-                                      "snippet": "bound moved to 67.2%"}]), \
+                                      "snippet": "bound moved to 67.2%"}]) as ms, \
                  patch("harness.conversation_lifecycle.chat_routed",
                        return_value=(200, self._mock_resp())) as m, \
                  patch("harness.conversation_lifecycle.governor_for",
@@ -570,8 +617,9 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertIn("SOURCE (fetch) FAILED", sysmsg)
         self.assertIn("web fetch HTTP 503", sysmsg)
-        self.assertIn("SOURCE (search): Riemann", sysmsg)
-        self.assertIn("bound moved to 67.2%", sysmsg)
+        self.assertNotIn("SOURCE (search snippet)", sysmsg)
+        ms.assert_not_called()
+        self.assertFalse(res["web_used"])
 
     def test_web_on_system_prompt_states_capability_not_denial(self):
         # The "it says web is on..." incident: the base prompt claimed
@@ -667,18 +715,17 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
 
     def test_web_fetch_failure_is_disclosed(self):
         # A URL prompt whose fetch is refused: the refusal lands in the
-        # model's context as a FAILED source -- never silently dropped, and
-        # still there alongside the fallback search results.
+        # model's context as a FAILED source -- never silently dropped. The
+        # accepted plan named that fetch only, so no search substitutes for
+        # it (#342).
         from harness.errors import HarnessError as _HE
         with tempfile.TemporaryDirectory() as tmp:
             agent = self._agent(Path(tmp))
-            with patch("harness.web.find_urls",
-                       return_value=["https://www.anthropic.com/x"]), \
-                 patch("harness.web.fetch_url",
+            with patch("harness.web.fetch_url",
                        side_effect=_HE("web fetch refused: host not allowed")), \
                  patch("harness.web.search_web",
                        return_value=[{"url": "https://www.anthropic.com/x",
-                                      "title": "X", "snippet": "s"}]), \
+                                      "title": "X", "snippet": "s"}]) as ms, \
                  patch("harness.conversation_lifecycle.chat_routed", return_value=(200, self._mock_resp())) as mc, \
                  patch("harness.conversation_lifecycle.governor_for", return_value=(None, MagicMock())):
                 res = agent.run_prompt("https://www.anthropic.com/x",
@@ -686,8 +733,9 @@ class TestWebCapabilityDisclosure(unittest.TestCase):
                 sysmsg = mc.call_args[1]["messages"][0]["content"]
         self.assertIn("FAILED", sysmsg)
         self.assertIn("web fetch refused", sysmsg)
-        self.assertIn("SOURCE (search): X", sysmsg)
-        self.assertTrue(res["web_used"])
+        self.assertNotIn("SOURCE (search snippet)", sysmsg)
+        ms.assert_not_called()
+        self.assertFalse(res["web_used"])
 
     def test_cancel_during_web_gather_raises(self):
         # Cancellation observed at the web-gather checkpoint specifically:
@@ -995,6 +1043,8 @@ class TestChatDeferral(unittest.TestCase):
                  patch("harness.conversation_lifecycle.governor_for",
                        return_value=(None, MagicMock())), \
                  patch("harness.conversation_lifecycle.ledger_for", return_value=fake_ledger), \
+                 patch("harness.jev_policy.policy_for",
+                       return_value=_accepting_plan_policy()), \
                  patch("harness.web.search_web",
                        return_value=[{"url": "https://www.anthropic.com/rz",
                                       "title": "Riemann", "snippet": "67.2%"}]),                  patch("harness.web.fetch_url",
@@ -2648,6 +2698,77 @@ class TestDynamicTokenAllocation(unittest.TestCase):
             self.assertFalse(policy.evaluate_answer.called)
             history = load_chat_history("s_hg_script", history_dir=root)
             self.assertEqual(history[-1]["kind"], "script")
+
+    def test_a_changed_instruction_resumes_with_a_fresh_answer_receipt(self):
+        # #776: the answer completed, the review was interrupted, and the
+        # resume changed the instruction so the checkpoint context is rebuilt.
+        # The new generation must dispatch the answer again instead of
+        # replaying the previous generation's completed receipt.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(
+                settings=_lane_settings(panel_pool=("test/answer",),
+                                        judge="test/judge",
+                                        convergence_model=None,
+                                        escalation_pool=()),
+                history_dir=root)
+            resp = {"choices": [{"message": {"content": "An apple is a fruit."},
+                                 "finish_reason": "stop"}],
+                    "usage": {"cost": 0.0}}
+            envelope = {"native": True, "verdict": "pass",
+                        "confidence": {"observed": 0.99, "supported": 0.99},
+                        "supported": 0.99, "is_fallback": False}
+            interrupted = ToolCancelled(usage_unknown=True)
+            interrupted.reserved_cost = 0.0
+            first_policy = MagicMock()
+            first_policy.evaluate_answer.side_effect = interrupted
+            preflight = {"source": "test", "choice": "direct",
+                         "native": False, "cost": 0.0}
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       return_value=(200, resp)) as answer_call, \
+                 patch("harness.hourglass_lifecycle.policy_for",
+                       return_value=first_policy), \
+                 patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch("harness.hourglass_lifecycle.governor_for",
+                       return_value=(None, MagicMock())):
+                with self.assertRaises(ToolCancelled):
+                    agent.run_hourglass_request(
+                        "explain apples", session_id="s_generation",
+                        request_preflight=preflight)
+            self.assertEqual(answer_call.call_count, 1)
+            checkpoint = load_chat_checkpoint("s_generation", root)
+            self.assertEqual(checkpoint["stage"], "jev_review")
+            self.assertEqual(checkpoint["answer"], "An apple is a fruit.")
+
+            second_policy = MagicMock()
+            second_policy.evaluate_answer.return_value = (
+                MagicMock(), {"cost": 0.0})
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       return_value=(200, resp)) as resumed_call, \
+                 patch("harness.hourglass_lifecycle.policy_for",
+                       return_value=second_policy), \
+                 patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch("harness.hourglass_lifecycle.governor_for",
+                       return_value=(None, MagicMock())), \
+                 patch.object(agent, "_jev_answer_envelope",
+                              return_value=envelope):
+                result = agent.run_hourglass_request(
+                    "instead explain oranges", session_id="s_generation",
+                    resume_state=checkpoint, request_preflight=preflight)
+            # Two invocations across the pair: the rebuild dispatches round 1.
+            self.assertEqual(resumed_call.call_count, 1)
+            # Both generations' answer receipts remain in the accounting
+            # history under their own keys; only the new one dispatched.
+            usage = agent.lifecycle.load("s_generation")["usage"]
+            answer_keys = sorted(
+                key for key in usage["provider_calls"]
+                if ":chat-answer:" in key)
+            self.assertEqual(len(answer_keys), 2)
+            self.assertTrue(answer_keys[0].endswith(":chat-answer:0:1"))
+            self.assertTrue(answer_keys[1].endswith(":chat-answer:1:1"))
+            self.assertEqual(result.get("response"), "An apple is a fruit.")
 
     def test_handle_conversation_rotates_when_allocated_tokens_exhausted(self):
         with tempfile.TemporaryDirectory() as tmp:

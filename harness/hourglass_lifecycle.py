@@ -22,6 +22,7 @@ from .chat_policy import (
     _MAX_WORKSPACE_REVIEW_FILES,
     _MAX_WORKSPACE_REVIEW_TOKENS,
     _NO_WEB_DISCLOSURE,
+    _EVIDENCE_LEGEND,
     _WEB_CAPABILITY_NOTE
 )
 from .chat import (
@@ -50,6 +51,13 @@ from .orchestrator import keyword_fallback
 from .prompts import CAPABILITY_MARKER
 from .request_intent import no_tools_requested
 from .provider_errors import ProviderSpendLimitError
+from .research_plan import (
+    ResearchPlan,
+    decide_research_plan,
+    plan_authorizes_url,
+    saved_plan_approval,
+    validate_plan,
+)
 from .repo_scope import (
     discover_target_files,
     enumerate_repo_files,
@@ -77,7 +85,7 @@ from .simple_request import (
     is_workspace_inspection_request,
 )
 from .token_budget import resolve_lane_max_tokens as _resolve_lane_max_tokens
-from .web import extract_site_target, resolve_fetch_allowlist
+from .web import extract_site_target, resolve_fetch_allowlist, source_label
 from .workspace import resolve_workspace_path
 
 
@@ -90,6 +98,18 @@ _CONTEXT_REUSE_MAX_AGE_S = 300.0
 def _request_identity(prompt: str) -> str:
     """Normalised identity of the effective request, for checkpoint binding."""
     return " ".join(str(prompt or "").split()).lower()
+
+
+def _chat_receipt_id(request_id: str, generation: int, kind: str,
+                     round_no: int) -> str:
+    """Name an answer/review receipt under its context generation (#776).
+
+    A resume that invalidates the checkpoint context rebuilds it and clears
+    the checkpoint answer, so the new generation must not find the previous
+    generation's completed receipt. Accounting history is untouched: older
+    receipts stay in the lifecycle usage under their own keys.
+    """
+    return f"{request_id}:chat-{kind}:{int(generation)}:{int(round_no)}"
 
 
 class HourglassLifecycleMixin:
@@ -114,7 +134,10 @@ class HourglassLifecycleMixin:
     def _hourglass_request_context(self, prompt: str, web: bool = False,
                                   workspace: bool = True,
                                   web_prompt: Optional[str] = None,
-                                  session_id: Optional[str] = None):
+                                  session_id: Optional[str] = None,
+                                  jev_policy=None,
+                                  plan=None, approval=None,
+                                  request_id: str = ""):
         """Gather a bounded, cheap intake brief for a non-edit request.
 
         Intake is local and deterministic: explicit paths win, then filename
@@ -176,6 +199,19 @@ class HourglassLifecycleMixin:
         context = brief.to_prompt_context()[:context_limit]
         web_sources = []
         detour_note = None
+        if web:
+            # #342: the route, the caller's flag and the text heuristics are
+            # proposals only. Without a plan this lane already accepted, no
+            # search, fetch or browser render may run.
+            plan_check = validate_plan(
+                plan, request_id=request_id, prompt=prompt,
+                capabilities=("search", "fetch"), approval=approval)
+            if not plan_check.ok:
+                emit("research_plan_gate", phase="blocked",
+                     code=plan_check.code, lane="hourglass")
+                web = False
+                detour_note = ("blocked: no accepted research plan "
+                               f"({plan_check.code})")
         if web and research_detour_blocked(prompt):
             # #542: the request's end state is an artifact, so web-research
             # planning adds nothing and would consume the run. Record the
@@ -187,7 +223,10 @@ class HourglassLifecycleMixin:
                            "answered on the direct path")
         if web:
             try:
-                web_sources = self._gather_web_context(web_prompt or prompt)
+                web_sources = self._gather_web_context(
+                    web_prompt or prompt, jev_policy=jev_policy,
+                    task_id=session_id, plan=plan, approval=approval,
+                    request_id=request_id)
             except (ToolCancelled, ProviderSpendLimitError):
                 raise
             except Exception as exc:  # context failure must not kill the lane
@@ -196,7 +235,12 @@ class HourglassLifecycleMixin:
             if (is_site_audit_request(web_prompt or prompt)
                     or referential(prompt)):
                 target = extract_site_target(web_prompt or prompt)
-                if target:
+                if target and not plan_authorizes_url(plan, target):
+                    # #342/#426: the direct renderer is its own network path;
+                    # an incidental or quoted URL is not an accepted action.
+                    emit("site_evidence", phase="skipped", url=target,
+                         reason="not_in_accepted_plan")
+                elif target:
                     try:
                         evidence = render_site_evidence(
                             target,
@@ -227,9 +271,17 @@ class HourglassLifecycleMixin:
                 detour_note = ("aborted: every gathered source returned "
                                "0 chars")
             for source in web_sources:
+                if source.get("kind") == "reviewer":
+                    # #660 line 1: disclose a reviewer outage in the evidence
+                    # block; withheld results must never read as "nothing found".
+                    context += ("\n\nEVIDENCE REVIEW: "
+                                + str(source.get("note") or "results withheld"))
+                    continue
                 if source.get("ok"):
                     body = str(source.get("text") or "")[:_MAX_WEB_CONTEXT_CHARS]
-                    context += "\n\nWEB EVIDENCE:\n" + body
+                    context += (f"\n\nWEB EVIDENCE ({source_label(source)}): "
+                                f"{source.get('title') or ''} "
+                                f"{source.get('url') or ''}\n" + body)
             context = context[:context_limit]
         if detour_note is not None:
             web_sources.append({"kind": "detour", "ok": False,
@@ -290,11 +342,15 @@ class HourglassLifecycleMixin:
             lines = []
             for source in (web_sources or []):
                 if source.get("ok"):
-                    lines.append(f"SOURCE ({source.get('kind')}): {source.get('title') or ''} {source.get('url')}\n" + str(source.get("text") or "")[:_MAX_WEB_CONTEXT_CHARS])
+                    lines.append(f"SOURCE ({source_label(source)}): {source.get('title') or ''} {source.get('url')}\n" + str(source.get("text") or "")[:_MAX_WEB_CONTEXT_CHARS])
                 else:
+                    # A failed source read nothing, so it carries no
+                    # evidence provenance -- only the kind that failed.
                     lines.append(f"SOURCE ({source.get('kind')}) FAILED: {source.get('url') or ''} {source.get('note')}")
             if lines:
-                system += "\n\n[Web tool results for this turn -- cite only these; do not invent others]\n" + "\n\n".join(lines)
+                system += ("\n\n[Web tool results for this turn -- cite only "
+                           "these; do not invent others. " + _EVIDENCE_LEGEND
+                           + "]\n" + "\n\n".join(lines))
         else:
             system += "\n\n" + _NO_WEB_DISCLOSURE
         if context:
@@ -485,16 +541,18 @@ class HourglassLifecycleMixin:
         checkpoint["usage_unknown"] = bool(
             checkpoint.get("usage_unknown") or getattr(exc, "usage_unknown", False))
     def _checkpoint_context_reusable(
-            self, checkpoint: ChatResumePayload, prompt: str
+            self, checkpoint: ChatResumePayload, prompt: str, *,
+            retrieval_allowed: bool = True
     ) -> Tuple[bool, str]:
         """Whether a resumed checkpoint's gathered context may be reused.
 
-        Reuse is bound to the *current* effective request (#344): a saved
-        context belongs to the request that produced it, so a changed request
-        cannot inherit its evidence, and web evidence older than
-        ``_CONTEXT_REUSE_MAX_AGE_S`` is stale regardless of whether this turn
-        asked for web -- an answer route that reuses day-old snippets is the
-        case this predicate exists to stop.
+        Reuse is bound to the *current* effective request and its retrieval
+        decision (#344): a saved context belongs to the request that produced
+        it, so a changed request cannot inherit its evidence, web evidence is
+        incompatible with a turn that declines retrieval, and evidence older
+        than ``_CONTEXT_REUSE_MAX_AGE_S`` is stale regardless of whether this
+        turn asked for web -- an answer route that reuses day-old snippets is
+        the case this predicate exists to stop.
 
         Returns ``(reusable, reason)``; ``reason`` is the recorded why-not.
         """
@@ -513,6 +571,11 @@ class HourglassLifecycleMixin:
         if not self._hourglass_context_matches(checkpoint):
             return False, "workspace-changed"
         sources = checkpoint.get("web_sources") or []
+        if sources and not retrieval_allowed:
+            # Evidence gathered for a research decision is not evidence for a
+            # turn that declined retrieval; inheriting it would answer from
+            # sources the current request never asked for.
+            return False, "retrieval-declined"
         if sources:
             try:
                 age = time.time() - float(
@@ -522,6 +585,100 @@ class HourglassLifecycleMixin:
             if age > _CONTEXT_REUSE_MAX_AGE_S:
                 return False, "evidence-stale"
         return True, "reusable"
+
+    def _saved_route_decision_reusable(
+            self, checkpoint: ChatResumePayload, prompt: str,
+            plan: Optional[Any] = None,
+            approval: Optional[Any] = None,
+    ) -> Tuple[bool, str]:
+        """Whether a resumed checkpoint's saved route decision still applies.
+
+        The saved ``route_preflight`` is the routing receipt: it records what
+        Jev, or the simple strategy fallback, chose for the request that
+        produced it -- including whether the choice was native. Reusing it for a
+        different request would inherit a routing judgment nothing made, so a
+        resumed turn with a changed request must ask again instead of adopting
+        the old decision (#344). An unchanged continuation still reuses it, and
+        does not pay for the review twice.
+
+        Returns ``(reusable, reason)``; ``reason`` is the recorded why-not.
+        """
+        saved = checkpoint.get("route_preflight")
+        if not isinstance(saved, dict) or not saved:
+            return False, "no-saved-route"
+        # ``route_request_prompt`` is the request the decision was made for.
+        # Checkpoints written before it existed carry that request as
+        # ``prompt``, and the binding is just as strict for them.
+        recorded = checkpoint.get("route_request_prompt")
+        if recorded is None:
+            recorded = checkpoint.get("prompt")
+        if not isinstance(recorded, str) or not recorded.strip():
+            return False, "route-request-unknown"
+        if _request_identity(recorded) != _request_identity(prompt):
+            return False, "request-changed"
+        return self._saved_route_plan_reusable(checkpoint, plan, approval)
+
+    @staticmethod
+    def _saved_route_plan_reusable(
+            checkpoint: ChatResumePayload,
+            plan: Optional[Any], approval: Optional[Any]
+    ) -> Tuple[bool, str]:
+        """Whether the saved decision was made under this accepted plan.
+
+        #344: a routing decision is bound to the request AND to the approved
+        research plan the retrieval was authorized under. A checkpoint that
+        records a plan cannot be reused without that same plan and its native
+        accepting receipt; a checkpoint written before plan binding (no plan
+        field at all) keeps its original, request-only binding, so an existing
+        save does not lose reuse for a field it never had.
+        """
+        saved = str(checkpoint.get("approved_plan_hash") or "")
+        current = ""
+        if plan is not None:
+            hasher = getattr(plan, "hash", None)
+            current = str(hasher() or "") if callable(hasher) else ""
+        if not saved and not current:
+            return True, "reusable"
+        if not saved:
+            # The live request carries an accepted plan the checkpoint never
+            # saw: its route decision did not judge that plan.
+            return False, "plan-unrecorded"
+        if not current:
+            return False, "plan-unknown"
+        if saved != current:
+            return False, "plan-changed"
+        receipt = checkpoint.get("plan_approval")
+        if not isinstance(receipt, dict) or not receipt:
+            return False, "plan-receipt-missing"
+        if not receipt.get("native"):
+            return False, "plan-receipt-not-native"
+        if str(receipt.get("decision") or "") != "accept":
+            return False, "plan-receipt-declined"
+        if str(receipt.get("plan_hash") or "") != saved:
+            return False, "plan-receipt-mismatch"
+        if approval is not None and str(
+                getattr(approval, "plan_hash", "") or "") not in ("", saved):
+            return False, "plan-approval-mismatch"
+        return True, "reusable"
+
+    @staticmethod
+    def _recorded_plan(checkpoint: ChatResumePayload) -> Optional[ResearchPlan]:
+        """Rebuild the plan body a checkpoint recorded, or ``None``.
+
+        #344: the checkpoint stores the accepted plan's canonical payload
+        beside its hash. A resume that supplies no plan used to fail the route
+        binding with ``plan-unknown`` and pay for a second route review even
+        though the checkpoint held the plan that review judged. A body that no
+        longer hashes to the recorded value, or that does not parse, returns
+        ``None`` so the route is decided again rather than inherited.
+        """
+        saved = str(checkpoint.get("approved_plan_hash") or "")
+        if not saved:
+            return None
+        plan = ResearchPlan.from_payload(checkpoint.get("research_plan_body"))
+        if plan is None or plan.hash() != saved:
+            return None
+        return plan
 
     def _hourglass_context_matches(self, checkpoint: ChatResumePayload) -> bool:
         expected_root = str(checkpoint.get("workspace_root") or "")
@@ -563,6 +720,23 @@ class HourglassLifecycleMixin:
             if actual != expected:
                 return False
         return True
+    def _research_plan_decision(
+            self, prompt: str, *, policy, request_id: str,
+            task_id: Optional[str] = None, now: Optional[float] = None,
+            capabilities: Tuple[str, ...] = ("search", "fetch"),
+            saved_plan: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Optional[Any], Optional[Any], Dict[str, Any]]:
+        """Propose a research plan and band one native judgment on it.
+
+        #342: the proposal, the single native judgment and the validation band
+        are owned by :func:`harness.research_plan.decide_research_plan`, so the
+        chat lane and this lane cannot drift. Only an accepted plan returns an
+        approval here.
+        """
+        return decide_research_plan(
+            prompt, policy=policy, request_id=request_id, task_id=task_id,
+            now=now, capabilities=capabilities, saved_plan=saved_plan)
+
     def run_hourglass_request(
             self, prompt: str, *, session_id: Optional[str] = None,
             cancel_check=None, web: bool = False,
@@ -574,7 +748,9 @@ class HourglassLifecycleMixin:
             token_budget: Optional[Any] = None,
             max_wall_seconds: Optional[float] = None,
             request_preflight: Optional[Dict[str, Any]] = None,
-            resume_state: Optional[ChatResumePayload] = None) -> Dict[str, Any]:
+            resume_state: Optional[ChatResumePayload] = None,
+            research_plan: Optional[Any] = None,
+            plan_approval: Optional[Any] = None) -> Dict[str, Any]:
         """Run the all-request composition used by external local drivers.
 
         Edit requests enter the existing hourglass plan/executor lane. Direct
@@ -716,8 +892,22 @@ class HourglassLifecycleMixin:
                 gov.record_actual(total_cost, "chat-route-preflight", lane="answer")
             checkpoint["known_cost"] = round(total_cost, 8)
 
-        route_preflight = (request_preflight
-                           or checkpoint.get("route_preflight"))
+        route_preflight = request_preflight
+        if not route_preflight and resuming:
+            # A saved routing receipt belongs to the request it judged; only a
+            # continuation of that same request may adopt it. A caller that
+            # supplies no plan still has the plan the checkpoint recorded, so
+            # the binding compares the plan the route actually judged (#344).
+            judged_plan = (research_plan if research_plan is not None
+                           else self._recorded_plan(checkpoint))
+            route_reusable, route_reuse_reason = (
+                self._saved_route_decision_reusable(
+                    checkpoint, prompt, plan=judged_plan,
+                    approval=plan_approval))
+            route_preflight = (checkpoint.get("route_preflight")
+                               if route_reusable else None)
+            emit("chat_route", phase="end", reused=route_reusable,
+                 reason=route_reuse_reason)
         if (not isinstance(route_preflight, dict)
                 and not callable(getattr(policy,
                                          "evaluate_request_workflow", None))):
@@ -758,9 +948,19 @@ class HourglassLifecycleMixin:
                             route_cost, (int, float)) else 0.0),
                     }
 
+                # Bind the provider-call key to the plan as well, so a changed
+                # plan does not replay a cached route decision (#79/#83). With
+                # no plan the key stays the historical one: a persisted
+                # unknown-completion receipt must still suppress a replay
+                # instead of being billed a second time.
+                _plan_tag = (str(getattr(research_plan, "hash", lambda: "")())
+                             if research_plan is not None else "")
+                _route_key = lifecycle_state["request_id"] + ":chat-route-review"
+                if _plan_tag:
+                    _route_key += ":" + _plan_tag
                 route_preflight = self.lifecycle.provider_call(
                     lifecycle_state,
-                    lifecycle_state["request_id"] + ":chat-route-review",
+                    _route_key,
                     evaluate_route_once,
                     cost=lambda value: float(value.get("cost") or 0.0),
                     retry_unknown=True)
@@ -788,6 +988,8 @@ class HourglassLifecycleMixin:
                      reason_code="invalid_judgment_shape")
             total_cost += float(route_preflight.get("cost") or 0.0)
         checkpoint["route_preflight"] = route_preflight
+        checkpoint["route_request_prompt"] = prompt
+        checkpoint["route_recorded_at"] = time.time()
         checkpoint["known_cost"] = round(total_cost, 8)
         selected_workspace = (
             is_workspace_inspection_request(prompt)
@@ -811,9 +1013,101 @@ class HourglassLifecycleMixin:
                 "workspace-inspection", "workspace_inspection"}
                 and self.root_dir is None):
             return self._workspace_context_deferred(prompt, sid)
+        saved_plan = None
+        if resuming:
+            # #344: a resumed turn may adopt the acceptance this checkpoint
+            # recorded, but only for the identical plan; the gate decides.
+            saved_plan = {
+                "plan_hash": str(checkpoint.get("approved_plan_hash") or ""),
+                "receipt": checkpoint.get("plan_approval"),
+            }
+        # Resolve the remembered target before drafting the plan so the
+        # proposal, approval and execution all bind to one request text.
+        # #786: previously web_prompt was appended after the plan was decided,
+        # causing a request_hash mismatch in execute_plan.
+        _resolved_site = sole_site(memory, session_id=sid)
+        web_prompt = prompt
+        if (_resolved_site and referential(prompt)
+                and not any(fact in prompt.lower()
+                            for fact in (_resolved_site,))):
+            web_prompt = f"{prompt}\nTarget site: https://{_resolved_site}"
+        if web and research_plan is None:
+            # #342: route choice only proposes retrieval. The plan is proposed
+            # here, judged once by native Jev, and only acceptance keeps web
+            # on; a decline, an outage or an unkeyed reviewer leaves the lane
+            # at zero search, zero fetch and zero renders.
+            proposed, approval, plan_record = self._research_plan_decision(
+                web_prompt, policy=policy,
+                request_id=str(lifecycle_state["request_id"]),
+                task_id=sid, now=(time.time() if saved_plan else None),
+                saved_plan=saved_plan)
+            total_cost += float(plan_record.get("cost") or 0.0)
+            checkpoint["research_plan_gate"] = plan_record
+            if proposed is not None:
+                research_plan = proposed
+                plan_approval = approval
+            if approval is None:
+                web = False
+        elif web:
+            reused_receipt = False
+            if plan_approval is None and saved_plan:
+                # A caller that re-supplies the identical plan on resume gets
+                # the recorded acceptance instead of a silent decline.
+                plan_approval = saved_plan_approval(
+                    research_plan, plan_hash=saved_plan.get("plan_hash"),
+                    receipt=saved_plan.get("receipt"))
+                reused_receipt = plan_approval is not None
+            check = validate_plan(
+                research_plan,
+                request_id=str(lifecycle_state["request_id"]),
+                prompt=web_prompt, capabilities=("search", "fetch"),
+                approval=plan_approval,
+                now=(time.time() if reused_receipt else None))
+            checkpoint["research_plan_gate"] = {
+                "source": "research_plan_gate", "proposed": True,
+                "plan_hash": str(getattr(research_plan, "hash", lambda: "")()),
+                "state": "accepted" if check.ok else "declined",
+                "native": bool(getattr(plan_approval, "native", False)),
+                "decision": str(getattr(plan_approval, "decision", "") or ""),
+                "reason": "" if check.ok else f"{check.code}: {check.reason}",
+                "cost": 0.0, "reused": reused_receipt,
+            }
+            if reused_receipt:
+                emit("research_plan_gate", phase="reused", code="",
+                     plan_hash=checkpoint["research_plan_gate"]["plan_hash"])
+            if not check.ok:
+                web = False
+        if research_plan is not None:
+            # #344: record the plan this decision was made under, with the
+            # receipt that approved it, so a later resume compares both.
+            hasher = getattr(research_plan, "hash", None)
+            checkpoint["approved_plan_hash"] = (
+                str(hasher() or "") if callable(hasher) else "")
+            # #344: record the plan body too, so a resume that supplies no plan
+            # can bind its saved route decision to the plan it was made under.
+            body = getattr(research_plan, "payload", None)
+            if callable(body):
+                checkpoint["research_plan_body"] = dict(body())
+            # The whole receipt is recorded, not a subset: a later resume can
+            # only adopt it if the per-query verdicts and expiry come with it.
+            # Preserve the existing receipt when reusing the same plan without a
+            # replacement approval instead of serializing None over it (#84).
+            payload = getattr(plan_approval, "payload", None)
+            if callable(payload):
+                checkpoint["plan_approval"] = dict(payload())
+            elif plan_approval is None and isinstance(
+                    checkpoint.get("plan_approval"), dict):
+                # keep the previously recorded receipt
+                pass
+            else:
+                checkpoint["plan_approval"] = {
+                    "decision": "", "native": False, "plan_hash": "",
+                    "request_hash": "", "revision": 0, "consent_id": "",
+                }
+        checkpoint["known_cost"] = round(total_cost, 8)
         checkpoint["web_requested"] = web
         checkpoint["intent"] = intent
-        resolved_site = sole_site(memory, session_id=sid)
+        resolved_site = _resolved_site
         if (route_preflight.get("choice") == "clarify"
                 and bool(route_preflight.get("native"))
                 and resolved_site and referential(prompt)):
@@ -860,7 +1154,7 @@ class HourglassLifecycleMixin:
         reusable, reuse_reason = (False, "not-resuming")
         if resuming:
             reusable, reuse_reason = self._checkpoint_context_reusable(
-                checkpoint, prompt)
+                checkpoint, prompt, retrieval_allowed=web)
             emit("chat_context", phase="end", reused=reusable,
                  reason=reuse_reason)
         if reusable:
@@ -869,17 +1163,23 @@ class HourglassLifecycleMixin:
             context_tokens = int(checkpoint.get("context_tokens") or 0)
             web_sources = list(checkpoint.get("web_sources") or [])
         else:
-            web_prompt = prompt
-            if resolved_site and referential(prompt) and not any(
-                    fact in prompt.lower() for fact in (resolved_site,)):
-                # A referential follow-up ("same site as before") must search
-                # and fetch the remembered target, not the pronoun.  The
-                # previous turn searched "same" and attached unrelated pages.
-                web_prompt = f"{prompt}\nTarget site: https://{resolved_site}"
+            # web_prompt already resolved above (#786); keep resolved_site
+            # in sync for the site-audit / referential checks below.
+            resolved_site = _resolved_site
             context, file_contents, brief, web_sources = \
                 self._hourglass_request_context(
                     prompt, web=web, workspace=workspace_needed,
-                    web_prompt=web_prompt, session_id=sid)
+                    web_prompt=web_prompt, session_id=sid,
+                    jev_policy=policy, plan=research_plan,
+                    approval=plan_approval,
+                    request_id=str(lifecycle_state["request_id"]))
+            # A relevance review billed during context intake is part of this
+            # run's total, so a continuation rebuilding its governor from the
+            # checkpoint does not regain that spend (row 78).
+            web_review_cost = float(
+                getattr(web_sources, "cost", 0.0) or 0.0)
+            total_cost += web_review_cost
+            checkpoint["known_cost"] = round(total_cost, 8)
             context_files = list(file_contents)
             context_tokens = int(brief.estimated_tokens)
             file_hashes = {
@@ -890,7 +1190,8 @@ class HourglassLifecycleMixin:
             bounded_sources = []
             for source in web_sources:
                 item = {key: source[key] for key in
-                        ("kind", "ok", "url", "title", "note")
+                        ("kind", "ok", "url", "title", "note", "evidence",
+                         "pinned", "review")
                         if key in source}
                 if source.get("text") and remaining_source_chars > 0:
                     text = str(source.get("text"))[:min(
@@ -916,6 +1217,8 @@ class HourglassLifecycleMixin:
                 "request_prompt": prompt,
             })
             if resuming and not reusable:
+                checkpoint["request_generation"] = int(
+                    checkpoint.get("request_generation") or 0) + 1
                 checkpoint["answer"] = None
                 checkpoint["prior"] = None
                 checkpoint["rounds"] = []
@@ -949,6 +1252,7 @@ class HourglassLifecycleMixin:
                               and checkpoint.get("stage") == "jev_review")
         first_round = max(1, int(checkpoint.get("next_round") or 1)) \
             if resuming else 1
+        generation = int(checkpoint.get("request_generation") or 0)
         jev_structural = None
         previous_envelopes = [
             entry.get("jev") for entry in history
@@ -1000,8 +1304,8 @@ class HourglassLifecycleMixin:
                 try:
                     attempt = self.lifecycle.provider_call(
                         lifecycle_state,
-                        lifecycle_state["request_id"] +
-                        f":chat-answer:{round_no}",
+                        _chat_receipt_id(lifecycle_state["request_id"],
+                                         generation, "answer", round_no),
                         lambda: self._hourglass_answer_once(
                             prompt, context, prior=prior,
                             model_offset=round_no - 1,
@@ -1063,8 +1367,9 @@ class HourglassLifecycleMixin:
                          confidence=None)
                     return proposal
             try:
-                jev_call_id = (lifecycle_state["request_id"] +
-                               f":chat-review:{round_no}")
+                jev_call_id = _chat_receipt_id(
+                    lifecycle_state["request_id"], generation, "review",
+                    round_no)
 
                 def evaluate_answer_once():
                     result, structural = policy.evaluate_answer(
@@ -1198,6 +1503,11 @@ class HourglassLifecycleMixin:
                 "source": route_preflight.get("source"),
                 "native": bool(route_preflight.get("native")),
             },
+            # #342: retrieval is reported with the gate that allowed or
+            # blocked it, so a zero-call turn says why it made no call.
+            **({"research_plan": dict(checkpoint["research_plan_gate"])}
+               if isinstance(checkpoint.get("research_plan_gate"), dict)
+               else {}),
             "verification": {
                 "status": ("jev_verified" if status == "ok"
                            and bool((best_envelope or last_envelope or {}).get("confidence", {}).get("passed"))
@@ -1247,7 +1557,12 @@ class HourglassLifecycleMixin:
             },
         }
         marker_defer = CAPABILITY_MARKER in answer
-        if self._escalation_authorized(prompt, marker_defer, status):
+        # #705: the plan lane may have already refused and re-entered this
+        # lane; past the handoff budget, escalating again is the recursion,
+        # not a new attempt.
+        escalate = (self._escalation_authorized(prompt, marker_defer, status)
+                    and not self._handoff_suppressed("plan_lane"))
+        if escalate:
             defer_reason = None
             if marker_defer:
                 head, _, tail = answer.partition(CAPABILITY_MARKER)
@@ -1256,19 +1571,20 @@ class HourglassLifecycleMixin:
                 defer_reason = "execution request routed to plan & execute lane"
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
-                escalated = self._handle_edit(
-                    prompt, sid, auto_apply=True,
-                    cancel_check=cancel_check,
-                    escalation_note=defer_reason,
-                    use_jev_completion=True)
-                if isinstance(escalated, dict):
-                    escalated.setdefault("hourglass", {
-                        "stages": ["context_intake", "planning_waist", "execution",
-                                   "completion_jev"],
-                        "source": "hourglass_auto_escalation",
-                    })
-                    save_chat_turn(sid, escalated, self.history_dir)
-                    return escalated
+                with self._handler_handoff():
+                    escalated = self._handle_edit(
+                        prompt, sid, auto_apply=True,
+                        cancel_check=cancel_check,
+                        escalation_note=defer_reason,
+                        use_jev_completion=True)
+                    if isinstance(escalated, dict):
+                        escalated.setdefault("hourglass", {
+                            "stages": ["context_intake", "planning_waist", "execution",
+                                       "completion_jev"],
+                            "source": "hourglass_auto_escalation",
+                        })
+                        save_chat_turn(sid, escalated, self.history_dir)
+                        return escalated
             except ToolCancelled:
                 raise
             except Exception:

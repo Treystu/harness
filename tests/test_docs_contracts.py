@@ -7,6 +7,7 @@ instructions, and canon register mirror arithmetic.
 import contextlib
 import io
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -25,7 +26,7 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
     def test_ui_acceptance_doc_covers_ports_auth_pairing_and_recovery(self):
         doc = _read("docs/ui-acceptance.md")
         self.assertIn("127.0.0.1:8765", doc)
-        self.assertIn("127.0.0.1:8766", doc)
+        self.assertIn("127.0.0.1:8767", doc)
         self.assertIn("8800", doc)
         self.assertIn("401", doc)
         self.assertIn("200", doc)
@@ -52,7 +53,9 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
         self.assertNotIn("127.0.0.1:8765", serve)
         self.assertIn("127.0.0.1:8765", media)
         self.assertNotIn("127.0.0.1:8767", media)
-        self.assertIn("127.0.0.1:8766", desktop)
+        # #655: desktop runs the same server, so it takes the same port.
+        self.assertIn("127.0.0.1:8767", desktop)
+        self.assertNotIn("8766", doc)
 
     def test_media_doc_states_the_port_map_and_the_ui_mismatch(self):
         doc = _read("docs/media.md")
@@ -69,6 +72,55 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
         self.assertIn("ui-acceptance.md", _read("docs/security.md"))
         self.assertIn("ui-acceptance.md", _read("docs/ui-readiness.md"))
         self.assertIn("docs/ui-acceptance.md", _read("README.md"))
+
+
+class LoopbackUiPortTests(unittest.TestCase):
+    """#655: one owner for the harness UI port, and no stale third default."""
+
+    def test_default_and_override_live_in_one_place(self):
+        from harness import config
+
+        self.assertEqual(config.DEFAULT_UI_PORT, 8767)
+        stripped = {k: v for k, v in os.environ.items()
+                    if k != "HARNESS_UI_PORT"}
+        with mock.patch.dict(os.environ, stripped, clear=True):
+            self.assertEqual(config.ui_port(), 8767)
+        with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": "8899"}):
+            self.assertEqual(config.ui_port(), 8899)
+        for bad in ("", "not-a-port", "0", "70000"):
+            with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": bad}):
+                self.assertEqual(config.ui_port(), 8767)
+
+    def test_make_server_takes_the_one_owner_when_no_port_is_given(self):
+        from harness import server
+
+        with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": "8897"}), \
+                mock.patch.object(server, "UiServer") as httpd, \
+                mock.patch.object(server, "UiState"), \
+                mock.patch.object(server, "BackendMonitor"), \
+                mock.patch.object(server, "serve_identity",
+                                  return_value={"version": "t", "commit": "t"}):
+            server.make_server()
+        address = httpd.call_args[0][0]
+        self.assertEqual(address[1], 8897)
+
+    def test_doctor_reads_the_owner_for_its_gui_port(self):
+        from harness import cli_parser
+
+        with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": "8898"}):
+            parser = cli_parser.build_parser()
+            self.assertEqual(parser.parse_args(["doctor"]).gui_port, 8898)
+
+    def test_serve_and_desktop_carry_no_literal_default(self):
+        for rel in ("harness/server.py", "harness/ui.py"):
+            source = _read(rel)
+            self.assertIn("default=ui_port()", source, rel)
+            self.assertNotIn("default=876", source, rel)
+
+    def test_no_doc_claims_a_separate_desktop_port(self):
+        for rel in ("README.md", "docs/ui-acceptance.md", "docs/security.md",
+                    "docs/ui-readiness.md", "docs/media.md"):
+            self.assertNotIn("8766", _read(rel), rel)
 
 
 class SystemOneClaimAlignmentTests(unittest.TestCase):
@@ -176,6 +228,64 @@ class RegisterMirrorParityTests(unittest.TestCase):
             actual_row_total += len(rows)
         self.assertEqual(actual_row_total, total_c)
         self.assertEqual(actual_open_total, open_c)
+
+
+class RegisterCensusParityTests(unittest.TestCase):
+    """#754: the mirror, the register and the AGENTS pointer state one census."""
+
+    def test_mirror_does_not_claim_to_be_the_live_register(self):
+        roadmap = _read("docs/jev-roadmap.md")
+        start = roadmap.index("<!-- BEGIN REGISTER_MIRROR -->")
+        end = roadmap.index("<!-- END REGISTER_MIRROR -->")
+        mirror = roadmap[start:end]
+        self.assertNotIn(
+            "not the dated filings below, is the live count and order", mirror,
+            "the mirror may not claim to be the live order: the canonical register owns placement",
+        )
+        self.assertIn("Canonical burndown register", mirror)
+
+    def test_open_set_is_enumerated_at_its_declared_length(self):
+        roadmap = _read("docs/jev-roadmap.md")
+        line = next(row for row in roadmap.splitlines() if row.startswith("Open set ("))
+        declared = int(re.search(r"Open set \((\d+)\)", line).group(1))
+        numbers = re.findall(r"\d+", line.split(":", 1)[1])
+        self.assertEqual(len(numbers), declared, "the enumerated open set must match its declared count")
+        self.assertEqual(len(set(numbers)), declared, "a row may not be counted twice")
+
+    def test_unplaced_set_agrees_between_mirror_and_register(self):
+        roadmap = _read("docs/jev-roadmap.md")
+        start = roadmap.index("<!-- BEGIN REGISTER_MIRROR -->")
+        end = roadmap.index("<!-- END REGISTER_MIRROR -->")
+        mirror = roadmap[start:end]
+        census = next(row for row in mirror.splitlines()
+                      if "open issues are filed but not yet placed" in row)
+        declared = int(re.search(r"\*\*(\d+) open issues are filed", census).group(1))
+        listed = mirror[mirror.index(census):mirror.index("With them,", mirror.index(census))]
+        mirror_unplaced = set(re.findall(r"#(\d+)", listed))
+        self.assertEqual(len(mirror_unplaced), declared,
+                         "the mirror must enumerate exactly the unplaced rows it declares")
+        register = roadmap[roadmap.index("naming them as unplaced is not a placement:"):]
+        register_unplaced = set(re.findall(r"#(\d+)", register.split(".", 1)[0]))
+        self.assertEqual(mirror_unplaced, register_unplaced,
+                         "the mirror and the canonical register must name the same unplaced set")
+
+    def test_register_placement_arithmetic_and_agents_pointer_agree(self):
+        roadmap = _read("docs/jev-roadmap.md")
+        line = next(row for row in roadmap.splitlines() if row.startswith("Open set ("))
+        declared = int(re.search(r"Open set \((\d+)\)", line).group(1))
+        placed = int(re.search(r"the tables below place \*\*(\d+)\*\* of the (\d+) open rows", roadmap).group(1))
+        unplaced = int(re.search(r"The other \*\*(\d+)\*\* were filed after", roadmap).group(1))
+        self.assertEqual(placed + unplaced, declared)
+
+        agents = _read("AGENTS.md")
+        total_a, placed_a, unplaced_a = (
+            int(g) for g in re.search(
+                r"\*\*(\d+) open issues\*\*.*?\*\*(\d+) are placed\*\*.*?\*\*(\d+) are\s+filed but not yet placed\*\*",
+                agents, re.S,
+            ).groups()
+        )
+        self.assertEqual((total_a, placed_a, unplaced_a), (declared, placed, unplaced),
+                         "AGENTS.md must regenerate to the register's census, not a stale one")
 
 
 class WorldwideModelsDocsTests(unittest.TestCase):

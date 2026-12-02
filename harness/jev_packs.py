@@ -33,11 +33,17 @@ ROUTE_TIER_HINT = {
 }
 MAX_FILE_TRIAGE = 15
 MAX_CLAIM_SUPPORT_PACK = 8
+#: #660 line 1: a web turn gathers at most this many results, so the result
+#: relevance pack never exceeds what the gatherer already keeps.
+MAX_RESULT_REVIEW = 6
 MAX_CONTEXT_PACK_CHARS = 1200
 
 SITE_REACHABILITY_SITE = "site_reachability"
 REQUEST_WORKFLOW_SITE = "request_workflow"
 ECONOMICS_ROUTE_SITE = "economics_route"
+#: #342: the plan-review seam. Route choice proposes retrieval; this site is
+#: the only place a research plan can be approved.
+RESEARCH_PLAN_SITE = "research-plan"
 
 
 def economics_route_question_pack() -> Dict[str, Dict[str, Any]]:
@@ -687,6 +693,86 @@ def file_relevance_question_pack(paths: Sequence[str]) -> Dict[str, Dict[str, An
             f"Is the file {path!r} relevant to this goal?",
             "The file plausibly needs to be read or modified to serve the goal.",
             "The file is unrelated to the goal.")
+    return pack
+
+
+def result_relevance_question_pack(
+        results: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Noul relevance pack over gathered web results (#660 line 1).
+
+    One question per result, phrased on the result's own identity so a
+    rejection can be reported by URL. Code owns the banding of the answer;
+    Jev owns only the bounded semantic judgment.
+    """
+    pack: Dict[str, Dict[str, Any]] = {}
+    for index, item in enumerate(list(results)[:MAX_RESULT_REVIEW]):
+        label = str(item.get("url") or item.get("title") or "")[:200]
+        pack[f"result_{index}_relevant"] = _noul(
+            f"Is the web result {label!r} relevant to this request?",
+            "The result addresses, or materially informs, the request.",
+            "The result is unrelated to the request.")
+    return pack
+
+
+def heuristic_result_relevance(prompt: str,
+                               results: Sequence[Dict[str, Any]]
+                               ) -> List[Dict[str, Any]]:
+    """Local verdicts when no native reviewer is installed (#660 line 1).
+
+    A term count cannot decide semantic relevance, and pretending it can
+    drops evidence the search engine itself matched -- a generic request
+    ("verify the claim") shares no terms with the right page. So this fallback
+    never rejects: it admits and states the signal it actually used, which is
+    the query match plus the deterministic URL/subject gates at gather time.
+    The typed verdict is still recorded, and the method is named, so nothing
+    is presented as a semantic review that did not happen.
+    """
+    return [{"probability": 0.9,
+             "reason": ("no native reviewer configured; admitted on the "
+                        "query match and the gather-time URL gates")}
+            for _item in list(results)[:MAX_RESULT_REVIEW]]
+
+
+def research_plan_question_pack(
+        plan_state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Noul/choice pack over ONE proposed research plan (#342).
+
+    Code owns the plan, its budget, its request binding and the acceptance
+    rule. Jev owns only the bounded semantic judgment: whether the plan serves
+    the effective goal, and whether each exact query or URL is the right
+    external action. Per-query answers are required -- an incomplete pack is
+    rejected by the caller, never read as approval.
+    """
+    queries = list(plan_state.get("queries") or [])[:4]
+    pack: Dict[str, Dict[str, Any]] = {
+        "plan_decision": {
+            "type": "choice",
+            "instructions": (
+                "Decide whether this retrieval plan should run: `accept` when "
+                "every query is the right external action for the goal, "
+                "`revise` when the plan is close but a query must change, "
+                "`decline` when external retrieval should not happen."),
+            "criteria": {
+                "accept": (
+                    "The exact queries and named pages serve the stated goal "
+                    "and stay within the declared domains and freshness."),
+                "revise": (
+                    "The goal needs retrieval, but at least one exact query "
+                    "or page is wrong; a bounded revision is required."),
+                "decline": (
+                    "The goal is answerable without external retrieval, or "
+                    "the plan would retrieve something unrelated."),
+            },
+        },
+    }
+    for index, query in enumerate(queries):
+        target = str(query.get("url") or query.get("query") or "")[:200]
+        purpose = str(query.get("purpose") or "")[:200]
+        pack[f"query_{index}_relevant"] = _noul(
+            f"Is the exact retrieval {target!r} (purpose: {purpose!r}) "
+            "the right external action for this goal?",
+            "It retrieves evidence the goal needs, within the declared scope.",
+            "It is unrelated, out of scope, or not needed for the goal.")
     return pack
 
 
