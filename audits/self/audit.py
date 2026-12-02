@@ -1580,7 +1580,15 @@ def d12_coverage_doc(base):
              "--ref", base, "--out", out],
             cwd=str(ROOT), capture_output=True, text=True, timeout=1200, env=env)
         if r.returncode != 0:
-            tail = (r.stdout + r.stderr).strip()[-6000:]
+            combined = (r.stdout + r.stderr).strip()
+            # The battery prints each failing test as `FAIL: <name>` before
+            # the traceback; child-process stderr (git usage, for one) can
+            # then flood the tail and hide which test failed. Anchor the
+            # evidence on the last failure block, not on the byte tail.
+            mark = combined.rfind("FAIL:")
+            if mark < 0:
+                mark = combined.rfind("ERROR:")
+            tail = combined[mark:mark + 6000] if mark >= 0 else combined[-6000:]
             return None, f"traced battery exited {r.returncode}: {tail}"
         doc = _coverage_doc(out)
         return _merge_ui_coverage(doc, f"traced battery at merge-base {base[:10]}")

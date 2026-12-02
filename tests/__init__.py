@@ -77,6 +77,16 @@ CONFIG_ISOLATION_DIR = os.path.join(HOME_ISOLATION_DIR, "config")
 os.environ["HARNESS_HOME"] = os.path.join(HOME_ISOLATION_DIR, "home")
 os.environ["HARNESS_CONFIG_DIR"] = CONFIG_ISOLATION_DIR
 
+#: The driver's C1 store is live operator state. Under the traced coverage
+#: battery argv is not unittest, so the watch's test-run temp store does not
+#: engage and the claim path resolved the real store; an empty hermetic home
+#: then made eight claim tests fail on a missing pin. Pin a temp store and its
+#: stamp for every run, so the store the suite exercises is never the live one
+#: and never depends on how the suite was started.
+STATE_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-driver-state-")
+os.environ["HARNESS_DRIVER_STATE_DIR"] = STATE_ISOLATION_DIR
+os.environ["HARNESS_DRIVER_SHA"] = "0" * 40
+
 #: Provider availability is real cross-run state (harness/availability.py).
 #: Two rules keep the suite hermetic: never resolve the operator's
 #: ~/.config/harness/availability.json, and never let one test's HTTP 402
