@@ -1203,7 +1203,8 @@ class RegistryPinTests(unittest.TestCase):
     """G7-2: the registry the pin reads carries every registered lane."""
 
     def test_every_ledger_prompt_is_present_with_its_ledger_bytes(self):
-        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        repo_root = Path(watch.__file__).resolve().parent.parent
+        root = repo_root / "dispatch" / "laptop-driver" / "standing-prompts"
         expected = {
             # Lane 1 carries the 2026-11-30 sleep cap as of 2026-12-02. Its
             # 2026-11-22 admitted bytes remain pinned below as history, so the
@@ -1212,7 +1213,8 @@ class RegistryPinTests(unittest.TestCase):
             "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
         }
         for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
-                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md"):
+                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md",
+                     "driver-manager-unification.md", "bigenergyco-full-burndown.md"):
             self.assertTrue((root / name).is_file(), name)
         for name, digest in expected.items():
             # Line endings are a platform fact: the blob is LF, a Windows
@@ -1227,17 +1229,28 @@ class RegistryPinTests(unittest.TestCase):
         archive cannot be resolved as a lane prompt; it exists only so the
         digest the ledger recorded still verifies after a text change.
         """
-        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        repo_root = Path(watch.__file__).resolve().parent.parent
+        root = repo_root / "dispatch" / "laptop-driver" / "standing-prompts"
         archived = root / "history" / "lane-1-2026-11-22.md"
         self.assertTrue(archived.is_file())
         data = archived.read_bytes().replace(b"\r\n", b"\n")
         self.assertEqual(
             hashlib.sha256(data).hexdigest(),
             "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c")
-        # And the archive is not a second registration of the lane.
-        lanes = sorted(path.stem for path in root.glob("*.md") if path.is_file())
-        self.assertNotIn("lane-1-2026-11-22", lanes)
-        self.assertEqual(len([name for name in lanes if name == "lane-1"]), 1)
+        # Registration and installed-runtime parity: the installer copies the
+        # published bytes into the pinned home, and the parser resolves those
+        # exact bytes. The archive is not a registration.
+        import tempfile
+        from scripts import driver_runtime_home, standing_prompts
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            driver_runtime_home.copy_registry(root, home)
+            resolved = standing_prompts.resolve(home, "lane-1")
+            self.assertEqual(
+                hashlib.sha256(resolved["text"].encode("utf-8")
+                               .replace(b"\r\n", b"\n")).hexdigest(),
+                "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3")
+            self.assertNotIn("lane-1-2026-11-22", standing_prompts.registered(home))
 
 
 if __name__ == "__main__":
