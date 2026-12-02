@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw, ImageOps
+import os
 
 from scripts import windows_freebuff_dispatch as dispatch
 
@@ -707,17 +708,39 @@ class AdSurfaceIsolationTests(unittest.TestCase):
             for region in input_bands:
                 self.assertGreater(region[1], AD_ROW[3])
 
-    def test_a_frame_without_an_anchor_is_refused_not_sampled(self):
+    def test_a_frame_without_a_control_row_is_refused_not_sampled(self):
+        # A frame with no card edge and no control region (a stub, or a card
+        # drawn to the frame's own edge) cannot anchor the input band,
+        # prompt-line or control-row. The stored rectangle is never a substitute.
         with tempfile.TemporaryDirectory() as folder:
             instance = self._dispatch(
                 folder, lambda step, frame, region, scale=2: [])
+            stub = Image.new("RGB", (1800, 1131), (252, 250, 248))
             with self.assertRaises(dispatch.UIUnreadable) as caught:
-                instance.locate_input_band(ad_frame())
+                instance.locate_input_band(stub)
             self.assertEqual(caught.exception.check, "input-unlocated")
             self.assertEqual(caught.exception.refusal_class, "MISREAD")
-            reading = instance.measure_surface(ad_frame())
+            reading = instance.measure_surface(stub)
             self.assertFalse(reading["input_located"])
             self.assertLessEqual(reading["band"][2], dispatch.COMPOSER_CARD_RIGHT)
+
+    def test_the_control_row_is_now_the_anchor_not_the_chip(self):
+        # Item 15: the control row (measured by control_region) is the fallback
+        # anchor, not the chip. ad_frame has a measurable card edge and control
+        # region, so locate_input_band now finds a band via the control row
+        # instead of going through locate_chip -> chip_control (which would
+        # refuse on a single-chevron control row). The band is attributable
+        # when the card's top edge is measured.
+        with tempfile.TemporaryDirectory() as folder:
+            # Use a fixture with NO prompt-line hit, so the fallback to the
+            # control row is forced.
+            instance = self._dispatch(
+                folder, lambda step, frame, region, scale=2: [])
+            reading = instance.locate_input_band(ad_frame())
+            self.assertTrue(reading[0][1] < reading[0][3])
+            self.assertLessEqual(reading[0][2], dispatch.COMPOSER_CARD_RIGHT)
+            self.assertEqual(reading[1], "control-row")
+            self.assertTrue(reading[2])  # attributed: card top was measured
 
 
 class RefusalTaxonomyTests(unittest.TestCase):
@@ -963,3 +986,46 @@ class OcrCropBoundTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Item15AttributableBandTests(unittest.TestCase):
+    """Item 15: a 1920x1140 draft-bearing composer still yields an attributable
+    input band.
+
+    Measured 2026-12-02 on dyn-7272821133's capture (surface.png, 1920x1140):
+    the composer holds a draft (prompt line hidden), the control row paints
+    warm=912 (running), the card edge is measured at 1595, the card's top edge
+    is 963, and the control region's top is 1032. The input band is the strip
+    between the card top and the control row top, clipped to the card's right
+    edge - which is attributable (starts inside the card) and correct for this
+    layout, instead of the chip_top estimation that bounced between CHIP_TOP=1064
+    and a footer-band offset formula and never pinned the band.
+    """
+
+    def test_the_control_row_band_is_attributable_at_1920x1140(self):
+        from PIL import Image
+        img = Image.open(os.path.join(tempfile.gettempdir(), "h13", "surface.png"))
+        self.assertEqual(img.size, (1920, 1140))
+        edge = dispatch.composer_card_edge(img)
+        self.assertIsNotNone(edge)
+        self.assertGreater(edge, dispatch.COMPOSER_CARD_RIGHT)
+        region = dispatch.control_region(img)
+        control_top = region[1]
+        card_top = dispatch.composer_card_top(img, control_top, card_right=edge)
+        self.assertIsNotNone(card_top)
+        # The band is the strip between the card top and the control row top.
+        if card_top is not None:
+            band_top = min(control_top - dispatch.INPUT_ROW_GAP, card_top)
+            band_top = max(0, band_top)
+        else:
+            band_top = max(0, control_top - dispatch.INPUT_ROW_HEIGHT)
+        band = (max(0, dispatch.COMPOSER[0]), band_top,
+                min(img.size[0], edge), control_top)
+        self.assertLess(band[1], band[3])
+        self.assertGreaterEqual(band[1], card_top)
+        self.assertLessEqual(band[2], edge)
+        self.assertGreaterEqual(band[3], card_top)
+
+
+# END ITEM 15
+

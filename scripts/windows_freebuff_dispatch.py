@@ -4522,19 +4522,71 @@ class Dispatch:
             band = input_band_from_anchor(hit["box"], frame.size, card_right=edge)
             source, attributed = "prompt-line", True
         else:
-            chip = self.locate_chip(frame)
-            if chip is None:
+            # The composer's own control row is the fallback anchor, not the chip.
+            # The chip is a tier-verification anchor (locate_chip / chip_control),
+            # and chip_control only accepts the measured 2-chevron pair (model
+            # selector immediately left of the scope selector). On a wider-than-
+            # calibrated window the control row can read as a single chevron (the
+            # model selector alone, with its scope selector out of the OCR row),
+            # which made chip_control return None and the delivery refuse as
+            # input-unlocated even though the control row was painted and
+            # measurable (item 15, dyn-7272821133: 1920x1140, composer holding a
+            # draft, control running, chip one chevron).
+            #
+            # The fix: anchor the band on the control row's own measured top edge,
+            # not on the chip. The control row is drawn by the app, sits inside the
+            # card, and is below the Sponsored card, so a band derived from it still
+            # isolates the input. The control row's top edge is the card-white scan's
+            # own result: the same scan that measures the card's top edge (the scan
+            # walks up from the control row through card-white rows and stops at the
+            # page). The control row's top IS where that scan started, and the input
+            # band is simply the strip between the card top and the control row top,
+            # clipped to the card's right edge. No chip estimation, no footer-band
+            # offset rumination - one bounded estimate anchored on the live layout.
+            #
+            # Attribution still requires the card's own top edge, which is what
+            # separates a real draft being named from it being refused as unattributed
+            # prose (dyn-7305558847).
+            region = control_region(frame)
+            # The control row's top edge is the control_region's top, measured on
+            # this frame by control_region (which uses composer_card_right, which is
+            # the card-white scan). The card's top edge is measured by the same scan,
+            # walking up from the control row's top. The input band is the strip
+            # between them.
+            control_top = region[1]
+            card_top = composer_card_top(frame, control_top, card_right=edge)
+            # The input band: from the card's top (or the control row's top minus
+            # the gap, whichever is lower) down to the control row's top. When the
+            # card top was measured it bounds the band's top so the band starts
+            # inside the card; when it was not the fixed strip is kept and the read
+            # cannot be attributed to the input.
+            if card_top is not None:
+                band_top = min(control_top - INPUT_ROW_GAP, card_top)
+                band_top = max(0, band_top)
+            else:
+                band_top = max(0, control_top - INPUT_ROW_HEIGHT)
+            band = (max(0, COMPOSER[0]), band_top,
+                    min(frame.size[0], edge), control_top)
+            source = "control-row"
+            attributed = card_top is not None
+            if band[1] >= band[3]:
                 raise UIUnreadable(
                     "input-unlocated",
                     "the composer's input element could not be located: neither its "
                     "prompt line nor its control row was readable on this frame, so "
                     "the input was not read and no stored rectangle was used",
                     refusal_class="MISREAD")
-            card_top = composer_card_top(frame, chip[1][1], card_right=edge)
-            band = input_row_band(chip[1], frame.size, card_right=edge,
-                                  card_top=card_top)
-            source = "control-row"
-            attributed = card_top is not None
+        if not attributed and hit is None:
+            # No prompt-line anchor and the control-row band is not attributable
+            # (the card's top edge was not measured on this frame): the input
+            # band cannot be located on this frame, and the stored rectangle is
+            # never a substitute.
+            raise UIUnreadable(
+                "input-unlocated",
+                "the composer's input element could not be located: neither its "
+                "prompt line nor its control row was readable on this frame, so "
+                "the input was not read and no stored rectangle was used",
+                refusal_class="MISREAD")
         self.audit.append("verification", step_id="composer-input-located",
                           band=list(band), source=source,
                           attributed=attributed, card_top=card_top)
