@@ -1,0 +1,199 @@
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+.........................................FF............................. [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+...FFFF                                                                  [100%]
+=================================== FAILURES ===================================
+____________ ControlRowProbeTests.test_an_attributed_surface_reads _____________
+
+self = <tests.test_freebuff_navigation.ControlRowProbeTests testMethod=test_an_attributed_surface_reads>
+
+    def test_an_attributed_surface_reads(self):
+        dispatch = self._dispatch({"composer": "empty", "band_source": "lane",
+                                   "control": "idle", "text": ""})
+>       verdict = dispatch.probe_control_row()
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'Dispatch' object has no attribute 'probe_control_row'. Did you mean: '_resolve_control_row'?
+
+tests/test_freebuff_navigation.py:2517: AttributeError
+___ ControlRowProbeTests.test_an_unattributed_control_row_is_never_readable ____
+
+self = <tests.test_freebuff_navigation.ControlRowProbeTests testMethod=test_an_unattributed_control_row_is_never_readable>
+
+    def test_an_unattributed_control_row_is_never_readable(self):
+        dispatch = self._dispatch({"composer": "occupied", "band_source": "control-row",
+                                   "control": "idle", "text": "the lane's own prose"})
+>       verdict = dispatch.probe_control_row()
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'Dispatch' object has no attribute 'probe_control_row'. Did you mean: '_resolve_control_row'?
+
+tests/test_freebuff_navigation.py:2507: AttributeError
+________ SensorHoldReleaseTests.test_a_bind_class_hold_is_never_probed _________
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_bind_class_hold_is_never_probed>
+
+    def test_a_bind_class_hold_is_never_probed(self):
+>       released, clear, probe, recorded = self._run(
+            {"reads": True}, fingerprint="bind:no session of record could be verified for this lane")
+
+tests/test_freebuff_watch.py:3850: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_bind_class_hold_is_never_probed>
+reading = {'reads': True}
+fingerprint = 'bind:no session of record could be verified for this lane'
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+    
+            def _probe(out, thread, audit, phases, **kwargs):
+                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+    
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+>               released = watch.release_sensor_hold_if_reads(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+E               AttributeError: module 'scripts.windows_freebuff_watch' has no attribute 'release_sensor_hold_if_reads'
+
+tests/test_freebuff_watch.py:3822: AttributeError
+____ SensorHoldReleaseTests.test_a_fresh_probe_that_reads_releases_the_hold ____
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_fresh_probe_that_reads_releases_the_hold>
+
+    def test_a_fresh_probe_that_reads_releases_the_hold(self):
+>       released, clear, probe, recorded = self._run(
+            {"reads": True, "composer": "empty", "band_source": "lane"})
+
+tests/test_freebuff_watch.py:3829: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_fresh_probe_that_reads_releases_the_hold>
+reading = {'reads': True, 'composer': 'empty', 'band_source': 'lane'}
+fingerprint = 'ui-unreadable:control-row-unattributed'
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+    
+            def _probe(out, thread, audit, phases, **kwargs):
+                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+    
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+>               released = watch.release_sensor_hold_if_reads(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+E               AttributeError: module 'scripts.windows_freebuff_watch' has no attribute 'release_sensor_hold_if_reads'
+
+tests/test_freebuff_watch.py:3822: AttributeError
+_ SensorHoldReleaseTests.test_a_reading_that_still_calls_the_row_attributed_is_not_readable _
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_reading_that_still_calls_the_row_attributed_is_not_readable>
+
+    def test_a_reading_that_still_calls_the_row_attributed_is_not_readable(self):
+>       released, clear, _probe, _recorded = self._run(
+            {"reads": True, "composer": "occupied", "band_source": "control-row"})
+
+tests/test_freebuff_watch.py:3844: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_reading_that_still_calls_the_row_attributed_is_not_readable>
+reading = {'reads': True, 'composer': 'occupied', 'band_source': 'control-row'}
+fingerprint = 'ui-unreadable:control-row-unattributed'
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+    
+            def _probe(out, thread, audit, phases, **kwargs):
+                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+    
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+>               released = watch.release_sensor_hold_if_reads(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+E               AttributeError: module 'scripts.windows_freebuff_watch' has no attribute 'release_sensor_hold_if_reads'
+
+tests/test_freebuff_watch.py:3822: AttributeError
+________ SensorHoldReleaseTests.test_an_unattributed_row_keeps_the_hold ________
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_an_unattributed_row_keeps_the_hold>
+
+    def test_an_unattributed_row_keeps_the_hold(self):
+>       released, clear, _probe, recorded = self._run(
+            {"reads": False, "composer": "occupied", "band_source": "control-row"})
+
+tests/test_freebuff_watch.py:3837: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_an_unattributed_row_keeps_the_hold>
+reading = {'reads': False, 'composer': 'occupied', 'band_source': 'control-row'}
+fingerprint = 'ui-unreadable:control-row-unattributed'
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+    
+            def _probe(out, thread, audit, phases, **kwargs):
+                (Path(out) / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+    
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+>               released = watch.release_sensor_hold_if_reads(
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+E               AttributeError: module 'scripts.windows_freebuff_watch' has no attribute 'release_sensor_hold_if_reads'
+
+tests/test_freebuff_watch.py:3822: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::ControlRowProbeTests::test_an_attributed_surface_reads
+FAILED tests/test_freebuff_navigation.py::ControlRowProbeTests::test_an_unattributed_control_row_is_never_readable
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_a_bind_class_hold_is_never_probed
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_a_fresh_probe_that_reads_releases_the_hold
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_a_reading_that_still_calls_the_row_attributed_is_not_readable
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_an_unattributed_row_keeps_the_hold
+6 failed, 361 passed in 11.15s

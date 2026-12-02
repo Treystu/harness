@@ -1,0 +1,268 @@
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+...........................................FFFFFFFFF                     [100%]
+=================================== FAILURES ===================================
+_ Item12SendReceiptTests.test_a_launch_send_still_records_its_receipt_without_gating _
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_launch_send_still_records_its_receipt_without_gating>
+
+    def test_a_launch_send_still_records_its_receipt_without_gating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            dispatch.standing = False
+>           with patch.object(dispatch_module, "live_pin", return_value=""):
+
+tests/test_freebuff_navigation.py:2626: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/unittest/mock.py:1458: in __enter__
+    original, local = self.get_original()
+                      ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <unittest.mock._patch object at 0x73652e536540>
+
+    def get_original(self):
+        target = self.getter()
+        name = self.attribute
+    
+        original = DEFAULT
+        local = False
+    
+        try:
+            original = target.__dict__[name]
+        except (AttributeError, KeyError):
+            original = getattr(target, name, DEFAULT)
+        else:
+            local = True
+    
+        if name in _builtins and isinstance(target, ModuleType):
+            self.create = True
+    
+        if not self.create and original is DEFAULT:
+>           raise AttributeError(
+                "%s does not have the attribute %r" % (target, name)
+            )
+E           AttributeError: <module 'scripts.windows_freebuff_dispatch' from '/workspace/chats/dd7daf0d70253bde4832d672/.l2scratch/948-p/scripts/windows_freebuff_dispatch.py'> does not have the attribute 'live_pin'
+
+/usr/lib/python3.12/unittest/mock.py:1431: AttributeError
+_ Item12SendReceiptTests.test_a_receipt_for_another_thread_prompt_or_channel_refuses _
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_for_another_thread_prompt_or_channel_refuses>
+
+    def test_a_receipt_for_another_thread_prompt_or_channel_refuses(self):
+        cases = [({"thread": "918dad1a"}, "send-receipt-thread-mismatch"),
+                 ({"prompt_sha256": "b" * 64}, "send-receipt-prompt-mismatch"),
+                 ({"channel": "clicked"}, "send-receipt-channel-unknown"),
+                 ({"pin": ""}, "send-receipt-unstamped")]
+        for over, expected in cases:
+>           ok, why = self.verify(self.receipt(**over))
+                                  ^^^^^^^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:2576: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_for_another_thread_prompt_or_channel_refuses>
+over = {'thread': '918dad1a'}
+
+    def receipt(self, **over):
+>       record = dispatch_module.send_receipt(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+E       AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'send_receipt'
+
+tests/test_freebuff_navigation.py:2539: AttributeError
+______ Item12SendReceiptTests.test_a_receipt_stamping_a_stale_pin_refuses ______
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_stamping_a_stale_pin_refuses>
+
+    def test_a_receipt_stamping_a_stale_pin_refuses(self):
+>       ok, why = self.verify(self.receipt(pin=self.STALE))
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:2561: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_stamping_a_stale_pin_refuses>
+over = {'pin': '728fe5d500000000000000000000000000000000'}
+
+    def receipt(self, **over):
+>       record = dispatch_module.send_receipt(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+E       AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'send_receipt'
+
+tests/test_freebuff_navigation.py:2539: AttributeError
+_ Item12SendReceiptTests.test_a_receipt_that_names_the_live_pin_proves_the_act _
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_that_names_the_live_pin_proves_the_act>
+
+    def test_a_receipt_that_names_the_live_pin_proves_the_act(self):
+>       ok, why = self.verify(self.receipt())
+                              ^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:2550: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_receipt_that_names_the_live_pin_proves_the_act>
+over = {}
+
+    def receipt(self, **over):
+>       record = dispatch_module.send_receipt(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+E       AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'send_receipt'
+
+tests/test_freebuff_navigation.py:2539: AttributeError
+_ Item12SendReceiptTests.test_a_standing_send_records_a_receipt_stamping_the_live_pin _
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_standing_send_records_a_receipt_stamping_the_live_pin>
+
+    def test_a_standing_send_records_a_receipt_stamping_the_live_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+>           with patch.object(dispatch_module, "live_pin", return_value=self.PIN):
+
+tests/test_freebuff_navigation.py:2611: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/unittest/mock.py:1458: in __enter__
+    original, local = self.get_original()
+                      ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <unittest.mock._patch object at 0x73652e635460>
+
+    def get_original(self):
+        target = self.getter()
+        name = self.attribute
+    
+        original = DEFAULT
+        local = False
+    
+        try:
+            original = target.__dict__[name]
+        except (AttributeError, KeyError):
+            original = getattr(target, name, DEFAULT)
+        else:
+            local = True
+    
+        if name in _builtins and isinstance(target, ModuleType):
+            self.create = True
+    
+        if not self.create and original is DEFAULT:
+>           raise AttributeError(
+                "%s does not have the attribute %r" % (target, name)
+            )
+E           AttributeError: <module 'scripts.windows_freebuff_dispatch' from '/workspace/chats/dd7daf0d70253bde4832d672/.l2scratch/948-p/scripts/windows_freebuff_dispatch.py'> does not have the attribute 'live_pin'
+
+/usr/lib/python3.12/unittest/mock.py:1431: AttributeError
+__ Item12SendReceiptTests.test_a_standing_send_with_no_pin_is_refused_by_name __
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_a_standing_send_with_no_pin_is_refused_by_name>
+
+    def test_a_standing_send_with_no_pin_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+>           with patch.object(dispatch_module, "live_pin", return_value=""):
+
+tests/test_freebuff_navigation.py:2603: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/unittest/mock.py:1458: in __enter__
+    original, local = self.get_original()
+                      ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <unittest.mock._patch object at 0x73652e7aa750>
+
+    def get_original(self):
+        target = self.getter()
+        name = self.attribute
+    
+        original = DEFAULT
+        local = False
+    
+        try:
+            original = target.__dict__[name]
+        except (AttributeError, KeyError):
+            original = getattr(target, name, DEFAULT)
+        else:
+            local = True
+    
+        if name in _builtins and isinstance(target, ModuleType):
+            self.create = True
+    
+        if not self.create and original is DEFAULT:
+>           raise AttributeError(
+                "%s does not have the attribute %r" % (target, name)
+            )
+E           AttributeError: <module 'scripts.windows_freebuff_dispatch' from '/workspace/chats/dd7daf0d70253bde4832d672/.l2scratch/948-p/scripts/windows_freebuff_dispatch.py'> does not have the attribute 'live_pin'
+
+/usr/lib/python3.12/unittest/mock.py:1431: AttributeError
+___ Item12SendReceiptTests.test_an_act_with_no_pinned_bytes_cannot_be_proven ___
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_an_act_with_no_pinned_bytes_cannot_be_proven>
+
+    def test_an_act_with_no_pinned_bytes_cannot_be_proven(self):
+>       ok, why = self.verify(self.receipt(), pin="")
+                              ^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:2566: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_an_act_with_no_pinned_bytes_cannot_be_proven>
+over = {}
+
+    def receipt(self, **over):
+>       record = dispatch_module.send_receipt(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+E       AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'send_receipt'
+
+tests/test_freebuff_navigation.py:2539: AttributeError
+___ Item12SendReceiptTests.test_no_receipt_refuses_even_when_the_pin_matches ___
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_no_receipt_refuses_even_when_the_pin_matches>
+
+    def test_no_receipt_refuses_even_when_the_pin_matches(self):
+        for missing in (None, {}):
+>           ok, why = self.verify(missing)
+                      ^^^^^^^^^^^^^^^^^^^^
+
+tests/test_freebuff_navigation.py:2556: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_no_receipt_refuses_even_when_the_pin_matches>
+record = None, over = {}
+
+    def verify(self, record, **over):
+        kwargs = {"pin": self.PIN, "thread": self.THREAD, "prompt_sha256": self.PROMPT}
+        kwargs.update(over)
+>       return dispatch_module.verify_send_receipt(record, **kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'verify_send_receipt'
+
+tests/test_freebuff_navigation.py:2547: AttributeError
+____ Item12SendReceiptTests.test_the_stamp_is_read_from_the_executing_home _____
+
+self = <tests.test_freebuff_navigation.Item12SendReceiptTests testMethod=test_the_stamp_is_read_from_the_executing_home>
+
+    def test_the_stamp_is_read_from_the_executing_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(True, "matches the pin")):
+>               self.assertEqual(dispatch_module.live_pin(), self.PIN)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^
+E               AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'live_pin'
+
+tests/test_freebuff_navigation.py:2585: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_launch_send_still_records_its_receipt_without_gating
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_receipt_for_another_thread_prompt_or_channel_refuses
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_receipt_stamping_a_stale_pin_refuses
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_receipt_that_names_the_live_pin_proves_the_act
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_standing_send_records_a_receipt_stamping_the_live_pin
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_a_standing_send_with_no_pin_is_refused_by_name
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_an_act_with_no_pinned_bytes_cannot_be_proven
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_no_receipt_refuses_even_when_the_pin_matches
+FAILED tests/test_freebuff_navigation.py::Item12SendReceiptTests::test_the_stamp_is_read_from_the_executing_home
+9 failed, 187 passed in 5.33s

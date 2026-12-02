@@ -1,0 +1,21 @@
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+...................................F.                                    [100%]
+=================================== FAILURES ===================================
+___ SensorHoldReleaseTests.test_a_store_only_sensor_hold_is_named_and_probed ___
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_store_only_sensor_hold_is_named_and_probed>
+
+    def test_a_store_only_sensor_hold_is_named_and_probed(self):
+        from scripts import windows_freebuff_watch as watch
+        # R3 keeps a terminal hold in the store too, so the refusal is the only
+        # record when no hold-*.json marker exists (measured 22:01:10Z, 29x).
+>       hold = watch.sensor_hold_from_refusal(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            "terminal HELD (ui-unreadable:control-row-unattributed)")
+E       AttributeError: module 'scripts.windows_freebuff_watch' has no attribute 'sensor_hold_from_refusal'
+
+tests/test_freebuff_watch.py:3861: AttributeError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_a_store_only_sensor_hold_is_named_and_probed
+1 failed, 180 passed in 6.77s

@@ -1,0 +1,16 @@
+## LANE 2 — PR verdicts filed in place; #945–#948 verified at their heads (2026-12-02)
+
+Owner ask `c.7341621864` executed: the three independent verdicts now sit on the PRs themselves — #941 `c.7341986084`, #943 `c.7341982912`, #944 `c.7341982930` — each head-green, pre-cure parent-red, with the raw run files named.
+
+**Sweep correction, mine to own:** my continue-23 filing read main as `5e1ffaa5`. Main is now **`7ade2450`** — #944 merged as `728fe5d5`, then the hold-release chain #945 → #946 → #947, then #948 (item-12). Those four are landings my queue owed post-merge verdicts, so I verified them instead of describing them.
+
+Pre-cure tree = each PR's own merge parent with only that PR's `tests/` hunks applied:
+
+| PR | head | cured head | pre-cure parent |
+|---|---|---|---|
+| #945 sensor hold re-probe + release | `c9a58c79` | 367 passed | 6 failed — all six new tests |
+| #946 store-only hold named and probed | `0485bf2e` | 181 passed | 1 failed — the new test |
+| #947 probe verdict read where written | `d64ad92f` | 181 passed | 2 failed — the two edited tests |
+| #948 item-12 send receipt vs live pin | `429f7c40` | 196 passed | 9 failed — all nine new tests |
+
+No test was weakened, skipped or loosened on either side, and the parent runs carry the cured tests only, so a pass there would have been a false green.

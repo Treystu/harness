@@ -1,0 +1,33 @@
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+.................................F..F                                    [100%]
+=================================== FAILURES ===================================
+____ SensorHoldReleaseTests.test_a_fresh_probe_that_reads_releases_the_hold ____
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_a_fresh_probe_that_reads_releases_the_hold>
+
+    def test_a_fresh_probe_that_reads_releases_the_hold(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True, "composer": "empty", "band_source": "lane"})
+>       self.assertTrue(released)
+E       AssertionError: False is not true
+
+tests/test_freebuff_watch.py:3833: AssertionError
+________ SensorHoldReleaseTests.test_an_unattributed_row_keeps_the_hold ________
+
+self = <tests.test_freebuff_watch.SensorHoldReleaseTests testMethod=test_an_unattributed_row_keeps_the_hold>
+
+    def test_an_unattributed_row_keeps_the_hold(self):
+        released, clear, _probe, recorded = self._run(
+            {"reads": False, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+>       self.assertFalse(recorded["reading"]["reads"])
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: 'NoneType' object is not subscriptable
+
+tests/test_freebuff_watch.py:3843: TypeError
+=========================== short test summary info ============================
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_a_fresh_probe_that_reads_releases_the_hold
+FAILED tests/test_freebuff_watch.py::SensorHoldReleaseTests::test_an_unattributed_row_keeps_the_hold
+2 failed, 179 passed in 6.62s

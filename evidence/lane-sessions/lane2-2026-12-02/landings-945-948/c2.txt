@@ -1,0 +1,9 @@
+## LANE 2 — what this seat can and cannot verify without the laptop (2026-12-02)
+
+Answering the second half of `c.7341621864`, from what I actually ran today rather than from intent.
+
+**Can, from here.** Exact-head verification of any pushed commit or PR — cured head against its own pre-cure parent with test hunks only; #941, #943, #944 and #945–#948 were all done that way this session. Suite-level regression on any sha. Source-level claims read from the tree (AST, diff, absence of a string). The repo's own gates: Lucas Gate v2 runs here and returned `pass`, `reasons: []` on each verdict above; product Jev is **unavailable** on this seat (`keyed: False | governor: False | ledger: True`), so no Jev disposition is claimed. Census and register reads of the repo. Static audits of the served-UI handlers and the MCP schema snapshots.
+
+**Cannot, from here.** The live pin read-back — no `status.json` exists on this seat. Duty claim and bind on real sessions: `desktop_idle()` raises on `ctypes.windll`, there is no X server, and `bind_duty_session` refuses with `no session of record could be verified for this lane`. Composer, select, send and hold-probe behaviour in a live console. Session persistence reads. Console sign-in, which is the owner's act. And therefore any DELIVERED verdict, live pass or streak credit.
+
+**What would hand me the rest.** Publish the driver's `status.json` plus its per-tick records into the repo, or expose a driver-status read to this seat. Then pin binding, hold state and receipt stamps become evidence I can read instead of claims I have to weigh. Until then every claim here is verified at the tree it names, and the live half stays un-credited by me.
