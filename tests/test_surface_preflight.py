@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from scripts import windows_freebuff_dispatch as dispatch
 
@@ -907,6 +907,58 @@ class ArrowFreeSubmitTests(unittest.TestCase):
                                    "size": [1800, 1131]})
             api.return_value.type_text.assert_called_once_with("\n")
         instance.click.assert_not_called()
+
+
+class OcrCropBoundTests(unittest.TestCase):
+    """A band wider than the engine limit is capped, never dropped (item 14).
+
+    Measured 2026-12-02, duty 7272821133 on a 1920x1140 window: the control-row
+    band spans the full frame width, the 2x crop was 3840 px, the OCR engine
+    threw, ``locate_chip`` returned None as it must, and - the composer holding
+    a draft, so its prompt line was hidden - the delivery refused as
+    ``input-unlocated``. The window had grown past the calibrated 1800x1131 and
+    the composer's last anchor died of the crop's size, not of the layout.
+    """
+
+    def _instance(self, folder):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.image_ops = ImageOps
+        return instance
+
+    def test_the_upscale_is_capped_at_the_engine_width(self):
+        self.assertEqual(dispatch.ocr_scale(1920, 2),
+                         dispatch.OCR_MAX_WIDTH / 1920)
+        self.assertEqual(dispatch.ocr_scale(1800, 2), 2.0)
+        self.assertEqual(dispatch.ocr_scale(1920, 1), 1.0)
+        self.assertEqual(dispatch.ocr_scale(4000, 2), 1.0)
+        self.assertEqual(dispatch.ocr_scale(0, 2), 2.0)
+
+    def test_a_full_width_band_is_read_and_its_boxes_map_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder)
+            frame = Image.new("RGB", (1920, 1140), (252, 250, 248))
+            region = (0, 958, 1920, 1140)
+            seen = []
+
+            def run(command, timeout=None):
+                seen.append(Path(command[command.index("-Path") + 1]))
+                return Mock(ok=True, stdout=json.dumps({"lines": [
+                    {"text": "DeepSeek V4.1 Flash Efficient",
+                     "words": [{"x": 100.0, "y": 10.0, "w": 200.0, "h": 20.0}]}]}))
+
+            with patch.object(dispatch.osal, "run", side_effect=run):
+                lines = instance.read_line_boxes("tier-chip-locate", frame, region)
+            self.assertEqual(len(seen), 1)
+            with Image.open(seen[0]) as crop:
+                self.assertLessEqual(crop.width, dispatch.OCR_MAX_WIDTH)
+            scale = dispatch.ocr_scale(1920, 2)
+            self.assertEqual(lines[0]["box"], (round(100.0 / scale),
+                                              958 + round(10.0 / scale),
+                                              round(300.0 / scale),
+                                              958 + round(30.0 / scale)))
+            self.assertEqual(lines[0]["text"], "DeepSeek V4.1 Flash Efficient")
 
 
 if __name__ == "__main__":

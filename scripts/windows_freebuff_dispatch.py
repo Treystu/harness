@@ -814,6 +814,11 @@ def squash_text(value):
 #: card edge - never a gate: every read measures the frame it was given.
 CALIBRATED_FRAME = (1800, 1131)
 
+#: The widest crop the OCR engine reads. Measured 2026-12-02: 3840 px (a
+#: 1920-wide band at 2x) made the engine throw and took the composer's last
+#: anchor with it; 3600 px is the width the 1800-wide captures already used.
+OCR_MAX_WIDTH = 3600
+
 
 def composer_card_right(frame, *, min_run=200,
                        ratio_rows=(0.905, 0.915, 0.925, 0.94, 0.955)):
@@ -944,6 +949,29 @@ def composer_card_edge(frame):
     """The card's right edge on this frame, calibrated when no edge is visible."""
     measured = composer_card_right(frame)
     return measured if measured is not None else COMPOSER_CARD_RIGHT
+
+
+def ocr_scale(width, scale=2, max_width=OCR_MAX_WIDTH):
+    """The upscale that fits the OCR engine's own limit.
+
+    Measured 2026-12-02: a 1920-wide control-row band upscaled 2x (3840 px)
+    made ``windows_ocr_exact.ps1`` throw, so the chip - the composer's last
+    anchor once a draft hides the prompt line - was never read and the input
+    was refused as unlocated. Capping the width keeps every band readable on a
+    window larger than the calibrated 1800x1131 instead of only the ones it was
+    measured on. Never below 1x: shrinking a crop loses the line the engine
+    exists to read, and a region that is already too wide is a caller's bug.
+    """
+    try:
+        scale = float(scale)
+        width = float(width)
+    except (TypeError, ValueError):
+        return 1.0
+    if scale < 1.0:
+        scale = 1.0
+    if width > 0 and width * scale > max_width:
+        scale = max(1.0, max_width / width)
+    return scale
 
 
 def control_region(frame):
@@ -5673,10 +5701,19 @@ class Dispatch:
         `read_lines` answers what a fixed crop says. A search has to answer
         where the text is, so the box must come back with the words instead of
         being guessed from a rectangle stored days earlier.
+
+        The upscale is capped (``ocr_scale``): the control-row band spans the
+        whole frame width, and at 1920 wide the 2x crop was 3840 px - the OCR
+        engine threw, `locate_chip` returned None as it must, and the input
+        read had no anchor left, so a delivery refused as ``input-unlocated``
+        (measured 2026-12-02, duty 7272821133 on a 1920x1140 window). The cap
+        keeps the region and maps the boxes back at the scale actually used.
         """
         left, top, right, bottom = region
         crop = frame.crop(region)
-        crop = crop.resize((crop.width * scale, crop.height * scale))
+        scale = ocr_scale(crop.width, scale)
+        crop = crop.resize((max(1, round(crop.width * scale)),
+                            max(1, round(crop.height * scale))))
         path = (self.output / f"{step}-band.png").resolve()
         self.image_ops.invert(self.image_ops.grayscale(crop)).save(path)
         result = osal.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-File",
