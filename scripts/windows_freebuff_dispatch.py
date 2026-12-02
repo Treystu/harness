@@ -3655,6 +3655,19 @@ class Dispatch:
         if self.thread == VISION_THREAD and self.standing:
             self.open_vision_seat()
             return
+        # Search must try the row already visible before the top-reset can move
+        # it offscreen. The shared bind uses the scoped census and selection
+        # proof; only a proven selection ends search here. A miss continues into
+        # the existing census/fallback paths, which may see rows below the fold.
+        try:
+            visible = self._bind_visible_lane_row()
+        except ForegroundLost:
+            raise
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="search-visible-bind", reason=str(error))
+            visible = None
+        if visible:
+            return
         # Each claim starts from whatever the previous one left behind. Measured
         # 2026-11-27 (dyn-7227021046): the prior run had scrolled the list deep,
         # the Search icon could not be located, and the panel route that carried
