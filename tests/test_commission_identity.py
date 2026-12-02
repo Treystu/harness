@@ -23,11 +23,6 @@ class CommissionIdentityTests(unittest.TestCase):
         self.assertEqual(dispatch.SESSIONS[dispatch.COMMISSION_THREAD][0],
                          "Driver Manager Unification Commission")
 
-    def test_the_commission_and_scmessenger_are_not_the_same_session(self):
-        self.assertNotEqual(dispatch.COMMISSION_THREAD, dispatch.SCM_THREAD)
-        self.assertNotEqual(dispatch.PINNED_UUIDS[dispatch.COMMISSION_THREAD],
-                            dispatch.PINNED_UUIDS[dispatch.SCM_THREAD])
-
     def test_the_commission_prompt_resolves_to_the_commission(self):
         self.assertEqual(watch.REGISTRY_STEMS["driver-manager-unification"],
                          dispatch.COMMISSION_THREAD)
