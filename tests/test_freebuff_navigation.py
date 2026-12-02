@@ -1120,6 +1120,7 @@ class PanelFirstSearchTests(unittest.TestCase):
         dispatch.window.api.foreground = Mock(return_value="h")
         dispatch.frame = Mock(return_value="frame")
         dispatch.require_foreground = Mock()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
         dispatch.navigate_by_session_list = Mock(side_effect=AssertionError("walk"))
         dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
         return dispatch
@@ -1138,6 +1139,39 @@ class PanelFirstSearchTests(unittest.TestCase):
         # Measured on dyn-7227021046: from the state the previous claim left
         # behind, the panel route was unavailable, so the phase must reset first.
         dispatch.scroll_sidebar_to_top.assert_called_once()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+
+    def test_open_search_binds_the_visible_lane_before_scrolling(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        dispatch.navigate_by_unique_prefix = Mock()
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.scroll_sidebar_to_top.assert_not_called()
+        dispatch.navigate_by_unique_prefix.assert_not_called()
+        dispatch.navigate_by_panel_exact.assert_not_called()
+
+    def test_a_visible_miss_continues_to_the_existing_census_fallback(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=False)
+        dispatch.navigate_by_unique_prefix = Mock(return_value=True)
+        dispatch.navigate_by_panel_exact = Mock()
+        dispatch.open_search()
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.scroll_sidebar_to_top.assert_called_once()
+        dispatch.navigate_by_unique_prefix.assert_called_once()
+        dispatch.navigate_by_panel_exact.assert_not_called()
+
+    def test_lost_foreground_still_stops_search_immediately(self):
+        dispatch = self._search_dispatch()
+        dispatch._bind_visible_lane_row = Mock(
+            side_effect=dispatch_module.ForegroundLost("FreeBuff lost foreground"))
+        dispatch.navigate_by_unique_prefix = Mock()
+        with self.assertRaises(dispatch_module.ForegroundLost):
+            dispatch.open_search()
+        dispatch.scroll_sidebar_to_top.assert_not_called()
+        dispatch.navigate_by_unique_prefix.assert_not_called()
 
     def test_a_pick_stops_the_route_choice(self):
         dispatch = self._search_dispatch()
