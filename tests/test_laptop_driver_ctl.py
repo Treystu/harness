@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -770,3 +771,82 @@ class PinnedShimProofTests(unittest.TestCase):
             'sh.Run "pythonw.exe" "/tmp/x/driver-watch/run-watch.py"', shim))
         self.assertFalse(driver_scheduler.launcher_calls_shim(
             r'sh.Run "pythonw.exe" "C:\other\run-watch.py"', shim))
+
+
+class DeadTickStatusTests(unittest.TestCase):
+    """Measured 2026-12-02 19:53:48Z: status.json read state=running_tick with
+    pid=30536 after that process was gone (tasklist returned no such task), so
+    the status surface called a dead driver healthy until a tick rewrote it.
+
+    The reader now checks the recorded pid's liveness: a running_tick whose
+    process is gone reports ``tick-died`` with that pid and can never read
+    healthy.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-dead-tick-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "logs" / "driver-watch.log"),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def _control(self, *, enabled=True, paused=False):
+        (self.watch_dir / "control.json").write_text(json.dumps({
+            "enabled": enabled, "paused": paused, "driver_root": self.tmp,
+        }), encoding="utf-8")
+
+    def _status(self, state, pid):
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": state, "pid": pid, "exit_code": None,
+        }), encoding="utf-8")
+
+    @staticmethod
+    def _dead_pid():
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait(timeout=30)
+        return proc.pid
+
+    def test_a_running_tick_whose_process_is_gone_reports_tick_died(self):
+        dead = self._dead_pid()
+        self._control()
+        self._status("running_tick", dead)
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "tick-died")
+        self.assertEqual(status["pid"], dead)
+        self.assertIs(status["tick_pid_alive"], False)
+
+    def test_a_running_tick_whose_process_is_alive_still_reads_running_tick(self):
+        self._control()
+        self._status("running_tick", os.getpid())
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "running_tick")
+        self.assertIs(status["tick_pid_alive"], True)
+
+    def test_a_settled_tick_with_a_dead_pid_is_not_a_dead_tick(self):
+        dead = self._dead_pid()
+        self._control()
+        self._status("idle_watching", dead)
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "idle_watching")
+        self.assertIsNone(status["tick_pid_alive"])
+
+    def test_a_stopped_or_paused_watch_keeps_its_own_state(self):
+        dead = self._dead_pid()
+        self._control(enabled=False)
+        self._status("running_tick", dead)
+        self.assertEqual(laptop_driver_ctl.driver_watch_status()["state"], "stopped")
+        self._control(paused=True)
+        self.assertEqual(laptop_driver_ctl.driver_watch_status()["state"], "paused")
+
+    def test_a_running_tick_with_no_pid_is_unproven_not_dead(self):
+        self._control()
+        self._status("running_tick", None)
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "running_tick")
+        self.assertIsNone(status["tick_pid_alive"])

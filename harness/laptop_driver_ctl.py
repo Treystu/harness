@@ -972,6 +972,51 @@ def _set_task_state(action: str) -> None:
         )
 
 
+def _pid_alive(pid) -> bool | None:
+    """Is this recorded tick process still running? ``None`` when unreadable.
+
+    Measured 2026-12-02 19:53:48Z: ``status.json`` read ``state=running_tick``
+    with ``pid=30536`` after that process was gone (``tasklist /FI "PID eq
+    30536"`` returned no tasks), so the status surface called a dead driver
+    healthy until the next tick rewrote it. The recorded pid is the only live
+    fact on that surface, so the reader checks it.
+
+    Windows has no signal 0 (``os.kill`` would terminate the process), so the
+    check is ``OpenProcess`` with query-only access; elsewhere signal 0 asks
+    the kernel whether the pid exists. A pid that is absent, unparsable or
+    non-positive is not alive; a permission denial is alive (the process
+    exists and belongs to someone else).
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            query_limited = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
+            handle = kernel32.OpenProcess(query_limited, False, pid)
+            if not handle:
+                return False
+            kernel32.CloseHandle(handle)
+            return True
+        except (AttributeError, OSError):
+            return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 def _log_tail(max_lines: int = 8) -> list[str]:
     path = log_path()
     if not path.is_file():
@@ -994,7 +1039,18 @@ def driver_watch_status() -> dict:
     tick = _read_json(status_path(), {})
     enabled = bool(ctl.get("enabled", False))
     paused = bool(ctl.get("paused", False))
-    effective = "stopped" if not enabled else ("paused" if paused else (tick.get("state") or "running"))
+    tick_state = tick.get("state") or "running"
+    effective = "stopped" if not enabled else ("paused" if paused else tick_state)
+    # Measured 2026-12-02 19:53:48Z: status.json still read state=running_tick,
+    # pid=30536, exit_code=null after that process was gone, so the status
+    # surface called a dead driver healthy until a tick ran. The tick's own pid
+    # is the only live fact there, so a running_tick whose process is gone is
+    # reported as tick-died with that pid, never as healthy.
+    tick_pid_alive = None
+    if enabled and not paused and tick_state == "running_tick":
+        tick_pid_alive = _pid_alive(tick.get("pid"))
+        if tick_pid_alive is False:
+            effective = "tick-died"
     return {
         "state": effective,
         "enabled": enabled,
@@ -1007,6 +1063,7 @@ def driver_watch_status() -> dict:
         "last_run": tick.get("last_run"),
         "exit_code": tick.get("exit_code"),
         "pid": tick.get("pid"),
+        "tick_pid_alive": tick_pid_alive,
         "consecutive_failures": int(tick.get("consecutive_failures") or 0),
         "head_sha": tick.get("head_sha") or "",
         "runtime_home": tick.get("runtime_home") or "",
