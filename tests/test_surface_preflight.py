@@ -588,7 +588,8 @@ class PreflightRefusalTests(unittest.TestCase):
         the control reading `absent` (warm=0) is exactly the frame two duties
         died on. The send is the Return key, so an empty row that repeats is the
         whole preflight - but a single read is still not a verified surface, and
-        an absent control over an occupied row still refuses.
+        an absent control over an occupied row still refuses, and a running
+        control is never admitted here (it stays `lane-in-turn`).
         """
         reading = dispatch.surface_reading(frame_with_warm(0), "")
         reading["row_sha256"] = "row"

@@ -444,6 +444,7 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.project = "Harness"
         dispatch.audit = Mock()
         dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
         dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
         dispatch.frame = Mock(return_value="frame")
         rows = [{"text": "B Harness", "y": 96},
@@ -457,6 +458,67 @@ class IdentifyScopedUniqueTests(unittest.TestCase):
         dispatch.click_exact_row.assert_called_once()
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("identify-scoped-unique", steps)
+
+
+class IdentifyBindsVisibleRowTests(unittest.TestCase):
+    """F-SEARCH-BIND-01: the search identify walker binds the visible row.
+
+    Search log liveness-20261201-200513-0d7e2f37 (2026-12-01 20:14:54Z): the
+    identify walk read 18 unrelated rows a page (``Auditing Al Breakthrough F``,
+    ``Recover Interrupted Server``, ...), scrolled, and repeated until the 480 s
+    phase budget died. The select walkers bind the roster already on screen;
+    the search walkers must do the same, and their page walk must be bounded
+    by the remaining phase budget instead of walking the sidebar tail.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B BigEnergyCo", "x": 10, "x1": 160, "y": 110},
+        {"text": "BigEnergyCo Full Burndown", "x": 20, "x1": 210, "y": 140},
+        {"text": "Ra Auditing Al Breakthrou", "x": 20, "x1": 210, "y": 170},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0d7e2f37"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        dispatch.ensure_search_closed = Mock(return_value="frame")
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.scroll_sidebar_to_top = Mock(return_value="frame")
+        dispatch.settled_roster = Mock(return_value=("frame", self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
+        dispatch.read_lines = Mock(return_value=[])
+        return dispatch
+
+    def test_identify_route_binds_the_visible_row_without_a_page_walk(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.identify_by_route())
+        dispatch._bind_visible_lane_row.assert_called_once_with()
+        dispatch.settled_roster.assert_not_called()
+
+    def test_identify_route_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        self.assertFalse(dispatch.identify_by_route(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
+
+    def test_identify_content_spends_no_page_past_its_budget(self):
+        dispatch = self._dispatch()
+        dispatch._bind_visible_lane_row = Mock(return_value=None)
+        with patch.object(dispatch_module, "LANE_MARKERS", {"0d7e2f37": ("466", "467")}):
+            self.assertFalse(dispatch.identify_by_content(deadline=0))
+        dispatch.settled_roster.assert_not_called()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("identify-budget", steps)
 
 
 class SidebarTopSettleTests(unittest.TestCase):
@@ -658,17 +720,212 @@ class SendArrowPixelsFirstTests(unittest.TestCase):
         self.assertLess(measured, asked)
 
 
-class ComposerFocusBeforeClearTests(unittest.TestCase):
-    """Measured on dyn-7228279746: the clear had no renderer because nothing clicked."""
+class ComposerForeignPreservedTests(unittest.TestCase):
+    """F-COMPOSER-DRAFT-01: text this dispatch did not write is never cleared."""
 
-    def test_the_relay_route_focuses_the_composer_before_clearing_it(self):
+    def test_the_dispatch_never_clears_foreign_or_machine_composer_text(self):
         source = Path(dispatch_module.__file__).read_text(encoding="utf-8")
-        focus = source.index('"focus-machine-composer"')
-        clear = source.index('"clear-machine-composer"')
-        self.assertLess(focus, clear)
-        # The click must name the composer, which is what records the renderer.
-        window = source[focus:clear]
-        self.assertIn("composer", window)
+        self.assertNotIn('"clear-machine-composer"', source)
+        self.assertNotIn('"clear-foreign-composer"', source)
+
+
+class SelectBindsVisibleLaneTests(unittest.TestCase):
+    """F-SELECT-BIND-01: the lane row on screen is picked before any scroll.
+
+    Select log 2026-12-01T19:14:59Z (run liveness-20261201-190846-2ae32937):
+    the first settled roster held `B DriverUnificationVerification` and
+    `Ra Driver Manager UnV -`, yet the phase walked 18 pages into archived
+    sections until the 480s budget died. The visible row must be bound here.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "Ra Driver Manager UnV *", "x": 20, "x1": 200, "y": 140},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 170},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 200},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 230},
+    ]
+    COLLAPSED = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 140},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 170},
+    ]
+
+    def _dispatch(self, roster):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, roster))
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.walk_session_list = Mock(
+            side_effect=AssertionError("the archived-tail walk must not run"))
+        return dispatch
+
+    def test_the_visible_lane_row_is_picked_without_any_scroll(self):
+        dispatch = self._dispatch(self.ROSTER)
+        dispatch.selected_label_matches = Mock(side_effect=[False, True])
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.navigate_by_session_list())
+        dispatch.walk_session_list.assert_not_called()
+        dispatch.scroll_by.assert_not_called()
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+
+    def test_the_visible_row_walker_binds_before_its_pages(self):
+        """The 18-page `pick-*` walk in the select log is this walker."""
+        dispatch = self._dispatch(self.ROSTER)
+        dispatch.selected_label_matches = Mock(return_value=True)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertTrue(dispatch.click_row_by_text("Driver Manager Unification"))
+        dispatch.scroll_by.assert_not_called()
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+
+    def test_an_open_project_without_its_row_refuses_instead_of_walking(self):
+        dispatch = self._dispatch(self.COLLAPSED)
+        dispatch.selected_label_matches = Mock(return_value=False)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertFalse(dispatch.navigate_by_session_list())
+        dispatch.walk_session_list.assert_not_called()
+        dispatch.scroll_by.assert_not_called()
+        self.assertEqual(dispatch.click_exact_row.call_count, 1)
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("session-list-own-project-empty", steps)
+
+
+class LaneIdentityFromRosterTests(unittest.TestCase):
+    """F-LANE-IDENTITY-01: the lane binds to its live row, not a stale title.
+
+    Roster from liveness-20261201-181047-2ae32937 (settled 18:20:33Z, 21 rows):
+    `2ae32937` is the row `Ra Driver Manager UnV -` under
+    `B DriverUnificationVerification` (the app's active row), while the lane
+    table bound it to `SCMessenger` and clicked the SCMessenger chat every run.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 80},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 215, "y": 110},
+        {"text": "Ra Driver Manager UnV *", "x": 20, "x1": 200, "y": 140},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 170},
+        {"text": "B civicscope(cloud)", "x": 10, "x1": 180, "y": 200},
+        {"text": "Ra CivicScope Verificati", "x": 20, "x1": 195, "y": 230},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 260},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 290},
+        {"text": "SCMessenger Lane B", "x": 20, "x1": 175, "y": 320},
+        {"text": "SCMessenger Burndown", "x": 20, "x1": 175, "y": 350},
+        {"text": "SCMessenger Fast Mode P", "x": 20, "x1": 185, "y": 380},
+        {"text": "SCMessenger V051 V052 R", "x": 20, "x1": 185, "y": 410},
+        {"text": "Show more", "x": 20, "x1": 120, "y": 440},
+        {"text": "B BigEnergyCo", "x": 10, "x1": 160, "y": 470},
+        {"text": "B GitHub", "x": 10, "x1": 140, "y": 500},
+        {"text": "Ra Audit Freebuff Workf", "x": 20, "x1": 190, "y": 530},
+        {"text": "Ra Clear Laptop Disk Sp", "x": 20, "x1": 190, "y": 560},
+        {"text": "B harness CLOUD", "x": 10, "x1": 170, "y": 590},
+        {"text": "Lane 2", "x": 20, "x1": 110, "y": 620},
+        {"text": "B Harness", "x": 10, "x1": 150, "y": 650},
+        {"text": "Lane 1", "x": 20, "x1": 110, "y": 680},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = dispatch_module.SESSIONS[dispatch.thread][0]
+        dispatch.project = dispatch_module.PROJECT_OF[dispatch.thread]
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
+        return dispatch
+
+    def test_the_pick_targets_the_driver_manager_row_never_scmessenger(self):
+        dispatch = self._dispatch()
+        picked = dispatch.navigate_by_unique_prefix(narrow=False)
+        self.assertTrue(picked, "the lane must bind to its live row")
+        clicked = dispatch.click_exact_row.call_args.args[2]["text"]
+        self.assertIn("Driver Manager", clicked)
+        self.assertNotEqual("SCMessenger", clicked.strip())
+
+
+class PickerProvesLaneSelectionTests(unittest.TestCase):
+    """F-ROUTE-PIN-01: a click the app does not turn into this lane is a refusal.
+
+    Roster and click record from liveness-20261201-173847-2ae32937: the pick
+    clicked `SCMessenger` while the lane row read `Ra Driver Manager Unr`, the
+    row never became the selected session, and prepare then refused on the
+    exact-route guard. The picker itself must not report success for that click.
+    """
+
+    ROSTER = [
+        {"text": "Projects", "x": 10, "x1": 180, "y": 100},
+        {"text": "B DriverUnificationVerification", "x": 10, "x1": 210, "y": 130},
+        {"text": "Ra Driver Manager Unr", "x": 20, "x1": 195, "y": 160},
+        {"text": "Ra Freebuff Lane Failure A", "x": 20, "x1": 200, "y": 190},
+        {"text": "B civicscope(cloud)", "x": 10, "x1": 180, "y": 220},
+        {"text": "Ra CivicScope Verificati", "x": 20, "x1": 195, "y": 250},
+        {"text": "B SCMessenger", "x": 10, "x1": 170, "y": 280},
+        {"text": "SCMessenger", "x": 20, "x1": 150, "y": 310},
+        {"text": "SCMessenger Lane B", "x": 20, "x1": 175, "y": 340},
+    ]
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "2ae32937"
+        dispatch.label = "SCMessenger"
+        dispatch.project = "SCMessenger"
+        dispatch.audit = Mock()
+        frame = Mock()
+        dispatch.frame = Mock(return_value=frame)
+        dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
+        dispatch.settled_roster = Mock(return_value=(frame, self.ROSTER))
+        dispatch.expand_project = Mock(side_effect=lambda page, fr, rows, tag: (fr, rows))
+        dispatch.scroll_by = Mock(return_value=False)
+        dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=False)
+        return dispatch
+
+    def test_an_unproven_selection_is_not_reported_as_a_pick(self):
+        dispatch = self._dispatch()
+        picked = dispatch.navigate_by_unique_prefix(narrow=False)
+        self.assertFalse(picked)
+        # The broader identity matcher can now refuse before any click; either
+        # way no unproven click may be reported as a pick, and at most one click
+        # may be issued.
+        self.assertLessEqual(dispatch.click_exact_row.call_count, 1)
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertTrue({"prefix-census", "prefix-pick-refused",
+                         "prefix-pick-unproven-selection"} & set(steps))
+        self.assertNotIn("prefix-pick-proven", steps)
+
+
+class ComposerRelayProseTests(unittest.TestCase):
+    """The relay may not announce a clear the cured path never performs."""
+
+    def test_the_relay_says_preserved_not_cleared(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0d7e2f37"
+        dispatch.audit = Mock()
+        posted = []
+        with patch("scripts.windows_freebuff_watch.issue_comment",
+                   side_effect=posted.append):
+            dispatch.relay_composer_text(["FENCES: #328 is an owner act"], Mock())
+        body = posted[0]
+        self.assertIn("preserved", body.casefold())
+        self.assertNotIn("being cleared", body.casefold())
+        steps = [c.kwargs for c in dispatch.audit.append.call_args_list]
+        self.assertEqual(steps[-1].get("source"), "relay-before-preserve")
 
 
 class SelectionHandoffTests(unittest.TestCase):
@@ -780,8 +1037,10 @@ class PickPassTests(unittest.TestCase):
         dispatch._census_prefix_walk = Mock(return_value=(True, [(8, "Lane 2")]))
         dispatch.scroll_sidebar_to_top = Mock(return_value="top")
         row = {"text": "Lane 2", "x": 100, "x1": 300, "y": 200}
-        dispatch.settled_roster = Mock(return_value=("frame", [row]))
+        heading = {"text": "B Harness", "x": 100, "x1": 200, "y": 150}
+        dispatch.settled_roster = Mock(return_value=("frame", [heading, row]))
         dispatch.click_exact_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=False))
         dispatch.click_exact_row.assert_called_once()
@@ -919,6 +1178,7 @@ class NarrowedPrefixWalkTests(unittest.TestCase):
         dispatch.read_roster = Mock(return_value=rows)
         dispatch.click_exact_row = Mock()
         dispatch.click_roster_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         dispatch.project_of_row = Mock(return_value="Harness")
         return dispatch
 
@@ -1011,7 +1271,8 @@ class NarrowedPrefixWalkTests(unittest.TestCase):
         The exhaustive scroll walk now runs before any not-found verdict, and it
         is the census that decides.
         """
-        dispatch = self._dispatch(rows=[{"text": "Lane 1"}], typed="", locate_error=True)
+        dispatch = self._dispatch(rows=[{"text": "B Harness"}, {"text": "Lane 1"}],
+                                  typed="", locate_error=True)
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=True))
         dispatch.click_roster_row.assert_not_called()
@@ -1399,27 +1660,27 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         dispatch.verify_draft = Mock()
         return dispatch
 
-    def test_machine_text_is_relayed_then_cleared_and_the_continuation_typed(self):
+    def test_machine_text_is_relayed_and_preserved_never_cleared(self):
+        """F-COMPOSER-DRAFT-01: unrecognized text is not the driver's to erase."""
         dispatch = self._dispatch(["storingagentrequeststate"])
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
-            dispatch.prepare_draft()
+            with self.assertRaisesRegex(dispatch_module.Deferred,
+                                       "composer-foreign-preserved"):
+                dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_called_once()
-        # The focus step is the renderer the clear posts to: measured on
-        # dyn-7228279746, the clear had none because nothing had clicked.
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
-                         ["focus-machine-composer", "clear-machine-composer",
-                          "focus-verified-composer", "type-continuation"])
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
-        self.assertIn("composer-machine-text-replaced", steps)
+        self.assertIn("composer-foreign-preserved", steps)
+        self.assertNotIn("composer-machine-text-replaced", steps)
 
-    def test_a_composer_that_still_holds_machine_text_after_the_clear_refuses(self):
+    def test_a_surviving_machine_text_is_not_put_through_a_clear(self):
         dispatch = self._dispatch(["storingagentrequeststate"],
                                   cleared=["storingagentrequeststate"])
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
-            with self.assertRaisesRegex(RuntimeError, "survived the clear"):
+            with self.assertRaisesRegex(dispatch_module.Deferred,
+                                       "composer-foreign-preserved"):
                 dispatch.prepare_draft()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
-                         ["focus-machine-composer", "clear-machine-composer"])
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
 
     def test_an_empty_composer_is_typed_into_not_put_to_a_verdict(self):
         """Measured on dyn-7228809373: the empty composer reached a 0.45 stop guess."""
@@ -1433,30 +1694,39 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("composer-route-empty", steps)
 
-    def test_an_unrecognised_draft_at_a_restart_is_replaced_not_parked(self):
-        """Owner ruling c.7253161952: text never blocks a restart (Branch B)."""
-        dispatch = self._dispatch(["owner module with an owner test"])
+    def test_the_captured_owner_draft_is_preserved_byte_identical(self):
+        """F-COMPOSER-DRAFT-01, from the 16:55:50Z park (#844 c.7318471987).
+
+        The pre-cure path relayed this text, focused the composer, ran CLEAR
+        (select-all/delete) and then typed the continuation over it. The clear
+        refused and the restart parked. Text this dispatch did not write is
+        never cleared and never typed over: the duty defers and the text stays.
+        """
+        draft = ("FENCES: #328 is an owner act (Cloudflare dashboard) - DECI "
+                 "blocking. NOTHING BUILDS LOCALLY - all build/test evidence")
+        dispatch = self._dispatch([draft])
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
                        return_value=False):
-                dispatch.prepare_draft()
+                with self.assertRaisesRegex(dispatch_module.Deferred,
+                                           "composer-foreign-preserved"):
+                    dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
-                         ["focus-foreign-composer", "clear-foreign-composer",
-                          "focus-verified-composer", "type-continuation"])
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
-        self.assertIn("composer-foreign-replaced", steps)
+        self.assertIn("composer-foreign-preserved", steps)
+        self.assertNotIn("composer-foreign-replaced", steps)
 
-    def test_an_unrecognised_draft_on_a_one_shot_dispatch_still_parks(self):
-        """The ruling governs restarts; a one-shot run keeps preserve/refuse."""
+    def test_a_one_shot_dispatch_preserves_a_foreign_draft_too(self):
         dispatch = self._dispatch(["owner module with an owner test"])
         dispatch.standing = False
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
                        return_value=False):
-                with self.assertRaisesRegex(RuntimeError, "foreign draft"):
+                with self.assertRaisesRegex(dispatch_module.Deferred,
+                                           "composer-foreign-preserved"):
                     dispatch.prepare_draft()
-        dispatch.relay_composer_text.assert_not_called()
+        dispatch.relay_composer_text.assert_called_once()
         self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
 
 class BusyLaneDeferralTests(unittest.TestCase):
@@ -1926,6 +2196,7 @@ class TierPrecheckTests(unittest.TestCase):
         dispatch.narrow_session_list = Mock(return_value=("frame", [
             {"text": "Lane 2"}, {"text": "Lane 2 Waist Composition Mission Brief"}]))
         dispatch.click_roster_row = Mock()
+        dispatch.selected_label_matches = Mock(return_value=True)
         dispatch._census_prefix_walk = Mock(
             side_effect=AssertionError("the exhaustive walk must not run"))
         self.assertTrue(dispatch.navigate_by_unique_prefix(narrow=True))
@@ -2175,3 +2446,184 @@ class RendererBootTransitionTests(unittest.TestCase):
         dispatch.renderer_point.assert_not_called()
         steps = [call.args[0] for call in dispatch.audit.append.call_args_list]
         self.assertNotIn("renderer-stale-boot", steps)
+
+
+class ForegroundDeferTests(unittest.TestCase):
+    """F-FOREGROUND-01: a foreground that cannot be taken defers, never parks.
+
+    Measured 2026-12-01T20:53:27Z on `4350950c`:
+    ``parked: query: BLOCKED: identify-scroll-1: executor failed: FreeBuff is
+    not the foreground window; held by hwnd 6294132 pid 19540 title 'Chat —
+    Muse - Google Chrome'``. Chrome being in front is the owner's normal state;
+    the app must be activated and retried, and a failure must defer the duty
+    (runner rc 75, watch "deferred") instead of resetting the streak.
+    """
+
+    def _dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.standing = True
+        dispatch.window = Mock()
+        dispatch.window.require_window = Mock(return_value=42)
+        dispatch.window.api = Mock()
+        dispatch.window.api.foreground = Mock(return_value=991)
+        dispatch.transient_holder = Mock(return_value=False)
+        dispatch.describe = Mock(
+            return_value="hwnd 991 pid 19540 title 'Chat — Muse - Google Chrome'")
+        return dispatch
+
+    def test_a_foreign_holder_defers_the_duty_instead_of_parking(self):
+        dispatch = self._dispatch()
+        with patch("scripts.windows_freebuff_dispatch.activate_exact",
+                   return_value=False) as activate, \
+                patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaises(dispatch_module.Deferred) as caught:
+                dispatch.require_foreground(attempts=1, timeout=0)
+        self.assertIn("is not the foreground window", str(caught.exception))
+        activate.assert_not_called()  # an owner surface is never taken
+
+
+class ControlRowProbeTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a held sensor fault is re-read, never assumed clean.
+
+    Captured 2026-12-01T21:34:47Z in the driver's own store record for
+    `dyn-7304230745-315608d2`: "terminal HELD (ui-unreadable:
+    control-row-unattributed)", re-observed 17 times on an idle, unblocked
+    machine. The release may only come from a fresh probe where the reading
+    that fault named actually reads - an unattributed control row never does.
+    """
+
+    def _dispatch(self, reading):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.output = tempfile.mkdtemp()
+        dispatch.frame = Mock(return_value="frame")
+        dispatch.measure_surface = Mock(return_value=reading)
+        return dispatch
+
+    def test_an_unattributed_control_row_is_never_readable(self):
+        dispatch = self._dispatch({"composer": "occupied", "band_source": "control-row",
+                                   "control": "idle", "text": "the lane's own prose"})
+        verdict = dispatch.probe_control_row()
+        self.assertFalse(verdict["reads"])
+        self.assertTrue(verdict["unattributed"])
+        self.assertEqual(verdict["band_source"], "control-row")
+        written = json.loads((Path(dispatch.output) / "surface.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, verdict)
+
+    def test_an_attributed_surface_reads(self):
+        dispatch = self._dispatch({"composer": "empty", "band_source": "lane",
+                                   "control": "idle", "text": ""})
+        verdict = dispatch.probe_control_row()
+        self.assertTrue(verdict["reads"])
+        self.assertFalse(verdict["unattributed"])
+
+
+class Item12SendReceiptTests(unittest.TestCase):
+    """Item-12: the act's own receipt proves the send, not an OCR read-back.
+
+    Reset #0's cause was a delivery that had to be proven by reading the
+    composer again: on 2026-12-01 the standing duty `dyn-7304230745-315608d2`
+    sat `terminal HELD (ui-unreadable:control-row-unattributed)` for 17
+    re-observations while the machine was idle and unblocked. A receipt that
+    stamps the pin proves the act; a receipt that does not is a refusal, never
+    an inference.
+    """
+
+    PIN = "576e0297e668668ea879b7d730333e4cec45bdda"
+    STALE = "728fe5d5" + "0" * 32
+    THREAD = "315608d2"
+    PROMPT = "a" * 64
+
+    def receipt(self, **over):
+        record = dispatch_module.send_receipt(
+            thread=self.THREAD, pin=self.PIN, prompt_sha256=self.PROMPT, channel="arrow")
+        record.update(over)
+        return record
+
+    def verify(self, record, **over):
+        kwargs = {"pin": self.PIN, "thread": self.THREAD, "prompt_sha256": self.PROMPT}
+        kwargs.update(over)
+        return dispatch_module.verify_send_receipt(record, **kwargs)
+
+    def test_a_receipt_that_names_the_live_pin_proves_the_act(self):
+        ok, why = self.verify(self.receipt())
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "")
+
+    def test_no_receipt_refuses_even_when_the_pin_matches(self):
+        for missing in (None, {}):
+            ok, why = self.verify(missing)
+            self.assertFalse(ok)
+            self.assertIn("send-receipt-missing", why)
+
+    def test_a_receipt_stamping_a_stale_pin_refuses(self):
+        ok, why = self.verify(self.receipt(pin=self.STALE))
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-mismatch", why)
+
+    def test_an_act_with_no_pinned_bytes_cannot_be_proven(self):
+        ok, why = self.verify(self.receipt(), pin="")
+        self.assertFalse(ok)
+        self.assertIn("send-receipt-pin-unknown", why)
+
+    def test_a_receipt_for_another_thread_prompt_or_channel_refuses(self):
+        cases = [({"thread": "918dad1a"}, "send-receipt-thread-mismatch"),
+                 ({"prompt_sha256": "b" * 64}, "send-receipt-prompt-mismatch"),
+                 ({"channel": "clicked"}, "send-receipt-channel-unknown"),
+                 ({"pin": ""}, "send-receipt-unstamped")]
+        for over, expected in cases:
+            ok, why = self.verify(self.receipt(**over))
+            self.assertFalse(ok, over)
+            self.assertIn(expected, why)
+
+    def test_the_stamp_is_read_from_the_executing_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(True, "matches the pin")):
+                self.assertEqual(dispatch_module.live_pin(), self.PIN)
+            with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": tmp}), \
+                    patch("scripts.driver_runtime_home.read_pin", return_value={"sha": self.PIN}), \
+                    patch("scripts.driver_runtime_home.verify", return_value=(False, "drift")):
+                self.assertEqual(dispatch_module.live_pin(), "")
+
+    def standing_send(self, tmp):
+        dispatch = object.__new__(Dispatch)
+        dispatch.output = Path(tmp)
+        dispatch.audit = Mock()
+        dispatch.thread = self.THREAD
+        dispatch.text = "the approved prompt"
+        dispatch.standing = True
+        return dispatch
+
+    def test_a_standing_send_with_no_pin_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                with self.assertRaises(RuntimeError) as caught:
+                    dispatch.record_send_receipt("send")
+            self.assertIn("send-receipt-pin-unknown", str(caught.exception))
+
+    def test_a_standing_send_records_a_receipt_stamping_the_live_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            with patch.object(dispatch_module, "live_pin", return_value=self.PIN):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], self.PIN)
+            self.assertEqual(record["thread"], self.THREAD)
+            self.assertEqual(record["channel"], "arrow")
+            written = json.loads((Path(tmp) / f"send-receipt-{self.THREAD}.json")
+                                 .read_text(encoding="utf-8"))
+            self.assertEqual(written["pin"], self.PIN)
+            steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+            self.assertIn("send-send-receipt", steps)
+
+    def test_a_launch_send_still_records_its_receipt_without_gating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self.standing_send(tmp)
+            dispatch.standing = False
+            with patch.object(dispatch_module, "live_pin", return_value=""):
+                record = dispatch.record_send_receipt("send")
+            self.assertEqual(record["pin"], "")
+            self.assertTrue((Path(tmp) / f"send-receipt-{self.THREAD}.json").is_file())

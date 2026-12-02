@@ -104,6 +104,11 @@ class _WalkSurface(dispatch.Dispatch):
     def routes(self):
         return []
 
+    def selected_label_matches(self, wait=8):
+        # The route walk and the visible-row bind both prove the app's own
+        # selection; this surface asserts the click, not the pixels.
+        return True
+
 
 class _Frame:
     def __init__(self, step):

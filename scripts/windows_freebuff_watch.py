@@ -2014,6 +2014,97 @@ def clear_duty_hold(state_dir, item):
     return True
 
 
+SENSOR_HOLD_PREFIX = "ui-unreadable:"
+
+
+def _record_hold_probe(state_dir, item, check, reading, detail):
+    """Keep every probe's verdict on disk: a release without a recorded probe
+    reading would be a fabricated clean."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    record = {"item": item, "check": check, "detail": str(detail)[:200],
+              "reading": reading if isinstance(reading, dict) else None,
+              "at": _utc_stamp(datetime.now(timezone.utc))}
+    name = f"hold-probe-{item}-{stamp}.json"
+    try:
+        (Path(state_dir) / name).write_text(
+            json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    checkpoint(name, record)
+    return record
+
+
+def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
+    """F-HOLD-RELEASE-01: re-probe a sensor-class hold and release it only if
+    the named reading now reads.
+
+    Measured 2026-12-01: `dyn-7304230745-315608d2` sat "terminal HELD
+    (ui-unreadable:control-row-unattributed)" for 17 re-observations across an
+    idle, unblocked machine, and `dyn-7304665092-9ecc3453" held on
+    "bind:no session of record" for 22 - a hold whose only exits were a session
+    rotation or an owner revocation, so a sensor fault froze the lane forever.
+
+    The probe is a fresh, read-only phase child that takes exactly the named
+    reading again. Release requires all of: a fresh `surface.json`, `reads`
+    true, and a band that is not the unattributed control row - an unattributed
+    row is never readable, so the hold stands.
+    """
+    fingerprint = str((hold or {}).get("fingerprint") or "")
+    if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
+        return False
+    check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    out = Path(state_dir) / item
+    # The phase child's evidence dir is <item>/<phase>; the probe writes its
+    # verdict there (measured 22:20:40Z: reading <item>/surface.json found
+    # nothing while the child had written <item>/probe-surface/surface.json).
+    surface = out / "probe-surface" / "surface.json"
+    started = time.time()
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        surface.unlink(missing_ok=True)
+        run_phases(out, thread, AuditLog(out / "probe.jsonl"), ("probe-surface",),
+                   standing=True, timeout=timeout)
+    except (OSError, RuntimeError, UncertainDriverExit) as error:
+        _record_hold_probe(state_dir, item, check, None, f"probe failed: {error}")
+        return False
+    try:
+        reading = json.loads(surface.read_text(encoding="utf-8"))
+        fresh = surface.stat().st_mtime >= started - 2
+    except (OSError, ValueError, TypeError):
+        _record_hold_probe(state_dir, item, check, None, "the probe wrote no surface.json")
+        return False
+    _record_hold_probe(state_dir, item, check, reading,
+                       "fresh probe" if fresh else "the probe file predates this probe")
+    if not fresh or reading.get("reads") is not True \
+            or reading.get("band_source") == "control-row":
+        return False
+    clear_duty_hold(Path(state_dir), item)
+    issue_comment(
+        f"Hold released / `{item}` (`{thread}`): a fresh probe of `{check}` reads "
+        f"(composer={reading.get('composer')!r}, band_source={reading.get('band_source')!r}); "
+        "the duty is claimable again and the probe is recorded in hold-probe-*.json.")
+    return True
+
+
+def sensor_hold_from_refusal(reason):
+    """The hold a store refusal names, as a hold record, when it is sensor-class.
+
+    R3 put a terminal hold in the store as well as on disk, so a duty can be
+    refused with "terminal HELD (ui-unreadable:...)" while no ``hold-*.json``
+    marker exists. Measured 2026-12-01T22:01:10Z: `dyn-7304230745-315608d2`
+    reached 29 refusals with no probe, because the release path only looked at
+    the marker file.
+    """
+    text = str(reason or "")
+    marker = "terminal HELD ("
+    if marker not in text:
+        return {}
+    inner = text.split(marker, 1)[1].rsplit(")", 1)[0].strip()
+    if not inner.startswith(SENSOR_HOLD_PREFIX):
+        return {}
+    return {"fingerprint": inner}
+
+
 def poll_sleep_violations(known, *, limit=3):
     """File every capped in-turn wait once, from the guard's own marker.
 
@@ -2522,6 +2613,27 @@ def _retry_armed(state_dir, item, known):
     """Is a no-input attempt re-armed, locally or on the ledger?"""
     name = f"retry-{item}.json"
     return (state_dir / name).exists() or name in {str(n) for n in known or ()}
+
+
+def _retry_marker(state_dir, item):
+    """The re-arm/retry marker that is actually on disk, if readable.
+
+    ``rearm_duty`` writes ``rearm-{item}.json`` and deletes ``retry-{item}.json``
+    a few lines later (:1940-1942), so a gate that read only the retry file
+    raised ``FileNotFoundError`` on every re-armed duty and the caller swallowed
+    it (``except ...: pass``) and claimed with no cooldown at all. Measured
+    2026-12-01: duty 7266941551 re-claimed at 152/151/298/200 s against a 600 s
+    cooldown, because the marker it consulted had just been deleted. Read
+    whichever of the two exists; return ``{}`` only when neither is readable.
+    """
+    for name in (f"retry-{item}.json", f"rearm-{item}.json"):
+        try:
+            record = json.loads((state_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(record, dict):
+            return record
+    return {}
 
 
 def claim_defers_while_lane_turns(kind):
@@ -3387,6 +3499,26 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         # than typing a second continuation over the same stop.
         released = clear_lane_holds(state_dir, lane)
         if released:
+            # F-BIND-SESSION-01: a duty is announced claimable only for a lane
+            # that can bind a session of record right now. Measured 2026-12-01:
+            # 20:02:33Z this path yielded `9ecc3453` ("1 held duty(ies) are
+            # claimable again") and the claim at 20:05:07Z refused with "no
+            # session of record could be verified for this lane" -- the
+            # announcement was the claimable gate, and it never ran the one
+            # check the claim gate needs. Bind first; an unbound lane surfaces
+            # as blocked-by-bind with the named reason instead.
+            bound_uuid, bind_detail = bind_duty_session(lane)
+            if not bound_uuid:
+                for duty_id in sorted(released):
+                    hold_duty(state_dir, str(duty_id), str(duty_id), lane,
+                              f"blocked-by-bind: {bind_detail}",
+                              fingerprint=f"bind:{bind_detail}")
+                issue_comment(
+                    f"Vision standing restart / `{lane}`: {len(released)} duty(ies) "
+                    f"stay held -- blocked-by-bind ({bind_detail}). The lane has no "
+                    "session of record, so every claim would be refused; the duty "
+                    "is owed, not claimable, until the lane is bound.")
+                return "blocked-unbound"
             stamp = now.strftime("%Y%m%d-%H%M%S")
             checkpoint(f"hold-released-{stamp}-{lane}.json", {
                 "rule": "standing-liveness", "thread": lane, "state": "released",
@@ -3564,20 +3696,25 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # and the hold and send nothing. A turn-class hold moves at the
             # boundary (above); an unverifiable surface moves by a rotation, a
             # release at the control surface, or a revocation (above).
-            continue
+            # F-HOLD-RELEASE-01: a sensor-class hold also moves when the reading
+            # it named reads again - re-probed here, on this still tick, and
+            # released only from a fresh recording that actually reads.
+            if release_sensor_hold_if_reads(state_dir, item, thread, hold):
+                hold = {}
+            else:
+                continue
         # A deferral receipt is not a delivery: the re-arm marker keeps the
         # duty owed, so the at-most-once receipt check must not read it as
         # spoken for.
         retry_armed = _retry_armed(state_dir, item, known) or bool(
             duty_rearmed(state_dir, item))
         if retry_armed:
-            try:
-                marker = json.loads(
-                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
-                if not retry_ready(marker):
-                    continue
-            except (OSError, ValueError, TypeError):
-                pass
+            # Read the marker that exists (rearm OR retry). A marker that cannot
+            # be read at all is not a cooldown: the duty stays claimable, as
+            # before, rather than being stranded by an unreadable file.
+            marker = _retry_marker(state_dir, item)
+            if marker and not retry_ready(marker):
+                continue
         if (parsed["kind"] == "restart" and filed_on_issue(comments, cid)) or (
                 parsed["kind"] == "launch-duty"
                 and filed_on_issue(comments, cid, retry=retry_armed)):
@@ -3640,26 +3777,48 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 f"dispositioned {_utc_stamp(datetime.now(timezone.utc))})")
             return True
         age_s = _age_seconds(parsed, now)
-        if not desktop_idle():
-            if age_s > 300:
-                report_stale_pickup(known, cid, thread, age_s, "waiting for owner desktop idle")
-            heartbeat(known, "waiting for owner desktop idle", current_evidence())
-            return "deferred"
+        # Mode (d): an external foreground lock (a security prompt, another
+        # app's modal) keeps the one-shot claim unspent; nothing is claimed and
+        # nothing is typed until it clears.
         blocker = foreground_blocker()
         if blocker is not None:
             report_foreground_blocked(known, cid, thread, blocker)
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
             return "deferred"
+        # F-DESKTOP-IDLE-01: measured 2026-12-01T21:04:38Z, duty #7263199512 /
+        # `315608d2` was "unclaimed after 170017s (>300s) while waiting for
+        # owner desktop idle". The claim is a GitHub ack plus a lease stamp and
+        # types nothing, so the desktop is never consulted before it: take the
+        # lease first, then hold only the input phase.
         # R3: the store's lease is the claim. A terminal HELD or another
         # claimant's live lease refuses here, before the claim file exists.
         claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
+        if not claimed_ok:
+            # F-HOLD-RELEASE-01: the hold may live only in the store (R3), with
+            # no marker file. If the refusal names a sensor-class reading, probe
+            # it and retry the claim once when the fresh read reads.
+            store_hold = sensor_hold_from_refusal(claimed_why)
+            if store_hold and release_sensor_hold_if_reads(state_dir, item, thread, store_hold):
+                claimed_ok, claimed_why, refusal_first, lease = store_claim(item, cid, thread)
         if not claimed_ok:
             if refusal_first:
                 issue_comment(
                     f"Vision watch #{cid} / `{thread}` not claimed: {claimed_why}. "
                     "No input was sent; the duty's state is in the C1 store.")
             continue
+        if not desktop_idle():
+            # The lease was taken, so the claim is proven on this pin; the
+            # input waits. Release it so the next still tick re-claims instead
+            # of stranding the duty on an at-most-once claim file that was
+            # never written.
+            store_outcome(lease, item, "deferred", cid=cid, thread=thread,
+                          detail="desktop busy: lease released, no input sent")
+            if age_s > 300:
+                report_stale_pickup(known, cid, thread, age_s,
+                                    "waiting for owner desktop idle")
+            heartbeat(known, "claimed; waiting for owner desktop idle", current_evidence())
+            return "deferred"
         checkpoint(claim, {"dispatch": cid, "thread": thread, "sha256": parsed["digest"]})
         if isinstance(known, set):
             known.add(claim)
@@ -3689,11 +3848,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
-            try:
-                marker = json.loads(
-                    (state_dir / f"retry-{item}.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError):
-                marker = {}
+            marker = _retry_marker(state_dir, item)
             mission = {
                 "thread": thread,
                 "dispatch": cid,
@@ -3943,14 +4098,27 @@ def run_burn(receipts, known, cancelled=()):
     if datetime.now(timezone.utc) >= end:
         unclaimed = {}
         drained = 0
+        #: Cost of the last unit actually observed, used as the admission reserve.
+        unit_seconds = 0.0
         while drained < 20:
-            tick_envelope(f"burn-drain-{drained}")
+            spent = tick_envelope(f"burn-drain-{drained}")
+            # Admission, not a post-hoc tripwire. One poll_dynamic_dispatches runs a
+            # whole dispatch - the 780s deliver budget plus its own phases - so a unit
+            # admitted with less than that left is guaranteed to overrun and be counted
+            # a failure. Measured 2026-12-01: step=burn-drain-3 ran 1036s past a 1020s
+            # envelope because unit 3 was admitted with nothing left to finish it. The
+            # reserve is self-calibrating from the last unit observed, floored so the
+            # first unit is always admitted and an empty queue is still probed.
+            if spent + max(60.0, unit_seconds) >= TICK_ENVELOPE_SECONDS:
+                return
+            started = time.monotonic()
             unclaimed.clear()
             try:
                 claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed, cancelled=cancelled)
             except Exception as error:
                 report_claim_fault(known, error)
                 return
+            unit_seconds = time.monotonic() - started
             if not claimed:
                 break
             drained += 1

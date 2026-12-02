@@ -232,7 +232,15 @@ DISK_POINTER = ("Run D-007 from Treystu/slow-lane-ledger. Read "
 SESSIONS = {
     THREAD: ("Lane 1", CONTINUATION),
     DISK_THREAD: ("Disk Audit", CONTINUATION),
-    SCM_THREAD: ("SCMessenger", CONTINUATION),
+    # F-LANE-IDENTITY-01: the owner retitled 2ae32937's session to the Driver
+    # Manager work and moved it under DriverUnificationVerification. The roster
+    # this title is bound to (settled 2026-12-01T18:20:33Z, 21 rows) reads
+    # `B DriverUnificationVerification` + `Ra Driver Manager UnV *` (the app's
+    # active row), while `SCMessenger`/`SCMessenger Lane B` are a different
+    # project's chats. The old title made every walk click that unrelated chat.
+    # The title is the owner-confirmed reading of that row; the picker still
+    # proves the app's own selection before prepare.
+    SCM_THREAD: ("Driver Manager Unification", CONTINUATION),
     VISION_THREAD: ("Vision Driver Standup and Audit", CONTINUATION),
     **{thread: (label, CONTINUATION) for thread, label in BURN_SESSIONS.items()},
 }
@@ -244,7 +252,7 @@ PROJECT_OF = {
     THREAD: "Harness",
     VISION_THREAD: "GitHub",
     DISK_THREAD: "GitHub",
-    SCM_THREAD: "SCMessenger",
+    SCM_THREAD: "DriverUnificationVerification",
     "0319b9f6": "SCMessenger",
     "9ecc3453": "Harness",
     "918dad1a": "Harness",
@@ -254,6 +262,7 @@ PROJECT_OF = {
     "26646448": "Agensi Skills Local",
 }
 PROJECT_HEADINGS = ("GitHub", "harness CLOUD", "Harness", "SCMessenger",
+                    "DriverUnificationVerification",
                     "Kalshi-Trader", "BigEnergyCo CLOUD", "BigEnergyCo",
                     "Agensi Skills Local", "agensi-skills", "civicscope(cloud)")
 COMPOSER = (630, 918, 1550, 1110)
@@ -998,6 +1007,38 @@ def control_state(frame):
     return "arrow", warm
 
 
+def placeholder_hit(text):
+    """The composer placeholder this read matches, or ``None``.
+
+    Matching is segment-wise, not anchored to the entry's opening characters.
+    Measured 2026-12-01 (#844 c.7304284328): the app's own hint was read as
+    ``send a message to continue. Bsk Freebuff... Use / for commands, @ for
+    files`` - the OCR engine slipped ``Ask`` into ``Bsk`` - so a first-18-char
+    anchor missed it and an EMPTY composer was classified ``occupied``, which
+    is what produced ``control-row-unattributed`` on that surface. A squashed
+    segment of at least 12 characters is stable against that class of slip.
+    """
+    squashed = squash_text(text)
+    if not squashed:
+        return None
+    for entry in COMPOSER_PLACEHOLDERS:
+        for chunk in str(entry).replace(",", ".").split("."):
+            part = squash_text(chunk)
+            if len(part) >= 12 and part in squashed:
+                return entry
+    return None
+
+
+def composer_text_is_empty(text):
+    """Is this composer-line read the app saying "nothing typed here"?
+
+    The app draws an empty input as blank or as its own placeholder hint, so a
+    read that is blank or placeholder-shaped is emptiness - not a draft. Pure,
+    so the rule can be pinned by a test against captured control-row evidence.
+    """
+    return not squash_text(text) or placeholder_hit(text) is not None
+
+
 def surface_reading(frame, text, *, warm=None, digest="", control=None):
     """Classify one surface read. Pure: the OCR text is the only content input.
 
@@ -1018,9 +1059,7 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
     pane = [marker for marker in PANE_BLEED_MARKERS if squash_text(marker) in squashed]
     ad = [marker for marker in AD_SURFACE_MARKERS if squash_text(marker) in squashed]
     running_text = [marker for marker in RUNNING_TEXT_MARKERS if marker in squashed]
-    placeholder = next(
-        (entry for entry in COMPOSER_PLACEHOLDERS
-         if squash_text(entry)[:18] and squash_text(entry)[:18] in squashed), None)
+    placeholder = placeholder_hit(text)
     if pane:
         composer = "pane-bleed"
     elif ad:
@@ -1042,18 +1081,19 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
 
 
 def restart_composer_action(route, standing):
-    """The owner's two-branch composer ruling for a restart (c.7253161952).
+    """F-COMPOSER-DRAFT-01: only this lane's own staged text may be sent.
 
-    Branch A: the composer holds text valid for this lane (``staged``) - it is
-    sent as-is; the continuation is not typed over it. Branch B: any other text
-    at a restart is relayed verbatim, cleared, and replaced with the run's
-    continuation text, and the restart still fires. A one-shot (non-standing)
-    run keeps the preserve/refuse behaviour: the ruling governs restarts.
+    ``staged`` is text valid for this lane, and it is sent as-is; the
+    continuation is never typed over it. Every other reading (``foreign``) is
+    text this dispatch did not write - an owner draft or any unrecognized
+    content - so it is relayed verbatim and left byte-identical: no clear, no
+    overwrite, no typing. The duty defers instead of parking, because a park is
+    not a lawful outcome of a foreign-text frame.
     """
     if route == "staged":
         return "send-as-is"
-    if route == "foreign" and standing:
-        return "replace-and-send"
+    if route == "foreign":
+        return "preserve"
     return "refuse"
 
 
@@ -1515,6 +1555,85 @@ class LaneTurnBoundary(RuntimeError):
     """
 
 
+SEND_RECEIPT_PREFIX = "send-receipt-"
+
+
+def live_pin():
+    """The pin the executing bytes carry, or "" when these bytes are not the pin.
+
+    Item-12: a receipt is only proof when the stamp it carries is the pin the
+    act ran under. The home that is executing is the pin (the watch installs a
+    verified home per commit and points ``HARNESS_DRIVER_RUNTIME_ROOT`` at it),
+    so the stamp is read from the same bytes - never from a summary.
+    """
+    try:
+        import driver_runtime_home
+    except ImportError:  # the package form used by tests and the watch
+        from . import driver_runtime_home
+
+    roots = [Path(os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT") or ""),
+             Path(__file__).resolve().parent.parent]
+    for root in roots:
+        try:
+            if not root or not root.is_dir():
+                continue
+            pin = driver_runtime_home.read_pin(root)
+            if pin and driver_runtime_home.verify(root, pin)[0]:
+                return str(pin.get("sha") or "").strip()
+        except Exception:
+            continue
+    return ""
+
+
+def send_receipt(*, thread, pin, prompt_sha256, channel, composer_sha256="",
+                 control="", at=None):
+    """The act's own receipt: what was sent, from which pinned bytes, how.
+
+    Item-12 replaces the post-send OCR read-back as the proof of the act. The
+    receipt is written by the send itself, so it exists exactly when the act
+    ran, and it stamps the pin, the thread, the approved prompt's digest and the
+    submit channel - the facts a verifier can check without reading the surface.
+    """
+    return {"thread": str(thread), "pin": str(pin or ""),
+            "prompt_sha256": str(prompt_sha256 or ""),
+            "channel": str(channel or ""),
+            "composer_sha256": str(composer_sha256 or ""),
+            "control": str(control or ""),
+            "at": at or datetime.now(timezone.utc).isoformat()}
+
+
+def verify_send_receipt(record, *, pin, thread, prompt_sha256):
+    """Prove the act from its receipt and stamp; refuse by name otherwise.
+
+    Returns ``(ok, reason)``. A receipt that names no pin, another pin, another
+    thread or another prompt proves a different act than the one claimed, so it
+    is a refusal - never an inference. ``pin`` is the live pin; when it is empty
+    the executing bytes are not the pinned bytes and nothing is proven.
+    """
+    if not isinstance(record, dict) or not record:
+        return False, ("send-receipt-missing: no receipt proves the act; refused "
+                       "(item-12: a claim is never counted on an inferred send)")
+    if not pin:
+        return False, ("send-receipt-pin-unknown: the executing bytes carry no "
+                       "verified pin, so no receipt can be checked against it; refused")
+    stamped = str(record.get("pin") or "")
+    if not stamped:
+        return False, "send-receipt-unstamped: the receipt names no pin; refused"
+    if stamped != str(pin):
+        return False, (f"send-receipt-pin-mismatch: the receipt stamps {stamped[:12]!r} but "
+                       f"the live pin is {str(pin)[:12]!r}; refused")
+    if str(record.get("thread") or "") != str(thread):
+        return False, ("send-receipt-thread-mismatch: the receipt names "
+                       f"{record.get('thread')!r} but this act is {str(thread)!r}; refused")
+    if str(record.get("prompt_sha256") or "") != str(prompt_sha256 or ""):
+        return False, ("send-receipt-prompt-mismatch: the receipt's prompt digest is not "
+                       "the approved prompt; refused")
+    if str(record.get("channel") or "") not in ("arrow", "return-key", "queue"):
+        return False, (f"send-receipt-channel-unknown: {record.get('channel')!r} is not a "
+                       "proven submit channel; refused")
+    return True, ""
+
+
 class UIUnreadable(RuntimeError):
     """The surface could not be verified; terminal, and never a retry.
 
@@ -1651,6 +1770,38 @@ class Dispatch:
                                               "pseudoconsolewindow"}
         return console or title.strip().casefold().endswith("python.exe")
 
+    def probe_control_row(self):
+        """Read the deliver surface once, without input, for a held sensor fault.
+
+        F-HOLD-RELEASE-01. A hold filed as ``ui-unreadable:control-row-unattributed``
+        names a reading, not a permanent state. This probe takes exactly that
+        reading again - ``measure_surface`` on a fresh frame, no click and no
+        type - and answers one question: does the control-row strip still carry
+        text that cannot be attributed to the input? An unattributed row is NOT
+        readable, so ``reads`` is false and the hold stands.
+        """
+        frame = self.frame("probe-surface")
+        reading = self.measure_surface(frame)
+        unattributed = (reading.get("composer") == "occupied"
+                        and reading.get("band_source") == "control-row")
+        verdict = {"check": "control-row-unattributed",
+                   "reads": not unattributed,
+                   "unattributed": bool(unattributed),
+                   "composer": reading.get("composer"),
+                   "band_source": reading.get("band_source"),
+                   "control": reading.get("control"),
+                   "at": datetime.now(timezone.utc).isoformat()}
+        self.audit.append("verification", step_id="probe-surface",
+                          reads=verdict["reads"], composer=verdict["composer"],
+                          band_source=verdict["band_source"])
+        try:
+            (Path(self.output) / "surface.json").write_text(
+                json.dumps(verdict, sort_keys=True), encoding="utf-8")
+        except (OSError, TypeError):
+            pass
+        print(f"Platform state: probe-surface {json.dumps(verdict, sort_keys=True)}")
+        return verdict
+
     def require_foreground(self, attempts=6, timeout=8.0):
         """FreeBuff must hold the foreground; obtain and prove it before giving up.
 
@@ -1670,6 +1821,9 @@ class Dispatch:
             # Name the holder: an unnamed park cannot be resolved from its evidence.
             self.audit.append("escalation", step_id=f"foreground-{attempt}", expected=hwnd,
                               holder=current, holder_detail=self.describe(current))
+            # A standing run never takes the foreground from an owner surface
+            # (the guard is a proof, not a preference); the holder it may
+            # reclaim is a verified transient console.
             if self.standing and not self.transient_holder(current):
                 break
             if not activate_exact(hwnd, self.window.api.foreground):
@@ -1686,7 +1840,12 @@ class Dispatch:
             if time.monotonic() >= deadline:
                 break
         current = self.window.api.foreground()
-        raise RuntimeError(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
+        # F-FOREGROUND-01: measured 2026-12-01T20:53:27Z (identify-scroll-1),
+        # Chrome held the foreground and this raised RuntimeError, which the
+        # runner files as "parked" and the streak reads as a reset. Nothing was
+        # typed and the owner's focus was never taken, so the duty is owed, not
+        # failed: Deferred (rc 75) makes the watch retry on the next still tick.
+        raise Deferred(f"FreeBuff is not the foreground window; held by {self.describe(current)}")
 
     def hold_for_owner(self, step, where):
         """G1: genuine owner input HOLDS the episode; it does not park it.
@@ -1867,6 +2026,41 @@ class Dispatch:
 
             self.composer_renderer = self.with_renderer("composer", hit, type_all)
 
+    def record_send_receipt(self, step):
+        """Item-12: the send writes its own receipt; a standing send needs it.
+
+        Measured 2026-12-01: the standing duty `dyn-7304230745-315608d2` was
+        held on `ui-unreadable:control-row-unattributed` because delivery had to
+        be proven by reading the composer again. The receipt proves the act from
+        the act itself - pin, thread, prompt digest, submit channel - so a send
+        is never counted on a surface that could not be read, and a send that
+        cannot produce a stamped receipt is refused by name instead.
+        """
+        digest = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+        channel = "return-key" if getattr(self, "_arrow_free_submit", False) else "arrow"
+        record = send_receipt(thread=self.thread, pin=live_pin(), prompt_sha256=digest,
+                              channel=channel)
+        self.send_receipt_record = record
+        path = Path(self.output) / f"{SEND_RECEIPT_PREFIX}{self.thread}.json"
+        try:
+            path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
+                            encoding="utf-8")
+        except (OSError, TypeError) as error:
+            self.audit.append("escalation", step_id=f"{step}-receipt-write",
+                              reason=str(error)[:200])
+            if self.standing:
+                raise RuntimeError(f"send-receipt-unwritable: {error}") from error
+            return record
+        # Verified against the live pin, not against the receipt's own copy: a
+        # receipt that stamps a pin the bytes do not carry proves nothing.
+        ok, why = verify_send_receipt(record, pin=live_pin(), thread=self.thread,
+                                      prompt_sha256=digest)
+        self.audit.append("verification", step_id=f"{step}-send-receipt", ok=ok,
+                          reason=why[:200], pin=record["pin"][:12], channel=channel)
+        if not ok and self.standing:
+            raise RuntimeError(why)
+        return record
+
     def send(self, action, params):
         if params["thread"] != self.thread or params["text"] != self.text:
             raise RuntimeError("the thread or text differs from the approved continuation")
@@ -1956,6 +2150,8 @@ class Dispatch:
         note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
+        if action.name == SEND.name:
+            self.record_send_receipt(step)
 
     def frame(self, step):
         try:
@@ -2385,6 +2581,40 @@ class Dispatch:
         self.act(step, CLICK, {"control": f"session row {row['text']}", "point": point,
                                "size": list(frame.size)})
         return row
+
+    def _click_proven_lane_row(self, step, frame, rows, name):
+        """Click a session row only when it is the lane and the app selects it.
+
+        A settled roster can still carry the project's own heading (its icon
+        glyph is not always read), and a click on a heading collapses a section
+        instead of selecting a session. Measured 2026-12-01
+        (liveness-20261201-173847-2ae32937): the pick clicked `SCMessenger`
+        while the lane row read `Ra Driver Manager Unr`; the click never became
+        the selected session and prepare then refused on the exact-route guard.
+        That refusal is right, but the picker reported success for the click that
+        caused it. Now a click succeeds only when the census binds exactly one
+        session row and the app's own selection becomes this lane; otherwise it
+        is a refusal and no further click is issued from it.
+        """
+        found, heading = self.session_candidates(rows, name, self.project)
+        if len(found) != 1:
+            self.audit.append("escalation", step_id=f"{step}-refused",
+                              reason=f"{name!r} is not one provable session row "
+                                     f"({len(found)} candidates); no click issued",
+                              label=self.label, heading=bool(heading))
+            return False
+        row = found[0]
+        self.click_exact_row(step, frame, row)
+        time.sleep(1.2)
+        if not self.selected_label_matches(wait=8):
+            self.audit.append("escalation", step_id=f"{step}-unproven-selection",
+                              reason="the clicked row did not become this lane's "
+                                     "selected session; no further click",
+                              row=row["text"], label=self.label)
+            return False
+        self.audit.append("verification", step_id=f"{step}-proven",
+                          row=row["text"], label=self.label)
+        return True
 
     def click_roster_row(self, step, frame, rows, label):
         matches = [row for row in rows if self.row_matches(row["text"], label)]
@@ -3171,7 +3401,8 @@ class Dispatch:
         """
         exact, family = [], []
         for row in rows:
-            if not self._prefix_matches(row["text"], self.session_name):
+            if not (self._prefix_matches(row["text"], self.session_name)
+                    or self.row_matches(row["text"], self.session_name)):
                 continue
             heading = self.project_of_row(rows, row)
             if heading == self.project:
@@ -3294,6 +3525,12 @@ class Dispatch:
                 if picked is not None:
                     self.click_roster_row("narrow-pick", frame, rows, picked[1])
                     time.sleep(1.2)
+                    if not self.selected_label_matches(wait=8):
+                        self.audit.append("escalation", step_id="narrow-pick-unproven-selection",
+                                          reason="the narrowed row did not become this "
+                                                 "lane's selected session; no further click",
+                                          row=picked[1], label=self.label)
+                        return False
                     return True
                 self.audit.append("escalation", step_id="narrow-no-unique-row",
                                   label=self.label,
@@ -3334,9 +3571,7 @@ class Dispatch:
                 self.audit.append("verification", step_id="prefix-pick-census-row",
                                   row=row["text"], census_page=page,
                                   same_position=same)
-                self.click_exact_row("prefix-pick", frame, row)
-                time.sleep(1.2)
-                return True
+                return self._click_proven_lane_row("prefix-pick", frame, rows, name)
             if not self.scroll_by(f"prefix-pick-scroll-{index}", frame, [196, 850], -400):
                 frame = self.frame(f"prefix-pick-{index}-recapture")
             time.sleep(0.9)
@@ -3345,7 +3580,7 @@ class Dispatch:
                           reason="the candidate row was not on any page when re-walked")
         return False
 
-    def identify_by_content(self, limit=8):
+    def identify_by_content(self, limit=8, deadline=None):
         """Pick the lane whose own transcript carries the marker the order names.
 
         BigEnergyCo has five sessions that all open with its name, so the name
@@ -3356,9 +3591,21 @@ class Dispatch:
         markers = LANE_MARKERS.get(self.thread, ())
         if not markers:
             return False
+        # F-SEARCH-BIND-01: bind the row already on screen first, and never
+        # spend a page past the phase's remaining budget. Measured 2026-12-01
+        # 20:14:54Z (liveness-20261201-200513-0d7e2f37): this walk read 18
+        # unrelated rows a page and scrolled until the 480 s phase budget died.
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         frame = self.scroll_sidebar_to_top()
         seen, hits = [], []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the markers were read")
+                return False
             try:
                 frame, rows = self.settled_roster(f"content-{page}", SIDEBAR, attempts=4)
             except RuntimeError as error:
@@ -3406,7 +3653,20 @@ class Dispatch:
         return self.click_row_by_text(hits[0])
 
     def click_row_by_text(self, name, pages=20):
-        """Re-open one row by its own text, wherever the list now has it."""
+        """Re-open one row by its own text, wherever the list now has it.
+
+        F-SELECT-BIND-01: this walker produced the 18-page `pick-*` walk in
+        liveness-20261201-190846-2ae32937. It scrolled up to 20 pages while
+        `Ra Driver Manager UnV *` sat in the first roster, because its match
+        demanded an exact normalized form; the OCR reading never matched and
+        select died on its 480 s budget. The visible roster is bound first now,
+        with the same census and post-click selection proof as every pick, and
+        the per-page match accepts the OCR/clipped readings `row_matches` was
+        built for.
+        """
+        visible = self._bind_visible_lane_row(name)
+        if visible is not None:
+            return visible
         frame = self.scroll_sidebar_to_top()
         target_forms = self._row_norm_forms(name)
         proj = getattr(self, "project", None)
@@ -3420,15 +3680,13 @@ class Dispatch:
             row = next(
                 (item for item in rows
                  if ((self._row_norm_forms(item["text"]) & target_forms)
+                     or self.row_matches(item["text"], name)
                      or self.same_clipped_row(item["text"], name, self.session_name))
                  and (not proj or "y" not in item or self.project_of_row(rows, item) in {None, proj})),
                 None,
             )
             if row is not None:
-                self.click_exact_row("pick-row", frame, row)
-                time.sleep(1.2)
-                self.audit.append("verification", step_id="pick-row", row=row["text"], page=page)
-                return True
+                return self._click_proven_lane_row("pick-row", frame, rows, row["text"])
             if not self.scroll_by(f"pick-scroll-{page}", frame, [196, 850], -400):
                 frame = self.frame(f"pick-{page}-recapture")
                 continue
@@ -3436,7 +3694,7 @@ class Dispatch:
             frame = self.frame(f"pick-{page}-after")
         return False
 
-    def identify_by_route(self, limit=8):
+    def identify_by_route(self, limit=8, deadline=None):
         """Open candidate sessions until the app's own route names the pinned thread.
 
         Configured session names are ours; the app's are not always the same
@@ -3446,6 +3704,12 @@ class Dispatch:
         opening its candidates and reading what the app says it opened.
         """
         wanted = self._norm(self.session_name)
+        # F-SEARCH-BIND-01: same visible-row-first bind and bounded walk as
+        # identify_by_content (see its docstring for the measured failure).
+        visible = self._bind_visible_lane_row()
+        if visible is not None:
+            return visible
+        budget_end = deadline if deadline is not None else time.monotonic() + 240.0
         # Opening a candidate types nothing, so this stays available in the
         # select phase; the callers (search and select) are the ones that run
         # before a draft exists, and send never calls it.
@@ -3453,6 +3717,10 @@ class Dispatch:
         frame = self.scroll_sidebar_to_top()
         seen = []
         for page in range(1, 9):
+            if time.monotonic() > budget_end:
+                self.audit.append("escalation", step_id="identify-budget",
+                                  reason="identify budget spent before the lane was bound")
+                return False
             try:
                 frame, rows = self.settled_roster(f"identify-{page}", SIDEBAR, attempts=3)
             except RuntimeError as error:
@@ -3555,11 +3823,70 @@ class Dispatch:
                 return None
         return None
 
+    def _bind_visible_lane_row(self, name=None):
+        """Bind the lane from the roster already on screen, before any scroll.
+
+        F-SELECT-BIND-01: measured 2026-12-01T19:14:59Z
+        (liveness-20261201-190846-2ae32937), the first settled roster held
+        `B DriverUnificationVerification` + `Ra Driver Manager UnV *`, yet the
+        phase walked 18 pages into archived sections and died on the 480 s
+        select budget. A row that is on screen is picked here, through the same
+        census and post-click selection proof as every other pick.
+
+        True: the lane is picked and the app selected it. False: its own project
+        is open but the row is absent - a named refusal, never a walk. None: the
+        project heading is not in this roster, so the bounded walk may still find
+        it.
+        """
+        wanted = name or self.session_name
+        frame, rows = self.settled_roster("session-list-first", SIDEBAR, attempts=4)
+        found, _ = self.session_candidates(rows, wanted, self.project)
+        if len(found) == 1:
+            return self._click_proven_lane_row("session-list-visible", frame, rows,
+                                               found[0]["text"])
+        if len(found) > 1:
+            self.audit.append("escalation", step_id="session-list-visible-ambiguous",
+                              reason="several visible rows match this lane; not guessing",
+                              rows=[row["text"] for row in found][:6])
+            return False
+        heading = next((row for row in rows
+                        if self.heading_name(row["text"]) == self.project), None)
+        if heading is None:
+            return None
+        # The lane's project is on screen but collapsed: open it once, re-census,
+        # then refuse by name rather than walking the archived tail.
+        try:
+            self.click_exact_row("session-list-open-own-project", frame, heading)
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="session-list-open-own-project",
+                              reason=str(error))
+            return False
+        time.sleep(1.0)
+        frame, rows = self.settled_roster("session-list-first-opened", SIDEBAR, attempts=4)
+        found, _ = self.session_candidates(rows, wanted, self.project)
+        if len(found) == 1:
+            return self._click_proven_lane_row("session-list-visible", frame, rows,
+                                               found[0]["text"])
+        self.audit.append("escalation", step_id="session-list-own-project-empty",
+                          reason="the lane's project is open but its session row is "
+                                 "not in the roster; refusing instead of walking the "
+                                 "archived tail",
+                          project=self.project, label=self.label,
+                          rows=[row["text"] for row in rows][:12])
+        return False
+
     def navigate_by_session_list(self):
         """Open the lane from the project session list: no dialog, no typing."""
         if self.selected_label_matches():
             self.audit.append("verification", step_id="navigate-session-list", state="already open")
             return True
+        try:
+            visible = self._bind_visible_lane_row()
+        except RuntimeError as error:
+            self.audit.append("escalation", step_id="session-list-visible", reason=str(error))
+            visible = None
+        if visible is not None:
+            return visible
         try:
             if not self.walk_session_list():
                 self.audit.append("escalation", step_id="navigate-session-list",
@@ -4191,6 +4518,46 @@ class Dispatch:
                           band=list(region), source=source)
         return region
 
+    def _resolve_control_row(self, frame, band):
+        """The input's own line, when only the control row could be anchored.
+
+        ``input_row_band`` derives the row from the chip's box with a fixed
+        height and gap, so a layout where the chip sits high puts the band on
+        the transcript's tail; that read was then refused as unattributed and
+        the delivery never happened (measured 2026-12-01, duty 918dad1a). The
+        app draws an empty input as blank or as its own placeholder, so the row
+        that belongs to the input is the candidate that reads empty. Each
+        candidate is a distinct offset measured on this frame, and only
+        emptiness is decisive: if every candidate reads content, the text sits
+        on the input's line and is a draft, which stays a refusal.
+
+        Returns ``(band, text)`` for a resolved row, else ``None``.
+        """
+        height = band[3] - band[1]
+        if height <= 0:
+            return None
+        width, frame_height = frame.size
+        for shift in (-height, -height // 2, height // 2, height):
+            top = band[1] + shift
+            bottom = band[3] + shift
+            if top < 0 or bottom > frame_height:
+                continue
+            candidate = (band[0], top, band[2], bottom)
+            try:
+                lines = self.read_line_boxes("deliver-row-resolve", frame, candidate, scale=3)
+            except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+                self.audit.append("escalation", step_id="row-resolve-failed",
+                                  reason=str(error)[:200])
+                continue
+            candidate_text = " ".join(line.get("text") or "" for line in lines)
+            self.audit.append("verification", step_id="row-resolve-candidate",
+                              band=list(candidate), shift=shift,
+                              empty=composer_text_is_empty(candidate_text),
+                              text=candidate_text[:80])
+            if composer_text_is_empty(candidate_text):
+                return candidate, candidate_text
+        return None
+
     def measure_surface(self, frame):
         """One surface read: control state, column-clipped composer text, digest.
 
@@ -4228,6 +4595,21 @@ class Dispatch:
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
             text, error = "", str(exc)[:200]
             self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
+        if band_source == "control-row" and not composer_text_is_empty(text):
+            # The control-row band is a fixed strip derived from the chip's box,
+            # so on a layout where the chip sits high it lands on the
+            # transcript's tail instead of the input's line - and the delivery
+            # was refused as unattributed (measured 2026-12-01,
+            # dyn-...-918dad1a: it read the previous message's prose). Resolve
+            # the row instead of refusing the strip: the input's line is the
+            # candidate that reads empty. A row that reads content on EVERY
+            # candidate is a draft and stays a refusal.
+            resolved = self._resolve_control_row(frame, band)
+            if resolved is not None:
+                band, text = resolved
+                crop = frame.crop(band).convert("RGB")
+                digest = hashlib.sha256(crop.tobytes()).hexdigest()
+                band_source = "control-row-resolved"
         running = self.control_running(frame)
         control = "absent" if running is None else ("running" if running else "arrow")
         reading = surface_reading(frame, text, digest=digest, control=control)
@@ -4321,8 +4703,10 @@ class Dispatch:
                         "control-row-unattributed", reading, probes, budget,
                         "the control-row strip read text that cannot be "
                         "attributed to the input "
-                        f"({reading['text'][:120]!r}); the composer's own "
-                        "line was not isolated, so the composer was not read",
+                        f"({reading['text'][:120]!r}); every candidate offset "
+                        "for the input's own line read content, so the text is "
+                        "on the composer's line and is treated as a draft - "
+                        "the composer was not read and nothing was sent",
                         refusal_class="MISREAD")
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
@@ -5512,13 +5896,13 @@ class Dispatch:
     _CLEAR_PASSES = 8
 
     def relay_composer_text(self, written, frame):
-        """File unrecognizable composer text VERBATIM on the live queue before any clear.
+        """File unrecognizable composer text VERBATIM before preserving it.
 
-        Relay-before-clear (#684 c.7125400686, bounded by the 2026-11-26 ruling):
+        Relay-before-preserve (#684 c.7125400686, bounded by F-COMPOSER-DRAFT-01):
         if the classification is ever wrong the text is fully recoverable from
         the issue, and oversight can fold anything worthwhile into a later
-        steer. The filing is a precondition of the clear, so a failed relay
-        raises and the lane parks rather than typing.
+        steer. The filing is a precondition of the preserve decision, so a
+        failed relay raises and the lane parks rather than touching the text.
         """
         # Import the module, not names: 'ISSUE' was imported here for months
         # without existing on the watch, and the first run that reached this
@@ -5533,8 +5917,9 @@ class Dispatch:
         sha = hashlib.sha256(reading.encode("utf-8")).hexdigest()
         issue_comment(
             f"Vision composer relay (A1, ruling 7208601549) / `{self.thread}`: the "
-            "composer held text this driver cannot recognize as an owner draft; it "
-            "is being cleared now to continue steering.\n\n"
+            "composer holds text this dispatch did not write - an owner draft or "
+            "unrecognized content. It is being preserved byte-identical: this "
+            "dispatch will not clear, overwrite or type over it.\n\n"
             f"Verbatim reading: {excerpt!r}\n\n"
             f"SHA-256 of the reading: `{sha}`. Screenshot: the run's own "
             "`lane1-before-draft` capture in that run's evidence directory.\n\n"
@@ -5543,7 +5928,7 @@ class Dispatch:
         self.audit.append("verification", step_id="composer-text-relayed", sha256=sha,
                           excerpt=excerpt[:120],
                           issue=getattr(watch_module, "ISSUE", None),
-                          source="relay-before-clear")
+                          source="relay-before-preserve")
         return excerpt
 
     def clear_composer(self, action, params):
@@ -5946,6 +6331,7 @@ class Dispatch:
         return "foreign"
 
     def prepare_draft(self):
+        self.foreign_preserved = ""
         if not getattr(self, "recovering", False):
             self.reestablish_if_reloaded("prepare")
         frame = self.settle_view("lane1-before-draft")
@@ -6032,91 +6418,31 @@ class Dispatch:
                             ghost_preview=norm_written[:80],
                         )
                         route = "empty"
-                if route == "foreign" and composer_text_verdict(" ".join(written)) == "machine":
-                    # A1 ruling 2026-11-26 (#684 c.7208601549): unrecognizable
-                    # machine text is not an owner draft. Relay it verbatim FIRST,
-                    # then dismiss it and keep steering - never park on it.
-                    self.relay_composer_text(written, frame)
-                    # The clear posts WM_CHAR backspaces to the renderer a CLICK
-                    # established. With text already in the composer this route
-                    # never clicked, so the renderer was unknown and the clear
-                    # refused (measured 2026-11-27, dyn-7228279746: "the verified
-                    # composer renderer is no longer available" immediately
-                    # before the clear). Focus it exactly as the typing route
-                    # does, then clear.
-                    left, top, right, bottom = input_region
-                    self.act("focus-machine-composer", CLICK,
-                             {"control": f"{self.label} composer",
-                              "point": [round((left + right) / 2), round((top + bottom) / 2)],
-                              "size": list(frame.size)})
-                    time.sleep(0.2)
-                    self.act("clear-machine-composer", CLEAR,
-                             {"control": f"{self.label} composer"})
-                    time.sleep(1.0)
-                    frame = self.frame("lane1-composer-cleared")
-                    leftover = self.read_lines("composer-cleared-readback", frame,
-                                               input_region)
-                    # Emptiness, not text class: an empty composer shows its own
-                    # placeholder, which the machine-text rule also labels
-                    # - that is how a cleared composer was read as "survived".
-                    empty, leftover_text, _ = composer_empty_reading(leftover)
-                    if not empty:
-                        raise RuntimeError(
-                            "composer-clear-refused: the machine text survived the clear "
-                            f"({leftover_text[:120]!r})") from None
-                    self.audit.append(
-                        "verification", step_id="composer-machine-text-replaced",
-                        relayed=self._norm(" ".join(written))[:120],
-                        source="owner ruling 7208601549: replace and continue")
-                    try:
-                        point = self.locate_exact_text(
-                            "locate-empty-placeholder", frame, placeholder,
-                            (646, 950, 1260, 1014))
-                    except RuntimeError:
-                        left, top, right, bottom = input_region
-                        point = [(left + right) // 2, (top + bottom) // 2]
-                    route = "placeholder"
-                if route == "foreign" and restart_composer_action(
-                        route, getattr(self, "standing", False)) == "replace-and-send":
-                    # OWNER RULING 2026-11-28 22:31 HST (#295 c.7253161952):
-                    # pre-existing composer text never blocks a restart. Branch
-                    # A (route == "staged", this lane's valid text) sends as-is
-                    # above; anything else is Branch B: relay the text VERBATIM
-                    # into the restart log, clear the composer, type the run's
-                    # continuation text (the registered standing prompt for a
-                    # fallback restart), and send. The branch is recorded every
-                    # time, so this park class cannot recur.
+                if (route == "foreign"
+                        and restart_composer_action(
+                            route, getattr(self, "standing", False)) == "preserve"):
+                    # F-COMPOSER-DRAFT-01 (#844 c.7318471987, 16:55:50Z): the
+                    # pre-cure path relayed this text, focused the composer, ran
+                    # select-all/delete and typed the continuation over it. The
+                    # clear refused and the restart parked. Text this dispatch
+                    # did not write - an owner draft or any unrecognized content
+                    # - is never cleared, overwritten or staged over. Relay it
+                    # verbatim, leave it byte-identical, and defer: a park is
+                    # not a lawful outcome of a foreign-text frame, and the duty
+                    # stays owed for the next still tick.
                     relayed = self.relay_composer_text(written, frame)
-                    left, top, right, bottom = input_region
-                    self.act("focus-foreign-composer", CLICK,
-                             {"control": f"{self.label} composer",
-                              "point": [round((left + right) / 2), round((top + bottom) / 2)],
-                              "size": list(frame.size)})
-                    time.sleep(0.2)
-                    # The clear rides the same executor route the machine-text
-                    # branch proved: the focus click above binds the renderer,
-                    # and CLEAR runs the G6 focus/delete/read-back there. Calling
-                    # clear_composer() directly had no renderer to post to when
-                    # nothing had clicked yet (CI test run, 2026-11-29).
-                    self.act("clear-foreign-composer", CLEAR,
-                             {"control": f"{self.label} composer"})
+                    reading = self._norm(" ".join(written))[:120]
+                    self.foreign_preserved = reading
                     self.audit.append(
-                        "verification", step_id="composer-foreign-replaced",
-                        branch="B", relayed=str(relayed)[:120],
-                        replacement=self._norm(self.text)[:120],
-                        source="owner ruling c.7253161952: text never blocks a restart")
-                    try:
-                        point = self.locate_exact_text(
-                            "locate-empty-placeholder", frame, placeholder,
-                            (646, 950, 1260, 1014))
-                    except RuntimeError:
-                        point = [round((left + right) / 2), round((top + bottom) / 2)]
-                    route = "placeholder"
-                if route == "foreign":
-                    raise RuntimeError(
-                        "composer-route: the composer holds a foreign draft, not "
-                        f"{self.text!r}; not typing over it "
-                        f"({self._norm(' '.join(written))[:120]!r})") from None
+                        "verification", step_id="composer-foreign-preserved",
+                        branch="preserve", relayed=str(relayed)[:120],
+                        reading=reading, characters=len(reading),
+                        source="F-COMPOSER-DRAFT-01: text this dispatch did not "
+                               "write is never cleared, overwritten or typed over")
+                    raise Deferred(
+                        "composer-foreign-preserved: the composer holds text this "
+                        f"dispatch did not write ({reading!r}); it was relayed and "
+                        "left byte-identical - nothing was cleared or typed")
             if route is None:
                 route = self.choose("composer-route", frame,
                                 "Read the controls in this composer screenshot. Which is visible?", {
@@ -6386,6 +6712,7 @@ def main():
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--phase", choices=("open", "search", "query", "select", "prepare",
                                            "send", "deliver", "lane-liveness",
+                                           "probe-surface",
                                            "steer-prepare", "steer-send", "observe-running",
                                            "vision-resume", "vision-start-staged", "vision-start-focus-cure", "launch"),
                         default="open")
@@ -6475,6 +6802,11 @@ def main():
                                        queue_when_busy=args.queue_when_busy)
         elif args.phase == "lane-liveness":
             print(f"Platform state: lane-liveness {json.dumps(dispatch.probe_liveness())}")
+        elif args.phase == "probe-surface":
+            # F-HOLD-RELEASE-01: a fresh read of the surface a held sensor
+            # fault named. Read-only by construction: the probe clicks and
+            # types nothing, and writes its verdict to surface.json.
+            dispatch.probe_control_row()
         elif args.phase == "prepare":
             # The old refusal for SCMessenger's composer is gone: prepare now
             # proves the composer route and reads the draft back, and send

@@ -1138,13 +1138,16 @@ class FreebuffWatchTests(unittest.TestCase):
                 self.assertTrue(watch.poll_dynamic_dispatches({"claim-dyn-990002-antigravity.json"}, now=now))
             mission = execute.call_args.args[2]
             self.assertEqual(mission["thread"], watch.SCM_THREAD)
-            self.assertEqual(mission["text"], "STEER SCMessenger\n")
-            self.assertEqual(mission["prompt_file"], "scmessenger.md")
+            self.assertEqual(mission["text"],
+                             f"STEER {watch.SESSIONS[watch.SCM_THREAD][0]}\n")
+            self.assertEqual(mission["prompt_file"], "driver-manager-unification.md")
             self.assertEqual(write.call_args_list[0].args[0], "claim-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[1].args[0], "ack-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[0], "result-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[1]["prompt_sha256"],
-                             hashlib.sha256(b"STEER SCMessenger\n").hexdigest())
+                             hashlib.sha256(
+                                 f"STEER {watch.SESSIONS[watch.SCM_THREAD][0]}\n"
+                                 .encode("utf-8")).hexdigest())
 
     def test_a_dispatch_that_designates_its_own_text_sends_that_text(self):
         """Custom oversight text is the primary claimable shape.
@@ -2317,9 +2320,9 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
 
-        # 2. Genuine foreign draft at a restart (owner ruling c.7253161952):
-        # Branch B - relay verbatim, clear, replace with the continuation, and
-        # continue to send. The old preserve-and-send-only handoff is gone.
+        # 2. Genuine foreign draft (F-COMPOSER-DRAFT-01): relay verbatim and
+        # preserve byte-identical. No clear, no typing over it; the duty defers
+        # instead of parking. The old Branch B replace path is gone.
         d2 = object.__new__(Dispatch)
         d2.recovering = False
         d2.scoped_input = True
@@ -2343,15 +2346,14 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
         with patch.object(dispatch.time, "sleep"):
-            d2.prepare_draft()
+            with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
+                d2.prepare_draft()
         d2.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in d2.act.call_args_list],
-                         ["focus-foreign-composer", "clear-foreign-composer",
-                          "focus-verified-composer", "type-continuation"])
-        branches = [c.kwargs.get("branch") for c in d2.audit.append.call_args_list
-                    if c.kwargs.get("step_id") == "composer-foreign-replaced"]
-        self.assertEqual(branches, ["B"])
-        d2.verify_draft.assert_called_once()
+        self.assertEqual([c.args[0] for c in d2.act.call_args_list], [])
+        preserved = [c.kwargs for c in d2.audit.append.call_args_list
+                     if c.kwargs.get("step_id") == "composer-foreign-preserved"]
+        self.assertEqual(len(preserved), 1)
+        d2.verify_draft.assert_not_called()
 
     def test_poll_dynamic_dispatches_routes_antigravity_when_calibrated(self):
         now = datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)
@@ -3704,3 +3706,184 @@ class StoreClaimGateWiringTests(unittest.TestCase):
                 ok, _why, _first, lease = watch.store_claim("dyn-1-lane", 1, "lane")
                 self.assertTrue(ok)
                 self.assertEqual(lease.sha, "0" * 40)
+
+
+class BindBeforeClaimableTests(unittest.TestCase):
+    """F-BIND-SESSION-01: an unbound lane is never announced claimable.
+
+    Measured 2026-12-01: at 20:02:33Z the standing restart yielded `9ecc3453`
+    ("its turn ended and 1 held duty(ies) are claimable again"), and the claim
+    at 20:05:07Z refused with "bind:no session of record could be verified for
+    this lane" -- `bind_duty_session` had neither a live nor a recorded UUID.
+    A lane that cannot bind must surface the duty as blocked-by-bind, never a
+    claimable that dies at the claim gate.
+    """
+
+    def _run(self):
+        from scripts import windows_freebuff_watch as watch
+        comments, holds = [], []
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "local_control_state",
+                                 return_value={"enabled": True, "watched_lanes": ("9ecc3453",)}), \
+                    patch.object(watch, "pause_requested", return_value=False), \
+                    patch.object(watch, "duty_lanes_pending", return_value={"9ecc3453": 1}), \
+                    patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                    patch.object(watch, "clear_lane_holds",
+                                 return_value=["dyn-7304665092"]), \
+                    patch.object(watch, "bind_duty_session",
+                                 return_value=("", "no session of record could be verified for this lane")) as bind, \
+                    patch.object(watch, "hold_duty",
+                                 side_effect=lambda *a, **k: holds.append(a[1])), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "_monitor_enabled", return_value=False):
+                result = watch.poll_lane_liveness_restarts((), now=datetime.now(timezone.utc))
+        return result, comments, holds, bind
+
+    def test_an_unbindable_lane_is_held_by_bind_not_announced(self):
+        result, comments, holds, bind = self._run()
+        self.assertEqual(result, "blocked-unbound")
+        self.assertTrue(bind.called)
+        self.assertEqual(holds, ["dyn-7304665092"])
+        joined = " ".join(comments)
+        self.assertNotIn("claimable again", joined)
+        self.assertIn("blocked-by-bind", joined)
+        self.assertIn("9ecc3453", joined)
+
+
+class ClaimBeforeDesktopIdleTests(unittest.TestCase):
+    """F-DESKTOP-IDLE-01: a claim never waits for the owner's desktop.
+
+    Measured 2026-12-01T21:04:38Z: "Vision watch 7093801996 pickup SLA ALERT on
+    #7263199512 / `315608d2`: unclaimed after 170017s (>300s) while waiting for
+    owner desktop idle." A claim is a GitHub ack plus a lease stamp and types
+    nothing, so a busy desktop must hold only the input phase.
+    """
+
+    DISPATCH = {
+        "id": 7263199512, "user": {"id": None},
+        "created_at": "2026-12-01T20:40:00Z",
+        "body": ("RESTART DISPATCH — Lane 1, episode L1-STOP-1099\n"
+                 'Runner action requested: restart with "continue in full".\n'),
+    }
+
+    def test_the_lease_is_taken_before_the_desktop_is_asked_anything(self):
+        from scripts import windows_freebuff_watch as watch
+        now = datetime(2026, 12, 1, 21, 4, tzinfo=timezone.utc)
+        dispatch = dict(self.DISPATCH)
+        dispatch["user"] = {"id": watch.OWNER_ID}
+        claimed, comments = [], []
+
+        def _claim(*args, **kwargs):
+            claimed.append(args)
+            return True, "", False, object()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                    patch.object(watch, "api", return_value=[dispatch]), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment",
+                                 side_effect=lambda text: comments.append(text)), \
+                    patch.object(watch, "execute", Mock()) as execute, \
+                    patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "require_driver_runtime", Mock()), \
+                    patch.object(watch, "lane_prompt", return_value=(
+                        {"text": "continue in full", "sha256": "x", "file": "f",
+                         "lane": "315608d2", "source": "registry"}, False)), \
+                    patch.object(watch, "lane_in_turn", return_value=False), \
+                    patch.object(watch, "heartbeat", Mock()), \
+                    patch.object(watch, "report_stale_pickup", Mock()), \
+                    patch.object(watch, "store_outcome", Mock()), \
+                    patch.object(watch, "store_claim", side_effect=_claim):
+                result = watch.poll_dynamic_dispatches(set(), now=now)
+        self.assertTrue(claimed, "the lease must be taken before desktop_idle is consulted")
+        self.assertEqual(result, "deferred")
+        execute.assert_not_called()
+        self.assertFalse(any("executing now" in text for text in comments),
+                         "a deferred duty never acks as executing")
+
+
+class SensorHoldReleaseTests(unittest.TestCase):
+    """F-HOLD-RELEASE-01: a sensor-class hold moves when its reading reads.
+
+    Captured records (2026-12-01): "terminal HELD (ui-unreadable:
+    control-row-unattributed)" observed 17x for `dyn-7304230745-315608d2` and
+    "terminal HELD (bind:no session of record could be verified for this lane)"
+    22x for `dyn-7304665092-9ecc3453`, while the machine was idle and unblocked
+    and the same duty had been "unclaimed for 170017 s while waiting for owner
+    desktop idle". Release requires a fresh probe that reads; an unattributed
+    control row holds, and a bind-class hold is never touched here.
+    """
+
+    ITEM = "dyn-7304230745-315608d2"
+
+    def _run(self, reading, fingerprint="ui-unreadable:control-row-unattributed"):
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+
+            def _probe(out, thread, audit, phases, **kwargs):
+                target = Path(out) / "probe-surface"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "surface.json").write_text(json.dumps(reading), encoding="utf-8")
+                return True
+
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+                released = watch.release_sensor_hold_if_reads(
+                    state_dir, item, "315608d2", {"fingerprint": fingerprint})
+            stored = list(state_dir.glob(f"hold-probe-{item}-*.json"))
+            recorded = json.loads(stored[0].read_text(encoding="utf-8")) if stored else None
+        return released, clear, probe, recorded
+
+    def test_a_fresh_probe_that_reads_releases_the_hold(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True, "composer": "empty", "band_source": "lane"})
+        self.assertTrue(released)
+        self.assertTrue(probe.called)
+        clear.assert_called_once()
+        self.assertTrue(recorded["reading"]["reads"])
+
+    def test_an_unattributed_row_keeps_the_hold(self):
+        released, clear, _probe, recorded = self._run(
+            {"reads": False, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+        self.assertFalse(recorded["reading"]["reads"])
+
+    def test_a_reading_that_still_calls_the_row_attributed_is_not_readable(self):
+        released, clear, _probe, _recorded = self._run(
+            {"reads": True, "composer": "occupied", "band_source": "control-row"})
+        self.assertFalse(released)
+        clear.assert_not_called()
+
+    def test_a_bind_class_hold_is_never_probed(self):
+        released, clear, probe, recorded = self._run(
+            {"reads": True}, fingerprint="bind:no session of record could be verified for this lane")
+        self.assertFalse(released)
+        probe.assert_not_called()
+        clear.assert_not_called()
+        self.assertIsNone(recorded)
+
+    def test_a_store_only_sensor_hold_is_named_and_probed(self):
+        from scripts import windows_freebuff_watch as watch
+        # R3 keeps a terminal hold in the store too, so the refusal is the only
+        # record when no hold-*.json marker exists (measured 22:01:10Z, 29x).
+        hold = watch.sensor_hold_from_refusal(
+            "terminal HELD (ui-unreadable:control-row-unattributed)")
+        self.assertEqual(hold.get("fingerprint"), "ui-unreadable:control-row-unattributed")
+        self.assertEqual(watch.sensor_hold_from_refusal("terminal HELD (bind:no session of record)"), {})
+        self.assertEqual(watch.sensor_hold_from_refusal("a live claim held by another claimant"), {})
