@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -710,14 +711,14 @@ class FreebuffWatchTests(unittest.TestCase):
         ref lagged read as unpushed and every tick returned before its first
         checkpoint. A mismatch now fetches once and re-reads instead."""
         with patch.object(watch, "_pinned_head", return_value=None), \
-             patch.object(watch, "_lands_on_main", return_value=True), \
+             patch.object(watch, "_head_reachable_from_origin_main", return_value=True), \
              patch.object(watch, "_head_pair", side_effect=[
                 ("ok", "a" * 40, "b" * 40), ("ok", "a" * 40, "a" * 40)]), \
              patch.object(watch, "refresh_upstream", return_value=True) as fetch_mock:
             self.assertEqual(watch.worktree_head(refresh=True), "a" * 40)
         fetch_mock.assert_called_once()
         with patch.object(watch, "_pinned_head", return_value=None), \
-             patch.object(watch, "_lands_on_main", return_value=True), \
+             patch.object(watch, "_head_reachable_from_origin_main", return_value=True), \
              patch.object(watch, "_head_pair", return_value=("ok", "a" * 40, "b" * 40)), \
              patch.object(watch, "refresh_upstream", return_value=False):
             self.assertIsNone(watch.worktree_head(refresh=True))
@@ -3995,7 +3996,7 @@ class InterlockReleaseTests(unittest.TestCase):
 
     def test_release_writes_the_matching_checkpoint(self):
         written = []
-        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
                 patch.object(watch, "checkpoint",
                              lambda name, event: written.append((name, event))):
             release = watch.release_interlock(self.STUCK, "the action is over")
@@ -4005,9 +4006,11 @@ class InterlockReleaseTests(unittest.TestCase):
         self.assertEqual(written[0][1]["state"], "released")
 
     def test_release_refuses_a_checkpoint_that_is_not_in_the_ledger(self):
-        # A typo must not write a release that later reads as evidence.
+        # A typo must not write a release that later reads as evidence. The read
+        # is the live ledger (_ledger_names), not the monitor cache: a lock
+        # written since the last cached read must still be releasable.
         written = []
-        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
                 patch.object(watch, "checkpoint",
                              lambda name, event: written.append(name)):
             with self.assertRaises(ValueError):
@@ -4028,7 +4031,7 @@ class InterlockReleaseTests(unittest.TestCase):
 
     def test_cli_release_writes_the_pair_and_prints_it(self):
         written = []
-        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
                 patch.object(watch, "checkpoint",
                              lambda name, event: written.append(name)), \
                 patch("builtins.print") as printed:
@@ -4036,6 +4039,15 @@ class InterlockReleaseTests(unittest.TestCase):
                 ["--release-interlock", self.STUCK, "--reason", "action is over"]), 0)
         self.assertEqual(written, [self.STUCK_RELEASE])
         printed.assert_called_once_with(self.STUCK_RELEASE)
+
+    def test_cli_names_an_unreachable_ledger_instead_of_raising(self):
+        def boom():
+            raise RuntimeError("ledger unreachable")
+        with patch.object(watch, "_ledger_names", boom), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(["--release-interlock", self.STUCK]), 2)
+        self.assertIn("refused", printed.call_args.args[0])
+        self.assertIn("ledger unreachable", printed.call_args.args[0])
 
 
 class PinLandsOnMainTests(unittest.TestCase):
@@ -4049,19 +4061,55 @@ class PinLandsOnMainTests(unittest.TestCase):
     def test_a_pushed_but_unmerged_head_is_refused(self):
         with patch.object(watch, "_pinned_head", return_value=None), \
                 patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
-                patch.object(watch, "_lands_on_main", return_value=False):
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=False):
             self.assertIsNone(watch.worktree_head())
 
     def test_a_landed_head_is_returned(self):
         with patch.object(watch, "_pinned_head", return_value=None), \
                 patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
-                patch.object(watch, "_lands_on_main", return_value=True):
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=True):
             self.assertEqual(watch.worktree_head(), self.HEAD)
 
     def test_the_refusal_names_origin_main(self):
         with patch.object(watch, "_runtime_pin", return_value=None), \
                 patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
-                patch.object(watch, "_lands_on_main", return_value=False):
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=False):
             detail = watch.head_refusal_detail()
         self.assertIn("origin/main", detail)
         self.assertIn(self.HEAD[:8], detail)
+
+
+class HeadReachabilityPredicateTests(unittest.TestCase):
+    """The predicate itself, against a real repository - not a patched answer.
+
+    Every PinLandsOnMainTests case patches the predicate, so this class is what
+    proves the subprocess test and the stale-ref fallback actually decide.
+    """
+
+    def _repo(self, tmp):
+        root = Path(tmp)
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=root, check=True,
+                                  capture_output=True, text=True)
+
+        git("init", "-q")
+        git("config", "user.email", "pin@example.com")
+        git("config", "user.name", "pin")
+        (root / "landed.txt").write_text("landed", encoding="utf-8")
+        git("add", "landed.txt")
+        git("commit", "-q", "-m", "landed")
+        landed = git("rev-parse", "HEAD").stdout.strip()
+        git("checkout", "-q", "-b", "cure")
+        (root / "cure.txt").write_text("cure", encoding="utf-8")
+        git("add", "cure.txt")
+        git("commit", "-q", "-m", "cure")
+        unmerged = git("rev-parse", "HEAD").stdout.strip()
+        git("update-ref", "refs/remotes/origin/main", landed)
+        return root, landed, unmerged
+
+    def test_a_landed_commit_is_reachable_and_a_branch_head_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, landed, unmerged = self._repo(tmp)
+            self.assertTrue(watch._head_reachable_from_origin_main(root, landed))
+            self.assertFalse(watch._head_reachable_from_origin_main(root, unmerged))

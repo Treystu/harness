@@ -877,43 +877,32 @@ def refresh_upstream():
     return fetched.returncode == 0
 
 
-def _origin_main():
-    """The local ``origin/main`` sha, or empty when the ref cannot be read."""
-    result = subprocess.run(["git", "rev-parse", "origin/main"], cwd=runtime_root(),
-                            capture_output=True, text=True, timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
-    return result.stdout.strip() if result.returncode == 0 else ""
+def _git_pin_head():
+    """HEAD when it equals its upstream and lands on ``origin/main``, else None.
 
-
-def _lands_on_main(sha):
-    """True when ``sha`` is contained in ``origin/main``.
-
-    Measured 2026-12-02: after the cure branch was cut, HEAD tracked
-    ``origin/fix/interlock-release-named``, so HEAD == upstream and the gate
-    returned an unmerged commit - the R13 wrong-pin class, whose ancestor guard
-    lived only on the adoption path. A branch head is its own upstream; only a
-    head that lands on main is a pin.
+    Measured 2026-12-02: a cure branch is its own upstream, so the equality test
+    alone admitted the unmerged ``daefde35`` - the R13 wrong-pin class, whose
+    ancestor guard lived only on the adoption path. The reachability predicate is
+    the one adoption already uses, so a stale ``origin/main`` ref still repairs
+    itself with one targeted fetch.
     """
-    base = _origin_main()
-    if not base or not sha:
-        return False
-    result = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base],
-                            cwd=runtime_root(), timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
-    return result.returncode == 0
+    status, head, upstream = _head_pair()
+    if status != "ok" or not head or head != upstream:
+        return None
+    if not _head_reachable_from_origin_main(runtime_root(), head):
+        return None
+    return head
 
 
 def worktree_head(*, refresh=False):
     pinned = _pinned_head()
     if pinned:
         return pinned
-    status, head, upstream = _head_pair()
-    if status == "ok" and head == upstream and _lands_on_main(head):
+    head = _git_pin_head()
+    if head:
         return head
     if refresh and refresh_upstream():
-        status, head, upstream = _head_pair()
-        if status == "ok" and head == upstream and _lands_on_main(head):
-            return head
+        return _git_pin_head()
     return None
 
 
@@ -4786,7 +4775,7 @@ def release_interlock(name, reason="", known=None):
     """
     if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
         raise ValueError(f"not an interlock checkpoint: {name}")
-    ledger = checkpoints() if known is None else known
+    ledger = set(_ledger_names()) if known is None else known
     if name not in ledger:
         raise ValueError(f"no such interlock checkpoint in the ledger: {name}")
     release = interlock_release_name(name)
@@ -4872,13 +4861,19 @@ def _cli(argv=None):
     parser.add_argument("--reason", default="",
                         help="why the interlock is being released")
     args = parser.parse_args(argv)
-    if args.list_interlocks:
-        for name in unreleased_interlocks(checkpoints()):
-            print(name)
-        return 0
-    if args.release_interlock:
-        print(release_interlock(args.release_interlock, args.reason))
-        return 0
+    try:
+        if args.list_interlocks:
+            for name in unreleased_interlocks(checkpoints()):
+                print(name)
+            return 0
+        if args.release_interlock:
+            print(release_interlock(args.release_interlock, args.reason))
+            return 0
+    except (RuntimeError, ValueError) as error:
+        # The release verb is the settling act for a blocked fleet: an unreachable
+        # ledger or a typo is a named refusal, never a traceback.
+        print(f"refused: {error}")
+        return 2
     return main()
 
 
