@@ -8,8 +8,10 @@ tests - and nothing on the activation path asked whether the driver was stopped.
 ``control.json`` had recorded ``enabled=false`` since 19:50:39Z. A stopped driver
 could therefore still move the owner's focus.
 
-Two rules follow, both enforced here because this is the one place every driver
-surface activates a window:
+Two rules follow, both enforced here and in ``driver_core.activation``, the
+one STOP authority every activation surface consults (this module, the native
+Windows input backend in ``driver_core.osal``, and the Notepad proof's release
+path):
 
 * a foreground change is refused while the recorded control is stopped or
   paused, and while the test suite's isolation flag is set; and
@@ -28,20 +30,11 @@ from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
 
+from driver_core.activation import ISOLATION_ENV, activation_refusal
+
 #: The suite sets this before any test runs (``tests/__init__.py``). It is read
-#: here rather than in each test so a test that forgets its own seam cannot move
-#: the operator's focus.
-ISOLATION_ENV = "HARNESS_DRIVER_NO_DESKTOP_ACTIVATION"
-
-#: The control record the ctl writes. An unreadable record is a refusal, not a
-#: licence: a STOP nobody can parse is still a STOP.
-DEFAULT_CONTROL_PATH = Path.home() / ".harness" / "driver-watch" / "control.json"
-
-
-def _control_path():
-    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    return Path(raw) if raw else DEFAULT_CONTROL_PATH
-
+#: in ``driver_core.activation`` rather than in each test so a test that forgets
+#: its own seam cannot move the operator's focus.
 
 def _trace_path():
     raw = os.environ.get("HARNESS_DRIVER_FOCUS_TRACE", "").strip()
@@ -54,29 +47,6 @@ def _trace_path():
     watch = Path(os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip()
                  or (Path.home() / ".harness" / "driver-watch"))
     return watch / "focus-requests.jsonl"
-
-
-def activation_refusal():
-    """Why a foreground change must be refused now, or ``''`` when it may proceed."""
-    if os.environ.get(ISOLATION_ENV, "").strip() == "1":
-        return ("desktop activation is disabled for this process "
-                f"({ISOLATION_ENV}=1); a test or probe may not move the owner's focus")
-    path = _control_path()
-    try:
-        control = json.loads(path.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return ""
-    except (OSError, ValueError) as error:
-        return (f"the driver control record {path} is unreadable "
-                f"({type(error).__name__}); no surface may change the foreground")
-    if not isinstance(control, dict):
-        return f"the driver control record {path} is not an object; no foreground change"
-    if control.get("enabled") is False or control.get("paused") is True:
-        by = control.get("updated_by") or "unknown"
-        at = control.get("updated_at") or "unknown"
-        return (f"the driver is stopped or paused (updated_by={by} at {at}); no surface "
-                "may change the foreground while STOP is in force")
-    return ""
 
 
 def record_request(hwnd, granted, caller=None, *, reason=""):
@@ -104,9 +74,9 @@ def record_request(hwnd, granted, caller=None, *, reason=""):
         return
 
 
-def activate_exact(hwnd, foreground, *, trace=True, guard=True):
+def activate_exact(hwnd, foreground, *, trace=True):
     """Take exactly ``hwnd``. Returns False - without touching the OS - when stopped."""
-    refusal = activation_refusal() if guard else ""
+    refusal = activation_refusal()
     if refusal:
         if trace:
             record_request(hwnd, False, reason=refusal)

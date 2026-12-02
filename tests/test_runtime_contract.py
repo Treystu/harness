@@ -17,7 +17,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from driver_core import admission, control_authority, process
+from driver_core import activation, admission, control_authority, osal, process
+from driver_core.errors import OsalError
 from harness import laptop_driver_ctl as ctl
 from harness.errors import HarnessError
 from scripts import windows_focus
@@ -223,12 +224,13 @@ class FocusCallerTraceTests(unittest.TestCase):
         self.assertTrue(record["granted"])
         self.assertIn("test_a_focus_request_records_its_caller_and_result", record["caller"])
 
-    def test_an_already_foreground_window_still_records_the_request(self):
-        self.assertTrue(windows_focus.activate_exact(77, lambda: 77, guard=False))
+    def test_a_test_process_cannot_activate_even_an_already_foreground_window(self):
+        self.assertFalse(windows_focus.activate_exact(77, lambda: 77))
         record = self._lines()[-1]
         self.assertEqual(record["hwnd"], 77)
-        self.assertTrue(record["granted"])
-        self.assertIn("test_an_already_foreground_window_still_records_the_request",
+        self.assertFalse(record["granted"])
+        self.assertIn("disabled for this process", record["reason"])
+        self.assertIn("test_a_test_process_cannot_activate_even_an_already_foreground_window",
                       record["caller"])
 
 
@@ -302,6 +304,126 @@ class ActivationGuardTests(unittest.TestCase):
         self.assertFalse(windows_focus.activate_exact(11, foreground))
         foreground.assert_not_called()
         self.assertIn("unreadable", self._trace_lines()[-1]["reason"])
+
+
+class ActivationAuthorityTests(unittest.TestCase):
+    """The STOP decision has one owner; every activation surface asks it.
+
+    The first guard lived in ``scripts/windows_focus.py`` and left the native
+    window API (``SetForegroundWindow`` in driver_core.osal) and the Notepad
+    proof's release path (``ShowWindow``) able to move the foreground while the
+    owner's STOP was in force. These tests pin the shared authority those paths
+    now consult.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-activation-owner-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.control = Path(self.tmp) / "control.json"
+        env = patch.dict(os.environ, {
+            "HARNESS_DRIVER_CONTROL_FILE": str(self.control)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop(activation.ISOLATION_ENV, None)
+        self.addCleanup(os.environ.__setitem__, activation.ISOLATION_ENV, "1")
+
+    def _write(self, payload):
+        self.control.write_text(json.dumps(payload), encoding="utf-8")
+
+    def test_a_missing_record_is_the_pre_stop_state(self):
+        self.assertEqual(activation.activation_refusal(), "")
+
+    def test_a_stopped_record_refuses_and_names_who_stopped_it(self):
+        self._write({"enabled": False, "paused": False,
+                     "updated_by": "owner-stop-via-codex",
+                     "updated_at": "2026-12-02T19:50:39Z"})
+        reason = activation.activation_refusal()
+        self.assertIn("stopped or paused", reason)
+        self.assertIn("owner-stop-via-codex", reason)
+
+    def test_a_pause_refuses(self):
+        self._write({"enabled": True, "paused": True, "updated_by": "cli"})
+        self.assertIn("paused", activation.activation_refusal())
+
+    def test_an_unreadable_record_refuses(self):
+        self.control.write_text("{", encoding="utf-8")
+        self.assertIn("unreadable", activation.activation_refusal())
+
+    def test_a_non_object_record_refuses(self):
+        self._write([])
+        self.assertIn("not an object", activation.activation_refusal())
+
+    def test_the_suite_flag_refuses_regardless_of_the_record(self):
+        self._write({"enabled": True, "paused": False, "updated_by": "cli"})
+        with patch.dict(os.environ, {activation.ISOLATION_ENV: "1"}):
+            self.assertIn("disabled for this process",
+                          activation.activation_refusal())
+
+
+@unittest.skipUnless(os.name == "nt", "the native window API binds Windows user32")
+class OsalWindowFocusStopTests(unittest.TestCase):
+    def test_the_native_window_api_refuses_before_touching_user32(self):
+        tmp = tempfile.mkdtemp(prefix="harness-osal-focus-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        control = Path(tmp) / "control.json"
+        control.write_text(json.dumps({"enabled": False, "paused": False,
+                                       "updated_by": "owner-stop-via-codex"}),
+                           encoding="utf-8")
+        with patch.dict(os.environ, {
+                "HARNESS_DRIVER_CONTROL_FILE": str(control)}):
+            os.environ.pop(activation.ISOLATION_ENV, None)
+            user32 = Mock()
+            api = osal._WindowsWindowApi(
+                bind=lambda: (Mock(), user32, Mock()))
+            with self.assertRaises(OsalError) as ctx:
+                api.focus(101, "any title")
+            self.assertIn("stopped or paused", str(ctx.exception))
+            user32.SetForegroundWindow.assert_not_called()
+            user32.IsWindowVisible.assert_not_called()
+
+
+class NotepadReleaseStopTests(unittest.TestCase):
+    def test_release_is_refused_while_stopped(self):
+        from scripts.windows_notepad_window import NotepadWindow
+
+        tmp = tempfile.mkdtemp(prefix="harness-notepad-release-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        control = Path(tmp) / "control.json"
+        control.write_text(json.dumps({"enabled": False, "paused": False,
+                                       "updated_by": "owner-stop-via-codex"}),
+                           encoding="utf-8")
+        with patch.dict(os.environ, {
+                "HARNESS_DRIVER_CONTROL_FILE": str(control)}):
+            os.environ.pop(activation.ISOLATION_ENV, None)
+            window = object.__new__(NotepadWindow)
+            window.user = Mock()
+            window.owner = 1
+            window.owner_pid = 2
+            with patch.object(NotepadWindow, "pid", lambda self, hwnd: 2):
+                self.assertFalse(window.release_foreground())
+            window.user.ShowWindow.assert_not_called()
+
+    def test_the_proof_refuses_before_opening_a_window(self):
+        import contextlib
+        import io
+
+        from scripts import windows_notepad_proof as proof
+
+        tmp = tempfile.mkdtemp(prefix="harness-notepad-proof-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        control = Path(tmp) / "control.json"
+        control.write_text(json.dumps({"enabled": False, "paused": False,
+                                       "updated_by": "owner-stop-via-codex"}),
+                           encoding="utf-8")
+        out = Path(tmp) / "evidence"
+        out.mkdir()
+        with patch.dict(os.environ, {
+                "HARNESS_DRIVER_CONTROL_FILE": str(control)}):
+            os.environ.pop(activation.ISOLATION_ENV, None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    proof.prove(proof.GOAL, out, Path(tmp) / "vision-test.txt",
+                               "key"), 2)
 
 
 class ProcessTerminationTests(unittest.TestCase):

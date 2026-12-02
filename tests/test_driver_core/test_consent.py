@@ -372,6 +372,15 @@ class GateTests(unittest.TestCase):
 class InputBackendTests(unittest.TestCase):
     """Priority 1's actual deliverable: dispatch, and honest refusal."""
 
+    def setUp(self):
+        # The window-matching tests below inject a fake user32 and never touch
+        # the desktop. The suite's isolation flag (tests/__init__.py) would
+        # otherwise refuse every focus before the matching logic under test
+        # runs; pin the STOP authority to "permitted" for this class only.
+        patcher = mock.patch.object(osal, "activation_refusal", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_shipped_state_is_no_backend_and_it_refuses_by_name(self):
         """driver-core contains no platform input code, by design.
 

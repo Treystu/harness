@@ -55,6 +55,7 @@ import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from .activation import activation_refusal
 from .errors import OsalError
 from .png import decodable as decodable_png
 from .png import dimensions as png_dimensions_of_bytes
@@ -1996,6 +1997,9 @@ class _WindowsWindowApi:
         still change after those reads, so this is not an atomic guarantee.
         """
         handle = int(hwnd)
+        refusal = activation_refusal()
+        if refusal:
+            raise OsalError(refusal)
         if (not self._user32.IsWindowVisible(hwnd)
                 or self._title_of(hwnd) != title):
             raise OsalError(
