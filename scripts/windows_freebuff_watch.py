@@ -19,6 +19,7 @@ from pathlib import Path
 
 from driver_core.audit import AuditLog
 
+from . import claim_receipt
 from . import driver_runtime_home
 from . import driver_state_store
 from . import freebuff_queue
@@ -2944,8 +2945,12 @@ def _claim_launch(parsed, known, state_dir):
             issue_comment(f"Vision watch #{cid} / launch `{project}` not claimed: "
                           f"{claimed_why}. No input was sent.")
         return False
-    checkpoint(f"claim-{item}.json",
-               {"dispatch": cid, "project": project, "sha256": parsed["digest"]})
+    # Item 13: the receipt names the pin the launch will execute, read from the
+    # home this tick runs, so a launch claim is provable without a status read.
+    launch_claim = claim_receipt.receipt(cid, parsed["thread"], parsed["digest"],
+                                         home=runtime_root(), slug=slug)
+    launch_claim["project"] = project
+    checkpoint(f"claim-{item}.json", launch_claim)
     if isinstance(known, set):
         known.add(f"claim-{item}.json")
     issue_comment(
@@ -3819,7 +3824,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                                     "waiting for owner desktop idle")
             heartbeat(known, "claimed; waiting for owner desktop idle", current_evidence())
             return "deferred"
-        checkpoint(claim, {"dispatch": cid, "thread": thread, "sha256": parsed["digest"]})
+        # R4 + item 13: adoption runs BEFORE the receipt is written, so the
+        # receipt names the home the phases will actually execute. Written after
+        # adoption, the receipt can never describe a pin that changed under it.
+        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True, exclude=item)
+        claim_record = claim_receipt.receipt(cid, thread, parsed["digest"],
+                                             home=runtime_root())
+        checkpoint(claim, claim_record)
         if isinstance(known, set):
             known.add(claim)
         # Pickup discipline (oversight 7157864331): ACK ON CLAIM, as an
@@ -3837,12 +3848,37 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         issue_comment(
             f"Vision watch ack #{cid} / `{thread}`: claimed {_utc_stamp(claimed_at)} "
             f"(filed {parsed.get('filed_at') or 'unknown'}); executing now.")
+        # Item 13 gate: read the receipt back from the ledger and verify it
+        # against a fresh read of the executing home. A claim that cannot prove
+        # its pin - unstamped, unknown, or stale - is refused by name here,
+        # before any input exists, and the lease is released so the duty is not
+        # stranded on an unprovable claim.
+        live = claim_receipt.pin_of(runtime_root())
+        try:
+            written = read_checkpoint(claim)
+        except (RuntimeError, ValueError):
+            written = {}
+        stamped_ok, stamped_why, stamped_detail = claim_receipt.verify(written, live)
+        if not stamped_ok:
+            store_outcome(lease, item, "held", cid=cid, thread=thread,
+                          detail=f"{stamped_why}: {stamped_detail}")
+            parked_name = f"parked-{item}-{stamped_why}.json"
+            checkpoint(parked_name, {"dispatch": cid, "thread": thread,
+                                     "state": f"parked: {stamped_why}",
+                                     "detail": stamped_detail,
+                                     "live_pin": live})
+            if isinstance(known, set):
+                known.add(parked_name)
+            issue_comment(
+                f"Vision watch #{cid} / `{thread}` refused before input: "
+                f"{stamped_why} - {stamped_detail}. No input was sent; the claim "
+                "receipt could not prove the pin it was taken on.")
+            return True
         out = state_dir / item
         # Per claim, not only per process: a home installed while this tick
         # holds the lock must be the one the phase child executes.
         # R4: adoption at this claim is allowed, because this tick owns the
         # lease; any OTHER live lease freezes the pin for this tick.
-        _old_root, _new_root, _adopted = refresh_runtime_pin(force=True, exclude=item)
         # A repeat of a hold that is already filed is silence, not a filing.
         silent = False
         try:
@@ -3860,6 +3896,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                 "prompt_file": prompt["file"],
                 "prompt_lane": prompt["lane"],
                 "prompt_source": prompt.get("source") or "registry",
+                # Item 13: the runner verifies this stamp against its own home
+                # before it touches the desktop, so a stale or stripped pin
+                # stops the execution rather than being discovered afterwards.
+                "pin": claim_record.get("pin") or {},
             }
             if parsed.get("mode") == "staged-resume":
                 mission["phases"] = ("search", "query", "select", "vision-resume")
