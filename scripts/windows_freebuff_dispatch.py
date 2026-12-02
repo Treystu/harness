@@ -1109,19 +1109,22 @@ def surface_reading(frame, text, *, warm=None, digest="", control=None):
 
 
 def restart_composer_action(route, standing):
-    """F-COMPOSER-DRAFT-01: only this lane's own staged text may be sent.
+    """Owner ruling 2026-12-01T19:41:38Z (c.7323245569): relay, clear, send.
 
     ``staged`` is text valid for this lane, and it is sent as-is; the
     continuation is never typed over it. Every other reading (``foreign``) is
     text this dispatch did not write - an owner draft or any unrecognized
-    content - so it is relayed verbatim and left byte-identical: no clear, no
-    overwrite, no typing. The duty defers instead of parking, because a park is
-    not a lawful outcome of a foreign-text frame.
+    content - and the 19:41:38Z ruling supersedes F-COMPOSER-DRAFT-01's
+    preserve-and-defer branch: that text is relayed verbatim with its own
+    SHA-256, the composer is then cleared and read back empty, and this lane's
+    steering prompt is typed and sent - every time. A foreign-text frame is not
+    a park and not a deferral; the relay is what keeps the discarded text
+    recoverable.
     """
     if route == "staged":
         return "send-as-is"
     if route == "foreign":
-        return "preserve"
+        return "relay-clear-send"
     return "refuse"
 
 
@@ -3692,9 +3695,16 @@ class Dispatch:
         the per-page match accepts the OCR/clipped readings `row_matches` was
         built for.
         """
-        visible = self._bind_visible_lane_row(name)
-        if visible is not None:
-            return visible
+        # Only a proven pick ends this walk. The bind reports its own project
+        # open with the row absent as ``False`` - a named refusal for the
+        # session-list route - and this walker must not inherit that refusal:
+        # it is also reached from already-scrolled positions (identify_by_content
+        # after its content census, walk_session_list), where a visible heading
+        # can sit above a row that is off screen. Returning False there skipped
+        # scroll_sidebar_to_top() and ended the lookup on a scrolled view.
+        visible = self._bind_visible_lane_row(name, expand_heading=False)
+        if visible:
+            return True
         frame = self.scroll_sidebar_to_top()
         target_forms = self._row_norm_forms(name)
         proj = getattr(self, "project", None)
@@ -3851,7 +3861,7 @@ class Dispatch:
                 return None
         return None
 
-    def _bind_visible_lane_row(self, name=None):
+    def _bind_visible_lane_row(self, name=None, expand_heading=True):
         """Bind the lane from the roster already on screen, before any scroll.
 
         F-SELECT-BIND-01: measured 2026-12-01T19:14:59Z
@@ -3880,6 +3890,14 @@ class Dispatch:
         heading = next((row for row in rows
                         if self.heading_name(row["text"]) == self.project), None)
         if heading is None:
+            return None
+        if not expand_heading:
+            # A walker cannot know whether this roster caught the section open
+            # or collapsed, and the guide row toggles either way: a click here
+            # can fold an already-expanded project and hide the row the walker
+            # came for. The walker scrolls to the top and re-censuses instead,
+            # so the click is only issued by the session-list route, which
+            # starts from that known top-of-list state.
             return None
         # The lane's project is on screen but collapsed: open it once, re-census,
         # then refuse by name rather than walking the archived tail.
@@ -6381,7 +6399,7 @@ class Dispatch:
         return "foreign"
 
     def prepare_draft(self):
-        self.foreign_preserved = ""
+        self.composer_foreign_reading = ""
         if not getattr(self, "recovering", False):
             self.reestablish_if_reloaded("prepare")
         frame = self.settle_view("lane1-before-draft")
@@ -6470,29 +6488,38 @@ class Dispatch:
                         route = "empty"
                 if (route == "foreign"
                         and restart_composer_action(
-                            route, getattr(self, "standing", False)) == "preserve"):
-                    # F-COMPOSER-DRAFT-01 (#844 c.7318471987, 16:55:50Z): the
-                    # pre-cure path relayed this text, focused the composer, ran
-                    # select-all/delete and typed the continuation over it. The
-                    # clear refused and the restart parked. Text this dispatch
-                    # did not write - an owner draft or any unrecognized content
-                    # - is never cleared, overwritten or staged over. Relay it
-                    # verbatim, leave it byte-identical, and defer: a park is
-                    # not a lawful outcome of a foreign-text frame, and the duty
-                    # stays owed for the next still tick.
+                            route, getattr(self, "standing", False)) == "relay-clear-send"):
+                    # Owner ruling 19:41:38Z (c.7323245569), 2026-12-01: the
+                    # preserve-and-defer branch F-COMPOSER-DRAFT-01 built here
+                    # is superseded. Foreign or leftover composer text is
+                    # relayed verbatim with its own SHA, the composer is then
+                    # cleared and read back empty, and this lane's steering
+                    # prompt is typed and sent - every time. Measured 19:06:38Z
+                    # on 6dfc8a9a, preserve-and-defer parked a whole dispatch on
+                    # the text a prior run left behind; that shape is the one
+                    # this branch removes.
                     relayed = self.relay_composer_text(written, frame)
                     reading = self._norm(" ".join(written))[:120]
-                    self.foreign_preserved = reading
+                    self.composer_foreign_reading = reading
+                    self.act("clear-foreign-composer", CLEAR,
+                             {"control": f"{self.label} composer"})
+                    frame = self.frame("composer-cleared-before-typing")
+                    self.verify_lane(frame)
+                    located = self.locate_placeholder(frame)
+                    if located is not None:
+                        point, self.composer_text_region = located
+                        self._placeholder_confirmed = True
+                    else:
+                        left, top, right, bottom = self.input_text_region(
+                            frame, "composer-cleared-input")
+                        point = [round((left + right) / 2), round((top + bottom) / 2)]
                     self.audit.append(
-                        "verification", step_id="composer-foreign-preserved",
-                        branch="preserve", relayed=str(relayed)[:120],
+                        "verification", step_id="composer-foreign-cleared",
+                        branch="relay-clear-send", relayed=str(relayed)[:120],
                         reading=reading, characters=len(reading),
-                        source="F-COMPOSER-DRAFT-01: text this dispatch did not "
-                               "write is never cleared, overwritten or typed over")
-                    raise Deferred(
-                        "composer-foreign-preserved: the composer holds text this "
-                        f"dispatch did not write ({reading!r}); it was relayed and "
-                        "left byte-identical - nothing was cleared or typed")
+                        source="owner ruling 7323245569: relay with SHA, clear, "
+                               "then type and send the steering prompt")
+                    route = "cleared"
             if route is None:
                 route = self.choose("composer-route", frame,
                                 "Read the controls in this composer screenshot. Which is visible?", {
@@ -6508,7 +6535,11 @@ class Dispatch:
         if route == "staged":
             self.verify_draft(frame)
             return
-        if route == "placeholder":
+        if route == "cleared":
+            # The verified clear emptied the editor on this frame; the point was
+            # re-derived from that frame's own placeholder (or its input band).
+            pass
+        elif route == "placeholder":
             if point is None:
                 point = self.locate_exact_text("locate-empty-placeholder", frame, placeholder,
                                                (646, 950, 1260, 1014))

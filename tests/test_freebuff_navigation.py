@@ -721,12 +721,22 @@ class SendArrowPixelsFirstTests(unittest.TestCase):
 
 
 class ComposerForeignPreservedTests(unittest.TestCase):
-    """F-COMPOSER-DRAFT-01: text this dispatch did not write is never cleared."""
+    """Owner ruling 2026-12-01T19:41:38Z (c.7323245569) supersedes F-COMPOSER-DRAFT-01.
 
-    def test_the_dispatch_never_clears_foreign_or_machine_composer_text(self):
+    Foreign or leftover composer text is relayed verbatim with its SHA, cleared,
+    then this lane's steering prompt is typed and sent. There is no
+    preserve-and-park branch and no machine-text branch that clears without a
+    relay first.
+    """
+
+    def test_foreign_text_is_relayed_before_the_only_clear(self):
         source = Path(dispatch_module.__file__).read_text(encoding="utf-8")
         self.assertNotIn('"clear-machine-composer"', source)
-        self.assertNotIn('"clear-foreign-composer"', source)
+        relayed = source.index("relayed = self.relay_composer_text(written, frame)")
+        cleared = source.index('self.act("clear-foreign-composer", CLEAR,')
+        self.assertLess(relayed, cleared)
+        self.assertIn('step_id="composer-foreign-cleared"', source)
+        self.assertNotIn('step_id="composer-foreign-preserved"', source)
 
 
 class SelectBindsVisibleLaneTests(unittest.TestCase):
@@ -788,6 +798,30 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         dispatch.scroll_by.assert_not_called()
         clicked = dispatch.click_exact_row.call_args.args[2]["text"]
         self.assertIn("Driver Manager", clicked)
+
+    def test_the_walker_scrolls_to_the_top_when_the_bind_refuses(self):
+        """A scrolled roster shows the heading with the lane row off screen.
+
+        `click_row_by_text` is reached from already-scrolled positions
+        (identify_by_content after its census, walk_session_list). The bind's
+        False means "this project is open but the row is not in this roster",
+        which for the walker must not end the lookup before the scroll.
+        """
+        dispatch = self._dispatch(self.COLLAPSED)
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            self.assertFalse(dispatch.click_row_by_text("Driver Manager Unification"))
+        dispatch.scroll_sidebar_to_top.assert_called_once()
+        dispatch.click_exact_row.assert_not_called()
+
+    def test_a_walker_bind_never_toggles_the_project_heading(self):
+        """expand_heading=False: a walker cannot tell open from collapsed.
+
+        The guide row toggles both ways, so a click from a scrolled walker can
+        fold the project and hide the very row it is looking for.
+        """
+        dispatch = self._dispatch(self.COLLAPSED)
+        self.assertIsNone(dispatch._bind_visible_lane_row(expand_heading=False))
+        dispatch.click_exact_row.assert_not_called()
 
     def test_an_open_project_without_its_row_refuses_instead_of_walking(self):
         dispatch = self._dispatch(self.COLLAPSED)
@@ -1694,27 +1728,31 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         dispatch.verify_draft = Mock()
         return dispatch
 
-    def test_machine_text_is_relayed_and_preserved_never_cleared(self):
-        """F-COMPOSER-DRAFT-01: unrecognized text is not the driver's to erase."""
+    def test_machine_text_is_relayed_then_cleared_and_typed(self):
+        """Owner ruling 19:41:38Z (c.7323245569): relay, clear, then send."""
         dispatch = self._dispatch(["storingagentrequeststate"])
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
-            with self.assertRaisesRegex(dispatch_module.Deferred,
-                                       "composer-foreign-preserved"):
+            dispatch.prepare_draft()
+        dispatch.relay_composer_text.assert_called_once()
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
+                         ["clear-foreign-composer", "focus-verified-composer",
+                          "type-continuation"])
+        dispatch.verify_draft.assert_called_once()
+        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
+        self.assertIn("composer-foreign-cleared", steps)
+        self.assertNotIn("composer-foreign-preserved", steps)
+
+    def test_a_clear_that_refuses_fails_the_phase_by_name(self):
+        """A clear that cannot empty the composer is a named failure, not a park."""
+        dispatch = self._dispatch(["storingagentrequeststate"])
+        dispatch.act = Mock(side_effect=RuntimeError(
+            "clear-foreign-composer: composer-clear-refused: the composer still "
+            "holds text after select-all and delete"))
+        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+            with self.assertRaisesRegex(RuntimeError, "composer-clear-refused"):
                 dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
-        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
-        self.assertIn("composer-foreign-preserved", steps)
-        self.assertNotIn("composer-machine-text-replaced", steps)
-
-    def test_a_surviving_machine_text_is_not_put_through_a_clear(self):
-        dispatch = self._dispatch(["storingagentrequeststate"],
-                                  cleared=["storingagentrequeststate"])
-        with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
-            with self.assertRaisesRegex(dispatch_module.Deferred,
-                                       "composer-foreign-preserved"):
-                dispatch.prepare_draft()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
+        dispatch.verify_draft.assert_not_called()
 
     def test_an_empty_composer_is_typed_into_not_put_to_a_verdict(self):
         """Measured on dyn-7228809373: the empty composer reached a 0.45 stop guess."""
@@ -1728,13 +1766,13 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
         self.assertIn("composer-route-empty", steps)
 
-    def test_the_captured_owner_draft_is_preserved_byte_identical(self):
-        """F-COMPOSER-DRAFT-01, from the 16:55:50Z park (#844 c.7318471987).
+    def test_the_captured_owner_draft_is_relayed_then_superseded(self):
+        """The 16:55:50Z draft, under the ruling that replaced F-COMPOSER-DRAFT-01.
 
-        The pre-cure path relayed this text, focused the composer, ran CLEAR
-        (select-all/delete) and then typed the continuation over it. The clear
-        refused and the restart parked. Text this dispatch did not write is
-        never cleared and never typed over: the duty defers and the text stays.
+        It is relayed verbatim with its own SHA, so the text stays recoverable
+        from the issue; then the composer is cleared and this lane's steering
+        prompt is typed and sent. The superseded branch left it byte-identical
+        and deferred the whole dispatch.
         """
         draft = ("FENCES: #328 is an owner act (Cloudflare dashboard) - DECI "
                  "blocking. NOTHING BUILDS LOCALLY - all build/test evidence")
@@ -1742,26 +1780,28 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
                        return_value=False):
-                with self.assertRaisesRegex(dispatch_module.Deferred,
-                                           "composer-foreign-preserved"):
-                    dispatch.prepare_draft()
+                dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
-        steps = [c.kwargs.get("step_id") for c in dispatch.audit.append.call_args_list]
-        self.assertIn("composer-foreign-preserved", steps)
-        self.assertNotIn("composer-foreign-replaced", steps)
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
+                         ["clear-foreign-composer", "focus-verified-composer",
+                          "type-continuation"])
+        cleared = [c.kwargs for c in dispatch.audit.append.call_args_list
+                   if c.kwargs.get("step_id") == "composer-foreign-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertIn("328", cleared[0]["reading"])
+        self.assertNotIn("composer-foreign-replaced", cleared[0])
 
-    def test_a_one_shot_dispatch_preserves_a_foreign_draft_too(self):
+    def test_a_one_shot_dispatch_relays_clears_and_types_too(self):
         dispatch = self._dispatch(["owner module with an owner test"])
         dispatch.standing = False
         with patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
             with patch("scripts.windows_freebuff_dispatch.has_send_arrow_outline",
                        return_value=False):
-                with self.assertRaisesRegex(dispatch_module.Deferred,
-                                           "composer-foreign-preserved"):
-                    dispatch.prepare_draft()
+                dispatch.prepare_draft()
         dispatch.relay_composer_text.assert_called_once()
-        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list], [])
+        self.assertEqual([c.args[0] for c in dispatch.act.call_args_list],
+                         ["clear-foreign-composer", "focus-verified-composer",
+                          "type-continuation"])
 
 class BusyLaneDeferralTests(unittest.TestCase):
     """A standing restart waits for its lane; it never sends blind or parks."""
