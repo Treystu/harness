@@ -131,6 +131,36 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
             laptop_driver_ctl.driver_watch_control("bogus")
 
+    def test_a_dead_tick_pid_is_reported_as_died_not_running(self):
+        """Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still
+        read state=running_tick, exit_code=null, so a dead driver read healthy.
+        """
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "enabled": True, "pid": 999999,
+            "exit_code": None, "last_run": "2026-12-02T19:49:29Z"}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            died = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(died["state"], "tick-died")
+        self.assertIs(died["tick_alive"], False)
+        self.assertIn("pid 999999", died["status_detail"])
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True):
+            alive = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(alive["state"], "running_tick")
+        self.assertIs(alive["tick_alive"], True)
+        self.assertEqual(alive["status_detail"], "")
+        # A stop leaves the dead record behind; the detail still names it, so the
+        # raw running_tick state cannot be read as health after a stop.
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertIs(stopped["tick_alive"], False)
+        self.assertIn("pid 999999", stopped["status_detail"])
+
     def test_install_materializes_standalone_wrappers_and_cli_runs_without_key(self):
         out = io.StringIO()
         with patch("sys.stdout", out):

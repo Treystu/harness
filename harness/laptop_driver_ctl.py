@@ -979,6 +979,43 @@ def _log_tail(max_lines: int = 8) -> list[str]:
     return path.read_text(encoding="utf-8", errors="replace").splitlines()[-max_lines:]
 
 
+def _pid_alive(pid) -> bool:
+    """True when ``pid`` names a live process.
+
+    Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still read
+    state=running_tick, exit_code=null, so a dead driver read healthy until the
+    next tick rewrote the record. control.json is the truth for enabled/disabled;
+    the tick record needs liveness to be truthful at all.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        # PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE.
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 def driver_watch_status() -> dict:
     """Return the combined local control, last tick, task, and log-tail state."""
     default_ctl = {
@@ -995,8 +1032,18 @@ def driver_watch_status() -> dict:
     enabled = bool(ctl.get("enabled", False))
     paused = bool(ctl.get("paused", False))
     effective = "stopped" if not enabled else ("paused" if paused else (tick.get("state") or "running"))
+    tick_state = str(tick.get("state") or "")
+    running_record = tick_state in ("running_tick", "running") and tick.get("exit_code") is None
+    tick_alive = _pid_alive(tick.get("pid")) if (running_record and tick.get("pid")) else None
+    tick_dead = tick_alive is False
+    if enabled and tick_dead:
+        # A dead pid with a running record is not health: name it, never report it.
+        effective = "tick-died"
     return {
         "state": effective,
+        "tick_alive": tick_alive,
+        "status_detail": (f"the last tick recorded pid {tick.get('pid')} but that process is gone"
+                          if tick_dead else ""),
         "enabled": enabled,
         "paused": paused,
         "driver_root": ctl.get("driver_root", DEFAULT_DRIVER_ROOT),
