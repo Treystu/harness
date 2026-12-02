@@ -17,6 +17,7 @@ read as mid-turn too.
 import itertools
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -581,13 +582,14 @@ class PreflightRefusalTests(unittest.TestCase):
             instance.prepare_draft.assert_not_called()
 
     def test_an_absent_control_on_an_empty_row_is_the_arrow_free_surface(self):
-        """The ordered item-12 cure: an absent arrow submits with Return.
+        """item 12 step 3b (#295): an arrow that is not painted cannot be required.
 
         Measured 2026-12-01 on the live 1920x1140 window: an empty composer with
         the control reading `absent` (warm=0) is exactly the frame two duties
         died on. The send is the Return key, so an empty row that repeats is the
         whole preflight - but a single read is still not a verified surface, and
-        a running control is never admitted here (it stays `lane-in-turn`).
+        an absent control over an occupied row still refuses, and a running
+        control is never admitted here (it stays `lane-in-turn`).
         """
         reading = dispatch.surface_reading(frame_with_warm(0), "")
         reading["row_sha256"] = "row"
@@ -778,8 +780,8 @@ class RefusalTaxonomyTests(unittest.TestCase):
         self.assertEqual(reading["composer"], "occupied")
 
     def test_control_row_prose_files_as_misread_not_foreign_text(self):
-        # The control-row strip is a fixed band, not the input's own line:
-        # text sampled through it cannot be attributed to the input, so it
+        # An unmeasured control-row strip is a fixed band, not the input's own
+        # line: text sampled through it cannot be attributed to the input, so it
         # files as a MISREAD (the retry class), never as a foreign draft.
         reading = dispatch.surface_reading(frame_with_warm(219), self.MEASURED_PROSE)
         reading["row_sha256"] = "row"
@@ -795,6 +797,26 @@ class RefusalTaxonomyTests(unittest.TestCase):
                 (Path(folder) / "failure.json").read_text(encoding="utf-8"))
             self.assertEqual(record["refusal_class"], "MISREAD")
 
+    def test_an_attributed_control_row_names_the_real_draft(self):
+        # When the card's own top edge was measured, the band starts inside the
+        # card and the text provably is the input's. dyn-7305558847 held exactly
+        # this: an owner draft in the composer of a paused lane, refused as
+        # "unattributed", which re-armed the duty instead of preserving the draft.
+        reading = dispatch.surface_reading(frame_with_warm(0), self.MEASURED_PROSE)
+        reading["row_sha256"] = "row"
+        reading["input_located"] = True
+        reading["band_source"] = "control-row"
+        reading["band_attributed"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, reading)
+            with self.assertRaises(dispatch.UIUnreadable) as caught:
+                instance.surface_preflight(budget=0.01, poll=0)
+            self.assertEqual(caught.exception.check, "composer-not-empty")
+            self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+            record = json.loads(
+                (Path(folder) / "failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["refusal_class"], "FOREIGN_TEXT")
+
     def test_prompt_line_occupied_still_files_as_foreign_text(self):
         # The prompt-line band IS the input's own line: text read through it
         # is attributable, and the FOREIGN_TEXT protection is unchanged.
@@ -808,6 +830,83 @@ class RefusalTaxonomyTests(unittest.TestCase):
                 instance.surface_preflight(budget=0.01, poll=0)
             self.assertEqual(caught.exception.check, "composer-not-empty")
             self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+
+
+class ArrowFreeSubmitTests(unittest.TestCase):
+    """item 12 step 3b (#295): an invisible arrow is not a condition of a send.
+
+    Measured 2026-12-01 on the live 1920x1140 window: the composer is empty and
+    the send control reads `absent` (warm=0) on two duties in the same hour, so
+    the old preflight refused every one of them by name. The submission is the
+    Return key - the channel queue_submit already proved on this renderer - and
+    the arrow is recorded as evidence, never required.
+    """
+
+    def _instance(self, folder, readings):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(folder)
+        instance.frame = lambda step: frame_with_warm(0)
+        queue = list(readings)
+        instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
+        instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
+        instance.read_lines = Mock(return_value=[])
+        return instance
+
+    def _empty(self, row="row"):
+        reading = dispatch.surface_reading(frame_with_warm(0), "")
+        reading["row_sha256"] = row
+        return reading
+
+    def test_an_empty_row_with_an_unreadable_control_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            instance = self._instance(folder, [self._empty(), self._empty()])
+            instance.prepare_draft = Mock()
+            seen = {}
+            instance.send_draft = Mock(side_effect=lambda: seen.update(
+                arrow_free=getattr(instance, "_arrow_free_submit", False)))
+            instance.deliver_when_free(wait_seconds=5, poll=0)
+            instance.prepare_draft.assert_called_once()
+            instance.send_draft.assert_called_once()
+            self.assertTrue(seen.get("arrow_free"))
+            receipt = json.loads((Path(folder) / "surface-receipt.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(receipt["state"], "surface-verified-arrow-free")
+            self.assertEqual(receipt["reading"]["control"], "absent")
+            # The mode is per delivery: the next one must prove its own surface.
+            self.assertFalse(instance._arrow_free_submit)
+
+    def test_an_arrow_free_send_does_not_demand_the_outline(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.yes = Mock()
+        blank = frame_with_warm(0)
+        self.assertIsNone(instance.send_arrow_point(blank, (0, 0, 10, 10), arrow_free=True))
+        instance.yes.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            instance.send_arrow_point(blank, (0, 0, 10, 10), arrow_free=False)
+
+    def test_the_sender_submits_with_return_when_the_parameters_say_so(self):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.thread = "thread"
+        instance.text = "mission"
+        instance.standing = False
+        instance.audit = Mock()
+        instance.click = Mock()
+        instance.send_deadline = time.monotonic() + 60
+        blank = frame_with_warm(0)
+        instance.frame = lambda step: blank
+        occupied = dispatch.surface_reading(blank, "continue in full")
+        empty = dispatch.surface_reading(blank, "")
+        readings = [occupied, empty]
+        instance.measure_surface = lambda frame: dict(readings.pop(0) if readings else empty)
+        with patch.object(dispatch.osal, "_WindowsInputApi") as api:
+            api.return_value.type_text = Mock()
+            instance.send("send", {"thread": "thread", "text": "mission",
+                                   "submit": "return-key", "point": [1, 1],
+                                   "size": [1800, 1131]})
+            api.return_value.type_text.assert_called_once_with("\n")
+        instance.click.assert_not_called()
 
 
 if __name__ == "__main__":

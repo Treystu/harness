@@ -2390,11 +2390,22 @@ def clear_lane_holds(state_dir, lane):
 
 
 def session_registry_path():
-    """Where this host records each lane's current session of record."""
+    """Where this host records each lane's current session of record.
+
+    With a pinned runtime home this is that home's parent. Without one the
+    watch runs from a checkout, where ``runtime_root().parent`` is the
+    repository's parent directory and the registry silently read as empty
+    (measured 2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``
+    while the installed registry held three lanes). The installed watch home is
+    stable from every process, and the environment override still wins.
+    """
     override = os.environ.get("HARNESS_SESSION_REGISTRY")
     if override:
         return Path(override)
-    return runtime_root().parent / "session-registry.json"
+    pinned = os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT", "").strip()
+    if pinned:
+        return Path(pinned).parent / "session-registry.json"
+    return DEFAULT_CONTROL_PATH.parent / "session-registry.json"
 
 
 def session_of_record(lane):
@@ -2487,7 +2498,15 @@ def bind_duty_session(lane, *, dispatch=None):
         # of rotation, but it is also not a verification. Say which it is.
         return recorded, ("the app's local store could not be read this claim; "
                           f"the registry's session {recorded[:8]} stands unchanged")
-    return "", "no session of record could be verified for this lane"
+    # Nothing is known yet - not a rotation, not a conflict. Item 12 step 1
+    # (#295) resolves identity by registry UUID, and the only component that can
+    # prove one from the app is the dispatch: it verifies the open session
+    # before it types and records it, so this claim proceeds unbound and the
+    # next one resolves. Holding here deadlocked every lane the local store had
+    # not seen yet (measured 2026-11-30: Lane 2 held with "no session of record"
+    # while it was open and running).
+    return "", ("unbound-first-binding: nothing is recorded for this lane yet; "
+                "the dispatch proves the open session before it types and records it")
 
 
 def duty_lanes_pending(state_dir):
@@ -3873,8 +3892,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             runner_executes = duty_runner_executes(marker) or (
                 parsed.get("kind") == "launch-duty"
                 and delivery_already_failed(out, state_dir, item, since=since))
+            rotated = binding_detail.startswith("the lane's session of record rotated")
             if (not runner_executes and parsed.get("kind") == "launch-duty"
-                    and not bound):
+                    and not bound and rotated):
                 _hold, first = hold_duty(state_dir, item, cid, thread, binding_detail,
                                          fingerprint=f"bind:{binding_detail}",
                                          claim=claim)
