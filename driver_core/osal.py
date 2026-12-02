@@ -821,6 +821,9 @@ def launch_app(app_name, executable, *, timeout=LAUNCH_TIMEOUT):
     Returns ``(output, detail)``: ``(dict, "")`` on a hand-off,
     ``(None, reason)`` on refusal or failure.
     """
+    refusal = activation_refusal()
+    if refusal:
+        return None, refusal
     if not executable:
         return None, f"no launch declaration for {app_name!r}"
     platform = platform_name()

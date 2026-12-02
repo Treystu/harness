@@ -92,7 +92,7 @@ def main():
         finally:
             if native.foreground() == test.hwnd:
                 act("restore-original", original)
-            if minimized:
+            if minimized and not activation_refusal():
                 native.user.ShowWindow(test.require_window(), 7)
         if native.foreground() != original.require_window():
             raise RuntimeError("prior foreground HWND did not return")

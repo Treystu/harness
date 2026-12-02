@@ -367,8 +367,14 @@ class ActivationAuthorityTests(unittest.TestCase):
             self.assertIn("disabled for this process",
                           activation.activation_refusal())
 
+    def test_launch_app_is_refused_while_stopped(self):
+        self._write({"enabled": False, "paused": False,
+                     "updated_by": "owner-stop-via-codex"})
+        output, detail = osal.launch_app("notepad", "definitely-not-a-real-binary")
+        self.assertIsNone(output)
+        self.assertIn("stopped or paused", detail)
 
-@unittest.skipUnless(os.name == "nt", "the native window API binds Windows user32")
+
 class OsalWindowFocusStopTests(unittest.TestCase):
     def test_the_native_window_api_refuses_before_touching_user32(self):
         tmp = tempfile.mkdtemp(prefix="harness-osal-focus-")
@@ -380,11 +386,12 @@ class OsalWindowFocusStopTests(unittest.TestCase):
         with patch.dict(os.environ, {
                 "HARNESS_DRIVER_CONTROL_FILE": str(control)}):
             os.environ.pop(activation.ISOLATION_ENV, None)
-            user32 = Mock()
-            api = osal._WindowsWindowApi(
-                bind=lambda: (Mock(), user32, Mock()))
-            with self.assertRaises(OsalError) as ctx:
-                api.focus(101, "any title")
+            with patch.object(osal, "platform_name", return_value="windows"):
+                user32 = Mock()
+                api = osal._WindowsWindowApi(
+                    bind=lambda: (Mock(), user32, Mock()))
+                with self.assertRaises(OsalError) as ctx:
+                    api.focus(101, "any title")
             self.assertIn("stopped or paused", str(ctx.exception))
             user32.SetForegroundWindow.assert_not_called()
             user32.IsWindowVisible.assert_not_called()

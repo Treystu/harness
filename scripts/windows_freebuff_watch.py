@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from driver_core.audit import AuditLog
+from driver_core.activation import control_path
 
 from . import claim_receipt
 from . import driver_runtime_home
@@ -574,8 +575,7 @@ def _hidden_subprocess_kwargs():
 
 
 def local_control_state():
-    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    path = Path(raw) if raw else DEFAULT_CONTROL_PATH
+    path = control_path()
     if not path.is_file():
         return {
             "enabled": True,
@@ -639,15 +639,13 @@ _PIN_STATE = {"at": 0.0}
 
 def _driver_checkout():
     """The checkout whose HEAD decides the pin, named by the control file."""
-    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    if raw:
-        try:
-            control = json.loads(Path(raw).read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            control = {}
-        root = str(control.get("driver_root") or "").strip()
-        if root:
-            return Path(root)
+    try:
+        control = json.loads(control_path().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        control = {}
+    root = str(control.get("driver_root") or "").strip()
+    if root:
+        return Path(root)
     return WORKTREE
 
 
