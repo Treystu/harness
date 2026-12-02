@@ -1,5 +1,6 @@
 """One scheduled checkpoint for the staged oversight cutover."""
 
+import argparse
 import base64
 import ctypes
 import hashlib
@@ -4706,6 +4707,56 @@ def _scheduler_runs_the_pin():
     return True
 
 
+#: The interlock checkpoint a failed desktop action records, and the release that
+#: clears it. A failed action leaves ``interlock-<item>.json`` behind; with no
+#: matching ``interlock-released-<item>.json`` every later tick refuses, so the
+#: refusal has to name the stuck file and the release has to be a verb.
+INTERLOCK_PREFIX = "interlock-"
+INTERLOCK_RELEASED_PREFIX = "interlock-released-"
+
+
+def unreleased_interlocks(known):
+    """Every interlock checkpoint with no matching release, sorted by name.
+
+    Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was recorded
+    when the Disk Audit delivery blocked at 13:10:22Z, was never released, and
+    every tick from 13:10:36Z through 18:46:40Z refused with a message naming no
+    file - while no code path existed to write the release.
+    """
+    names = known or ()
+    offenders = []
+    for name in sorted(names):
+        if not name.startswith(INTERLOCK_PREFIX):
+            continue
+        if name.startswith(INTERLOCK_RELEASED_PREFIX):
+            continue
+        if INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):] not in names:
+            offenders.append(name)
+    return offenders
+
+
+def interlock_release_name(name):
+    """The release checkpoint that clears ``name``."""
+    return INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):]
+
+
+def interlock_refusal_detail(offenders):
+    """Refusal text that names the stuck file and the release that clears it."""
+    named = ", ".join(offenders)
+    releases = ", ".join(interlock_release_name(name) for name in offenders)
+    return (f"an unreleased desktop interlock is recorded in the ledger: {named}; "
+            f"release it by writing {releases}")
+
+
+def release_interlock(name, reason=""):
+    """Write the release checkpoint matching ``name`` and return its name."""
+    if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
+        raise ValueError(f"not an interlock checkpoint: {name}")
+    release = interlock_release_name(name)
+    checkpoint(release, {"state": "released", "interlock": name, "reason": reason})
+    return release
+
+
 def main():
     if not _scheduler_runs_the_pin():
         return 3
@@ -4731,9 +4782,9 @@ def main():
     if "owner-paused.json" in known:
         report_refusal("an owner pause is recorded in the ledger (owner-paused.json)")
         return
-    if any(name.startswith("interlock-") and not name.startswith("interlock-released-")
-           and f"interlock-released-{name[len('interlock-'):]}" not in known for name in known):
-        report_refusal("an unreleased desktop interlock is recorded in the ledger")
+    offenders = unreleased_interlocks(known)
+    if offenders:
+        report_refusal(interlock_refusal_detail(offenders))
         return
     if "desktop-interlock.json" in known:
         if "interlock-released-7111294374.json" not in known:
@@ -4774,5 +4825,25 @@ def main():
     run_burn(receipts, known, control.get("cancelled_lanes", ()))
 
 
+def _cli(argv=None):
+    """Operator verbs that make a ledger refusal actionable without a hand edit."""
+    parser = argparse.ArgumentParser(description="Laptop driver watch.")
+    parser.add_argument("--list-interlocks", action="store_true",
+                        help="print every interlock checkpoint that has no release")
+    parser.add_argument("--release-interlock", metavar="CHECKPOINT",
+                        help="write the release checkpoint that clears CHECKPOINT")
+    parser.add_argument("--reason", default="",
+                        help="why the interlock is being released")
+    args = parser.parse_args(argv)
+    if args.list_interlocks:
+        for name in unreleased_interlocks(checkpoints()):
+            print(name)
+        return 0
+    if args.release_interlock:
+        print(release_interlock(args.release_interlock, args.reason))
+        return 0
+    return main()
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_cli())

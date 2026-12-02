@@ -720,8 +720,16 @@ class FreebuffWatchTests(unittest.TestCase):
 
     def test_a_refused_tick_files_the_reason_instead_of_going_silent(self):
         """13:11Z-15:06Z on 2026-11-25: ~55 ticks exited 0 writing no checkpoint
-        and no comment, which reads exactly like a tick that did its work."""
-        with patch.object(watch, "worktree_head", return_value=None), \
+        and no comment, which reads exactly like a tick that did its work.
+
+        The operator's own control.json is pinned open here: measured 2026-12-02,
+        the seat's control.json read enabled=false, main() returned at that gate,
+        and this test failed on the seat while passing on CI.
+        """
+        with patch.object(watch, "local_control_state",
+                          return_value={"enabled": True, "paused": False,
+                                        "cancelled_lanes": ()}), \
+             patch.object(watch, "worktree_head", return_value=None), \
              patch.object(watch, "head_refusal_detail",
                           return_value="HEAD deadbeef is not published at upstream cafe0000"), \
              patch.object(watch, "report_refusal") as refusal:
@@ -3950,3 +3958,54 @@ class SensorHoldReleaseTests(unittest.TestCase):
         self.assertEqual(hold.get("fingerprint"), "ui-unreadable:control-row-unattributed")
         self.assertEqual(watch.sensor_hold_from_refusal("terminal HELD (bind:no session of record)"), {})
         self.assertEqual(watch.sensor_hold_from_refusal("a live claim held by another claimant"), {})
+
+
+class InterlockReleaseTests(unittest.TestCase):
+    """Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was written
+    when the Disk Audit delivery blocked at 13:10:22Z and never released, so every
+    tick from 13:10:36Z through 18:46:40Z refused with a message that named no
+    file, and no verb existed to write the release. The refusal has to name the
+    stuck checkpoint and the release that clears it, or the ledger only grows.
+    """
+
+    STUCK = "interlock-dyn-7270029324-f90f01e9.json"
+    STUCK_RELEASE = "interlock-released-dyn-7270029324-f90f01e9.json"
+
+    def test_the_stuck_interlock_is_named_with_its_release(self):
+        known = {self.STUCK, "desktop-interlock.json", "interlock-released-7111294374.json"}
+        self.assertEqual(watch.unreleased_interlocks(known), [self.STUCK])
+        detail = watch.interlock_refusal_detail(watch.unreleased_interlocks(known))
+        self.assertIn(self.STUCK, detail)
+        self.assertIn(self.STUCK_RELEASE, detail)
+
+    def test_a_released_pair_is_not_an_offender(self):
+        known = {"interlock-liveness-20261202-090152-0d7e2f37.json",
+                 "interlock-released-liveness-20261202-090152-0d7e2f37.json"}
+        self.assertEqual(watch.unreleased_interlocks(known), [])
+
+    def test_the_desktop_interlock_is_not_judged_by_the_pair_rule(self):
+        # desktop-interlock.json answers only to interlock-released-7111294374.json
+        # (its own rule in main), so the pair rule must leave it alone.
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}), [])
+
+    def test_release_writes_the_matching_checkpoint(self):
+        written = []
+        with patch.object(watch, "checkpoint",
+                          lambda name, event: written.append((name, event))):
+            release = watch.release_interlock(self.STUCK, "delivery blocked; the action is over")
+        self.assertEqual(release, self.STUCK_RELEASE)
+        self.assertEqual(written[0][0], self.STUCK_RELEASE)
+        self.assertEqual(written[0][1]["interlock"], self.STUCK)
+        self.assertEqual(written[0][1]["state"], "released")
+
+    def test_release_refuses_a_release_checkpoint(self):
+        with self.assertRaises(ValueError):
+            watch.release_interlock(self.STUCK_RELEASE)
+        with self.assertRaises(ValueError):
+            watch.release_interlock("hold-some-hold.json")
+
+    def test_cli_lists_and_releases_against_the_ledger(self):
+        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(["--list-interlocks"]), 0)
+        printed.assert_called_once_with(self.STUCK)
