@@ -2794,6 +2794,9 @@ class Dispatch:
                 self.audit.append("escalation", step_id="selected-exact-probe",
                                   reason=str(error))
                 if time.monotonic() >= deadline:
+                    self._selection_reading = {"census": "unreadable",
+                                               "detail": str(error)[:160],
+                                               "at": datetime.now(timezone.utc).isoformat()}
                     return False
                 time.sleep(1.2)
                 continue
@@ -2805,6 +2808,19 @@ class Dispatch:
                       if (self.exact_session_title(candidate["text"], self.session_name)
                           or self.clipped_row(candidate["text"], self.session_name))
                       and self.project_of_row(rows, candidate) == self.project]
+            # Keep the census that decided this proof: a parked deliver phase
+            # leaves no audit file, so the receipt's detail is the only channel
+            # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
+            # on "could not be bound" with no reading to tell an unread sidebar
+            # from a missing highlight).
+            self._selection_reading = {
+                "highlighted": row["text"] if row else None,
+                "lane_rows": [candidate["text"] for candidate in exacts][:4],
+                "headings": sorted({self.project_of_row(rows, candidate) or "<none>"
+                                    for candidate in rows})[:4],
+                "census": len(rows),
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
             lowest = max(exacts, key=lambda candidate: candidate["y"]) if exacts else None
             if row is not None and lowest is not None and row["y"] == lowest["y"]:
                 self.audit.append("verification", step_id="selected-exact-session",
@@ -2813,6 +2829,21 @@ class Dispatch:
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.8)
+
+    def selection_reading(self):
+        """The last selection proof's own readings, named in a refusal.
+
+        The deliver phase keeps no audit file when it parks, so its receipt
+        detail is the evidence a reader gets. Naming the census, the highlighted
+        row, the lane rows and the visible project headings turns "could not be
+        bound" into a fact the next cure can be aimed at.
+        """
+        reading = getattr(self, "_selection_reading", None) or {}
+        return (f"highlighted={reading.get('highlighted')!r} "
+                f"lane_rows={reading.get('lane_rows')} "
+                f"headings={reading.get('headings')} "
+                f"census={reading.get('census')} "
+                f"detail={reading.get('detail') or ''}")
 
     def selected_label_matches(self, wait=0):
         deadline = time.monotonic() + wait
@@ -4258,7 +4289,8 @@ class Dispatch:
                                   exposed=sessions[:8])
             elif not self.selected_exact_session(wait=3):
                 raise RuntimeError(
-                    "Disk Audit (f90f01e9) could not be bound to the active session")
+                    "Disk Audit (f90f01e9) could not be bound to the active session: "
+                    + self.selection_reading())
             self.yes("verify-disk-audit-tab", frame,
                      "Does the selected dark tab show the word 'Disk'?",
                      region=(1436, 0, 1551, 60))
