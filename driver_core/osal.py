@@ -55,6 +55,7 @@ import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from .activation import activation_refusal
 from .errors import OsalError
 from .png import decodable as decodable_png
 from .png import dimensions as png_dimensions_of_bytes
@@ -375,6 +376,101 @@ class ProcessResult:
 
     def __repr__(self):
         return f"ProcessResult(rc={self.returncode}, ok={self.ok})"
+
+
+def pid_alive(pid) -> bool:
+    """True when ``pid`` names a process that can still do work.
+
+    On POSIX a killed child stays visible as a zombie until its parent waits,
+    and ``os.kill(pid, 0)`` succeeds for it. A zombie cannot run anything, so
+    it is reported dead here; STOPPED is a claim about the child, not about a
+    directory entry (measured on CircleCI: terminate returned False for a
+    child it had already killed because the test had not reaped it).
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":  # the OS boundary; this module owns the probe
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE,
+                                                ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        # PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE.
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, owned by another user
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            stat = fh.read()
+        rparen = stat.rfind(")")
+        if rparen >= 0 and stat[rparen + 2:rparen + 3] == "Z":
+            return False
+    except OSError:
+        pass
+    return True
+
+
+def terminate(pid, timeout=3.0) -> bool:
+    """Stop ``pid`` and its children; return True once it is gone.
+
+    Windows uses ``taskkill /T`` so a tick's children go with it; POSIX sends
+    SIGTERM and then polls :func:`pid_alive`, where a zombie already counts as
+    gone. Callers must confirm the pid is the recorded child (a reused pid is
+    not ours); this function never signals this process.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    if not pid_alive(pid):
+        return True
+    if os.name == "nt":  # the OS boundary; this module owns the signal
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)],
+                           capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return False
+    else:
+        import signal
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not pid_alive(pid)
 
 
 # ---- screen capture -----------------------------------------------------
@@ -725,6 +821,9 @@ def launch_app(app_name, executable, *, timeout=LAUNCH_TIMEOUT):
     Returns ``(output, detail)``: ``(dict, "")`` on a hand-off,
     ``(None, reason)`` on refusal or failure.
     """
+    refusal = activation_refusal()
+    if refusal:
+        return None, refusal
     if not executable:
         return None, f"no launch declaration for {app_name!r}"
     platform = platform_name()
@@ -1901,6 +2000,9 @@ class _WindowsWindowApi:
         still change after those reads, so this is not an atomic guarantee.
         """
         handle = int(hwnd)
+        refusal = activation_refusal()
+        if refusal:
+            raise OsalError(refusal)
         if (not self._user32.IsWindowVisible(hwnd)
                 or self._title_of(hwnd) != title):
             raise OsalError(

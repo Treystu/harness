@@ -68,6 +68,13 @@ class LaunchDeclarationTests(unittest.TestCase):
 
 
 class LaunchDispatchTests(unittest.TestCase):
+    def setUp(self):
+        # The launcher is patched in every test here: no process starts and no
+        # window appears, so the suite isolation flag must not mask dispatch.
+        patcher = mock.patch.object(osal, "activation_refusal", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _launch(self, platform, app="notepad", process=None):
         calls, popen = _capture(process)
         action = DEFAULT_VOCABULARY.resolve("launch_app")

@@ -74,12 +74,19 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         # two registry tests failed only under full discovery), so the import
         # state is restored with the test.
         self._path_snapshot = list(sys.path)
+        # Restoring by identity, not by deletion: deleting the scripts modules left
+        # another test module's already-bound `watch` pointing at the old object,
+        # so its patches missed the module the code now used (measured 2026-12-02:
+        # two ActivityGuardAttributionTests failed only when this module ran first).
+        self._module_snapshot = {k: v for k, v in list(sys.modules.items())
+                                 if k == "scripts" or k.startswith("scripts.")}
         self.addCleanup(self._restore_import_state)
 
     def _restore_import_state(self):
         sys.path[:] = self._path_snapshot
         for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
             del sys.modules[key]
+        sys.modules.update(self._module_snapshot)
 
     def test_status_and_state_transitions_start_pause_resume_stop(self):
         initial = laptop_driver_ctl.driver_watch_status()
@@ -130,6 +137,44 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertEqual(st["state"], "stopped")
         with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
             laptop_driver_ctl.driver_watch_control("bogus")
+
+    def test_a_dead_tick_pid_is_reported_as_died_not_running(self):
+        """Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still
+        read state=running_tick, exit_code=null, so a dead driver read healthy.
+        """
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "enabled": True, "pid": 999999,
+            "exit_code": None, "last_run": "2026-12-02T19:49:29Z"}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            died = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(died["state"], "tick-died")
+        self.assertIs(died["tick_alive"], False)
+        self.assertIn("pid 999999", died["status_detail"])
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True):
+            alive = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(alive["state"], "running_tick")
+        self.assertIs(alive["tick_alive"], True)
+        self.assertEqual(alive["status_detail"], "")
+        # A stop leaves the dead record behind; the detail still names it, so the
+        # raw running_tick state cannot be read as health after a stop.
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertIs(stopped["tick_alive"], False)
+        self.assertIn("pid 999999", stopped["status_detail"])
+
+    def test_the_real_pid_probe_reads_a_live_and_a_dead_pid(self):
+        # The three assertions above patch the predicate; this exercises it.
+        from harness import osal
+        self.assertTrue(osal.pid_alive(os.getpid()))
+        self.assertFalse(osal.pid_alive(2147483646))
+        self.assertFalse(osal.pid_alive(None))
+        self.assertFalse(osal.pid_alive(0))
 
     def test_install_materializes_standalone_wrappers_and_cli_runs_without_key(self):
         out = io.StringIO()
@@ -318,7 +363,8 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 encoding="utf-8")
             for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
                 del sys.modules[key]
-            with patch.object(mod, "_git_head", return_value="b" * 40):
+            with patch.object(mod, "_git_head", return_value="b" * 40), \
+                    patch.object(mod, "_head_published", return_value=True):
                 self.assertEqual(mod.run_tick(force=True), 0)
         status_json = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status_json["runtime_state"], "pinned")
@@ -362,7 +408,8 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 encoding="utf-8")
             for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
                 del sys.modules[key]
-            with patch.object(mod, "_git_head", return_value="d" * 40):
+            with patch.object(mod, "_git_head", return_value="d" * 40), \
+                    patch.object(mod, "_head_published", return_value=True):
                 self.assertEqual(mod.run_tick(force=True), 0)
                 home = home_root / ("d" * 12)
                 self.assertEqual((home / "registry-arg.txt").read_text(encoding="utf-8"), str(registry))
@@ -415,12 +462,140 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 encoding="utf-8")
             for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
                 del sys.modules[key]
-            with patch.object(mod, "_git_head", return_value="c" * 40):
+            with patch.object(mod, "_git_head", return_value="c" * 40), \
+                    patch.object(mod, "_head_published", return_value=True):
                 self.assertEqual(mod.run_tick(force=True), 0)
         status_json = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
         self.assertEqual(status_json["runtime_state"], "unavailable")
         self.assertIn("driver_runtime_home.py", status_json["runtime_detail"])
         self.assertIn("DEV TREE RAN", self.log_path.read_text(encoding="utf-8"))
+
+
+class UnpublishedHeadTests(unittest.TestCase):
+    """R13 on the path that executes: an unmerged checkout is never a pin.
+
+    Measured 2026-12-02 10:10Z: the driver checkout was left on a feature
+    branch (`dd8b7b20`) and the tick installed and adopted its home, while the
+    watch's own adoption guard was refusing the same head. The status file read
+    ``runtime_state=pinned`` for unreviewed code, exactly the shape R13 was
+    written to stop on 2026-11-30 (`aa7c3ada`).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-unpublished-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.driver = Path(self.tmp) / "driver"
+        scripts = self.driver / "scripts"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "__init__.py").write_text("", encoding="utf-8")
+        (scripts / "driver_runtime_home.py").write_text(FAKE_PRODUCER, encoding="utf-8")
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        self.home_root = Path(self.tmp) / "homes"
+        self.home_root.mkdir(parents=True, exist_ok=True)
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "driver-watch.log"),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(self.home_root),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_unpublished_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def _status(self, **fields):
+        (self.watch_dir / "status.json").write_text(json.dumps(fields), encoding="utf-8")
+
+    def test_an_unpublished_head_is_refused_by_name(self):
+        namespace = self._namespace()
+        namespace["_git_head"] = lambda root: "d" * 40
+        namespace["_head_published"] = lambda root, sha: False
+        root, state, detail, sha = namespace["pinned_runtime_root"](str(self.driver))
+        self.assertEqual(state, "unpublished")
+        self.assertIn("origin/main", detail)
+        self.assertIn("no verified home to hold", detail)
+        self.assertEqual(sha, "d" * 40)
+        self.assertFalse((self.home_root / ("d" * 12)).exists())
+
+    def test_an_unpublished_head_holds_the_last_verified_home(self):
+        namespace = self._namespace()
+        home = self.home_root / ("e" * 12)
+        home.mkdir()
+        (home / ".runtime-pin.json").write_text(
+            json.dumps({"sha": "e" * 40, "manifest": {}}), encoding="utf-8")
+        self._status(runtime_home=str(home), head_sha="e" * 40)
+        namespace["_git_head"] = lambda root: "d" * 40
+        namespace["_head_published"] = lambda root, sha: False
+        root, state, detail, sha = namespace["pinned_runtime_root"](str(self.driver))
+        self.assertEqual(state, "held")
+        self.assertEqual(root, str(home))
+        self.assertEqual(sha, "e" * 40)
+        self.assertIn("holding the verified home", detail)
+        self.assertFalse((self.home_root / ("d" * 12)).exists())
+
+    def test_the_tick_executes_nothing_on_an_unpublished_head(self):
+        import importlib.util
+
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=str(self.driver))
+        spec = importlib.util.spec_from_file_location("test_run_watch_unpublished", res["runner"])
+        mod = importlib.util.module_from_spec(spec)
+        self._seed_shim(mod, res)
+        spec.loader.exec_module(mod)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False, "driver_root": str(self.driver)}),
+            encoding="utf-8")
+        for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+            del sys.modules[key]
+        with patch.object(mod, "_git_head", return_value="d" * 40), \
+                patch.object(mod, "_head_published", return_value=False):
+            self.assertEqual(mod.run_tick(force=True), 4)
+        status = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["runtime_state"], "unpublished")
+        self.assertEqual(status["exit_code"], 4)
+        self.assertIn("not published on origin/main", status["last_error"])
+        log = (Path(self.tmp) / "driver-watch.log").read_text(encoding="utf-8")
+        self.assertIn("not published on origin/main", log)
+        self.assertNotIn("DEV TREE RAN", log)
+        self.assertNotIn("PINNED HOME RAN", log)
+
+    def test_the_published_test_is_the_ancestor_and_a_branch_head_is_not(self):
+        import subprocess
+
+        repo = Path(self.tmp) / "repo"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                                  text=True, check=False)
+
+        git("init", "-q")
+        git("config", "user.email", "driver@example.invalid")
+        git("config", "user.name", "driver")
+        git("config", "commit.gpgsign", "false")
+        (repo / "file.txt").write_text("one\n", encoding="utf-8")
+        git("add", "file.txt")
+        git("commit", "-q", "-m", "one")
+        head = git("rev-parse", "HEAD").stdout.strip()
+        git("update-ref", "refs/remotes/origin/main", head)
+        namespace = self._namespace()
+        published = namespace["_head_published"]
+        self.assertTrue(published(str(repo), head))
+        (repo / "file.txt").write_text("two\n", encoding="utf-8")
+        git("commit", "-q", "-am", "two")
+        branch_head = git("rev-parse", "HEAD").stdout.strip()
+        self.assertFalse(published(str(repo), branch_head))
+
+    def _seed_shim(self, mod, res):
+        """The shim templates the real installer materializes, kept minimal here."""
+        scripts = Path(self.tmp) / "shim"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (scripts / "watch-hidden.vbs").write_text("", encoding="utf-8")
+        (scripts / "watch-supervisor-hidden.vbs").write_text("", encoding="utf-8")
 
 
 FAKE_PRODUCER = "\n".join([
@@ -672,6 +847,9 @@ class ShimAdoptionTests(unittest.TestCase):
         }), encoding="utf-8")
         (self.watch / "run-watch.py").mkdir()
         namespace = self._namespace()
+        # This test is about the shim contract, not publication: hold the R13
+        # guard open so a fake HEAD reaches the shim path under test.
+        namespace["_head_published"] = lambda root, sha: True
         exit_code = namespace["run_tick"](force=True, echo=False)
         self.assertEqual(exit_code, 3)
         status = json.loads((self.watch / "status.json").read_text(encoding="utf-8"))
