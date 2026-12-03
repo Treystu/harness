@@ -89,16 +89,24 @@ class CapturedFrameTests(unittest.TestCase):
                                                    dispatch.composer_card_edge(frame))[2],
                              column)
 
-    def test_the_legacy_window_still_reads_the_running_disc(self):
+    def test_the_legacy_window_reads_its_own_send_arrow(self):
         frame = self._frame(LEGACY_FRAME)
         self.assertEqual(frame.size, (1800, 1131))
         # A run that reaches the frame edge is not a card edge: the calibrated
-        # rectangle is the correct read on this layout, and it is unchanged.
+        # rectangle is the region read on this layout, and it is unchanged.
         self.assertIsNone(dispatch.composer_card_right(frame))
         self.assertEqual(dispatch.control_region(frame), dispatch.SURFACE_CONTROL_REGION)
         self.assertGreaterEqual(dispatch.control_warm(frame), 1000)
-        self.assertTrue(dispatch.Dispatch.stop_visible(frame))
-        self.assertEqual(dispatch.control_state(frame), ("running", 1231))
+        # This capture is an idle composer's send arrow, not a running turn: the
+        # disc carries the black up-arrow, and the inset read returns it at
+        # (1172,1064)-(1187,1079) - the same glyph measured on the 2026-12-03
+        # canary frames. Before the control could be read without a measured
+        # card edge (``composer_control_candidate``) and before the disc's own
+        # shadow stopped widening the glyph box, the warm count alone called
+        # this "running", which is the read that parked duties with "the
+        # requested session is already running; no restart input".
+        self.assertFalse(dispatch.Dispatch.stop_visible(frame))
+        self.assertEqual(dispatch.control_state(frame), ("arrow", 1231))
 
     def test_the_live_send_target_without_a_chip_stays_inside_the_card(self):
         frame = self._frame(LIVE_FRAME)

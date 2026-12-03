@@ -839,6 +839,14 @@ def composer_card_right(frame, *, min_run=200,
             best = max(best, start + run - 1)
     if best and best < width - 40:
         return best
+    # The fixed rows are not the composer's alone: measured 2026-12-03 on the
+    # canary frames, the adjacent browser pane's own white card won rows
+    # 0.905-0.955 with runs ending at 1788 and 1678, while the composer's own
+    # run ends at 1207. This stays None (a run that reaches the frame edge is
+    # not a card edge, and the calibrated rectangle is then the honest read);
+    # the composer keeps an anchor through ``composer_control_candidate``,
+    # which needs no edge, so a hidden prompt line no longer leaves the read
+    # with nothing at all (dyn-7266893401-315608d2, 17:14:36Z).
     return None
 
 
@@ -942,6 +950,24 @@ def ocr_scale(width, scale=2, max_width=OCR_MAX_WIDTH):
     return scale
 
 
+def _scaled_control_region(frame):
+    """The calibrated control rectangle scaled to this frame, with no card read.
+
+    Split out of ``control_region`` so the card-edge fallback can find the send
+    control before any edge is known: asking ``control_region`` there would ask
+    ``composer_card_right``, which is precisely the question being answered.
+    """
+    try:
+        width, height = frame.size
+    except (AttributeError, TypeError, ValueError):
+        return SURFACE_CONTROL_REGION
+    left, top, edge, bottom = SURFACE_CONTROL_REGION
+    return (round(left * width / CALIBRATED_FRAME[0]),
+            round(top * height / CALIBRATED_FRAME[1]),
+            round(edge * width / CALIBRATED_FRAME[0]),
+            round(bottom * height / CALIBRATED_FRAME[1]))
+
+
 def control_region(frame):
     """The composer's control region on this frame, measured, never size-gated.
 
@@ -958,11 +984,7 @@ def control_region(frame):
         return SURFACE_CONTROL_REGION
     right = composer_card_right(frame)
     if right is None:
-        left, top, edge, bottom = SURFACE_CONTROL_REGION
-        sx = width / CALIBRATED_FRAME[0]
-        sy = height / CALIBRATED_FRAME[1]
-        return (round(left * sx), round(top * sy),
-                round(edge * sx), round(bottom * sy))
+        return _scaled_control_region(frame)
     return (max(0, right - 180), round(height * 0.905),
             max(1, right - 8), round(height * 0.955))
 
@@ -1049,6 +1071,33 @@ def control_warm(frame):
     return warm_bounds(frame)[1]
 
 
+def composer_control_candidate(frame, region=None):
+    """A warm control-shaped box in the control region, edge or no edge.
+
+    ``composer_control_box`` adds the requirement that the card's right edge was
+    measured; this is the same shape test without it, so the control is an
+    anchor on a frame whose edge a neighbouring pane's white card defeats.
+    Searching the calibrated rectangle never reads the pane or the ad column,
+    because that rectangle ends inside the card on the calibrated layout.
+    """
+    area = _scaled_control_region(frame) if region is None else region
+    try:
+        box, count = warm_bounds(frame, area)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if box is None:
+        return None
+    width, height = box[2] - box[0], box[3] - box[1]
+    if not (CONTROL_MIN_SIDE <= width <= CONTROL_MAX_SIDE
+            and CONTROL_MIN_SIDE <= height <= CONTROL_MAX_SIDE):
+        return None
+    if count < CONTROL_MIN_WARM:
+        return None
+    if count / float(width * height) < CONTROL_SOLIDITY:
+        return None
+    return box
+
+
 def composer_control_box(frame):
     """The composer control's own drawn box on this frame, or None.
 
@@ -1065,20 +1114,9 @@ def composer_control_box(frame):
     try:
         if composer_card_right(frame) is None:
             return None
-        box, count = warm_bounds(frame)
     except (AttributeError, TypeError, ValueError):
         return None
-    if box is None:
-        return None
-    width, height = box[2] - box[0], box[3] - box[1]
-    if not (CONTROL_MIN_SIDE <= width <= CONTROL_MAX_SIDE
-            and CONTROL_MIN_SIDE <= height <= CONTROL_MAX_SIDE):
-        return None
-    if count < CONTROL_MIN_WARM:
-        return None
-    if count / float(width * height) < CONTROL_SOLIDITY:
-        return None
-    return box
+    return composer_control_candidate(frame, control_region(frame))
 
 
 def up_arrow_glyph(frame, box):
@@ -1092,39 +1130,60 @@ def up_arrow_glyph(frame, box):
     Only ever asked of a warm control box, so the mic and the spinner beside it
     are never candidates.
     """
-    glyph, count = dark_bounds(frame, box)
-    if glyph is None:
-        return None
-    width, height = glyph[2] - glyph[0], glyph[3] - glyph[1]
-    if not (GLYPH_MIN_SIDE <= width <= GLYPH_MAX_SIDE
-            and GLYPH_MIN_SIDE <= height <= GLYPH_MAX_SIDE):
-        return None
-    if not 0.6 <= height / float(width) <= 1.7:
-        return None
-    ink = count / float(width * height)
-    if not GLYPH_MIN_INK <= ink <= GLYPH_MAX_INK:
-        return None
+    def read(area):
+        glyph, count = dark_bounds(frame, area)
+        if glyph is None:
+            return None
+        width, height = glyph[2] - glyph[0], glyph[3] - glyph[1]
+        if not (GLYPH_MIN_SIDE <= width <= GLYPH_MAX_SIDE
+                and GLYPH_MIN_SIDE <= height <= GLYPH_MAX_SIDE):
+            return None
+        if not 0.6 <= height / float(width) <= 1.7:
+            return None
+        ink = count / float(width * height)
+        if not GLYPH_MIN_INK <= ink <= GLYPH_MAX_INK:
+            return None
+        try:
+            pixels = frame.crop(glyph).convert("L").load()
+        except (AttributeError, TypeError, ValueError):
+            return None
+        widest, widest_row = 0, 0
+        for y in range(height):
+            dark = sum(1 for x in range(width) if pixels[x, y] <= 120)
+            if dark > widest:
+                widest, widest_row = dark, y
+        # The chevron sits above the stem: the widest dark row is in the top 60%.
+        if widest_row > int(height * 0.6):
+            return None
+        # And the stem runs down the middle of the lower half.
+        lower = range(int(height * 0.6), height)
+        stem = 0
+        for x in range(width):
+            if sum(1 for y in lower if pixels[x, y] <= 120) >= max(1, int(len(lower) * 0.6)):
+                stem += 1
+        if not stem:
+            return None
+        return glyph
+
+    glyph = read(box)
+    if glyph is not None:
+        return glyph
+    # A disc can carry a darker bottom edge (the button's own shadow) that the
+    # dark read counts, widening the glyph box to the whole disc so every shape
+    # test fails and an idle send arrow is read as a running turn by warm count
+    # alone. Measured 2026-12-03 on the canary frames: the 36x36 disc's shadow
+    # put the glyph at the disc's own bounds, and an eighth-inset read found the
+    # arrow at (1171,1064)-(1186,1079) on both. The direct read is always tried
+    # first, so a control whose arrow already reads is unchanged.
     try:
-        pixels = frame.crop(glyph).convert("L").load()
-    except (AttributeError, TypeError, ValueError):
+        inset = max(3, min(box[2] - box[0], box[3] - box[1]) // 8)
+        inner = (box[0] + inset, box[1] + inset, box[2] - inset, box[3] - inset)
+        if (inner[2] - inner[0] >= GLYPH_MIN_SIDE
+                and inner[3] - inner[1] >= GLYPH_MIN_SIDE):
+            return read(inner)
+    except (TypeError, IndexError):
         return None
-    widest, widest_row = 0, 0
-    for y in range(height):
-        dark = sum(1 for x in range(width) if pixels[x, y] <= 120)
-        if dark > widest:
-            widest, widest_row = dark, y
-    # The chevron sits above the stem: the widest dark row is in the top 60%.
-    if widest_row > int(height * 0.6):
-        return None
-    # And the stem runs down the middle of the lower half.
-    lower = range(int(height * 0.6), height)
-    stem = 0
-    for x in range(width):
-        if sum(1 for y in lower if pixels[x, y] <= 120) >= max(1, int(len(lower) * 0.6)):
-            stem += 1
-    if not stem:
-        return None
-    return glyph
+    return None
 
 
 def control_state(frame):
@@ -1144,7 +1203,12 @@ def control_state(frame):
     the send is the arrow-free Return path rather than a click at a guess.
     """
     warm = control_warm(frame)
-    disc = composer_control_box(frame)
+    # The edge is not required to see the control the app drew: on a frame where
+    # a neighbouring pane wins the edge rows, requiring it refused the disc and
+    # the warm count alone called an idle send arrow a running turn - which is
+    # what parked duties with "the requested session is already running; no
+    # restart input" (measured 2026-12-03, dyn-7270028906-2ae32937).
+    disc = composer_control_box(frame) or composer_control_candidate(frame)
     if disc is not None and up_arrow_glyph(frame, disc) is not None:
         return "arrow", warm
     if warm >= SURFACE_RUNNING_WARM:
@@ -1196,6 +1260,46 @@ def composer_text_is_empty(text):
     so the rule can be pinned by a test against captured control-row evidence.
     """
     return not squash_text(text) or placeholder_hit(text) is not None
+
+
+def matching_lines_band(lines, wanted, *, pad=(6, 4, 6, 4), min_run=12):
+    """The union of the OCR lines that carry ``wanted``, or None.
+
+    A promo card or a toast that sits above the composer lands inside the band
+    derived from the card's own geometry, and the model confirmation then
+    answers about the overlay instead of the draft (measured 2026-12-03:
+    ``verify-staged-text`` 0.42 on a band whose top was the ad card's bottom
+    edge, with a "Resume mission" toast across the input). The draft's own OCR
+    lines are inside that band, so the confirmation can be asked about their
+    union: a locator that survives partial occlusion because it is anchored on
+    the text the driver itself staged.
+
+    Matching is the codebase's own run standard (``min_run`` normalised
+    characters), the same one ``saw_text`` uses for a window of the approved
+    text, so an OCR slip inside a line does not drop it.
+    """
+    target = squash_text(wanted)
+    if not target:
+        return None
+    boxes = []
+    for line in lines or ():
+        text = squash_text(line.get("text") if isinstance(line, dict) else "")
+        if len(text) < min_run:
+            continue
+        match = SequenceMatcher(None, target, text).find_longest_match(
+            0, len(target), 0, len(text))
+        if match.size < min_run:
+            continue
+        box = line.get("box")
+        if not (isinstance(box, (list, tuple)) and len(box) == 4):
+            continue
+        boxes.append(tuple(int(value) for value in box))
+    if not boxes:
+        return None
+    return (max(0, min(box[0] for box in boxes) - pad[0]),
+            max(0, min(box[1] for box in boxes) - pad[1]),
+            max(box[2] for box in boxes) + pad[2],
+            max(box[3] for box in boxes) + pad[3])
 
 
 def surface_reading(frame, text, *, warm=None, digest="", control=None):
@@ -4796,7 +4900,17 @@ class Dispatch:
                 # scope selector and refuses a control row that is fully drawn.
                 # The control's own disc is the same row, drawn by the app and
                 # inside the card, and its box is what the band is anchored on.
-                disc = composer_control_box(frame)
+                # The disc is read without the card edge, because on a frame
+                # where a neighbouring pane's white card wins the edge rows the
+                # edge is unmeasurable and ``composer_control_box`` -- which
+                # requires it -- refuses a disc the app has plainly drawn. That
+                # left the composer with no anchor whenever a draft hid its
+                # prompt line (measured 2026-12-03, dyn-7266893401-315608d2:
+                # ``ui-unreadable: input-unlocated``). The disc is warm, solid,
+                # control-sized and carries the send glyph, so it is an anchor
+                # on its own; the calibrated region it is found in ends inside
+                # the card on every measured layout.
+                disc = composer_control_box(frame) or composer_control_candidate(frame)
                 if disc is None:
                     raise UIUnreadable(
                         "input-unlocated",
@@ -6108,7 +6222,7 @@ class Dispatch:
             # long, but the control's own disc is. Targeting the disc keeps the
             # click on the button this frame draws instead of the stored
             # rectangle, which on this layout sits over the microphone.
-            disc = composer_control_box(frame)
+            disc = composer_control_box(frame) or composer_control_candidate(frame)
             if disc is not None:
                 region = (max(0, disc[0] - 2), max(0, disc[1] - 2),
                           disc[2] + 2, disc[3] + 2)
@@ -6161,6 +6275,28 @@ class Dispatch:
                         and self.reestablish_if_reloaded("draft-verify")):
                     return self.frame("draft-verify-recovered")
                 raise RuntimeError(f"the draft was not read back as {self.text!r}")
+        if not pointer:
+            # Ask about the draft's own lines, not the strip the overlays sit in:
+            # measured 2026-12-03, the band located from the card's geometry
+            # carried the ad card's bottom edge and a "Resume mission" toast, so
+            # the confirmation answered about those and returned 0.42 against a
+            # composer that provably held the staged text (OCR read it exactly).
+            try:
+                lines = self.read_line_boxes("read-draft-lines", frame, region, scale=3)
+            except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as error:
+                lines = None
+                self.audit.append("escalation", step_id="draft-lines-unread",
+                                  reason=str(error)[:200])
+            tight = matching_lines_band(lines, self.text)
+            if tight is not None:
+                width, height = frame.size
+                tight = (tight[0], tight[1], min(tight[2], width),
+                         min(tight[3], height))
+                self.audit.append("verification", step_id="own-draft-lines",
+                                  band=list(tight),
+                                  lines=len(lines or ()),
+                                  source="the staged text's own OCR lines")
+                region = tight
         self.yes("verify-staged-text", frame,
                  ("Is this user-entered text a D-007 mission pointer?" if pointer else
                   f"Does the visible text read exactly '{self.text}'?"),
