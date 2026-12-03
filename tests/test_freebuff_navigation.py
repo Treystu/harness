@@ -1683,6 +1683,65 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
             self.run_disk_bind(dispatch)
         dispatch.yes.assert_not_called()
 
+    def test_the_selection_refusal_names_the_census_it_read(self):
+        """Dispatch 7270029324 parked on "could not be bound" with no reading.
+
+        The deliver phase keeps no audit file when it parks, so the receipt
+        detail is the only evidence channel; it must carry the census, the
+        highlighted row, the lane rows and the visible headings.
+        """
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "f90f01e9"
+        dispatch.audit = Mock()
+        dispatch.require_foreground = Mock(return_value=1)
+        dispatch.routes = Mock(return_value=[])
+        dispatch.selected_exact_session = Mock(return_value=False)
+        dispatch._selection_reading = {
+            "highlighted": "Ra Disk Audit Mission",
+            "lane_rows": ["Ra Disk Audit Mission"],
+            "headings": ["B Harness", "<none>"],
+            "census": 12,
+        }
+        with self.assertRaisesRegex(RuntimeError, "could not be bound") as raised:
+            dispatch.verify_lane(Mock())
+        message = str(raised.exception)
+        self.assertIn("highlighted='Ra Disk Audit Mission'", message)
+        self.assertIn("lane_rows=['Ra Disk Audit Mission']", message)
+        self.assertIn("headings=['B Harness', '<none>']", message)
+        self.assertIn("census=12", message)
+
+    def test_the_exact_selection_probe_records_what_it_saw(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "f90f01e9"
+        dispatch.project = "GitHub"
+        dispatch.label = "Disk Audit"
+        dispatch.audit = Mock()
+        rows = [
+            {"text": "B GitHub", "x": 10, "x1": 150, "y": 100},
+            {"text": "Disk Audit", "x": 20, "x1": 200, "y": 130},
+            {"text": "Ra Clear Laptop Disk Sp", "x": 20, "x1": 190, "y": 160},
+        ]
+        dispatch.settled_roster = Mock(return_value=("frame", rows))
+        dispatch.highlighted_row = Mock(return_value={"text": "Ra Clear Laptop Disk Sp", "y": 160})
+        self.assertFalse(dispatch.selected_exact_session(wait=0))
+        reading = dispatch._selection_reading
+        self.assertEqual(reading["highlighted"], "Ra Clear Laptop Disk Sp")
+        self.assertEqual(reading["lane_rows"], ["Disk Audit"])
+        self.assertEqual(reading["headings"], ["GitHub"])
+        self.assertEqual(reading["census"], 3)
+
+    def test_an_unreadable_census_is_named_as_unreadable(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "f90f01e9"
+        dispatch.project = "GitHub"
+        dispatch.label = "Disk Audit"
+        dispatch.audit = Mock()
+        dispatch.settled_roster = Mock(side_effect=RuntimeError("the roster did not settle"))
+        self.assertFalse(dispatch.selected_exact_session(wait=0))
+        self.assertEqual(dispatch._selection_reading["census"], "unreadable")
+        self.assertIn("did not settle", dispatch._selection_reading["detail"])
+        self.assertIn("census=unreadable", dispatch.selection_reading())
+
     def test_lookup_local_session_uuid_reads_partitions_readonly(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "freebuff-hosted" / "Local Storage" / "leveldb"

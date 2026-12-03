@@ -961,5 +961,171 @@ class OcrCropBoundTests(unittest.TestCase):
             self.assertEqual(lines[0]["text"], "DeepSeek V4.1 Flash Efficient")
 
 
+#: The pinned 1920x1140 window as captured at 11:34Z on 2026-12-02
+#: (dyn-7270029324-f90f01e9/deliver/deliver-surface.png): a tinted page, the
+#: composer card at (630,937)-(1595,1102), a draft "a" on the card's first text
+#: line, and the control row with the mic at 1516 and the send control as a warm
+#: rounded square 37x27 at 1548,1062 holding a black 15x15 up-arrow. The model
+#: chip read "DeepSeek V4.1 Flash Efficient" with no chevron token, so the chip
+#: pair the row locator requires was not there while the row was fully drawn.
+LIVE_SIZE = (1920, 1140)
+LIVE_CARD = (630, 963, 1595, 1102)
+LIVE_DISC = (1548, 1062, 1585, 1089)
+LIVE_ARROW = (1559, 1072, 1574, 1087)
+LIVE_DRAFT = (717, 990, 725, 1000)
+LIVE_ARROW_ROWS = (
+    ".......##......",
+    "......####.....",
+    ".....######....",
+    "....########...",
+    "...##########..",
+    "..###.###.####.",
+    ".###..###..####",
+    "###...###...###",
+    ".#....###....#.",
+    "......###......",
+    "......###......",
+    "......###......",
+    "......###......",
+    "......###......",
+    ".......##......",
+)
+
+
+def live_frame(*, disc=True, arrow=True, card=True):
+    image = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+    draw = ImageDraw.Draw(image)
+    if card:
+        draw.rounded_rectangle(LIVE_CARD, radius=16, fill=(255, 255, 255))
+    # The microphone and spinner sit left of the send control on this row; they
+    # are dark, never warm, and are exactly what the stored rectangle aimed at.
+    draw.rounded_rectangle((1516, 1046, 1530, 1074), radius=6, fill=(90, 84, 82))
+    if disc:
+        draw.rounded_rectangle((LIVE_DISC[0], LIVE_DISC[1],
+                                LIVE_DISC[2] - 1, LIVE_DISC[3] - 1),
+                               radius=8, fill=(210, 96, 74))
+        if arrow:
+            for y, row in enumerate(LIVE_ARROW_ROWS):
+                for x, mark in enumerate(row):
+                    if mark == "#":
+                        draw.point((LIVE_ARROW[0] + x, LIVE_ARROW[1] + y),
+                                   fill=(24, 26, 25))
+    return image
+
+
+class LiveComposerAnchorTests(unittest.TestCase):
+    """Measured 2026-12-02: a legible composer the driver called unlocatable."""
+
+    def _instance(self, frame):
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(tempfile.mkdtemp())
+        instance.label = "Lane 2"
+        instance.frame = lambda step: frame
+        instance.locate_chip = Mock(return_value=None)
+        draft = {"text": "a", "box": LIVE_DRAFT}
+
+        def covers(region):
+            return region[1] <= draft["box"][1] and region[3] >= draft["box"][3]
+
+        instance.read_line_boxes = Mock(
+            side_effect=lambda step, frame, region, scale=2:
+                [dict(draft)] if covers(region) else [])
+        instance.read_lines = Mock(
+            side_effect=lambda step, frame, region, scale=2:
+                [draft["text"]] if covers(region) else [])
+        return instance
+
+    def test_the_measured_disc_is_the_send_arrow_not_a_running_turn(self):
+        frame = live_frame()
+        self.assertEqual(dispatch.composer_card_right(frame), 1595)
+        disc = dispatch.composer_control_box(frame)
+        self.assertEqual(disc, (1548, 1062, 1585, 1089))
+        self.assertEqual(dispatch.up_arrow_glyph(frame, disc),
+                         (1559, 1072, 1574, 1087))
+        state, warm = dispatch.control_state(frame)
+        # The count alone is above the running threshold (the live frame read
+        # 912 there); the arrow's own glyph is what settles the state.
+        self.assertEqual(state, "arrow")
+        self.assertGreaterEqual(warm, dispatch.SURFACE_RUNNING_WARM)
+        self.assertFalse(dispatch.Dispatch.stop_visible(frame))
+
+    def test_a_filled_square_in_the_same_disc_is_never_an_up_arrow(self):
+        frame = live_frame(arrow=False)
+        ImageDraw.Draw(frame).rectangle((1561, 1074, 1573, 1086),
+                                        fill=(24, 26, 25))
+        disc = dispatch.composer_control_box(frame)
+        self.assertIsNotNone(disc)
+        self.assertIsNone(dispatch.up_arrow_glyph(frame, disc))
+        self.assertEqual(dispatch.control_state(frame)[0], "running")
+        self.assertTrue(dispatch.Dispatch.stop_visible(frame))
+
+    def test_an_empty_composer_paints_no_control_at_all(self):
+        frame = live_frame(disc=False)
+        self.assertIsNone(dispatch.composer_control_box(frame))
+        self.assertEqual(dispatch.control_state(frame), ("absent", 0))
+        self.assertFalse(dispatch.Dispatch.stop_visible(frame))
+
+    def test_the_band_is_anchored_on_the_disc_when_the_chip_caret_is_unreadable(self):
+        frame = live_frame()
+        instance = self._instance(frame)
+        band, source, attributed = instance.locate_input_band(frame)
+        self.assertEqual(source, "control-disc")
+        self.assertTrue(attributed)
+        self.assertEqual(band[1], 963)  # the card's measured top, above the draft
+        self.assertLess(band[1], LIVE_DRAFT[1])
+        self.assertLessEqual(band[2], 1595)
+        reading = instance.measure_surface(frame)
+        self.assertTrue(reading["input_located"])
+        self.assertEqual(reading["composer"], "occupied")
+        self.assertEqual(reading["text"].strip(), "a")
+        self.assertEqual(reading["control"], "arrow")
+        self.assertEqual(reading["band_source"], "control-disc")
+
+    def test_a_short_draft_is_named_not_refused_as_an_unlocatable_input(self):
+        frame = live_frame()
+        instance = self._instance(frame)
+        instance.prepare_draft = Mock(side_effect=AssertionError("typed over a draft"))
+        instance.send_draft = Mock(side_effect=AssertionError("sent a draft"))
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.surface_preflight(budget=5.0, poll=0)
+        self.assertEqual(caught.exception.check, "composer-not-empty")
+        self.assertEqual(caught.exception.refusal_class, "FOREIGN_TEXT")
+        self.assertIn("'a'", str(caught.exception))
+        record = json.loads(
+            (instance.output / "failure.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["observed"]["band_source"], "control-disc")
+        self.assertTrue(record["observed"]["band_attributed"])
+        self.assertEqual(record["observed"]["text"].strip(), "a")
+        self.assertEqual(record["probes"], 1)
+        instance.prepare_draft.assert_not_called()
+        instance.send_draft.assert_not_called()
+
+    def test_no_measurable_card_still_refuses_the_input_by_name(self):
+        # A disc is not an anchor on its own: without the card's own edge the
+        # region it was found in cannot be shown to be the composer's, and the
+        # stored rectangle it would otherwise fall back on is the pane.
+        frame = live_frame(card=False)
+        instance = self._instance(frame)
+        self.assertIsNone(dispatch.composer_card_right(frame))
+        self.assertIsNone(dispatch.composer_control_box(frame))
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.locate_input_band(frame)
+        self.assertEqual(caught.exception.check, "input-unlocated")
+        self.assertEqual(caught.exception.refusal_class, "MISREAD")
+
+    def test_the_send_target_is_the_disc_not_the_microphone(self):
+        frame = live_frame()
+        instance = self._instance(frame)
+        region = instance.send_region(frame)
+        self.assertTrue(dispatch.boxes_overlap(region, LIVE_DISC))
+        point = dispatch._send_arrow_bbox(frame, region=region)
+        self.assertIsNotNone(point)
+        self.assertGreaterEqual(point[0], LIVE_DISC[0])
+        self.assertLessEqual(point[0], LIVE_DISC[2])
+        self.assertGreaterEqual(point[1], LIVE_DISC[1])
+        self.assertLessEqual(point[1], LIVE_DISC[3])
+
+
 if __name__ == "__main__":
     unittest.main()

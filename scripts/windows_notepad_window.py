@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 
+from driver_core.activation import activation_refusal
 from driver_core.observation import Capture, fingerprint
 
 from .windows_focus import activate_exact
@@ -211,8 +212,19 @@ class NotepadWindow:
         self.send_message(dialog, 0x0111, 2, button)  # WM_COMMAND / IDCANCEL
 
     def release_foreground(self):
+        """Minimize the mission window, never while STOP is in force.
+
+        Minimizing activates whichever window is behind it, which is a
+        foreground change like any other; the proof's cleanup path therefore
+        asks the shared STOP authority before touching the desktop. Returns
+        True when the window was minimized, False when refused or unavailable.
+        """
+        if activation_refusal():
+            return False
         if self.owner and self.pid(self.owner) == self.owner_pid:
             self.user.ShowWindow(self.owner, 7)  # Minimize without activating another window.
+            return True
+        return False
 
 
 class WindowsWindowScreen:

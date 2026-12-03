@@ -10,6 +10,7 @@ Each test below names the specific lie the old behaviour told, because a
 consent rule that is merely strict is not the same as one that is right --
 "strict" does not tell you which unsafe thing it closed.
 """
+import functools
 import os
 import shutil
 import tempfile
@@ -369,6 +370,19 @@ class GateTests(unittest.TestCase):
                                                    {"target": "OK"}))
 
 
+def _activation_permitted(test):
+    """The fake-user32 tests below never touch a real desktop.
+
+    The suite-wide isolation flag (tests/__init__.py) would otherwise refuse
+    every focus before the window-matching logic under test runs.
+    """
+    @functools.wraps(test)
+    def wrapper(self):
+        with mock.patch.object(osal, "activation_refusal", return_value=""):
+            return test(self)
+    return wrapper
+
+
 class InputBackendTests(unittest.TestCase):
     """Priority 1's actual deliverable: dispatch, and honest refusal."""
 
@@ -551,6 +565,7 @@ class InputBackendTests(unittest.TestCase):
                 osal._WindowsWindowApi()
         self.assertIn("user32", str(caught.exception))
 
+    @_activation_permitted
     def test_the_window_matching_logic_needs_no_user32(self):
         """Visible-only and exact-title are proved by injection, on any OS.
 
@@ -577,6 +592,7 @@ class InputBackendTests(unittest.TestCase):
         self.assertFalse(api.focus(2, "Harness Smoke Target"))
         self.assertEqual(user32.focused, [2])
 
+    @_activation_permitted
     def test_same_length_title_change_after_lookup_refuses_focus(self):
         target = "Harness smoke target"
         changed = "Harness smoke change"
@@ -601,6 +617,7 @@ class InputBackendTests(unittest.TestCase):
         self.assertIn("no longer visible with title", detail)
         self.assertEqual(user32.focused, [])
 
+    @_activation_permitted
     def test_duplicate_appearing_after_lookup_refuses_focus(self):
         target = "Harness smoke target"
         user32 = FakeUser32()
