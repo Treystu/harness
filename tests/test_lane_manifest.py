@@ -29,7 +29,7 @@ class ManifestRoundTripTests(unittest.TestCase):
     """Each row, through both consumers and back to itself."""
 
     def test_every_row_round_trips_through_the_dispatcher(self):
-        self.assertEqual(len(manifest.LANES), 12)
+        self.assertEqual(len(manifest.LANES), 13)
         for lane in manifest.LANES:
             with self.subTest(lane=lane.key):
                 self.assertEqual(dispatch.SESSIONS[lane.thread][0], lane.label)
@@ -59,19 +59,21 @@ class ManifestRoundTripTests(unittest.TestCase):
     def test_the_derived_tables_keep_their_published_shape(self):
         # The shape the pre-refactor tables had, line for line, so the change is
         # a derivation and not a redefinition.
-        self.assertEqual(len(dispatch.SESSIONS), 12)
-        self.assertEqual(len(dispatch.PROJECT_OF), 12)
-        self.assertEqual(len(dispatch.PINNED_UUIDS), 7)
+        self.assertEqual(len(dispatch.SESSIONS), 13)
+        self.assertEqual(len(dispatch.PROJECT_OF), 13)
+        self.assertEqual(len(dispatch.PINNED_UUIDS), 8)
         self.assertEqual(len(dispatch.BURN_SESSIONS), 7)
         self.assertEqual(dispatch.SESSION_TITLES,
                          {"9ecc3453": "Carrier Census Verification Mission"})
         self.assertEqual(dispatch.LANE_MARKERS, {"0d7e2f37": ("466", "467")})
         self.assertEqual(list(dict(watch.REGISTRY_STEMS)),
-                         ["lane-1", "scm-lane-a", "driver-manager-unification", "lane-2"])
+                         ["lane-1", "scm-lane-a", "driver-manager-unification", "lane-2",
+                          "audit-workspace"])
         self.assertEqual([alias for alias, _ in watch.LANE_ALIASES],
                          ["scmessenger audit", "scmessenger", "lane 1", "lane 2",
                           "disk audit", "vision driver standup", "bigenergyco",
-                          "harness audit", "kalshi", "civicscope", "agensi"])
+                          "harness audit", "kalshi", "civicscope", "agensi",
+                          "workspace audit"])
 
     def test_rows_are_distinct_in_every_column_that_binds(self):
         for attr in ("key", "thread", "uuid", "stem", "alias", "label"):
@@ -144,8 +146,18 @@ class TypedRefusalTests(unittest.TestCase):
 
     def test_an_unknown_name_refuses(self):
         with self.assertRaises(manifest.LaneIdentityError) as caught:
-            manifest.lane_for_name("workspace audit")
+            manifest.lane_for_name("disk audit quarterly")
         self.assertEqual(caught.exception.reason, "unknown-lane")
+
+    def test_the_workspace_audit_cure_is_recorded(self):
+        # #295 c.7360793126 parked that stand-up because the dispatch pin pointed
+        # at Disk Audit; the cure is this row binding the console session.
+        lane = manifest.lane_for_name("workspace audit")
+        self.assertEqual(lane.thread, "742ec55d")
+        self.assertEqual(lane.uuid, "742ec55d-e098-4dcc-952b-36f1a8573013")
+        self.assertEqual(lane.stem, "audit-workspace")
+        self.assertEqual(watch.REGISTRY_STEMS["audit-workspace"], "742ec55d")
+        self.assertNotEqual(watch.REGISTRY_STEMS["audit-workspace"], dispatch.DISK_THREAD)
 
     def test_no_name_collides_between_rows(self):
         # Exact-name lookup is only unambiguous while no two rows share a name.

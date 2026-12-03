@@ -121,6 +121,16 @@ LANES: tuple[Lane, ...] = (
          alias="civicscope", alias_rank=10, burn=True),
     Lane(key="agensi", thread="26646448", project="Agensi Skills Local",
          label="Agensi Lane Queue Executi", alias="agensi", alias_rank=11, burn=True),
+    # The Workspace Audit lane, bound from the console read that PARKED its
+    # stand-up (#295 c.7360793126): the row opens 742ec55d-e098-4dcc-952b-36f1a8573013
+    # (a 42-turn oversight-lane audit session under the GitHub heading), which is
+    # NOT the dispatch record's f90f01e9 - that pin is Disk Audit, a different
+    # lane. The park's cure is this row: identity of record for audit-workspace.md
+    # is 742ec55d, and a second same-titled 5-turn recovery session (7c1ff2a7)
+    # exists, so the title alone still binds nothing - the UUID does.
+    Lane(key="workspace-audit", thread="742ec55d", project="GitHub",
+         label="Workspace Audit", uuid="742ec55d-e098-4dcc-952b-36f1a8573013",
+         stem="audit-workspace", alias="workspace audit", alias_rank=12),
 )
 
 LANE_BY_KEY: dict[str, Lane] = {lane.key: lane for lane in LANES}
@@ -138,7 +148,6 @@ LANE_BY_THREAD: dict[str, Lane] = {lane.thread: lane for lane in LANES}
 #: the same row. Collapsing them to one file is an owner naming decision and is
 #: carried as a named residual, never settled by deleting text here.
 UNBOUND_REGISTRY_FILES: tuple[str, ...] = (
-    "audit-workspace",
     "bigenergyco-full-burndown",
     "bigenergyco",
     "driver-fixes-verify",
