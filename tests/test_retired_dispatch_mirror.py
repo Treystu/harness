@@ -12,7 +12,6 @@ dispatch id or by comment id, and the same cycle clears the duty's hold.
 """
 
 import json
-import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
