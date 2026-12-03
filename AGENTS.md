@@ -7,7 +7,7 @@ lane) loads this via `CLAUDE.md`; any other agent reads it directly.
 
 | File | Role |
 |---|---|
-| **`docs/jev-roadmap.md`** | **CANON** — STATUS, tracker, next slice, DoD. The only operational plan. |
+| **`docs/jev-roadmap.md`** | **CANON** — sole checked-in product register, dependency and acceptance record; points to #295 for governing owner/gate filings. |
 | `CLAUDE.md` | Claude Code operating notes (model tiering, skills, gates, MCP) |
 | `docs/claude-context.md` | Agent-lane context pack: files, trust/permissions, launch recipes, legacy Freebuff notes |
 | `docs/jev-mission-prompt.md` | Mission prompts (`/isolated-mission`, headless `claude -p`) |
@@ -20,33 +20,21 @@ lane) loads this via `CLAUDE.md`; any other agent reads it directly.
 If a local `docs/jev-roadmap.md` disagrees with `origin/main`, **fetch origin** —
 origin wins. The operator tree (`main`) may lag; reconcile before trusting STATUS.
 
-## Current mission (generated pointer - do not hand-edit)
+## Register census pointer (generated snapshot)
 
-**Generated:** 2026-11-27 at `origin/main` `58b0ea5a`, from a two-method live read
-(`gh issue list --state open --limit 400` = 43; search API `type:issue is:open`
-agrees at 43).
-Regenerate this block in the same act that refreshes the canonical register in
-[docs/jev-roadmap.md](docs/jev-roadmap.md); if the two disagree, the register wins
-and this block is regenerated, never hand-edited. Every change, including this
-block, goes through a reviewed PR with local gates and green CI; one phase PR at
-a time; never push directly to `main`.
+**Snapshot:** 2026-12-03 ~02:18–02:19 UTC at `origin/main` `ca7b12b3`; see the sources in
+the [canonical register](docs/jev-roadmap.md#canonical-burndown-register---2026-11-19-295-sergeant-filing).
+This is not a live queue or an authorization. Refresh this generated pointer
+with the register; if they disagree, the register wins. Reconcile current
+GitHub state before acting.
 
-**The open set.** Issue #295 is the live queue; the **Canonical burndown register -
-2026-11-19** section in `docs/jev-roadmap.md` owns its count, placement and order,
-and the register mirror under it is that register's generated live-state annex.
-**43 open issues**, of which **26 are placed** in the register's tables and **17 are
-filed but not yet placed** (ports #655, security #652, #653, #805, gap audit #684,
-driver #703, #704, #722 and #818-#826); placing them is the register owner's taxonomy
-act, so this block names them as unplaced rather than inventing a wave.
+**59 open issues**, of which **26 are placed** and **33 are
+filed but not yet placed**. The register owns their enumerations; do not
+recreate separate issue lists here.
 
-| Register section | Placed open |
-|---|---|
-| Train | 0 |
-| W1 - defects + Cluster E deliverables | 15 |
-| W2 - verification + Champion program | 6 |
-| W3 - parked (owner-present tails) | 3 |
-| Tracker / blocked | 2 |
-| Filed, not yet placed | 17 |
+**Driver work:** use the [Resolution Board supersession ruling](https://github.com/Treystu/harness/issues/295#issuecomment-7362622319)
+and later scoped #295 filings. A dated plan, branch snapshot, or dispatch
+channel does not replace that Board.
 
 **Canon rows are a different unit and are not in the counts above.** The `HV-*` /
 `EV-*` / `DRV-*` / `GAP-*` / `DF-*` families live in the roadmap's own tables:
@@ -59,13 +47,15 @@ a sibling repository. Every other row in those families is complete.
 | Completion rule | STATUS may say complete only when `harness jev-phase --phase <ID>` passes the bar (hard gates + sentiment buckets) **and** CI is green on the merge |
 | Do not | redo shipped phases; mark complete while audit/CI red; merge red CI; hardcode provider brands in phase code |
 
-## Worktrees
+## Worktree history and scope
 
-`git worktree list` is authoritative. Convention: one worktree per phase PR at
+The lane protocol below governs current lane execution. It does not permit a
+second lane branch or checkout. For historical worktree inventory,
+`git worktree list` is authoritative. The former per-phase layout used
 `C:\Users\SCM\Documents\GitHub\Harness-<slug>` on its feature branch, created
 off `origin/main`; remove it after the PR merges. The operator tree
 `C:\Users\SCM\Documents\GitHub\Harness` stays on `main`. Worktrees whose tip is
-already an ancestor of `origin/main` are historical — leave them alone or prune.
+already an ancestor of `origin/main` are historical; this note does not authorize pruning.
 `.freebuff/worktrees/*` are legacy Freebuff session trees (gitignored).
 
 ## Model tracking policy (operator ruling 2026-09-21)
