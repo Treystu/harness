@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 import time
 
+from . import driver_budget
 from . import osal
 from .errors import HarnessError
 
@@ -176,7 +177,7 @@ def _acquire_lock():
 LOCK_BOUND_SECONDS = 20 * 60
 #: The tick's own envelope, inside the hard bound so a slow tick names itself
 #: before the reaper has to. The watch checks it between steps.
-TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1020") or 1020)
+TICK_ENVELOPE_SECONDS = driver_budget.tick_envelope_seconds()
 
 
 def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SECONDS) -> bool:
