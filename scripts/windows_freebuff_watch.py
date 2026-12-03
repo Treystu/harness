@@ -28,7 +28,7 @@ from . import freebuff_queue
 from . import standing_prompts
 from .lane_manifest import (
     LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
-    resolve as resolve_lane,
+    registry_stem_for as _registry_stem_for, resolve as resolve_lane,
 )
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
@@ -1591,16 +1591,24 @@ def _lane_thread_from_dispatch(body):
         for pat, tid in _STOP_EPISODE_LANE:
             if pat.search(banner):
                 return tid
-    for alias, tid in LANE_ALIASES:
-        if alias in text:
-            return tid
+    # The banner and ``Lane:`` paths refuse ambiguity too: a line naming two
+    # lanes must not bind whichever alias sorts first (#971 review).
+    try:
+        named = resolve_lane(text)
+    except LaneIdentityError:
+        return None
+    if named is not None:
+        return named.thread
     if not lane_line and non_empty:
         head_block = "\n".join(non_empty[:3])
         if stopped := _OPENING_STOPPED.search(head_block):
             subj = stopped.group(1).casefold()
-            for alias, tid in LANE_ALIASES:
-                if alias in subj:
-                    return tid
+            try:
+                named = resolve_lane(subj)
+            except LaneIdentityError:
+                return None
+            if named is not None:
+                return named.thread
     return None
 
 
@@ -1742,7 +1750,11 @@ def lane_prompt(thread, parsed):
                  "file": None,
                  "lane": _lane_name(thread),
                  "source": "dispatch"}, True)
-    return standing_prompts.resolve(runtime_root(), _lane_name(thread)), True
+    # The registry file is named by the manifest's stem, not by slugging the
+    # display name: "Workspace Audit" registers as audit-workspace.md, and
+    # slugging the label parked the lane as unregistered (#971 review).
+    return standing_prompts.resolve(runtime_root(), _lane_name(thread),
+                                    stem=_registry_stem_for(thread)), True
 
 
 REFUSAL_FILED = "refused-{}.json"
@@ -3141,6 +3153,13 @@ def refusal_reason(comment, *, now=None):
             return "no-instruction"
         if designated_text(body, instruction) is None:
             return "no-designation"
+        # Keep the typed reason: a duty whose instruction line names two lanes
+        # is parked as ambiguous, not lumped in with a duty naming none.
+        line = (body[instruction.end():].splitlines() or [""])[0]
+        try:
+            resolve_lane(line)
+        except LaneIdentityError:
+            return "ambiguous-lane"
         return "no-lane"
     if not restart_dispatch(body):
         return "banner-names-no-restart"

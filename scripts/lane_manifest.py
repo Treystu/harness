@@ -195,20 +195,29 @@ def lanes_named(text):
     """Every distinct row a body names, in order of first appearance.
 
     Stems are matched as ``<stem>.md`` and aliases as whole words, which is the
-    same shape the watch has always used for both.
+    same shape the watch has always used for both. Where one name lies wholly
+    inside another - "scmessenger" inside "scmessenger audit" - only the longer
+    name counts: the shorter one is part of the longer lane's own name, not a
+    second lane, and reading it as one made a single-lane duty look ambiguous.
     """
     body = str(text or "")
-    found = []
+    spans = []
     for lane in LANES:
-        position = None
         if lane.stem:
             match = re.search(rf"\b{re.escape(lane.stem)}\.md\b", body, re.I)
-            position = match.start() if match else None
-        if position is None and lane.alias:
+            if match:
+                spans.append((match.start(), match.end(), lane))
+        if lane.alias:
             match = re.search(rf"\b{re.escape(lane.alias)}\b", body, re.I)
-            position = match.start() if match else None
-        if position is not None:
-            found.append((position, lane))
+            if match:
+                spans.append((match.start(), match.end(), lane))
+    found = []
+    for start, end, lane in spans:
+        contained = any(other[0] <= start and end <= other[1]
+                        and (other[1] - other[0]) > (end - start)
+                        for other in spans)
+        if not contained:
+            found.append((start, lane))
     found.sort(key=lambda item: item[0])
     seen, ordered = set(), []
     for _, lane in found:
@@ -216,6 +225,29 @@ def lanes_named(text):
             seen.add(lane.key)
             ordered.append(lane)
     return tuple(ordered)
+
+
+def registry_stem_for(reference):
+    """The registry filename stem a lane reference resolves to, or "".
+
+    A thread id and a lane name are both accepted, because the runtime asks for
+    a prompt with whichever of the two it holds. The stem is what the registry
+    file is called, and it is NOT always the name slugged: "Workspace Audit"
+    registers as ``audit-workspace.md``, and "Driver Manager Unification
+    Commission" as ``driver-manager-unification.md``. Sluqging the display name
+    instead made those lanes park as no-prompt-registered while their prompts
+    sat in the registry.
+    """
+    text = str(reference or "").strip().strip("`")
+    if not text:
+        return ""
+    for lookup in (lane_for_thread, lane_for_name):
+        try:
+            row = lookup(text)
+        except LaneIdentityError:
+            continue
+        return row.stem
+    return ""
 
 
 def resolve(text):

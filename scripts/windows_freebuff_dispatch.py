@@ -25,7 +25,7 @@ from driver_core.jev_client import SYSTEM_ONE_URL
 from driver_core.observation import GUI, Target
 
 from .lane_manifest import (
-    CONTINUATION, LANE_BY_KEY, LaneIdentityError, lanes_named, resolve as resolve_lane,
+    CONTINUATION, LANE_BY_KEY,
     burn_sessions as _burn_sessions, lane_markers as _lane_markers,
     pinned_uuids as _pinned_uuids, project_of as _project_of,
     session_titles as _session_titles, sessions as _sessions,
@@ -4526,7 +4526,8 @@ class Dispatch:
             self.yes("verify-disk-audit-tab", frame,
                      "Does the selected dark tab show the word 'Disk'?",
                      region=(1436, 0, 1551, 60))
-            self.require_cached_session("verify-disk-audit-id", b"f90f01e9-128f-497b-b64f-2662ee4051e0")
+            self.require_cached_session("verify-disk-audit-id",
+                                        PINNED_UUIDS[DISK_THREAD].encode())
             return
         region = LANE_NAV
         if self.scoped_input:
@@ -4539,7 +4540,7 @@ class Dispatch:
                 raise RuntimeError("the OCR Lane 1 row has no verified selection highlight")
             self.audit.append("verification", step_id="lane1-selection-highlight", samples=samples)
             region = (box[0] - 6, box[1] - 5, box[2] + 6, box[3] + 5)
-            self.require_cached_session("verify-lane1-id", b"315608d2-1531-456b-918a-f7e97db56496")
+            self.require_cached_session("verify-lane1-id", PINNED_UUIDS[THREAD].encode())
             self.yes("verify-lane1", frame, "Does the printed text read 'Lane 1'?", region=region)
             return
         self.yes("verify-lane1", frame,
@@ -5641,7 +5642,7 @@ class Dispatch:
         if not self.selected_label_matches(wait=3):
             raise RuntimeError("the vision-seat row was not visibly selected")
         self.require_cached_session("verify-vision-seat-cached-id",
-                                    b"6d39cf4f-2469-4f47-8cf0-3948309f5f2b")
+                                    PINNED_UUIDS[VISION_THREAD].encode())
         for attempt in range(6):
             frame = self.frame(f"vision-seat-work-{attempt}")
             lines = self.read_lines(f"vision-seat-work-{attempt}", frame, (630, 350, 1550, 750))

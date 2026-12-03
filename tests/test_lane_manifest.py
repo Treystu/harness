@@ -186,6 +186,51 @@ class TypedRefusalTests(unittest.TestCase):
                          dispatch.COMMISSION_THREAD)
         self.assertIsNone(manifest.resolve("deliver the weekly summary"))
 
+    def test_a_name_inside_a_longer_name_is_not_a_second_lane(self):
+        # "SCMessenger Audit Lane" contains both "scmessenger audit" and
+        # "scmessenger". The longer name is the lane that was named (#971
+        # review): reading the fragment as a second lane made the duty
+        # unclaimable instead of ambiguous.
+        resolved = manifest.resolve("deliver to SCMessenger Audit Lane, verbatim")
+        self.assertIsNotNone(resolved)
+        self.assertEqual(resolved.key, "scmessenger-audit")
+        self.assertEqual(manifest.resolve("deliver to scmessenger").key, "scm-lane-a")
+
+    def test_the_registry_stem_is_the_file_not_the_slugged_label(self):
+        # The registry file is named by the manifest's stem. Slugging the label
+        # parked lanes whose file has a different name (#971 review, P1).
+        self.assertEqual(manifest.registry_stem_for("Workspace Audit"), "audit-workspace")
+        self.assertEqual(manifest.registry_stem_for("742ec55d"), "audit-workspace")
+        self.assertEqual(manifest.registry_stem_for("Driver Manager Unification Commission"),
+                         "driver-manager-unification")
+        self.assertEqual(manifest.registry_stem_for("Carrier Census Verification Mission"),
+                         "lane-2")
+        self.assertEqual(manifest.registry_stem_for("nobody"), "")
+
+    def test_a_prompt_resolves_by_its_registered_stem(self):
+        import tempfile
+        from scripts import standing_prompts
+
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home) / "registry" / "standing-prompts"
+            root.mkdir(parents=True)
+            (root / "audit-workspace.md").write_bytes(b"audit the workspace\n")
+            # Without the stem, the label slugs to workspace-audit.md, which is
+            # not registered - the P1 the review caught.
+            with self.assertRaises(standing_prompts.PromptMissing):
+                standing_prompts.resolve(Path(home), "Workspace Audit")
+            got = standing_prompts.resolve(Path(home), "Workspace Audit",
+                                           stem=manifest.registry_stem_for("Workspace Audit"))
+            self.assertEqual(got["slug"], "audit-workspace")
+            self.assertEqual(got["text"], "audit the workspace\n")
+
+    def test_the_body_paths_refuse_an_ambiguous_banner(self):
+        # The banner/``Lane:`` path must not bind the earliest alias either.
+        self.assertEqual(watch._lane_thread_from_dispatch("Lane: scmessenger audit"),
+                         "0319b9f6")
+        self.assertIsNone(watch._lane_thread_from_dispatch(
+            "Lane: lane 1 and lane 2"))
+
     def test_the_watch_refuses_an_ambiguous_instruction_line(self):
         # The duty parser must park a two-lane line, not deliver to the first row
         # its tables happen to contain.
