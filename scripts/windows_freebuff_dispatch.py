@@ -1802,6 +1802,45 @@ def verify_send_receipt(record, *, pin, thread, prompt_sha256):
     return True, ""
 
 
+def delivery_proof(output, *, pin, thread, prompt_sha256=None):
+    """Prove a delivery from the act's own receipt, never a control-row read.
+
+    Item-12: the receipt is written by the send itself
+    (``record_send_receipt``), so it exists exactly when the act ran, and it
+    stamps the pin, the thread and the approved prompt's digest. A surface that
+    cannot be read - an ad card or a resume toast across the composer band, or a
+    control row that cannot be attributed to the input - therefore never decides
+    whether a delivery happened: the receipt does.
+
+    Returns ``(ok, source, reason)``. A delivery whose receipt is missing,
+    unreadable, or stamped for another act is not proven and is refused by
+    name. When the executing bytes carry no pin (a launch dispatch, by design -
+    see ``record_send_receipt``) the receipt's presence proves the act and the
+    result is recorded unstamped: the pin rule applies only where there is a
+    pin to check.
+    """
+    path = Path(output) / f"{SEND_RECEIPT_PREFIX}{thread}.json"
+    if not path.is_file():
+        return False, "", (f"delivery-receipt-missing: no {path.name} beside the "
+                            "frames; a delivery is never counted on an unreadable surface")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return False, "", f"delivery-receipt-unreadable: {error}"
+    if not str(pin or ""):
+        return True, "send-receipt-unstamped", ""
+    if prompt_sha256 is None:
+        # The caller carries no approved digest of its own: the receipt must
+        # then at least stamp one, and the pin and thread are still checked
+        # against the live pin below.
+        prompt_sha256 = str(record.get("prompt_sha256") or "")
+    ok, why = verify_send_receipt(record, pin=pin, thread=thread,
+                                   prompt_sha256=prompt_sha256)
+    if ok:
+        return True, "send-receipt", ""
+    return False, "", why
+
+
 class UIUnreadable(RuntimeError):
     """The surface could not be verified; terminal, and never a retry.
 
@@ -6133,7 +6172,32 @@ class Dispatch:
                           region=list(region), source="the composer's control row")
         return region
 
-    def verify_draft(self, frame):
+    def verify_draft(self, frame, *, receipt_backed=None):
+        """Read the staged draft back, receipt-backing the send phase.
+
+        Item-12: in the send (and deliver) phase the act's receipt - not this
+        read - proves the delivery, so an unreadable band is recorded and the
+        send proceeds to write its receipt. Outside the send phase the read is
+        still the gate: a draft that cannot be read back before the send it was
+        staged for is refused by name, never inferred.
+        """
+        if receipt_backed is None:
+            receipt_backed = getattr(self, "phase", None) in {"send", "deliver"}
+        try:
+            return self._read_staged_text(frame)
+        except (LaneTurnBoundary, Deferred, RendererLost):
+            raise
+        except (UIUnreadable, RuntimeError) as error:
+            if not receipt_backed:
+                raise
+            self.draft_readback = str(error)[:200]
+            self.audit.append("verification", step_id="verify-staged-text-unreadable",
+                              receipt_backed=True, target=self.thread,
+                              reason=self.draft_readback,
+                              source="item-12: the act's receipt proves the send")
+            return frame
+
+    def _read_staged_text(self, frame):
         pointer = self.text == DISK_POINTER
         region = (644, 949, 1528, 1039) if pointer else (640, 925, 1540, 1045)
         if not pointer:
@@ -6547,6 +6611,16 @@ class Dispatch:
                        "evidence": self.output.name}, handle)
         self.act(f"{operation}-once", SEND, params)
         self.post_send = True
+        # Item-12: the act's own receipt is the delivery proof. It is read
+        # once, here, beside the act that wrote it - never inferred later from
+        # a surface this dispatch may no longer be able to read.
+        self.delivery_receipt = delivery_proof(
+            self.output, pin=live_pin(), thread=self.thread,
+            prompt_sha256=hashlib.sha256(self.text.encode("utf-8")).hexdigest())
+        self.audit.append("verification", step_id="delivery-receipt",
+                          ok=self.delivery_receipt[0],
+                          source=self.delivery_receipt[1], target=self.thread,
+                          reason=str(self.delivery_receipt[2])[:200])
         if pointer:
             time.sleep(2)
             response_frame = self.frame("disk-steering-response")
@@ -6578,8 +6652,19 @@ class Dispatch:
                               working_seconds=working_seconds)
             print("Platform state: running")
             return
+        if getattr(self, "delivery_receipt", (False, "", ""))[0]:
+            # Item-12: the running-turn cue only corroborates. The receipt
+            # proves the act, so a delivered send is never parked on a surface
+            # that never happened to show the turn.
+            self.audit.append("verification", step_id="delivery-proven-by-receipt",
+                              ok=True, source=self.delivery_receipt[1],
+                              target=self.thread)
+            print(f"Platform state: delivered (receipt {self.delivery_receipt[1]})")
+            return
         print("Platform state: refused: the composer never offered to queue a running turn")
-        raise RuntimeError("one send dispatched; the composer never offered to queue a running turn")
+        raise RuntimeError(self.delivery_receipt[2] or
+                            "one send dispatched; the composer never offered to queue a "
+                            "running turn")
 
     def platform_refusal_notice(self, step, frame):
         """Return a named refusal/expiry string if FreeBuff displayed one after send."""

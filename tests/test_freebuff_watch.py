@@ -37,6 +37,26 @@ from scripts import windows_freebuff_t4 as census
 from scripts import windows_freebuff_watch as watch
 from scripts.windows_freebuff_dispatch import Dispatch
 
+
+def write_phase_send_receipt(command):
+    """The phase child writes its own send receipt beside its frames (item-12).
+
+    The runner refuses a send phase that returns success without a stamped
+    receipt, so a fake child writes exactly what the real one writes:
+    ``send-receipt-<thread>.json`` in its own evidence directory.
+    """
+    if "-Evidence" not in command or "-Thread" not in command:
+        return
+    evidence = Path(command[command.index("-Evidence") + 1])
+    thread = command[command.index("-Thread") + 1]
+    if evidence.name not in {"send", "deliver"}:
+        return
+    record = dispatch.send_receipt(thread=thread, pin=dispatch.live_pin(),
+                                    prompt_sha256="", channel="arrow")
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / f"send-receipt-{thread}.json").write_text(
+        json.dumps(record), encoding="utf-8")
+
 #: The real item-13 verifier, before the module-level stub replaces it for the
 #: claim-flow fixtures whose fake ledger carries no pinned receipt.
 _REAL_VERIFY = watch.claim_receipt.verify
@@ -2785,9 +2805,15 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
             prompt.write_bytes(b"registered steer\n")
             fake = Mock(returncode=0)
             fake.communicate.return_value = ("", "")
-            with patch.object(runner.subprocess, "Popen", return_value=fake) as popen:
+
+            def popen(command, **kwargs):
+                write_phase_send_receipt(command)
+                return fake
+
+            with patch.object(runner.subprocess, "Popen", side_effect=popen) as popen_mock:
                 self.assertTrue(runner.run_phases(output, watch.THREAD, audit, ("send",),
                                                   standing=True, text_file=prompt))
+            popen = popen_mock
             command = popen.call_args.args[0]
             self.assertIn("-TextFile", command)
             self.assertEqual(command[command.index("-TextFile") + 1], str(prompt))
@@ -3543,7 +3569,13 @@ class RunnerPhaseCommandTests(unittest.TestCase):
             text.write_bytes("fix the flaky test".encode("utf-8"))
             process = Mock(returncode=0)
             process.communicate.return_value = ("", "")
-            with patch.object(runner.subprocess, "Popen", return_value=process) as popen:
+
+            def popen_child(command, **kwargs):
+                write_phase_send_receipt(command)
+                return process
+
+            with patch.object(runner.subprocess, "Popen",
+                              side_effect=popen_child) as popen:
                 runner.run_phases(Path(tmp), "2ae32937", Mock(), ("send",),
                                   standing=True, text_file=text)
         command = popen.call_args.args[0]

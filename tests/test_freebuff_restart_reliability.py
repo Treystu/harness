@@ -31,6 +31,26 @@ from scripts import windows_freebuff_runner as runner
 from scripts import windows_freebuff_watch as watch
 
 
+def write_phase_send_receipt(command):
+    """The phase child writes its own send receipt beside its frames (item-12).
+
+    The runner refuses a send phase that returns success without a stamped
+    receipt, so a fake child writes exactly what the real one writes:
+    ``send-receipt-<thread>.json`` in its own evidence directory.
+    """
+    if "-Evidence" not in command or "-Thread" not in command:
+        return
+    evidence = Path(command[command.index("-Evidence") + 1])
+    thread = command[command.index("-Thread") + 1]
+    if evidence.name not in {"send", "deliver"}:
+        return
+    record = dispatch.send_receipt(thread=thread, pin=dispatch.live_pin(),
+                                    prompt_sha256="", channel="arrow")
+    evidence.mkdir(parents=True, exist_ok=True)
+    (evidence / f"send-receipt-{thread}.json").write_text(
+        json.dumps(record), encoding="utf-8")
+
+
 class _FakeProcess:
     pid = 4242
     returncode = 0
@@ -63,6 +83,7 @@ class ForeignCwdModulePathTests(unittest.TestCase):
         class _Capturing(_FakeProcess):
             def __init__(self, *args, **kwargs):
                 captured.update(kwargs)
+                write_phase_send_receipt(args[0])
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(runner.subprocess, "Popen", _Capturing):
