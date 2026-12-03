@@ -78,8 +78,15 @@ def is_test_row(fact) -> bool:
         parts = [p for p in re.split(r"[\\/]+", form) if p]
         if any(_TEMP_COMPONENT_RE.match(part) for part in parts):
             return True
+        # Only absolute paths can be "under" a temp root. Resolving a
+        # relative value (a bare site name, or a path written relative to the
+        # caller's cwd) against the current working directory is what made a
+        # repo checked out under the temp root read as test data (#656).
+        expanded = os.path.expanduser(form)
+        if not os.path.isabs(expanded):
+            continue
         try:
-            resolved = os.path.normcase(os.path.abspath(os.path.expanduser(form)))
+            resolved = os.path.normcase(os.path.abspath(expanded))
         except (OSError, ValueError):
             continue
         for root in roots:
