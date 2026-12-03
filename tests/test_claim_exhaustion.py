@@ -21,11 +21,9 @@ These tests pin the wire-up: a failed park counts, the cap holds the duty
 terminally, an exhausted duty is refused by name, and a duty that is not
 exhausted still claims and delivers exactly as before.
 """
-import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 from scripts import driver_state_store as state_store
 from scripts import windows_freebuff_watch as watch
