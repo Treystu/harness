@@ -289,4 +289,18 @@ class TransportEdgeCaseTests(unittest.TestCase):
             self.assertEqual(raised.exception.http_status, 500)
             self.assertEqual(raised.exception.status, "http_error")
         finally:
-            urllib.response.addinfourl.close(error)
+            # Release the stream without going through the rigged override, and
+            # portably: ``addinfourl.close`` is not the same operation on every
+            # CPython. 3.14's addbase wraps an empty BytesIO in tempfile's
+            # closer, whose collector warns "Implicitly cleaning up <HTTPError
+            # 500>" unless it is closed (the audit's R13 leg); 3.9's addbase
+            # keeps fp None and never initialises that closer, so close() there
+            # raises KeyError 'file' from tempfile's __getattr__ (measured on the
+            # py3.9 leg at 9206fd4b, gate note c.7374204503). Closing the stream
+            # and marking the closer closed does both jobs on both versions.
+            stream = getattr(error, "fp", None)
+            if stream is not None:
+                stream.close()
+            closer = error.__dict__.get("_closer")
+            if closer is not None:
+                closer.close_called = True
