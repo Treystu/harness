@@ -105,7 +105,7 @@ class ReanchorComposerTest(unittest.TestCase):
         try:
             from PIL import Image
         except ImportError:  # pragma: no cover - PIL ships with the driver
-            self.skipTest("PIL is not installed")
+            self.skipTest("deps: PIL is not installed")
 
         same = Image.new("RGB", (12, 12), (30, 30, 30))
         changed = Image.new("RGB", (12, 12), (30, 30, 30))
