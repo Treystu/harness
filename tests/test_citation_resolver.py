@@ -267,13 +267,26 @@ class TransportEdgeCaseTests(unittest.TestCase):
 
     def test_a_stream_less_error_object_does_not_mask_the_failure(self):
         import urllib.error
+        import urllib.response
 
         class _Unclosable(urllib.error.HTTPError):
             def close(self):
                 raise RuntimeError("no stream to close")
 
-        with self.assertRaises(ResolverTransportError) as raised:
-            self._fetch_with(_Unclosable(
-                "http://registry.test", 500, "Server Error", {}, None))
-        self.assertEqual(raised.exception.http_status, 500)
-        self.assertEqual(raised.exception.status, "http_error")
+        error = _Unclosable("http://registry.test", 500, "Server Error", {}, None)
+        # ``close`` is rigged to raise, so nothing in the code under test can
+        # release this error's stream - and constructing an HTTPError already
+        # gives it one. Left to the collector it warns "Implicitly cleaning up
+        # <HTTPError 500>" (a ResourceWarning) while later tests run, which is
+        # what reddened the audit's R13 leg: that leg runs the suite under
+        # ``-W error::ResourceWarning`` and fails on the signature (measured
+        # 2026-12-03 on PR #971; reproduced by running this module alone under
+        # the same flag). The base close releases the stream without going
+        # through the override the test is exercising.
+        try:
+            with self.assertRaises(ResolverTransportError) as raised:
+                self._fetch_with(error)
+            self.assertEqual(raised.exception.http_status, 500)
+            self.assertEqual(raised.exception.status, "http_error")
+        finally:
+            urllib.response.addinfourl.close(error)
