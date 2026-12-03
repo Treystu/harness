@@ -3691,16 +3691,19 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     return False
 
 
-def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=()):
+def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=(),
+                            attempted=None):
     """One sweep per tick; supersession filings are batched on the way out (G5)."""
     try:
         return _poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed,
-                                       cancelled=cancelled, retired=retired)
+                                       cancelled=cancelled, retired=retired,
+                                       attempted=attempted)
     finally:
         file_supersession_batch()
 
 
-def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=()):
+def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=(),
+                             attempted=None):
     """Poll the live queue for new owner-approved dispatches; execute at most one.
 
     ``unclaimed`` is an optional sink: a dispatch-shaped owner comment that the
@@ -3798,6 +3801,15 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
         thread = parsed["thread"]
         item = f"dyn-{cid}-{thread}"
         claim = f"claim-{item}.json"
+        if attempted is not None and item in attempted:
+            # A duty this tick has already attempted is not attempted again
+            # inside it. Measured 2026-12-03 (dyn-7305558847-918dad1a): a park
+            # releases the claim, so the same duty was re-claimed in the same
+            # tick (claims 19:49:01 and 20:01:33) and the tick then died on its
+            # 1020 s envelope at burn-drain-1 - every duty filed after it waited
+            # for a tick that never reached it. A park is a verdict for this
+            # cycle; the next tick may re-arm it.
+            continue
         if claim_settled(known, item):
             # At-most-once stands: a claimed or parked dispatch is never re-run by this
             # watch. Product Jev escalated the one-shot auto-retry draft
@@ -3842,6 +3854,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # nothing, and file no duplicate verdict.
             continue
         claimable += 1
+        if attempted is not None:
+            attempted.add(item)
         LAST_SCAN["claimable"] = claimable
         guard_approval()
         if parsed["kind"] == "antigravity-park":
@@ -4254,6 +4268,10 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
 
 
 def run_burn(receipts, known, cancelled=(), retired=()):
+    #: Duties already attempted by THIS tick; a park inside a tick is not a
+    #: re-claim inside the same tick (measured 2026-12-03, envelope burned on one
+    #: duty claimed twice while newer orders waited).
+    attempted = set()
     source = receipts[BURN_QUEUE]
     end = datetime.fromisoformat(source["created_at"]) + timedelta(hours=3)
     if datetime.now(timezone.utc) >= end:
@@ -4276,7 +4294,8 @@ def run_burn(receipts, known, cancelled=(), retired=()):
             unclaimed.clear()
             try:
                 claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed,
-                                                  cancelled=cancelled, retired=retired)
+                                                  cancelled=cancelled, retired=retired,
+                                                  attempted=attempted)
             except Exception as error:
                 report_claim_fault(known, error)
                 return
