@@ -65,6 +65,13 @@ class _HeldSurface(dispatch.Dispatch):
     def scroll_by(self, step, frame, point, delta):
         return dispatch.Dispatch.scroll_by(self, step, frame, point, delta)
 
+    def open_tab_matches(self, step="open-tab"):
+        # The surface this double imitates answers its selection probe and its
+        # open-title probe; a desktop that lost the foreground can answer
+        # neither, and must still raise ForegroundLost rather than a refusal
+        # about the lane.
+        return False
+
 
 class _Frame:
     size = (1800, 1131)
