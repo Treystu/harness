@@ -326,6 +326,14 @@ UI_MIN_STABLE_READS = 2
 QUEUE_PLACEHOLDER = "Type a message — added to the queue"
 QUEUE_REGION = (644, 947, 1250, 1020)
 SIDEBAR = (88, 225, 390, 1060)
+# The app's new-chat page, i.e. its own statement that the session is gone.
+# Measured 2026-12-03 on the canary window (1800x1131) whose lane was open:
+# only the greeting may stand as reload evidence. The composer's placeholder
+# sits inside the prompt line band (y 971-1018 on this geometry) and is drawn
+# on every healthy window before a draft is staged, so reading it declared a
+# reload on a lane that was open, selected and on screen.
+RELOAD_GREETING = "What can I help build?"
+RELOAD_GREETING_REGION = (700, 280, 1460, 430)
 # The dialog panel only covers its own rows; a taller region picks up the
 # transcript behind it (measured: prose lines censused as search results).
 SEARCH_RESULTS = (546, 232, 1300, 470)
@@ -3260,16 +3268,30 @@ class Dispatch:
         blank "What can I help build?" page - the draft vanishes, the sidebar
         censuses empty, and the accessibility tree goes quiet. That greeting is
         the app stating its own state, so it is the detector.
+
+        Measured 2026-12-03 (dyn-7266893401-315608d2, attempt 18:43:17Z,
+        ``prepare-reload-detect.png``): the probe used to read the composer's
+        own placeholder in (640, 930)-(1300, 1000) as a second reload signal.
+        This window draws its prompt line at y 971-1018, so the placeholder sat
+        inside that crop and an EMPTY composer - the state every prepare is in
+        before the draft is staged - read as "the renderer reloaded". The frame
+        it declared reloaded carried the lane's own chat tab, its highlighted
+        sidebar row and its whole conversation on screen; the driver then went
+        to re-open an open lane, could not prove the click, and refused
+        delivery as "prepare: the app reloaded and 'Lane 1' could not be
+        re-opened from the project session list".
+
+        The placeholder is not evidence of a reload on any geometry: the app
+        draws it on every healthy window before a draft exists, and a draft is
+        what hides it. Only the greeting page is the app stating that it threw
+        the session away, so only the greeting is read.
         """
-        for step, label, region in (("reload-greeting", "What can I help build?",
-                                     (700, 280, 1460, 430)),
-                                    ("reload-composer", "Ask Freebuff... Use / for commands",
-                                     (640, 930, 1300, 1000))):
-            lines = self.read_lines(step, frame, region)
-            reading = self._norm(" ".join(lines))
-            if reading and self._norm(label) in reading:
-                self.audit.append("extraction", step_id=f"{step}-reading", text=reading[:160])
-                return True
+        lines = self.read_lines("reload-greeting", frame, RELOAD_GREETING_REGION)
+        reading = self._norm(" ".join(lines))
+        if reading and self._norm(RELOAD_GREETING) in reading:
+            self.audit.append("extraction", step_id="reload-greeting-reading",
+                              text=reading[:160])
+            return True
         return False
 
     def stable_window(self, step, seconds=25, attempts=12):
@@ -3312,6 +3334,22 @@ class Dispatch:
         self.audit.append("escalation", step_id=f"{step}-reload",
                           reason="the renderer reloaded onto a new chat; re-establishing the lane")
         self.stable_window(f"{step}-reload-stable")
+        # A greeting page can be drawn while the app is still on the lane it was
+        # told to open (measured 2026-12-03: the reopen walked the list, clicked
+        # `Lane 1`, and could not prove a selection on a session that was already
+        # the open one, because this theme paints no selection band the probe can
+        # read). The transcript pane's own title is the stronger proof, so it is
+        # asked first: a lane that is already open needs re-anchoring, not a new
+        # pick that cannot be proven.
+        if self.open_tab_matches(f"{step}-reload-open-tab"):
+            self.audit.append("verification", step_id=f"{step}-reload-already-open",
+                              label=self.label)
+            self.recovering = True
+            try:
+                self.prepare_draft()
+            finally:
+                self.recovering = False
+            return True
         allowed = self.allow_navigation
         self.allow_navigation = True
         try:
