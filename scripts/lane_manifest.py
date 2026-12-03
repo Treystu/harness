@@ -1,0 +1,258 @@
+"""One lane-identity table for the driver, imported by both of its consumers.
+
+#960 asks for one checked table of project, exact full thread UUID, display
+name, registry filename and prompt hash, and for dispatch parsing, session
+resolution, replacement binding and runtime installation to route through it.
+This module is that table. The dispatcher's five identity tables and the watch's
+two are DERIVED here, never restated: a row added or corrected in ``LANES`` is
+what both scripts see, so the two surfaces cannot drift apart.
+
+The prompt hash is deliberately not a column. The bytes of a standing prompt are
+hashed at delivery by ``scripts.standing_prompts`` and that digest travels with
+the delivery as its evidence; a digest copied into this table would be a second,
+silently stale copy of the same fact. The registry filename - the registration
+that makes a lane continuable at all - is ``Lane.stem``, and a row without one
+is a lane the driver can address but not continue.
+
+Three distinctions the old tables encoded only in comments are fields here:
+
+* ``app_title`` - the title the APP paints, where it differs from the label the
+  receipts use (Lane 2's row reads "Carrier Census Verifica-").
+* ``markers`` - transcript strings that identify a row whose painted name cannot
+  (BigEnergyCo keeps five sessions that all open with its name).
+* ``burn`` - the lane is one of the burn-down sessions the dispatcher's label map
+  carried.
+
+Ask (2) of #960 is the refusal: a lookup never guesses. ``lane_for_thread``
+rejects a thread that matches no row or only a prefix of one, and
+``lane_for_name`` rejects a name that matches more than one row. Ambiguity is a
+typed ``LaneIdentityError`` carrying its own reason, so a caller parks the duty
+by name instead of binding it to whichever row happened to sort first.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import re
+
+#: The continuation text every dispatch in this vocabulary delivers.
+CONTINUATION = "continue in full"
+
+
+class LaneIdentityError(RuntimeError):
+    """A lane reference that does not resolve to exactly one row.
+
+    ``reason`` is the name a caller parks or refuses with - ``unknown-lane``,
+    ``ambiguous-lane``, ``no-thread`` - so the failure is reportable without
+    parsing a message.
+    """
+
+    def __init__(self, reason, detail=""):
+        self.reason = reason
+        self.detail = detail
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One lane, as identity (never as liveness)."""
+
+    key: str
+    thread: str
+    project: str
+    label: str
+    uuid: str = ""
+    app_title: str = ""
+    stem: str = ""
+    alias: str = ""
+    alias_rank: int = 0
+    markers: tuple = field(default_factory=tuple)
+    burn: bool = False
+
+
+#: The table. Order is the order the dispatcher's SESSIONS has always listed
+#: lanes in: the named sessions first, then the burn-down sessions; merging and
+#: display both preserve it.
+LANES: tuple[Lane, ...] = (
+    Lane(key="lane-1", thread="315608d2", project="Harness", label="Lane 1",
+         uuid="315608d2-1531-456b-918a-f7e97db56496", stem="lane-1",
+         alias="lane 1", alias_rank=3),
+    Lane(key="disk-audit", thread="f90f01e9", project="GitHub", label="Disk Audit",
+         uuid="f90f01e9-128f-497b-b64f-2662ee4051e0", alias="disk audit", alias_rank=5),
+    # F-LANE-IDENTITY-01: the owner retitled 2ae32937's session to the Driver
+    # Manager work under DriverUnificationVerification. The title here is the
+    # owner-confirmed reading of that row; the picker still proves the app's own
+    # selection before prepare. It is NOT the Commission's session (next row).
+    Lane(key="scm-lane-a", thread="2ae32937", project="DriverUnificationVerification",
+         label="Driver Manager Unification", uuid="2ae32937-c991-4c33-87d4-68b8c956ba98",
+         stem="scm-lane-a", alias="scmessenger", alias_rank=2),
+    # Console title, measured 2026-12-02 (#295 c.7357126120). 2ae32937 resolves to
+    # SCMessenger's session, so the two rows must never share an entry.
+    Lane(key="driver-manager-unification", thread="680847c3",
+         project="DriverUnificationVerification",
+         label="Driver Manager Unification Commission",
+         uuid="680847c3-a620-41a4-8b91-da15bada8171", stem="driver-manager-unification"),
+    Lane(key="vision-driver", thread="6d39cf4f", project="GitHub",
+         label="Vision Driver Standup and Audit",
+         uuid="6d39cf4f-2469-4f47-8cf0-3948309f5f2b", alias="vision driver standup",
+         alias_rank=6),
+    Lane(key="bigenergyco", thread="0d7e2f37", project="BigEnergyCo",
+         label="BigEnergyCo Full Burndown", alias="bigenergyco", alias_rank=7,
+         markers=("466", "467"), burn=True),
+    Lane(key="kalshi", thread="7d4a9b14", project="Kalshi-Trader",
+         label="Kalshi Paper Burndown", alias="kalshi", alias_rank=9, burn=True),
+    # The app titled this row itself and there is no rename control, so a census
+    # can never find it by the dispatch's name: measure 2026-11-27 read it as
+    # "Carrier Census Verifica-" under the Harness heading. The label stays the
+    # name the dispatch and the receipts use.
+    Lane(key="lane-2", thread="9ecc3453", project="Harness", label="Lane 2",
+         app_title="Carrier Census Verification Mission", stem="lane-2",
+         alias="lane 2", alias_rank=4, burn=True),
+    Lane(key="harness-audit", thread="918dad1a", project="Harness",
+         label="Harness Audit Lane", alias="harness audit", alias_rank=8, burn=True),
+    Lane(key="scmessenger-audit", thread="0319b9f6", project="SCMessenger",
+         label="SCMessenger Audit Lane",
+         uuid="0319b9f6-d5da-4327-9632-296f7ab42adf",
+         alias="scmessenger audit", alias_rank=1, burn=True),
+    # Pinned 2026-11-24 23:38 HST by the read-only local lookup, after the
+    # corrected fleet order found CivicScope had no addressable identity at all.
+    Lane(key="civicscope", thread="46472fcc", project="civicscope(cloud)",
+         label="CivicScope", uuid="46472fcc-ca7e-469b-806a-1e05e5bb8d00",
+         alias="civicscope", alias_rank=10, burn=True),
+    Lane(key="agensi", thread="26646448", project="Agensi Skills Local",
+         label="Agensi Lane Queue Executi", alias="agensi", alias_rank=11, burn=True),
+)
+
+LANE_BY_KEY: dict[str, Lane] = {lane.key: lane for lane in LANES}
+LANE_BY_THREAD: dict[str, Lane] = {lane.thread: lane for lane in LANES}
+
+#: Registry files on ``main`` that carry no dispatch binding. They are listed
+#: rather than left implicit so that "not bound" is a decision a reviewer can
+#: read: a duty naming one of these resolves through filed session evidence, not
+#: through a stem, and an unregistered lane is still parked by name.
+#:
+#: Two of them, ``bigenergyco`` and ``bigenergyco-full-burndown``, both name the
+#: single lane ``0d7e2f37`` - the duplicate recorded at #960 c.7358436739. They
+#: are one lane with two prompt files, not two lanes: neither carries a stem, so
+#: neither binds a registry entry, and both resolve through the lane's alias to
+#: the same row. Collapsing them to one file is an owner naming decision and is
+#: carried as a named residual, never settled by deleting text here.
+UNBOUND_REGISTRY_FILES: tuple[str, ...] = (
+    "audit-workspace",
+    "bigenergyco-full-burndown",
+    "bigenergyco",
+    "driver-fixes-verify",
+    "harness-audit",
+    "scm-lane-b",
+)
+
+
+def lane_for_thread(thread):
+    """The row whose short thread id is exactly ``thread``, or a refusal.
+
+    A prefix is not an identity: ``315608`` is not Lane 1, and accepting it would
+    let a typo bind a duty to a lane nobody named.
+    """
+    short = str(thread or "").strip().strip("`").lower()
+    if not short:
+        raise LaneIdentityError("no-thread", "the lane reference carries no thread id")
+    row = LANE_BY_THREAD.get(short)
+    if row is not None:
+        return row
+    if re.fullmatch(r"[0-9a-f]{1,7}", short):
+        raise LaneIdentityError("unknown-lane", f"{short!r} is a prefix, not a pinned thread")
+    raise LaneIdentityError("unknown-lane", f"no row carries thread {short!r}")
+
+
+def lane_for_name(name):
+    """The single row a lane name/stem/alias/title refers to, or a refusal."""
+    wanted = str(name or "").strip().strip("`").lower()
+    if not wanted:
+        raise LaneIdentityError("unknown-lane", "the lane reference carries no name")
+    matches = [lane for lane in LANES
+               if wanted in (lane.key.lower(), lane.stem.lower(), lane.alias.lower(),
+                             lane.label.lower(), lane.app_title.lower())]
+    if not matches:
+        raise LaneIdentityError("unknown-lane", f"no row is named {name!r}")
+    if len(matches) > 1:
+        raise LaneIdentityError(
+            "ambiguous-lane",
+            f"{name!r} names {len(matches)} rows: "
+            + ", ".join(lane.key for lane in matches))
+    return matches[0]
+
+
+def lanes_named(text):
+    """Every distinct row a body names, in order of first appearance.
+
+    Stems are matched as ``<stem>.md`` and aliases as whole words, which is the
+    same shape the watch has always used for both.
+    """
+    body = str(text or "")
+    found = []
+    for lane in LANES:
+        position = None
+        if lane.stem:
+            match = re.search(rf"\b{re.escape(lane.stem)}\.md\b", body, re.I)
+            position = match.start() if match else None
+        if position is None and lane.alias:
+            match = re.search(rf"\b{re.escape(lane.alias)}\b", body, re.I)
+            position = match.start() if match else None
+        if position is not None:
+            found.append((position, lane))
+    found.sort(key=lambda item: item[0])
+    seen, ordered = set(), []
+    for _, lane in found:
+        if lane.key not in seen:
+            seen.add(lane.key)
+            ordered.append(lane)
+    return tuple(ordered)
+
+
+def resolve(text):
+    """The one row ``text`` names, ``None`` if it names none, refusal if several."""
+    named = lanes_named(text)
+    if not named:
+        return None
+    if len(named) > 1:
+        raise LaneIdentityError(
+            "ambiguous-lane",
+            "names more than one lane: " + ", ".join(lane.key for lane in named))
+    return named[0]
+
+
+# -- The derived tables. Each consumer imports what it always imported; the
+# -- values are computed from LANES so no row is written twice.
+
+def pinned_uuids():
+    return {lane.thread: lane.uuid for lane in LANES if lane.uuid}
+
+
+def project_of():
+    return {lane.thread: lane.project for lane in LANES if lane.project}
+
+
+def sessions():
+    return {lane.thread: (lane.label, CONTINUATION) for lane in LANES if lane.label}
+
+
+def session_titles():
+    return {lane.thread: lane.app_title for lane in LANES if lane.app_title}
+
+
+def lane_markers():
+    return {lane.thread: lane.markers for lane in LANES if lane.markers}
+
+
+def burn_sessions():
+    return {lane.thread: lane.label for lane in LANES if lane.burn}
+
+
+def registry_stems():
+    return {lane.stem: lane.thread for lane in LANES if lane.stem}
+
+
+def lane_aliases():
+    """``(alias, thread)`` in the order the watch has always tried them."""
+    return tuple((lane.alias, lane.thread)
+                 for lane in sorted(LANES, key=lambda row: row.alias_rank) if lane.alias)

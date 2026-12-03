@@ -26,6 +26,10 @@ from . import driver_runtime_home
 from . import driver_state_store
 from . import freebuff_queue
 from . import standing_prompts
+from .lane_manifest import (
+    LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
+    resolve as resolve_lane,
+)
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
     boot_marker, lookup_local_session_uuid,
@@ -1546,19 +1550,9 @@ def dynamic_phase_timeout(item):
     return 480 if item else 240
 
 
-LANE_ALIASES = (
-    ("scmessenger audit", "0319b9f6"),
-    ("scmessenger", SCM_THREAD),
-    ("lane 1", THREAD),
-    ("lane 2", "9ecc3453"),
-    ("disk audit", DISK_THREAD),
-    ("vision driver standup", VISION_THREAD),
-    ("bigenergyco", "0d7e2f37"),
-    ("harness audit", "918dad1a"),
-    ("kalshi", "7d4a9b14"),
-    ("civicscope", "46472fcc"),
-    ("agensi", "26646448"),
-)
+#: Ordered lane aliases, derived from the manifest. The order is each row's
+#: ``alias_rank``, which is the order this table has always been tried in.
+LANE_ALIASES = _lane_aliases()
 
 
 _STOP_EPISODE_LANE = (
@@ -2791,11 +2785,13 @@ LAUNCH_DUTY_BANNER = re.compile(
 #: filing claimable.
 LAUNCH_INSTRUCTION = re.compile(
     "^" + _MD_PREFIX + r"INSTRUCTION\s*:", re.I | re.M)
-#: Registry file stems that name a lane the watch can address.
-REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD,
-                  # The Commission's prompt had no stem binding at all, so a
-                  # duty naming it could only fall back to filed evidence.
-                  "driver-manager-unification": "680847c3"}
+#: Registry file stems that name a lane the watch can address, derived from the
+#: manifest both scripts read (#960 ask 2). The Commission's stem is in it: before
+#: #967 a duty naming that prompt had no stem binding at all and could only fall
+#: back to filed evidence. The registry files that deliberately have NO binding
+#: are named in ``lane_manifest.UNBOUND_REGISTRY_FILES``, so an unbound lane is a
+#: recorded decision rather than an omission nobody can see.
+REGISTRY_STEMS = _registry_stems()
 #: A revocation is a line that starts with the word, not any mention of the
 #: word anywhere in a body. LAUNCH-24-7 v2's own first line *describes* its
 #: revocation mechanism next to its own dispatch ID, so a body-wide test read
@@ -2840,12 +2836,15 @@ def _launch_duty_lane(body, instruction):
     """The lane a duty names on its instruction line, e.g. ``(lane-1.md)``."""
     tail = body[instruction.end():]
     line = tail.splitlines()[0] if tail.splitlines() else ""
-    for stem, thread in REGISTRY_STEMS.items():
-        if re.search(rf"\b{re.escape(stem)}\.md\b", line, re.I):
-            return thread
-    for alias, thread in LANE_ALIASES:
-        if re.search(rf"\b{re.escape(alias)}\b", line, re.I):
-            return thread
+    # One instruction line naming two lanes is a refusal, not a race between
+    # table orders (#960 ask 2): the duty is parked instead of being delivered
+    # to whichever row happened to sort first.
+    try:
+        named = resolve_lane(line)
+    except LaneIdentityError:
+        return None
+    if named is not None:
+        return named.thread
     if (thread := _lane_thread_from_dispatch(body)) is not None:
         return thread
     # The lane may be named only by the session evidence this runtime already
