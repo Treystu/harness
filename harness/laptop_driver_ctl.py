@@ -15,9 +15,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from . import osal
 from .errors import HarnessError
+
+from driver_core import admission as driver_admission
+from driver_core import control_authority
+from driver_core import process as driver_process
 
 WATCH_TASK_NAME = "HarnessLaptopDriverWatch"
 LEGACY_POPUP_TASK_NAME = "HarnessVisionWatch-7093801996"
@@ -966,7 +971,9 @@ def watch_dir() -> Path:
 
 
 def control_path() -> Path:
-    return watch_dir() / "control.json"
+    """Delegate to the one STOP-record resolver activation surfaces read."""
+    from driver_core.activation import control_path as activation_control_path
+    return activation_control_path()
 
 
 def status_path() -> Path:
@@ -1083,6 +1090,40 @@ def _log_tail(max_lines: int = 8) -> list[str]:
     return path.read_text(encoding="utf-8", errors="replace").splitlines()[-max_lines:]
 
 
+def _pid_alive(pid) -> bool:
+    """One probe for every surface: driver_core.process owns pid liveness."""
+    return osal.pid_alive(pid)
+
+
+#: The tick envelope the runner reads, for the stop path's "is this the live tick"
+#: test. A recorded tick older than this plus a margin is not the child a stop
+#: should terminate.
+_CTL_TICK_ENVELOPE_SECONDS = float(
+    os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1020") or 1020)
+
+
+def _tick_age_seconds(tick):
+    """How long ago the recorded tick started, or ``None`` when unreadable."""
+    raw = str((tick or {}).get("started_at") or "")
+    try:
+        started = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, (datetime.now(timezone.utc) - started).total_seconds())
+
+
+def _verify_stopped(pid, timeout=5.0):
+    """Wait up to ``timeout`` for ``pid`` to disappear; return (gone, waited)."""
+    if not pid:
+        return True, 0.0
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        if not osal.pid_alive(pid):
+            return True, time.monotonic() - started
+        time.sleep(0.1)
+    return not osal.pid_alive(pid), time.monotonic() - started
+
+
 def driver_watch_status() -> dict:
     """Return the combined local control, last tick, task, and log-tail state."""
     default_ctl = {
@@ -1099,8 +1140,18 @@ def driver_watch_status() -> dict:
     enabled = bool(ctl.get("enabled", False))
     paused = bool(ctl.get("paused", False))
     effective = "stopped" if not enabled else ("paused" if paused else (tick.get("state") or "running"))
+    tick_state = str(tick.get("state") or "")
+    running_record = tick_state in ("running_tick", "running") and tick.get("exit_code") is None
+    tick_alive = _pid_alive(tick.get("pid")) if (running_record and tick.get("pid")) else None
+    tick_dead = tick_alive is False
+    if enabled and tick_dead:
+        # A dead pid with a running record is not health: name it, never report it.
+        effective = "tick-died"
     return {
         "state": effective,
+        "tick_alive": tick_alive,
+        "status_detail": (f"the last tick recorded pid {tick.get('pid')} but that process is gone"
+                          if tick_dead else ""),
         "enabled": enabled,
         "paused": paused,
         "driver_root": ctl.get("driver_root", DEFAULT_DRIVER_ROOT),
@@ -1119,11 +1170,26 @@ def driver_watch_status() -> dict:
         "dispatch_issue": int(dispatch_issue(ctl)),
         "last_error": tick.get("last_error") or "",
         "control_file": str(control_path()),
+        "stop_authority": control_authority.stop_authority(ctl),
+        "shas": _sha_report(tick),
         "log_tail": _log_tail(),
     }
 
 
-def driver_watch_control(action: str, *, driver_root: str | None = None, by: str = "harness-ctl") -> dict:
+def _sha_report(tick):
+    """Checkout, installed and executing SHAs, reported separately."""
+    runtime_home = str(tick.get("runtime_home") or "")
+    installed = ""
+    if runtime_home:
+        pin = _read_json(Path(runtime_home) / ".runtime-pin.json", {}) or {}
+        installed = str(pin.get("sha") or "")
+    executing = installed if (installed and tick.get("runtime_state") == "pinned") else ""
+    return driver_admission.sha_report(checkout=tick.get("head_sha") or "",
+                                       installed=installed, executing=executing)
+
+
+def driver_watch_control(action: str, *, driver_root: str | None = None, by: str = "harness-ctl",
+                         owner_authorized: bool = False) -> dict:
     """Apply one declared watch control action and return the updated status."""
     verb = str(action or "").strip().lower()
     if verb not in VALID_ACTIONS:
@@ -1141,19 +1207,56 @@ def driver_watch_control(action: str, *, driver_root: str | None = None, by: str
     })
     if driver_root:
         ctl["driver_root"] = driver_root
+    if verb in ("start", "resume", "run-once"):
+        # An owner STOP outranks every operator path (measured 2026-12-02: the CLI
+        # enabled at 19:49:24Z and an owner stop landed 74s later; nothing in the
+        # code stopped a later operator start from overriding it).
+        refusal = control_authority.start_refusal(ctl, owner_authorized=owner_authorized)
+        if refusal:
+            raise HarnessError(refusal)
     if verb in ("start", "resume"):
-        ctl["enabled"] = True
-        ctl["paused"] = False
+        ctl = control_authority.record_start(ctl, by=by, owner_authorized=owner_authorized)
     elif verb == "pause":
         ctl["paused"] = True
     elif verb == "stop":
-        ctl["enabled"] = False
-        ctl["paused"] = False
+        ctl = control_authority.record_stop(ctl, by=by)
     ctl["updated_at"] = _utc_now()
     ctl["updated_by"] = by
     _atomic_write_json(control_path(), ctl)
     _set_task_state(verb)
-    return driver_watch_status()
+    result = driver_watch_status()
+    if verb == "stop":
+        # STOPPED is a claim about the child, not about the task state: stop the
+        # recorded tick and verify it. A tick that started before the stop was
+        # still holding its lock when control.json said enabled=false (measured
+        # 2026-12-02: tick 19:49:29Z, stop 19:50:39Z), so disabling the task alone
+        # is not a stop. The pid is killed only when the tick record agrees it is
+        # the running tick: a reused pid is not ours to kill.
+        tick = _read_json(watch_dir() / "watch-tick.json", {}) or {}
+        pid = _read_json(status_path(), {}).get("pid") or tick.get("pid")
+        terminated = False
+        kill_refusal = ""
+        if pid and osal.pid_alive(pid):
+            age = _tick_age_seconds(tick)
+            if (tick.get("pid") == pid and tick.get("state") == "running"
+                    and age is not None and age <= _CTL_TICK_ENVELOPE_SECONDS + 300):
+                terminated = driver_process.terminate(pid, timeout=3.0)
+            else:
+                kill_refusal = (f"pid {pid} is alive but does not match the recorded tick "
+                                f"(tick pid={tick.get('pid')!r}, state={tick.get('state')!r}, "
+                                f"age={age!r}); refusing to kill it")
+        gone, waited = _verify_stopped(pid, timeout=5.0)
+        result["child_gone"] = gone
+        result["child_pid"] = pid
+        result["child_terminated"] = terminated
+        result["child_wait_seconds"] = round(waited, 2)
+        if kill_refusal:
+            result["child_kill_refusal"] = kill_refusal
+        if not gone:
+            result["state"] = "stop-pending"
+            result["status_detail"] = (f"the scheduled task is disabled but pid {pid} is still running; "
+                                       "STOPPED is not reported until it is gone")
+    return result
 
 
 def install_laptop_watch(
@@ -1211,11 +1314,19 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=(*VALID_ACTIONS, "install"), default="status", nargs="?")
     parser.add_argument("--driver-root", default=None, help="Checkout path carrying scripts/windows_freebuff_watch.py")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--owner", action="store_true",
+                        help="Owner authorization to start past an owner STOP")
     opts = parser.parse_args(argv)
-    if opts.action == "install":
-        result = install_laptop_watch(driver_root=opts.driver_root)
-    else:
-        result = driver_watch_control(opts.action, driver_root=opts.driver_root, by="cli")
+    try:
+        if opts.action == "install":
+            result = install_laptop_watch(driver_root=opts.driver_root)
+        else:
+            result = driver_watch_control(
+                opts.action, driver_root=opts.driver_root,
+                by="owner-cli" if opts.owner else "cli", owner_authorized=opts.owner)
+    except HarnessError as error:
+        print(f"refused: {error}")
+        return 2
     if opts.json:
         print(json.dumps(result, indent=2))
     else:

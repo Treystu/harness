@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -709,19 +710,31 @@ class FreebuffWatchTests(unittest.TestCase):
         """Cure for the 2026-11-25 silence: a pushed head whose remote-tracking
         ref lagged read as unpushed and every tick returned before its first
         checkpoint. A mismatch now fetches once and re-reads instead."""
-        with patch.object(watch, "_head_pair", side_effect=[
+        with patch.object(watch, "_pinned_head", return_value=None), \
+             patch.object(watch, "_head_reachable_from_origin_main", return_value=True), \
+             patch.object(watch, "_head_pair", side_effect=[
                 ("ok", "a" * 40, "b" * 40), ("ok", "a" * 40, "a" * 40)]), \
              patch.object(watch, "refresh_upstream", return_value=True) as fetch_mock:
             self.assertEqual(watch.worktree_head(refresh=True), "a" * 40)
         fetch_mock.assert_called_once()
-        with patch.object(watch, "_head_pair", return_value=("ok", "a" * 40, "b" * 40)), \
+        with patch.object(watch, "_pinned_head", return_value=None), \
+             patch.object(watch, "_head_reachable_from_origin_main", return_value=True), \
+             patch.object(watch, "_head_pair", return_value=("ok", "a" * 40, "b" * 40)), \
              patch.object(watch, "refresh_upstream", return_value=False):
             self.assertIsNone(watch.worktree_head(refresh=True))
 
     def test_a_refused_tick_files_the_reason_instead_of_going_silent(self):
         """13:11Z-15:06Z on 2026-11-25: ~55 ticks exited 0 writing no checkpoint
-        and no comment, which reads exactly like a tick that did its work."""
-        with patch.object(watch, "worktree_head", return_value=None), \
+        and no comment, which reads exactly like a tick that did its work.
+
+        The operator's own control.json is pinned open here: measured 2026-12-02,
+        the seat's control.json read enabled=false, main() returned at that gate,
+        and this test failed on the seat while passing on CI.
+        """
+        with patch.object(watch, "local_control_state",
+                          return_value={"enabled": True, "paused": False,
+                                        "cancelled_lanes": ()}), \
+             patch.object(watch, "worktree_head", return_value=None), \
              patch.object(watch, "head_refusal_detail",
                           return_value="HEAD deadbeef is not published at upstream cafe0000"), \
              patch.object(watch, "report_refusal") as refusal:
@@ -1842,6 +1855,11 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             watch._POLL_STATS["conditional_304s"] = 0
             try:
                 with patch.dict("os.environ", {
+                        # Isolate the R6 filing ledger too: under the coverage
+                        # battery sys.argv is not unittest, so an unisolated
+                        # test shares the live ledger and a prior run's id
+                        # suppresses this post.
+                        "HARNESS_DRIVER_WATCH_DIR": tmp,
                         "HARNESS_DRIVER_MONITOR_STATE": str(state_path),
                         # A unit test must never rotate or post on the real queue.
                         "HARNESS_FREEBUFF_QUEUE_STATE": str(Path(tmp) / "queue.json")}), \
@@ -2035,6 +2053,7 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
                     patch.object(watch, "checkpoint", Mock()), \
                     patch.object(watch, "issue_comment", side_effect=posted.append), \
                     patch.object(watch, "advance_cursor", Mock()), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     runtime_present():
                 result = watch.poll_dynamic_dispatches(known, now=now)
                 self.assertEqual(result, "deferred")
@@ -2857,6 +2876,9 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                  patch.object(watch, "read_checkpoint",
                               lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
                  patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                 patch.object(watch, "_claim_store",
+                              lambda: watch.driver_state_store.Store(
+                                  root=Path(tmp) / "claim-state", sha="0" * 40)), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
@@ -3845,6 +3867,10 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
             claimed.append(args)
             return True, "", False, object()
 
+        # The probe now refuses to activate while stopped/isolated, so a test that
+        # wants a clear foreground says so instead of relying on the probe taking
+        # the owner's focus (measured 2026-12-02 20:28:55Z: that reliance stole
+        # focus during this suite).
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
                     patch.object(watch, "api", return_value=[dispatch]), \
@@ -3854,6 +3880,7 @@ class ClaimBeforeDesktopIdleTests(unittest.TestCase):
                                  side_effect=lambda text: comments.append(text)), \
                     patch.object(watch, "execute", Mock()) as execute, \
                     patch.object(watch, "desktop_idle", return_value=False), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
                     patch.object(watch, "require_driver_runtime", Mock()), \
                     patch.object(watch, "lane_prompt", return_value=(
                         {"text": "continue in full", "sha256": "x", "file": "f",
@@ -3950,3 +3977,153 @@ class SensorHoldReleaseTests(unittest.TestCase):
         self.assertEqual(hold.get("fingerprint"), "ui-unreadable:control-row-unattributed")
         self.assertEqual(watch.sensor_hold_from_refusal("terminal HELD (bind:no session of record)"), {})
         self.assertEqual(watch.sensor_hold_from_refusal("a live claim held by another claimant"), {})
+
+
+class InterlockReleaseTests(unittest.TestCase):
+    """Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was written
+    at 12:57:56Z by the observe-running path (its body: "observe-running: driver
+    tree termination unverified") and never released, so every tick from 13:10:36Z
+    through 18:46:40Z refused with a message that named no file, and no verb
+    existed to write the release. The refusal has to name the stuck checkpoint and
+    the release that clears it, or the ledger only grows.
+    """
+
+    STUCK = "interlock-dyn-7270029324-f90f01e9.json"
+    STUCK_RELEASE = "interlock-released-dyn-7270029324-f90f01e9.json"
+
+    def test_the_stuck_interlock_is_named_with_its_release(self):
+        known = {self.STUCK, "desktop-interlock.json", "interlock-released-7111294374.json"}
+        self.assertEqual(watch.unreleased_interlocks(known), [self.STUCK])
+        detail = watch.interlock_refusal_detail(watch.unreleased_interlocks(known))
+        self.assertIn(self.STUCK, detail)
+        self.assertIn(self.STUCK_RELEASE, detail)
+
+    def test_a_released_pair_is_not_an_offender(self):
+        known = {"interlock-liveness-20261202-090152-0d7e2f37.json",
+                 "interlock-released-liveness-20261202-090152-0d7e2f37.json"}
+        self.assertEqual(watch.unreleased_interlocks(known), [])
+
+    def test_the_desktop_interlock_is_not_judged_by_the_pair_rule(self):
+        # desktop-interlock.json answers only to interlock-released-7111294374.json
+        # (its own rule in main), so the pair rule must leave it alone.
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}), [])
+
+    def test_release_writes_the_matching_checkpoint(self):
+        written = []
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append((name, event))):
+            release = watch.release_interlock(self.STUCK, "the action is over")
+        self.assertEqual(release, self.STUCK_RELEASE)
+        self.assertEqual(written[0][0], self.STUCK_RELEASE)
+        self.assertEqual(written[0][1]["interlock"], self.STUCK)
+        self.assertEqual(written[0][1]["state"], "released")
+
+    def test_release_refuses_a_checkpoint_that_is_not_in_the_ledger(self):
+        # A typo must not write a release that later reads as evidence. The read
+        # is the live ledger (_ledger_names), not the monitor cache: a lock
+        # written since the last cached read must still be releasable.
+        written = []
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append(name)):
+            with self.assertRaises(ValueError):
+                watch.release_interlock("interlock-dyn-7270029324-f90f01e0.json")
+        self.assertEqual(written, [])
+
+    def test_release_refuses_a_release_checkpoint(self):
+        with self.assertRaises(ValueError):
+            watch.release_interlock(self.STUCK_RELEASE)
+        with self.assertRaises(ValueError):
+            watch.release_interlock("hold-some-hold.json")
+
+    def test_cli_lists_and_releases_against_the_ledger(self):
+        with patch.object(watch, "checkpoints", lambda: {self.STUCK}), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(["--list-interlocks"]), 0)
+        printed.assert_called_once_with(self.STUCK)
+
+    def test_cli_release_writes_the_pair_and_prints_it(self):
+        written = []
+        with patch.object(watch, "_ledger_names", lambda: [self.STUCK]), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: written.append(name)), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(
+                ["--release-interlock", self.STUCK, "--reason", "action is over"]), 0)
+        self.assertEqual(written, [self.STUCK_RELEASE])
+        printed.assert_called_once_with(self.STUCK_RELEASE)
+
+    def test_cli_names_an_unreachable_ledger_instead_of_raising(self):
+        def boom():
+            raise RuntimeError("ledger unreachable")
+        with patch.object(watch, "_ledger_names", boom), \
+                patch("builtins.print") as printed:
+            self.assertEqual(watch._cli(["--release-interlock", self.STUCK]), 2)
+        self.assertIn("refused", printed.call_args.args[0])
+        self.assertIn("ledger unreachable", printed.call_args.args[0])
+
+
+class PinLandsOnMainTests(unittest.TestCase):
+    """Measured 2026-12-02: cutting a cure branch made HEAD its own upstream, so
+    ``worktree_head`` returned an unmerged commit (daefde35) and every claim would
+    have stamped a wrong pin. The R13 guard lived only on the adoption path.
+    """
+
+    HEAD = "a" * 40
+
+    def test_a_pushed_but_unmerged_head_is_refused(self):
+        with patch.object(watch, "_pinned_head", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=False):
+            self.assertIsNone(watch.worktree_head())
+
+    def test_a_landed_head_is_returned(self):
+        with patch.object(watch, "_pinned_head", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=True):
+            self.assertEqual(watch.worktree_head(), self.HEAD)
+
+    def test_the_refusal_names_origin_main(self):
+        with patch.object(watch, "_runtime_pin", return_value=None), \
+                patch.object(watch, "_head_pair", return_value=("ok", self.HEAD, self.HEAD)), \
+                patch.object(watch, "_head_reachable_from_origin_main", return_value=False):
+            detail = watch.head_refusal_detail()
+        self.assertIn("origin/main", detail)
+        self.assertIn(self.HEAD[:8], detail)
+
+
+class HeadReachabilityPredicateTests(unittest.TestCase):
+    """The predicate itself, against a real repository - not a patched answer.
+
+    Every PinLandsOnMainTests case patches the predicate, so this class is what
+    proves the subprocess test and the stale-ref fallback actually decide.
+    """
+
+    def _repo(self, tmp):
+        root = Path(tmp)
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=root, check=True,
+                                  capture_output=True, text=True)
+
+        git("init", "-q")
+        git("config", "user.email", "pin@example.com")
+        git("config", "user.name", "pin")
+        (root / "landed.txt").write_text("landed", encoding="utf-8")
+        git("add", "landed.txt")
+        git("commit", "-q", "-m", "landed")
+        landed = git("rev-parse", "HEAD").stdout.strip()
+        git("checkout", "-q", "-b", "cure")
+        (root / "cure.txt").write_text("cure", encoding="utf-8")
+        git("add", "cure.txt")
+        git("commit", "-q", "-m", "cure")
+        unmerged = git("rev-parse", "HEAD").stdout.strip()
+        git("update-ref", "refs/remotes/origin/main", landed)
+        return root, landed, unmerged
+
+    def test_a_landed_commit_is_reachable_and_a_branch_head_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, landed, unmerged = self._repo(tmp)
+            self.assertTrue(watch._head_reachable_from_origin_main(root, landed))
+            self.assertFalse(watch._head_reachable_from_origin_main(root, unmerged))

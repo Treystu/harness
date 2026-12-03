@@ -74,12 +74,19 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         # two registry tests failed only under full discovery), so the import
         # state is restored with the test.
         self._path_snapshot = list(sys.path)
+        # Restoring by identity, not by deletion: deleting the scripts modules left
+        # another test module's already-bound `watch` pointing at the old object,
+        # so its patches missed the module the code now used (measured 2026-12-02:
+        # two ActivityGuardAttributionTests failed only when this module ran first).
+        self._module_snapshot = {k: v for k, v in list(sys.modules.items())
+                                 if k == "scripts" or k.startswith("scripts.")}
         self.addCleanup(self._restore_import_state)
 
     def _restore_import_state(self):
         sys.path[:] = self._path_snapshot
         for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
             del sys.modules[key]
+        sys.modules.update(self._module_snapshot)
 
     def test_status_and_state_transitions_start_pause_resume_stop(self):
         initial = laptop_driver_ctl.driver_watch_status()
@@ -130,6 +137,44 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertEqual(st["state"], "stopped")
         with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
             laptop_driver_ctl.driver_watch_control("bogus")
+
+    def test_a_dead_tick_pid_is_reported_as_died_not_running(self):
+        """Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still
+        read state=running_tick, exit_code=null, so a dead driver read healthy.
+        """
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "enabled": True, "pid": 999999,
+            "exit_code": None, "last_run": "2026-12-02T19:49:29Z"}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            died = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(died["state"], "tick-died")
+        self.assertIs(died["tick_alive"], False)
+        self.assertIn("pid 999999", died["status_detail"])
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True):
+            alive = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(alive["state"], "running_tick")
+        self.assertIs(alive["tick_alive"], True)
+        self.assertEqual(alive["status_detail"], "")
+        # A stop leaves the dead record behind; the detail still names it, so the
+        # raw running_tick state cannot be read as health after a stop.
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertIs(stopped["tick_alive"], False)
+        self.assertIn("pid 999999", stopped["status_detail"])
+
+    def test_the_real_pid_probe_reads_a_live_and_a_dead_pid(self):
+        # The three assertions above patch the predicate; this exercises it.
+        from harness import osal
+        self.assertTrue(osal.pid_alive(os.getpid()))
+        self.assertFalse(osal.pid_alive(2147483646))
+        self.assertFalse(osal.pid_alive(None))
+        self.assertFalse(osal.pid_alive(0))
 
     def test_install_materializes_standalone_wrappers_and_cli_runs_without_key(self):
         out = io.StringIO()
