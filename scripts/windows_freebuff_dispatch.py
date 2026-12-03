@@ -2901,6 +2901,39 @@ class Dispatch:
                                "size": list(frame.size)})
         return row
 
+    def lane_selected(self, step, wait=0):
+        """Is this lane the app's selected session? The band first, then its title.
+
+        The selection band is what the sidebar paints for the selected row, and
+        this theme does not always paint one. Measured 2026-12-03
+        (dyn-7266893401-315608d2): after a renderer reload the picker clicked
+        `Lane 1`, the band never read as selected, and prepare refused
+        `the clicked row did not become this lane's selected session` on a
+        session the app had in fact opened - so the lane could never be
+        re-established and every retry parked on the same line.
+
+        The transcript pane's own title is the app stating which session it is
+        showing, and the reload branch already trusts it (`open_tab_matches`).
+        A click is proven by either reading; a row's text alone never proves it,
+        and a refusal is only raised when both readings fail.
+        """
+        if self.selected_label_matches(wait=wait):
+            return True
+        try:
+            titled = self.open_tab_matches(f"{step}-open-tab")
+        except RuntimeError as error:
+            # A probe that cannot read the pane is not the app saying the lane is
+            # closed: it is recorded, and the band reading stands as the verdict.
+            self.audit.append("escalation", step_id=f"{step}-title-probe",
+                              reason=str(error)[:200])
+            titled = False
+        if titled:
+            self.audit.append("verification", step_id=f"{step}-selected-by-title",
+                              label=self.label,
+                              source="the open session title, where the theme paints no band")
+            return True
+        return False
+
     def _click_proven_lane_row(self, step, frame, rows, name):
         """Click a session row only when it is the lane and the app selects it.
 
@@ -2925,7 +2958,7 @@ class Dispatch:
         row = found[0]
         self.click_exact_row(step, frame, row)
         time.sleep(1.2)
-        if not self.selected_label_matches(wait=8):
+        if not self.lane_selected(f"{step}-selection", wait=8):
             self.audit.append("escalation", step_id=f"{step}-unproven-selection",
                               reason="the clicked row did not become this lane's "
                                      "selected session; no further click",
@@ -3356,6 +3389,14 @@ class Dispatch:
             opened = self.navigate_by_session_list() or self.navigate_by_unique_prefix()
         finally:
             self.allow_navigation = allowed
+        if not opened and self.open_tab_matches(f"{step}-reload-tab-after-pick"):
+            # The picker could not prove its click, but the app is showing this
+            # lane: re-establishing it is done. Refusing here is what parked
+            # every reload on a lane that was already open (measured 2026-12-03).
+            self.audit.append("verification", step_id=f"{step}-reload-open-after-pick",
+                              label=self.label,
+                              source="the open session title; the picker could not prove its click")
+            opened = True
         if not opened:
             raise RuntimeError(f"{step}: the app reloaded and {self.label!r} could not be re-opened "
                                "from the project session list")
@@ -3964,7 +4005,7 @@ class Dispatch:
                 if picked is not None:
                     self.click_roster_row("narrow-pick", frame, rows, picked[1])
                     time.sleep(1.2)
-                    if not self.selected_label_matches(wait=8):
+                    if not self.lane_selected("narrow-pick-selection", wait=8):
                         self.audit.append("escalation", step_id="narrow-pick-unproven-selection",
                                           reason="the narrowed row did not become this "
                                                  "lane's selected session; no further click",
@@ -4316,7 +4357,7 @@ class Dispatch:
 
     def navigate_by_session_list(self):
         """Open the lane from the project session list: no dialog, no typing."""
-        if self.selected_label_matches():
+        if self.lane_selected("navigate-session-list-open"):
             self.audit.append("verification", step_id="navigate-session-list", state="already open")
             return True
         try:
@@ -4339,7 +4380,7 @@ class Dispatch:
             self.audit.append("escalation", step_id="navigate-session-list", reason=str(error))
             return False
         time.sleep(1.2)
-        if self.selected_label_matches(wait=8):
+        if self.lane_selected("navigate-session-list-pick", wait=8):
             self.audit.append("verification", step_id="navigate-session-list", label=self.label,
                               source="project session list")
             return True
