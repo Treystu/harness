@@ -1,5 +1,6 @@
 """One scheduled checkpoint for the staged oversight cutover."""
 
+import argparse
 import base64
 import ctypes
 import hashlib
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from driver_core.audit import AuditLog
+from driver_core.activation import control_path
 
 from . import claim_receipt
 from . import driver_runtime_home
@@ -573,8 +575,7 @@ def _hidden_subprocess_kwargs():
 
 
 def local_control_state():
-    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    path = Path(raw) if raw else DEFAULT_CONTROL_PATH
+    path = control_path()
     if not path.is_file():
         return {
             "enabled": True,
@@ -638,15 +639,13 @@ _PIN_STATE = {"at": 0.0}
 
 def _driver_checkout():
     """The checkout whose HEAD decides the pin, named by the control file."""
-    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
-    if raw:
-        try:
-            control = json.loads(Path(raw).read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            control = {}
-        root = str(control.get("driver_root") or "").strip()
-        if root:
-            return Path(root)
+    try:
+        control = json.loads(control_path().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        control = {}
+    root = str(control.get("driver_root") or "").strip()
+    if root:
+        return Path(root)
     return WORKTREE
 
 
@@ -675,29 +674,11 @@ def _head_reachable_from_origin_main(root, sha):
     fetch and one re-test. The fetch is skipped on the common path, so a tick
     that resolves an unchanged pin never touches the network.
     """
-    if not sha:
-        return False
-
-    def ancestor():
-        try:
-            done = subprocess.run(
-                ["git", "-C", str(root), "merge-base", "--is-ancestor", sha, "origin/main"],
-                capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return done.returncode == 0
-
-    if ancestor():
-        return True
-    try:
-        fetched = subprocess.run(
-            ["git", "-C", str(root), "fetch", "--quiet", "--no-tags", "origin", "main"],
-            capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    if fetched.returncode != 0:
-        return False
-    return ancestor()
+    # One rule for the scheduled wrapper, the watcher and the ctl: driver_core owns
+    # the published-main admission test, including its one targeted fetch on a
+    # refusal. A second copy is how a branch head became its own upstream.
+    from driver_core.admission import lands_on_main
+    return lands_on_main(root, sha)
 
 
 def _record_pin_refused(sha):
@@ -876,17 +857,32 @@ def refresh_upstream():
     return fetched.returncode == 0
 
 
+def _git_pin_head():
+    """HEAD when it equals its upstream and lands on ``origin/main``, else None.
+
+    Measured 2026-12-02: a cure branch is its own upstream, so the equality test
+    alone admitted the unmerged ``daefde35`` - the R13 wrong-pin class, whose
+    ancestor guard lived only on the adoption path. The reachability predicate is
+    the one adoption already uses, so a stale ``origin/main`` ref still repairs
+    itself with one targeted fetch.
+    """
+    status, head, upstream = _head_pair()
+    if status != "ok" or not head or head != upstream:
+        return None
+    if not _head_reachable_from_origin_main(runtime_root(), head):
+        return None
+    return head
+
+
 def worktree_head(*, refresh=False):
     pinned = _pinned_head()
     if pinned:
         return pinned
-    status, head, upstream = _head_pair()
-    if status == "ok" and head == upstream:
+    head = _git_pin_head()
+    if head:
         return head
     if refresh and refresh_upstream():
-        status, head, upstream = _head_pair()
-        if status == "ok" and head == upstream:
-            return head
+        return _git_pin_head()
     return None
 
 
@@ -906,6 +902,9 @@ def head_refusal_detail():
         return "uncommitted changes under scripts/ in the driver worktree"
     if status == "unreadable-upstream":
         return "the driver worktree has no readable upstream branch"
+    if head and head == upstream:
+        return (f"HEAD {head[:8]} is published at upstream {upstream[:8]} but does not land on "
+                "origin/main; the driver only runs a landed pin")
     return f"HEAD {head[:8]} is not published at upstream {upstream[:8]}"
 
 
@@ -1130,7 +1129,7 @@ def lane_in_turn():
 
 
 def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD_LIMIT_SECONDS,
-                          idle=None, sleep=None, clock=None):
+                          idle=None, sleep=None, clock=None, stopped=None):
     """Hold for owner activity, then resume -- never park on the first movement.
 
     Returns True once ``quiet_seconds`` of no external input have passed, and
@@ -1140,12 +1139,25 @@ def wait_for_quiet_window(quiet_seconds=QUIET_WINDOW_SECONDS, limit_seconds=HOLD
     idle = idle or desktop_idle
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
+    stopped = stopped or _driver_stopped
     started = clock()
     while not idle():
+        # A stop that lands mid-hold must end the wait: the tick may not wake up
+        # and take the foreground after the owner stopped it (measured
+        # 2026-12-02: a tick started at 19:49:29Z was still holding when the
+        # owner stopped the driver at 19:50:39Z).
+        if stopped():
+            return False
         if clock() - started >= limit_seconds:
             return False
         sleep(5)
     return True
+
+
+def _driver_stopped():
+    """True while the recorded control is stopped or paused."""
+    control = local_control_state()
+    return (not control["enabled"]) or control["paused"]
 
 
 def foreground_blocker():
@@ -1158,7 +1170,7 @@ def foreground_blocker():
         return None
     from driver_core import osal
     from .windows_freebuff_capture import FreeBuffWindow
-    from .windows_focus import activate_exact
+    from .windows_focus import activate_exact, activation_refusal
 
     pids = FreeBuffWindow.processes()
     api_win = osal._WindowsWindowApi()
@@ -1186,7 +1198,9 @@ def foreground_blocker():
         title = api_win.title_of(hwnd) or "" if hwnd else "no visible FreeBuff window"
         return (hwnd, _pid_of(hwnd) if hwnd else 0, title or "no visible FreeBuff window")
     target_hwnd, _ = candidates[0]
-    if activate_exact(target_hwnd, api_win.foreground):
+    # A probe may not take focus while the driver is stopped, paused or isolated:
+    # this exact call stole the owner's focus from a test run at 20:28:55Z.
+    if not activation_refusal() and activate_exact(target_hwnd, api_win.foreground):
         return None
     holder = int(api_win.foreground() or 0)
     holder_pid = _pid_of(holder) if holder else 0
@@ -3884,6 +3898,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # lease; any OTHER live lease freezes the pin for this tick.
         # A repeat of a hold that is already filed is silence, not a filing.
         silent = False
+        completed_at = None
+        execute_started_at = None
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
@@ -3964,7 +3980,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     known.discard(claim)
             else:
                 outcome = {}
+                execute_started_at = datetime.now(timezone.utc)
                 made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
+                completed_at = datetime.now(timezone.utc)
                 status = outcome.get("state") or ("parked" if made else "verified running")
                 if (parsed.get("kind") == "launch-duty"
                         and "ui-unreadable" in status.casefold()):
@@ -4093,9 +4111,11 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # Latency receipts (oversight 7157864331 rule 3): every verdict carries
         # filed, claimed and completed, so pickup latency is auditable from the
         # filings alone instead of reconstructed from checkpoint mtimes.
-        completed_at = datetime.now(timezone.utc)
+        if completed_at is None:
+            completed_at = datetime.now(timezone.utc)
         pickup_s = max(0, int((claimed_at - _parse_iso(parsed["filed_at"])).total_seconds())) if parsed.get("filed_at") else None
-        execution_s = max(0, int((completed_at - claimed_at).total_seconds()))
+        execution_origin = execute_started_at if execute_started_at is not None else claimed_at
+        execution_s = max(0, int((completed_at - execution_origin).total_seconds()))
         pickup_text = f"{pickup_s}s" if pickup_s is not None else "unknown"
         # R3: every claim's outcome reaches the store, so the live path carries
         # the duty's own history instead of leaving it in marker files alone.
@@ -4709,6 +4729,64 @@ def _scheduler_runs_the_pin():
     return True
 
 
+#: The interlock checkpoint a failed desktop action records, and the release that
+#: clears it. A failed action leaves ``interlock-<item>.json`` behind; with no
+#: matching ``interlock-released-<item>.json`` every later tick refuses, so the
+#: refusal has to name the stuck file and the release has to be a verb.
+INTERLOCK_PREFIX = "interlock-"
+INTERLOCK_RELEASED_PREFIX = "interlock-released-"
+
+
+def unreleased_interlocks(known):
+    """Every interlock checkpoint with no matching release, sorted by name.
+
+    Measured 2026-12-02: ``interlock-dyn-7270029324-f90f01e9.json`` was written at
+    12:57:56Z by the observe-running path (its body reads "observe-running: driver
+    tree termination unverified"), was never released, and every tick from
+    13:10:36Z through 18:46:40Z refused with a message that named no file - while
+    no code path existed to write the release.
+    """
+    names = known or ()
+    offenders = []
+    for name in sorted(names):
+        if not name.startswith(INTERLOCK_PREFIX):
+            continue
+        if name.startswith(INTERLOCK_RELEASED_PREFIX):
+            continue
+        if INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):] not in names:
+            offenders.append(name)
+    return offenders
+
+
+def interlock_release_name(name):
+    """The release checkpoint that clears ``name``."""
+    return INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):]
+
+
+def interlock_refusal_detail(offenders):
+    """Refusal text that names the stuck file and the release that clears it."""
+    named = ", ".join(offenders)
+    releases = ", ".join(interlock_release_name(name) for name in offenders)
+    return (f"an unreleased desktop interlock is recorded in the ledger: {named}; "
+            f"release it by writing {releases}")
+
+
+def release_interlock(name, reason="", known=None):
+    """Write the release checkpoint matching ``name`` and return its name.
+
+    The target is read from the ledger first: a typo must not write a release for
+    a checkpoint that does not exist, which would later read as evidence.
+    """
+    if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
+        raise ValueError(f"not an interlock checkpoint: {name}")
+    ledger = set(_ledger_names()) if known is None else known
+    if name not in ledger:
+        raise ValueError(f"no such interlock checkpoint in the ledger: {name}")
+    release = interlock_release_name(name)
+    checkpoint(release, {"state": "released", "interlock": name, "reason": reason})
+    return release
+
+
 def main():
     if not _scheduler_runs_the_pin():
         return 3
@@ -4734,9 +4812,9 @@ def main():
     if "owner-paused.json" in known:
         report_refusal("an owner pause is recorded in the ledger (owner-paused.json)")
         return
-    if any(name.startswith("interlock-") and not name.startswith("interlock-released-")
-           and f"interlock-released-{name[len('interlock-'):]}" not in known for name in known):
-        report_refusal("an unreleased desktop interlock is recorded in the ledger")
+    offenders = unreleased_interlocks(known)
+    if offenders:
+        report_refusal(interlock_refusal_detail(offenders))
         return
     if "desktop-interlock.json" in known:
         if "interlock-released-7111294374.json" not in known:
@@ -4777,5 +4855,31 @@ def main():
     run_burn(receipts, known, control.get("cancelled_lanes", ()))
 
 
+def _cli(argv=None):
+    """Operator verbs that make a ledger refusal actionable without a hand edit."""
+    parser = argparse.ArgumentParser(description="Laptop driver watch.")
+    parser.add_argument("--list-interlocks", action="store_true",
+                        help="print every interlock checkpoint that has no release")
+    parser.add_argument("--release-interlock", metavar="CHECKPOINT",
+                        help="write the release checkpoint that clears CHECKPOINT")
+    parser.add_argument("--reason", default="",
+                        help="why the interlock is being released")
+    args = parser.parse_args(argv)
+    try:
+        if args.list_interlocks:
+            for name in unreleased_interlocks(checkpoints()):
+                print(name)
+            return 0
+        if args.release_interlock:
+            print(release_interlock(args.release_interlock, args.reason))
+            return 0
+    except (RuntimeError, ValueError) as error:
+        # The release verb is the settling act for a blocked fleet: an unreachable
+        # ledger or a typo is a named refusal, never a traceback.
+        print(f"refused: {error}")
+        return 2
+    return main()
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_cli())
