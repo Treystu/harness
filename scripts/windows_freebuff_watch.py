@@ -3895,6 +3895,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # lease; any OTHER live lease freezes the pin for this tick.
         # A repeat of a hold that is already filed is silence, not a filing.
         silent = False
+        completed_at = None
+        execute_started_at = None
         try:
             stale_attempt(out, state_dir, item)
             out.mkdir(parents=True, exist_ok=True)
@@ -3975,7 +3977,9 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
                     known.discard(claim)
             else:
                 outcome = {}
+                execute_started_at = datetime.now(timezone.utc)
                 made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
+                completed_at = datetime.now(timezone.utc)
                 status = outcome.get("state") or ("parked" if made else "verified running")
                 if (parsed.get("kind") == "launch-duty"
                         and "ui-unreadable" in status.casefold()):
@@ -4104,9 +4108,11 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
         # Latency receipts (oversight 7157864331 rule 3): every verdict carries
         # filed, claimed and completed, so pickup latency is auditable from the
         # filings alone instead of reconstructed from checkpoint mtimes.
-        completed_at = datetime.now(timezone.utc)
+        if completed_at is None:
+            completed_at = datetime.now(timezone.utc)
         pickup_s = max(0, int((claimed_at - _parse_iso(parsed["filed_at"])).total_seconds())) if parsed.get("filed_at") else None
-        execution_s = max(0, int((completed_at - claimed_at).total_seconds()))
+        execution_origin = execute_started_at if execute_started_at is not None else claimed_at
+        execution_s = max(0, int((completed_at - execution_origin).total_seconds()))
         pickup_text = f"{pickup_s}s" if pickup_s is not None else "unknown"
         # R3: every claim's outcome reaches the store, so the live path carries
         # the duty's own history instead of leaving it in marker files alone.

@@ -99,6 +99,17 @@ os.environ["HARNESS_AVAILABILITY_PATH"] = os.path.join(
     AVAILABILITY_ISOLATION_DIR, "availability.json")
 os.environ["HARNESS_AVAILABILITY_TTL"] = "0"
 
+#: Driver watch control file (#656-class ambient state). The watch reads
+#: ``$HARNESS_DRIVER_CONTROL_FILE`` (defaulting to the operator's real
+#: ``~/.harness/driver-watch/control.json``), so a test that forgets to pin
+#: it can read a live lane's paused/stopped control state and silently
+#: short-circuit. Pin one nonexistent path per process, matching the ledger /
+#: home isolation above; tests that need a specific control file set the env
+#: var (or patch ``local_control_state``) for their own duration.
+CONTROL_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-control-")
+os.environ["HARNESS_DRIVER_CONTROL_FILE"] = os.path.join(
+    CONTROL_ISOLATION_DIR, "control.json")
+
 
 # ---------------------------------------------------------------------------
 # Network guard: the suite is hermetic, so it may talk to loopback and nothing
