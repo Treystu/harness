@@ -2947,16 +2947,80 @@ class Dispatch:
             return True
         return cls._norm(stripped.partition(" ")[2] or "") == cls._norm(label)
 
-    def selected_exact_session(self, wait=8):
+    def _selection_proof(self, frame, rows):
+        """Read the app's own selection as this lane, or say what it read instead.
+
+        Returns ``(row, source)`` when the selection is positively this lane's
+        exact row in the pinned project, else ``(None, reading)`` so the caller
+        can record why the bind did not land.
+        """
+        row = self.highlighted_row(frame, rows)
+        exacts = [candidate for candidate in rows
+                  if (self.exact_session_title(candidate["text"], self.session_name)
+                      or self.clipped_row(candidate["text"], self.session_name))
+                  and self.project_of_row(rows, candidate) == self.project]
+        # Keep the census that decided this proof: a parked deliver phase
+        # leaves no audit file, so the receipt's detail is the only channel
+        # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
+        # on "could not be bound" with no reading to tell an unread sidebar
+        # from a missing highlight).
+        self._selection_reading = {
+            "highlighted": row["text"] if row else None,
+            "lane_rows": [candidate["text"] for candidate in exacts][:4],
+            "headings": sorted({self.project_of_row(rows, candidate) or "<none>"
+                                for candidate in rows})[:4],
+            "census": len(rows),
+            "at": datetime.now(timezone.utc).isoformat(),
+        }
+        if row is None:
+            return None, "no highlighted row in this census"
+        # A project heading and one chat can share a name (SCMessenger); the
+        # chat is always the lower of the two rows, so the selection must be
+        # the lowest exact title in this project, never the heading.
+        lowest = max(exacts, key=lambda candidate: candidate["y"]) if exacts else None
+        if lowest is not None and row["y"] == lowest["y"]:
+            return row, "the lowest exact title under its project heading"
+        if lowest is not None:
+            return None, (f"the app's selection {row['text']!r} is not the lowest exact "
+                          "title in this project")
+        heading = self.project_of_row(rows, row)
+        if heading is None:
+            # The heading can sit outside the frame while the selected row is
+            # still visible (measured 2026-11-27, dyn-7226817360, which is why
+            # selected_label_matches reads the row's own name then). The Disk
+            # Audit bind demanded a readable heading and refused its own open
+            # lane: dispatch 7270029324 parked deliver three times on "could not
+            # be bound" while the app's selection was the lane itself. Without a
+            # heading the row's exact title decides, and only when nothing else
+            # in the frame carries that name.
+            if ((self.exact_session_title(row["text"], self.session_name)
+                 or self.clipped_row(row["text"], self.session_name))
+                    and self._no_rival_for_name(rows, row)):
+                return row, "heading outside the frame; no rival row carries this name"
+            return None, (f"the selection {row['text']!r} is not this lane's exact "
+                          "title and its project heading is outside the frame")
+        return None, (f"the selection {row['text']!r} is under {heading!r}, "
+                      f"not {self.project!r}")
+
+    def selected_exact_session(self, wait=8, reanchor=False):
         """Prove the lane from the app's own selection when no route is exposed.
 
         Chromium publishes no route on this window (measured 2026-11-24: three
         structure reads returned nothing after a clean selection), so the
         selection is the primary source. It must be this lane's exact title
         inside the pinned project; a project heading or a title that merely
-        opens with the name is refused.
+        opens with the name is refused. A heading that has scrolled out of the
+        frame is not a missing project, so the row's own name then decides, by
+        the same measured rule ``selected_label_matches`` already applies.
+
+        ``reanchor`` adds one bounded, read-only walk of the project list when
+        the in-frame census cannot see the selection at all, so a list scrolled
+        away from a lane that stayed open still proves the app's own highlight
+        instead of refusing a live lane. Identity is still only ever the app's
+        selected row: a walk that finds nothing refuses.
         """
         deadline = time.monotonic() + wait
+        why = "no census was read"
         while True:
             try:
                 frame, rows = self.settled_roster("selected-exact-probe", SIDEBAR, attempts=5)
@@ -2965,42 +3029,37 @@ class Dispatch:
                 # the app can be re-rendering. Retry until the wait is spent.
                 self.audit.append("escalation", step_id="selected-exact-probe",
                                   reason=str(error))
+                why = f"no settled census ({error})"
                 if time.monotonic() >= deadline:
                     self._selection_reading = {"census": "unreadable",
                                                "detail": str(error)[:160],
                                                "at": datetime.now(timezone.utc).isoformat()}
-                    return False
+                    break
                 time.sleep(1.2)
                 continue
-            row = self.highlighted_row(frame, rows)
-            # A project heading and one chat can share a name (SCMessenger); the
-            # chat is always the lower of the two rows, so the selection must be
-            # the lowest exact title in this project, never the heading.
-            exacts = [candidate for candidate in rows
-                      if (self.exact_session_title(candidate["text"], self.session_name)
-                          or self.clipped_row(candidate["text"], self.session_name))
-                      and self.project_of_row(rows, candidate) == self.project]
-            # Keep the census that decided this proof: a parked deliver phase
-            # leaves no audit file, so the receipt's detail is the only channel
-            # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
-            # on "could not be bound" with no reading to tell an unread sidebar
-            # from a missing highlight).
-            self._selection_reading = {
-                "highlighted": row["text"] if row else None,
-                "lane_rows": [candidate["text"] for candidate in exacts][:4],
-                "headings": sorted({self.project_of_row(rows, candidate) or "<none>"
-                                    for candidate in rows})[:4],
-                "census": len(rows),
-                "at": datetime.now(timezone.utc).isoformat(),
-            }
-            lowest = max(exacts, key=lambda candidate: candidate["y"]) if exacts else None
-            if row is not None and lowest is not None and row["y"] == lowest["y"]:
+            row, why = self._selection_proof(frame, rows)
+            if row is not None:
                 self.audit.append("verification", step_id="selected-exact-session",
-                                  row=row["text"], project=self.project)
+                                  row=row["text"], project=self.project, source=why)
                 return True
             if time.monotonic() >= deadline:
-                return False
+                break
             time.sleep(0.8)
+        if not reanchor:
+            return False
+        found = self.find_highlighted_row()
+        if found is not None and (self.exact_session_title(found["text"], self.session_name)
+                                  or self.clipped_row(found["text"], self.session_name)):
+            self.audit.append("verification", step_id="selected-exact-session",
+                              row=found["text"], project=self.project,
+                              source="bounded highlight walk")
+            return True
+        self.audit.append("escalation", step_id="selected-exact-session",
+                          reason="the app's own selection could not be read as this lane",
+                          last_reading=why,
+                          walked=found["text"] if found is not None else None,
+                          thread=self.thread, project=self.project)
+        return False
 
     def selection_reading(self):
         """The last selection proof's own readings, named in a refusal.
@@ -4438,6 +4497,38 @@ class Dispatch:
         self.audit.append("verification", step_id="select", row=row["text"],
                           source="settled search results")
 
+    def disk_bind_reading(self):
+        """Name what the Disk bind actually read, so a refusal is diagnosable.
+
+        The park this replaces said only "could not be bound" three times in a
+        row (dispatch 7270029324), which cannot distinguish a dead route tree, a
+        census with no highlighted row, a selection under another project, and a
+        lane whose title the frame never showed. This reads one settled census
+        and states each of those, and mirrors the reading into the audit trail so
+        the receipt carries it too. It never raises and never decides anything:
+        the refusal itself is fail-closed either way.
+        """
+        try:
+            frame, rows = self.settled_roster("disk-bind-reading", SIDEBAR, attempts=3)
+            row = self.highlighted_row(frame, rows)
+            headings = [self.heading_name(candidate["text"]) for candidate in rows
+                        if self.heading_name(candidate["text"])]
+            lanes = [candidate["text"] for candidate in rows
+                     if self._is_lane_row(candidate["text"])]
+            reading = (f"routes={len(self.routes())}, census={len(rows)} rows, "
+                       f"headings={[name for name in headings if name][:4]}, "
+                       f"lane rows={lanes[:3]}, "
+                       f"highlighted={row['text'] if row is not None else None}, "
+                       f"project={self.project!r}")
+        except Exception as error:  # noqa: BLE001 - a reading must never mask the refusal
+            reading = f"no settled census could be read ({error})"
+        try:
+            self.audit.append("escalation", step_id="disk-bind-reading", reason=reading,
+                              thread=self.thread)
+        except Exception:  # noqa: BLE001 - same rule: the refusal outranks the record
+            pass
+        return reading
+
     def verify_lane(self, frame):
         self.require_foreground()
         if self.thread != DISK_THREAD:
@@ -4459,10 +4550,11 @@ class Dispatch:
                         "the active FreeBuff document does not match Disk Audit (f90f01e9)")
                 self.audit.append("verification", step_id="active-session-id", exact_id=matched[0],
                                   exposed=sessions[:8])
-            elif not self.selected_exact_session(wait=3):
+            elif not self.selected_exact_session(wait=3, reanchor=True):
                 raise RuntimeError(
                     "Disk Audit (f90f01e9) could not be bound to the active session: "
-                    + self.selection_reading())
+                    + self.disk_bind_reading()
+                    + "; proof reading: " + self.selection_reading())
             self.yes("verify-disk-audit-tab", frame,
                      "Does the selected dark tab show the word 'Disk'?",
                      region=(1436, 0, 1551, 60))

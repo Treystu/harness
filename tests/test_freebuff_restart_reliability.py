@@ -1203,19 +1203,61 @@ class RegistryPinTests(unittest.TestCase):
     """G7-2: the registry the pin reads carries every registered lane."""
 
     def test_every_ledger_prompt_is_present_with_its_ledger_bytes(self):
-        root = Path(watch.__file__).resolve().parent.parent / "dispatch" / "laptop-driver" / "standing-prompts"
+        repo_root = Path(watch.__file__).resolve().parent.parent
+        root = repo_root / "dispatch" / "laptop-driver" / "standing-prompts"
         expected = {
-            "lane-1.md": "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c",
+            # Every registered prompt is pinned: the ten rows of the #960 table
+            # cannot drift without this test failing.
+            "lane-1.md": "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3",
             "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
+            "scm-lane-b.md": "b97634bebcffe03c3e9b4c261e32a746628b9540373759ea517c0fd954ac13b8",
+            "lane-2.md": "3cb098a920cfb468a7dfe6e885be108d5f50b2e01c1de7f5b116d290831db00b",
+            "harness-audit.md": "7d08d9624479c9ea095f81cd75ccbd5cb9215cc892f8bf408d5d86060a064242",
+            "audit-workspace.md": "b326ed9f8043a8b25f3e5b96831779a944b3c7f2ff55efe5a49f626a1516cae7",
+            "bigenergyco.md": "595714d8c4daa543d48933d614f526e32d941676943da08e8c9c88c9c77290e8",
+            "bigenergyco-full-burndown.md": "3a4e471d7ac8ca76f26de5d77bd2cc2a05e71669bfd00ce14967eb3efaaf6eb6",
+            "driver-fixes-verify.md": "cc69bf0ef9d7f4e2360a12017581e392fc4544907c68ed7db373ceb258411b63",
+            "driver-manager-unification.md": "bbf66ba1f7716c66fef93be80b72f3ede82163e781d939795ff9f5ec19e8cbb8",
         }
         for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
-                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md"):
+                     "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md",
+                     "driver-manager-unification.md", "bigenergyco-full-burndown.md"):
             self.assertTrue((root / name).is_file(), name)
         for name, digest in expected.items():
             # Line endings are a platform fact: the blob is LF, a Windows
             # checkout is CRLF. Compare the normalized bytes.
             data = (root / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+
+    def test_the_lane_1_migration_record_keeps_its_admitted_bytes(self):
+        """The prompt was edited; its admitted 2026-11-22 bytes were not.
+
+        ``history/`` sits outside the registry loader's ``*.md`` glob, so the
+        archive cannot be resolved as a lane prompt; it exists only so the
+        digest the ledger recorded still verifies after a text change.
+        """
+        repo_root = Path(watch.__file__).resolve().parent.parent
+        root = repo_root / "dispatch" / "laptop-driver" / "standing-prompts"
+        archived = root / "history" / "lane-1-2026-11-22.md"
+        self.assertTrue(archived.is_file())
+        data = archived.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(),
+            "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c")
+        # Registration and installed-runtime parity: the installer copies the
+        # published bytes into the pinned home, and the parser resolves those
+        # exact bytes. The archive is not a registration.
+        import tempfile
+        from scripts import driver_runtime_home, standing_prompts
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            driver_runtime_home.copy_registry(root, home)
+            resolved = standing_prompts.resolve(home, "lane-1")
+            self.assertEqual(
+                hashlib.sha256(resolved["text"].encode("utf-8")
+                               .replace(b"\r\n", b"\n")).hexdigest(),
+                "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3")
+            self.assertNotIn("lane-1-2026-11-22", standing_prompts.registered(home))
 
 
 if __name__ == "__main__":
