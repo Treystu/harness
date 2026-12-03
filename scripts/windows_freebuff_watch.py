@@ -1068,6 +1068,19 @@ def store_claim(item, cid, thread, *, store=None):
         reason = "store-unavailable: the deployed pin could not be stamped"
         return False, reason, _store_refusal(item, reason), None
     try:
+        # The designed backoff gate: a duty whose last failure has not elapsed,
+        # or whose attempts reached the cap (a terminal hold), is not claimable.
+        # It had no live caller (measured 2026-12-03: attempts 38 against
+        # MAX_ATTEMPTS 5, one claim per tick on the same retired duty), so the
+        # store's cooldown policy never ran and every tick re-took it.
+        if not store.retry_ready(item):
+            spent = store.held(item)
+            if spent:
+                reason = (f"terminal HELD ({spent.get('fingerprint') or 'unspecified'}): "
+                          f"{spent.get('attempts')}/{spent.get('cap')} attempts spent")
+            else:
+                reason = "not claimable: the store's backoff for this duty has not elapsed"
+            return False, reason, _store_refusal(item, reason), store
         driver_state_store.ClaimGate(store).acquire(item, dispatch=cid, thread=thread)
     except driver_state_store.ClaimRefused as error:
         reason = str(error)
@@ -1094,7 +1107,22 @@ def store_hold_fingerprint(state_dir, item):
 
 def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
                   state_dir=None, reason=""):
-    """Write the duty's outcome: terminal hold, or a receipt and a released lease."""
+    """Write the duty's outcome: terminal hold, or a receipt and a released lease.
+
+    A failed attempt is counted through the store's own lifecycle
+    (``failed_attempt``), which is what makes the designed cap real:
+
+    Measured 2026-12-03 (attempts `.../dyn-7266893401-315608d2-2026-12-03T1*`,
+    claim record ``state: released, attempts: 38``): every park discharged as
+    ``failed`` and the gate only *released* the lease, so the counter never
+    reached the cap and the same retired duty was re-claimed on every tick -
+    38 attempts against ``MAX_ATTEMPTS = 5`` - while the fresh duty behind it
+    was starved. ``failed_attempt`` was dead code: defined in the store, called
+    by nothing. This is its live caller.
+
+    "/deferred" is not a failed attempt (the desk was busy; nothing was sent),
+    and "delivered" is the success path, so only "failed" is counted.
+    """
     if store is None:
         return None
     gate = driver_state_store.ClaimGate(store)
@@ -1103,10 +1131,26 @@ def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
             fingerprint = store_hold_fingerprint(state_dir, item) if state_dir else "unspecified"
             return gate.hold(item, reason or detail, fingerprint=fingerprint,
                              dispatch=cid, thread=thread)
+        if verdict == "failed":
+            cause = str(reason or detail)[:400]
+            record = store.failed_attempt(
+                item, cause, fingerprint=store_cause_fingerprint(cause),
+                dispatch=cid, thread=thread)
+            if record.get("terminal"):
+                # The cap is reached: the hold refuses every later claim, and
+                # the spent lease is released so the scan can move on to the
+                # next eligible duty instead of waiting for its TTL.
+                store.release(item)
+            return record
         return gate.discharge(item, verdict, dispatch=cid, thread=thread,
                               detail=detail)
     except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def store_cause_fingerprint(cause):
+    """A stable name for one failure cause, so a repeat is one state, not N."""
+    return hashlib.sha256(str(cause).encode("utf-8")).hexdigest()[:16]
 
 
 def lane_in_turn():
