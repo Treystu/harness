@@ -68,12 +68,18 @@ CONTINUATION = "continue in full"
 DISK_THREAD = "f90f01e9"
 SCM_THREAD = "2ae32937"
 VISION_THREAD = "6d39cf4f"
+# The Commission's own session, settled provider-side on 2026-12-02 (console
+# census, #295 c.7357126120): 680847c3 is "Driver Manager Unification
+# Commission" under DriverUnificationVerification. 2ae32937 resolves to
+# SCMessenger's session, so the two must never share an entry.
+COMMISSION_THREAD = "680847c3"
 # Full session UUIDs derived by read-only FreeBuff storage lookup (7118494622).
 PINNED_UUIDS = {
     THREAD: "315608d2-1531-456b-918a-f7e97db56496",
     DISK_THREAD: "f90f01e9-128f-497b-b64f-2662ee4051e0",
     SCM_THREAD: "2ae32937-c991-4c33-87d4-68b8c956ba98",
     VISION_THREAD: "6d39cf4f-2469-4f47-8cf0-3948309f5f2b",
+    COMMISSION_THREAD: "680847c3-a620-41a4-8b91-da15bada8171",
     "0319b9f6": "0319b9f6-d5da-4327-9632-296f7ab42adf",
     # Measured 2026-11-24 23:38 HST by the read-only local lookup (the same call
     # that pinned Lane 1 and Disk Audit), after the corrected fleet order found
@@ -241,6 +247,9 @@ SESSIONS = {
     # The title is the owner-confirmed reading of that row; the picker still
     # proves the app's own selection before prepare.
     SCM_THREAD: ("Driver Manager Unification", CONTINUATION),
+    # Console title, measured 2026-12-02; the entry above is the local row the
+    # dispatcher has driven since 2026-12-01 and is not this session.
+    COMMISSION_THREAD: ("Driver Manager Unification Commission", CONTINUATION),
     VISION_THREAD: ("Vision Driver Standup and Audit", CONTINUATION),
     **{thread: (label, CONTINUATION) for thread, label in BURN_SESSIONS.items()},
 }
@@ -253,6 +262,7 @@ PROJECT_OF = {
     VISION_THREAD: "GitHub",
     DISK_THREAD: "GitHub",
     SCM_THREAD: "DriverUnificationVerification",
+    COMMISSION_THREAD: "DriverUnificationVerification",
     "0319b9f6": "SCMessenger",
     "9ecc3453": "Harness",
     "918dad1a": "Harness",

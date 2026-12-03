@@ -2792,7 +2792,10 @@ LAUNCH_DUTY_BANNER = re.compile(
 LAUNCH_INSTRUCTION = re.compile(
     "^" + _MD_PREFIX + r"INSTRUCTION\s*:", re.I | re.M)
 #: Registry file stems that name a lane the watch can address.
-REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD}
+REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD,
+                  # The Commission's prompt had no stem binding at all, so a
+                  # duty naming it could only fall back to filed evidence.
+                  "driver-manager-unification": "680847c3"}
 #: A revocation is a line that starts with the word, not any mention of the
 #: word anywhere in a body. LAUNCH-24-7 v2's own first line *describes* its
 #: revocation mechanism next to its own dispatch ID, so a body-wide test read
