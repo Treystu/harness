@@ -26,6 +26,10 @@ from . import driver_runtime_home
 from . import driver_state_store
 from . import freebuff_queue
 from . import standing_prompts
+from .lane_manifest import (
+    LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
+    registry_stem_for as _registry_stem_for, resolve as resolve_lane,
+)
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
     boot_marker, lookup_local_session_uuid,
@@ -1546,19 +1550,9 @@ def dynamic_phase_timeout(item):
     return 480 if item else 240
 
 
-LANE_ALIASES = (
-    ("scmessenger audit", "0319b9f6"),
-    ("scmessenger", SCM_THREAD),
-    ("lane 1", THREAD),
-    ("lane 2", "9ecc3453"),
-    ("disk audit", DISK_THREAD),
-    ("vision driver standup", VISION_THREAD),
-    ("bigenergyco", "0d7e2f37"),
-    ("harness audit", "918dad1a"),
-    ("kalshi", "7d4a9b14"),
-    ("civicscope", "46472fcc"),
-    ("agensi", "26646448"),
-)
+#: Ordered lane aliases, derived from the manifest. The order is each row's
+#: ``alias_rank``, which is the order this table has always been tried in.
+LANE_ALIASES = _lane_aliases()
 
 
 _STOP_EPISODE_LANE = (
@@ -1597,16 +1591,24 @@ def _lane_thread_from_dispatch(body):
         for pat, tid in _STOP_EPISODE_LANE:
             if pat.search(banner):
                 return tid
-    for alias, tid in LANE_ALIASES:
-        if alias in text:
-            return tid
+    # The banner and ``Lane:`` paths refuse ambiguity too: a line naming two
+    # lanes must not bind whichever alias sorts first (#971 review).
+    try:
+        named = resolve_lane(text)
+    except LaneIdentityError:
+        return None
+    if named is not None:
+        return named.thread
     if not lane_line and non_empty:
         head_block = "\n".join(non_empty[:3])
         if stopped := _OPENING_STOPPED.search(head_block):
             subj = stopped.group(1).casefold()
-            for alias, tid in LANE_ALIASES:
-                if alias in subj:
-                    return tid
+            try:
+                named = resolve_lane(subj)
+            except LaneIdentityError:
+                return None
+            if named is not None:
+                return named.thread
     return None
 
 
@@ -1748,7 +1750,11 @@ def lane_prompt(thread, parsed):
                  "file": None,
                  "lane": _lane_name(thread),
                  "source": "dispatch"}, True)
-    return standing_prompts.resolve(runtime_root(), _lane_name(thread)), True
+    # The registry file is named by the manifest's stem, not by slugging the
+    # display name: "Workspace Audit" registers as audit-workspace.md, and
+    # slugging the label parked the lane as unregistered (#971 review).
+    return standing_prompts.resolve(runtime_root(), _lane_name(thread),
+                                    stem=_registry_stem_for(thread)), True
 
 
 REFUSAL_FILED = "refused-{}.json"
@@ -2791,11 +2797,13 @@ LAUNCH_DUTY_BANNER = re.compile(
 #: filing claimable.
 LAUNCH_INSTRUCTION = re.compile(
     "^" + _MD_PREFIX + r"INSTRUCTION\s*:", re.I | re.M)
-#: Registry file stems that name a lane the watch can address.
-REGISTRY_STEMS = {"lane-1": THREAD, "lane-2": "9ecc3453", "scm-lane-a": SCM_THREAD,
-                  # The Commission's prompt had no stem binding at all, so a
-                  # duty naming it could only fall back to filed evidence.
-                  "driver-manager-unification": "680847c3"}
+#: Registry file stems that name a lane the watch can address, derived from the
+#: manifest both scripts read (#960 ask 2). The Commission's stem is in it: before
+#: #967 a duty naming that prompt had no stem binding at all and could only fall
+#: back to filed evidence. The registry files that deliberately have NO binding
+#: are named in ``lane_manifest.UNBOUND_REGISTRY_FILES``, so an unbound lane is a
+#: recorded decision rather than an omission nobody can see.
+REGISTRY_STEMS = _registry_stems()
 #: A revocation is a line that starts with the word, not any mention of the
 #: word anywhere in a body. LAUNCH-24-7 v2's own first line *describes* its
 #: revocation mechanism next to its own dispatch ID, so a body-wide test read
@@ -2840,12 +2848,15 @@ def _launch_duty_lane(body, instruction):
     """The lane a duty names on its instruction line, e.g. ``(lane-1.md)``."""
     tail = body[instruction.end():]
     line = tail.splitlines()[0] if tail.splitlines() else ""
-    for stem, thread in REGISTRY_STEMS.items():
-        if re.search(rf"\b{re.escape(stem)}\.md\b", line, re.I):
-            return thread
-    for alias, thread in LANE_ALIASES:
-        if re.search(rf"\b{re.escape(alias)}\b", line, re.I):
-            return thread
+    # One instruction line naming two lanes is a refusal, not a race between
+    # table orders (#960 ask 2): the duty is parked instead of being delivered
+    # to whichever row happened to sort first.
+    try:
+        named = resolve_lane(line)
+    except LaneIdentityError:
+        return None
+    if named is not None:
+        return named.thread
     if (thread := _lane_thread_from_dispatch(body)) is not None:
         return thread
     # The lane may be named only by the session evidence this runtime already
@@ -3142,6 +3153,13 @@ def refusal_reason(comment, *, now=None):
             return "no-instruction"
         if designated_text(body, instruction) is None:
             return "no-designation"
+        # Keep the typed reason: a duty whose instruction line names two lanes
+        # is parked as ambiguous, not lumped in with a duty naming none.
+        line = (body[instruction.end():].splitlines() or [""])[0]
+        try:
+            resolve_lane(line)
+        except LaneIdentityError:
+            return "ambiguous-lane"
         return "no-lane"
     if not restart_dispatch(body):
         return "banner-names-no-restart"

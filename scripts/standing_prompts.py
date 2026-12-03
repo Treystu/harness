@@ -65,18 +65,24 @@ def registered(runtime_root: Path) -> list[str]:
     return sorted(path.stem for path in root.glob("*.md") if path.is_file())
 
 
-def resolve(runtime_root: Path, lane: str) -> dict:
+def resolve(runtime_root: Path, lane: str, *, stem: str = "") -> dict:
     """The registered prompt for ``lane`` from the pinned home, or ``PromptMissing``.
 
     Returns ``{"lane", "slug", "file", "path", "text", "sha256"}``. Every
     refusal is named by cause so the watch can park with a reason instead of a
     boolean: a missing home, a missing file, unreadable bytes, an empty text.
+
+    ``stem`` is the caller's registry filename when it knows one, and it wins
+    over the slugged display name: a lane's file is not always its name slugged
+    ("Workspace Audit" is registered as ``audit-workspace.md``), and slugging
+    the display name parked those lanes as unregistered with their prompt on
+    disk the whole time.
     """
     root = registry_root(runtime_root)
     if not root.is_dir():
         raise PromptMissing(str(lane), "no-prompt-registered",
                             f"the pinned home carries no {REGISTRY_DIR}/{PROMPTS_DIR}")
-    slug = lane_slug(lane)
+    slug = str(stem or "").strip() or lane_slug(lane)
     path = root / f"{slug}.md"
     if not path.is_file():
         raise PromptMissing(str(lane), "no-prompt-registered",

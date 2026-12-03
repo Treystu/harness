@@ -107,7 +107,10 @@ def pinned_home(tmp_path, *lanes):
     prompts = home / "registry" / "standing-prompts"
     prompts.mkdir(parents=True, exist_ok=True)
     for lane in lanes:
-        stem = watch.standing_prompts.lane_slug(lane)
+        # Production names the file by the manifest's stem, not the slugged
+        # label: "Driver Manager Unification" is registered as scm-lane-a.md
+        # (#971 review). The fixture follows the runtime it stands in for.
+        stem = watch._registry_stem_for(lane) or watch.standing_prompts.lane_slug(lane)
         (prompts / f"{stem}.md").write_bytes(f"STEER {lane}\n".encode("utf-8"))
     return home
 
@@ -1168,7 +1171,12 @@ class FreebuffWatchTests(unittest.TestCase):
             self.assertEqual(mission["thread"], watch.SCM_THREAD)
             self.assertEqual(mission["text"],
                              f"STEER {watch.SESSIONS[watch.SCM_THREAD][0]}\n")
-            self.assertEqual(mission["prompt_file"], "driver-manager-unification.md")
+            # The registry binds scm-lane-a.md to this lane (2ae32937) and
+            # driver-manager-unification.md to the Commission (680847c3).
+            # Slugging the label "Driver Manager Unification" picked the
+            # Commission's prompt for this lane, the collision the manifest
+            # exists to end (#960, #971 review).
+            self.assertEqual(mission["prompt_file"], "scm-lane-a.md")
             self.assertEqual(write.call_args_list[0].args[0], "claim-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[1].args[0], "ack-dyn-990003-2ae32937.json")
             self.assertEqual(write.call_args_list[2].args[0], "result-dyn-990003-2ae32937.json")

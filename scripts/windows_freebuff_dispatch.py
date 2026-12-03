@@ -24,6 +24,12 @@ from driver_core.executor import Consent
 from driver_core.jev_client import SYSTEM_ONE_URL
 from driver_core.observation import GUI, Target
 
+from .lane_manifest import (
+    CONTINUATION, LANE_BY_KEY,
+    burn_sessions as _burn_sessions, lane_markers as _lane_markers,
+    pinned_uuids as _pinned_uuids, project_of as _project_of,
+    session_titles as _session_titles, sessions as _sessions,
+)
 from .windows_freebuff_capture import TITLE, FreeBuffWindow
 from .windows_focus import activate_exact
 from .windows_notepad_window import WindowsWindowScreen
@@ -63,29 +69,20 @@ CLEAR = Action("clear_freebuff_composer", MUTATING, "clear_freebuff_composer",
                "text is relayed verbatim on the live dispatch queue.", "gui")
 VOCABULARY = Vocabulary("windows-freebuff-dispatch", "1.3.0",
                         [FOCUS, CLICK, TYPE, SEND, QUERY, SCROLL, CLEAR])
-THREAD = "315608d2"
-CONTINUATION = "continue in full"
-DISK_THREAD = "f90f01e9"
-SCM_THREAD = "2ae32937"
-VISION_THREAD = "6d39cf4f"
+# The lane identities below are the manifest's rows, not copies of them: the
+# watch imports the same module, so a row corrected once is corrected on every
+# surface that resolves a lane (#960 ask 2). The constant names are the ones the
+# rest of this file has always used, so nothing downstream changes.
+THREAD = LANE_BY_KEY["lane-1"].thread
+DISK_THREAD = LANE_BY_KEY["disk-audit"].thread
+SCM_THREAD = LANE_BY_KEY["scm-lane-a"].thread
+VISION_THREAD = LANE_BY_KEY["vision-driver"].thread
 # The Commission's own session, settled provider-side on 2026-12-02 (console
-# census, #295 c.7357126120): 680847c3 is "Driver Manager Unification
-# Commission" under DriverUnificationVerification. 2ae32937 resolves to
-# SCMessenger's session, so the two must never share an entry.
-COMMISSION_THREAD = "680847c3"
+# census, #295 c.7357126120). 2ae32937 resolves to SCMessenger's session, so the
+# two rows never share an entry.
+COMMISSION_THREAD = LANE_BY_KEY["driver-manager-unification"].thread
 # Full session UUIDs derived by read-only FreeBuff storage lookup (7118494622).
-PINNED_UUIDS = {
-    THREAD: "315608d2-1531-456b-918a-f7e97db56496",
-    DISK_THREAD: "f90f01e9-128f-497b-b64f-2662ee4051e0",
-    SCM_THREAD: "2ae32937-c991-4c33-87d4-68b8c956ba98",
-    VISION_THREAD: "6d39cf4f-2469-4f47-8cf0-3948309f5f2b",
-    COMMISSION_THREAD: "680847c3-a620-41a4-8b91-da15bada8171",
-    "0319b9f6": "0319b9f6-d5da-4327-9632-296f7ab42adf",
-    # Measured 2026-11-24 23:38 HST by the read-only local lookup (the same call
-    # that pinned Lane 1 and Disk Audit), after the corrected fleet order found
-    # CivicScope had no addressable identity at all.
-    "46472fcc": "46472fcc-ca7e-469b-806a-1e05e5bb8d00",
-}
+PINNED_UUIDS = _pinned_uuids()
 
 
 def lookup_local_session_uuid(short_id, *, appdata=None):
@@ -210,67 +207,28 @@ def record_session_uuid(lane, session_uuid, *, source):
     return entry
 
 
-BURN_SESSIONS = {
-    "0d7e2f37": "BigEnergyCo Full Burndown",
-    "7d4a9b14": "Kalshi Paper Burndown",
-    "9ecc3453": "Lane 2",
-    "918dad1a": "Harness Audit Lane",
-    "0319b9f6": "SCMessenger Audit Lane",
-    "46472fcc": "CivicScope",
-    "26646448": "Agensi Lane Queue Executi",
-}
+# The burn-down lanes are the manifest's ``burn`` rows; the label each carries is
+# the name the dispatch and its receipts use.
+BURN_SESSIONS = _burn_sessions()
 # Some lanes were created with a friendly name that the app never adopted: it
 # titled the session itself and there is no rename control, so a census can
 # never find the lane by the name the dispatch uses (measured 2026-11-27: Lane 2
 # `9ecc3453` is the row "Carrier Census Verifica-" under the Harness heading,
 # and every pick refused it as absent). The title below is the app's, read from
 # the live sidebar; the label stays the name the dispatch and the receipts use.
-SESSION_TITLES = {
-    "9ecc3453": "Carrier Census Verification Mission",
-}
+SESSION_TITLES = _session_titles()
 # What a lane's own transcript must contain for the app to identify it when its
 # row name cannot (BigEnergyCo has five sessions that all open with its name).
-LANE_MARKERS = {
-    "0d7e2f37": ("466", "467"),
-}
+LANE_MARKERS = _lane_markers()
 DISK_POINTER = ("Run D-007 from Treystu/slow-lane-ledger. Read "
                 "DISK-AUDIT-MISSION-V3-2026-11-22.md in oversight/disk-audit-2026-11-19.")
-SESSIONS = {
-    THREAD: ("Lane 1", CONTINUATION),
-    DISK_THREAD: ("Disk Audit", CONTINUATION),
-    # F-LANE-IDENTITY-01: the owner retitled 2ae32937's session to the Driver
-    # Manager work and moved it under DriverUnificationVerification. The roster
-    # this title is bound to (settled 2026-12-01T18:20:33Z, 21 rows) reads
-    # `B DriverUnificationVerification` + `Ra Driver Manager UnV *` (the app's
-    # active row), while `SCMessenger`/`SCMessenger Lane B` are a different
-    # project's chats. The old title made every walk click that unrelated chat.
-    # The title is the owner-confirmed reading of that row; the picker still
-    # proves the app's own selection before prepare.
-    SCM_THREAD: ("Driver Manager Unification", CONTINUATION),
-    # Console title, measured 2026-12-02; the entry above is the local row the
-    # dispatcher has driven since 2026-12-01 and is not this session.
-    COMMISSION_THREAD: ("Driver Manager Unification Commission", CONTINUATION),
-    VISION_THREAD: ("Vision Driver Standup and Audit", CONTINUATION),
-    **{thread: (label, CONTINUATION) for thread, label in BURN_SESSIONS.items()},
-}
+# The label a dispatch and its receipts use, per lane, all from the manifest.
+SESSIONS = _sessions()
 # A title is not an identity: the app keeps a CLOUD and a LOCAL "Lane 1", and a
 # local session and a same-named chat can both sit in one sidebar. Every row is
 # therefore bound to the project heading printed above it; a row whose heading
 # is not in the same frame is refused rather than guessed.
-PROJECT_OF = {
-    THREAD: "Harness",
-    VISION_THREAD: "GitHub",
-    DISK_THREAD: "GitHub",
-    SCM_THREAD: "DriverUnificationVerification",
-    COMMISSION_THREAD: "DriverUnificationVerification",
-    "0319b9f6": "SCMessenger",
-    "9ecc3453": "Harness",
-    "918dad1a": "Harness",
-    "0d7e2f37": "BigEnergyCo",
-    "7d4a9b14": "Kalshi-Trader",
-    "46472fcc": "civicscope(cloud)",
-    "26646448": "Agensi Skills Local",
-}
+PROJECT_OF = _project_of()
 PROJECT_HEADINGS = ("GitHub", "harness CLOUD", "Harness", "SCMessenger",
                     "DriverUnificationVerification",
                     "Kalshi-Trader", "BigEnergyCo CLOUD", "BigEnergyCo",
@@ -4568,7 +4526,8 @@ class Dispatch:
             self.yes("verify-disk-audit-tab", frame,
                      "Does the selected dark tab show the word 'Disk'?",
                      region=(1436, 0, 1551, 60))
-            self.require_cached_session("verify-disk-audit-id", b"f90f01e9-128f-497b-b64f-2662ee4051e0")
+            self.require_cached_session("verify-disk-audit-id",
+                                        PINNED_UUIDS[DISK_THREAD].encode())
             return
         region = LANE_NAV
         if self.scoped_input:
@@ -4581,7 +4540,7 @@ class Dispatch:
                 raise RuntimeError("the OCR Lane 1 row has no verified selection highlight")
             self.audit.append("verification", step_id="lane1-selection-highlight", samples=samples)
             region = (box[0] - 6, box[1] - 5, box[2] + 6, box[3] + 5)
-            self.require_cached_session("verify-lane1-id", b"315608d2-1531-456b-918a-f7e97db56496")
+            self.require_cached_session("verify-lane1-id", PINNED_UUIDS[THREAD].encode())
             self.yes("verify-lane1", frame, "Does the printed text read 'Lane 1'?", region=region)
             return
         self.yes("verify-lane1", frame,
@@ -5683,7 +5642,7 @@ class Dispatch:
         if not self.selected_label_matches(wait=3):
             raise RuntimeError("the vision-seat row was not visibly selected")
         self.require_cached_session("verify-vision-seat-cached-id",
-                                    b"6d39cf4f-2469-4f47-8cf0-3948309f5f2b")
+                                    PINNED_UUIDS[VISION_THREAD].encode())
         for attempt in range(6):
             frame = self.frame(f"vision-seat-work-{attempt}")
             lines = self.read_lines(f"vision-seat-work-{attempt}", frame, (630, 350, 1550, 750))
