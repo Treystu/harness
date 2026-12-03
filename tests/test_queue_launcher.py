@@ -73,6 +73,12 @@ class LauncherTests(unittest.TestCase):
             lambda argv, **kw: (self.spawns.append((argv, kw)), _Process())[1])
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Popen is substituted above, so no process or window starts; the
+        # suite isolation flag must not mask the launcher gate under test.
+        permission = mock.patch("driver_core.osal.activation_refusal",
+                                return_value="")
+        permission.start()
+        self.addCleanup(permission.stop)
 
     def _settings(self, allow_write=True, launch=False, audit=True):
         overrides = {"allow_write": allow_write}

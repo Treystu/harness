@@ -35,6 +35,10 @@ class _Process:
 class ResolutionTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        # Every launcher here is a fake; no process or window starts.
+        patcher = mock.patch.object(osal, "activation_refusal", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         def popen(argv, **kwargs):
             self.calls.append(argv)
