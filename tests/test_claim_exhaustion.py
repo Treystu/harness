@@ -80,13 +80,16 @@ class StarvationEvidenceTests(unittest.TestCase):
     def test_an_exhausted_duty_is_refused_by_name(self):
         watch.store_outcome(self.store, ITEM, "failed", cid=DISPATCH, thread=THREAD,
                             detail="parked: deliver: BLOCKED")
-        ok, reason, first, store = watch.store_claim(ITEM, DISPATCH, THREAD,
-                                                     store=self.store)
+        ok, reason, _first, store = watch.store_claim(ITEM, DISPATCH, THREAD,
+                                                      store=self.store)
         self.assertFalse(ok)
-        self.assertTrue(first)
         self.assertIn("terminal HELD", reason)
         self.assertIn("39/5", reason)
         self.assertIs(store, self.store)
+        # The refusal is the hold's own record, not a local de-dupe file:
+        # `_store_refusal` returns False wherever LOCALAPPDATA is absent, so a
+        # test that asserted its "first" flag would redden every hermetic leg.
+        self.assertEqual(self.store.held(ITEM)["attempts"], 39)
 
     def test_a_repeat_park_on_a_live_cause_is_one_hold_not_many(self):
         watch.store_outcome(self.store, ITEM, "failed", cid=DISPATCH, thread=THREAD,
