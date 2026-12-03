@@ -455,7 +455,9 @@ class FreebuffWatchTests(unittest.TestCase):
             watch.main()
 
         self.assertEqual(write.call_args.args[0], f"parked-{watch.CENSUS}.json")
-        run.assert_called_once_with(receipts, known, ())
+        # Cancelled lanes and retired dispatches are both read from the control
+        # surface once per tick and carried into the burn unchanged.
+        run.assert_called_once_with(receipts, known, (), ())
 
     def test_owner_pause_preempts_any_admission(self):
         write = Mock()
