@@ -999,27 +999,186 @@ def control_region(frame):
             max(1, right - 8), round(height * 0.955))
 
 
+#: The composer's own control box, measured 2026-12-02 on the live 1920x1140
+#: window: a solid warm rounded square 37x27 at (1548,1062)-(1584,1088) with a
+#: black up-arrow 15x15 inside it. It is drawn only while the composer holds
+#: text; an empty composer on this theme paints no control at all, and the send
+#: is then the authorised arrow-free Return path, never a click at a guess.
+CONTROL_MIN_SIDE = 14
+CONTROL_MAX_SIDE = 90
+CONTROL_MIN_WARM = 200
+CONTROL_SOLIDITY = 0.55
+GLYPH_MIN_SIDE = 6
+GLYPH_MAX_SIDE = 34
+GLYPH_MIN_INK = 0.12
+GLYPH_MAX_INK = 0.72
+
+
+def _warm_pixel(red, green, blue):
+    return red - blue >= 40 and red >= 150 and green < 140
+
+
+def boxes_overlap(left, right):
+    """Do two (left, top, right, bottom) boxes share any area?"""
+    return (min(left[2], right[2]) > max(left[0], right[0])
+            and min(left[3], right[3]) > max(left[1], right[1]))
+
+
+def warm_bounds(frame, region=None):
+    """The warm pixels in a region: their own box and count (or None, 0)."""
+    try:
+        area = control_region(frame) if region is None else region
+        crop = frame.crop(area).convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None, 0
+    width, _height = crop.size
+    raw = crop.tobytes()
+    left = top = right = bottom = None
+    count = 0
+    for index in range(0, len(raw) - 2, 3):
+        if not _warm_pixel(raw[index], raw[index + 1], raw[index + 2]):
+            continue
+        pixel = index // 3
+        x, y = pixel % width, pixel // width
+        count += 1
+        left = x if left is None or x < left else left
+        top = y if top is None or y < top else top
+        right = x if right is None or x > right else right
+        bottom = y if bottom is None or y > bottom else bottom
+    if not count or left is None:
+        return None, 0
+    return (int(area[0]) + left, int(area[1]) + top,
+            int(area[0]) + right + 1, int(area[1]) + bottom + 1), count
+
+
+def dark_bounds(frame, box):
+    """The dark pixels inside a box: their own box and count (or None, 0)."""
+    try:
+        crop = frame.crop(box).convert("L")
+    except (AttributeError, TypeError, ValueError):
+        return None, 0
+    width, height = crop.size
+    raw = crop.tobytes()
+    left = top = right = bottom = None
+    count = 0
+    for index, level in enumerate(raw):
+        if level > 120:
+            continue
+        x, y = index % width, index // width
+        count += 1
+        left = x if left is None or x < left else left
+        top = y if top is None or y < top else top
+        right = x if right is None or x > right else right
+        bottom = y if bottom is None or y > bottom else bottom
+    if not count or left is None:
+        return None, 0
+    return (int(box[0]) + left, int(box[1]) + top,
+            int(box[0]) + right + 1, int(box[1]) + bottom + 1), count
+
+
 def control_warm(frame):
     """Warm pixels in the composer's control region, measured per frame."""
+    return warm_bounds(frame)[1]
+
+
+def composer_control_box(frame):
+    """The composer control's own drawn box on this frame, or None.
+
+    The anchor of last resort for a composer whose prompt line is hidden by a
+    draft and whose model chip no longer returns its caret to OCR (measured
+    2026-12-02 on the live window: the chip read "DeepSeek V4.1 Flash
+    Efficient" with no chevron, so ``chip_control`` saw a single control and
+    refused the whole row while the row was fully drawn). A box is accepted
+    only when the card's own right edge was measured on this frame, so the
+    region searched is the card's, and only when it is warm, solid and
+    control-sized: a pane, a rule or a gradient is none of those, and a frame
+    with no measurable card returns None so the caller still refuses.
+    """
     try:
-        raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
+        if composer_card_right(frame) is None:
+            return None
+        box, count = warm_bounds(frame)
     except (AttributeError, TypeError, ValueError):
-        return 0
-    return sum(1 for index in range(0, len(raw), 3)
-               if raw[index] - raw[index + 2] >= 40
-               and raw[index] >= 150 and raw[index + 1] < 140)
+        return None
+    if box is None:
+        return None
+    width, height = box[2] - box[0], box[3] - box[1]
+    if not (CONTROL_MIN_SIDE <= width <= CONTROL_MAX_SIDE
+            and CONTROL_MIN_SIDE <= height <= CONTROL_MAX_SIDE):
+        return None
+    if count < CONTROL_MIN_WARM:
+        return None
+    if count / float(width * height) < CONTROL_SOLIDITY:
+        return None
+    return box
+
+
+def up_arrow_glyph(frame, box):
+    """The send arrow's own glyph inside the control's box, or None.
+
+    Measured 2026-12-02 on the live send disc: a 15x15 black up-arrow inside a
+    warm 37x27 rounded square - a chevron that widens over the top half, then a
+    3 px stem down the middle, 36% ink. The shape is what separates it from a
+    running turn's control, which is not an up-arrow: a filled square is ~100%
+    ink and a stop glyph is white, and neither has the chevron-over-stem shape.
+    Only ever asked of a warm control box, so the mic and the spinner beside it
+    are never candidates.
+    """
+    glyph, count = dark_bounds(frame, box)
+    if glyph is None:
+        return None
+    width, height = glyph[2] - glyph[0], glyph[3] - glyph[1]
+    if not (GLYPH_MIN_SIDE <= width <= GLYPH_MAX_SIDE
+            and GLYPH_MIN_SIDE <= height <= GLYPH_MAX_SIDE):
+        return None
+    if not 0.6 <= height / float(width) <= 1.7:
+        return None
+    ink = count / float(width * height)
+    if not GLYPH_MIN_INK <= ink <= GLYPH_MAX_INK:
+        return None
+    try:
+        pixels = frame.crop(glyph).convert("L").load()
+    except (AttributeError, TypeError, ValueError):
+        return None
+    widest, widest_row = 0, 0
+    for y in range(height):
+        dark = sum(1 for x in range(width) if pixels[x, y] <= 120)
+        if dark > widest:
+            widest, widest_row = dark, y
+    # The chevron sits above the stem: the widest dark row is in the top 60%.
+    if widest_row > int(height * 0.6):
+        return None
+    # And the stem runs down the middle of the lower half.
+    lower = range(int(height * 0.6), height)
+    stem = 0
+    for x in range(width):
+        if sum(1 for y in lower if pixels[x, y] <= 120) >= max(1, int(len(lower) * 0.6)):
+            stem += 1
+    if not stem:
+        return None
+    return glyph
 
 
 def control_state(frame):
     """``(state, warm)`` for the composer's control: running, arrow or absent.
 
     Measured 2026-11-30: the running turn paints 1231 warm pixels in the
-    control region, the idle arrow 219. A region that carries neither colour but
-    is not flat still holds a control - the arrow is drawn dark on light, so its
-    own glyph is what is left once the disc is gone. Only a flat region is no
-    control at all, and that is never read as idle.
+    control region, the idle white arrow 219. Measured again 2026-12-02: this
+    theme paints the send control as a warm orange disc (912) only while the
+    composer holds text and puts a black up-arrow inside it - so the warm count
+    alone called every enabled send arrow a running turn, so a surface holding a
+    draft was refused ``lane-in-turn`` instead of naming the draft.
+
+    The arrow's own glyph decides first: a warm control box with an up-arrow in
+    it is the send arrow whatever its colour. The warm thresholds still answer
+    for the controls this theme does not paint a disc for, and a region with no
+    control at all is absent - the empty composer on this theme paints none, so
+    the send is the arrow-free Return path rather than a click at a guess.
     """
     warm = control_warm(frame)
+    disc = composer_control_box(frame)
+    if disc is not None and up_arrow_glyph(frame, disc) is not None:
+        return "arrow", warm
     if warm >= SURFACE_RUNNING_WARM:
         return "running", warm
     if warm >= SURFACE_ARROW_MIN_WARM:
@@ -1028,6 +1187,10 @@ def control_state(frame):
         raw = frame.crop(control_region(frame)).convert("RGB").tobytes()
     except (AttributeError, TypeError, ValueError):
         return "absent", warm
+    # Measured 2026-11-29: an idle arrow drawn dark on light paints no warm
+    # pixels at all, and the control row is still not flat - its stem is what
+    # makes the surface a control rather than a blank rectangle. A flat region
+    # is no control, and that is never read as idle.
     reds = raw[0::3]
     blues = raw[2::3]
     if len(set(reds)) <= 2 and len(set(blues)) <= 2:
@@ -1502,6 +1665,15 @@ def _send_arrow_bbox(frame, region=SEND_CONTROL):
     bottom border is cropped out first so a line cannot pass for an arrow.
     """
     left, top, _, _ = region
+    # The current theme paints the send control as a warm disc with a black
+    # up-arrow inside it (measured 2026-12-02), so the whole region is not a
+    # page and the compare-against-white passes below cannot see the glyph.
+    disc = composer_control_box(frame)
+    if disc is not None and boxes_overlap(disc, region):
+        glyph = up_arrow_glyph(frame, disc)
+        if glyph is not None:
+            return [int((glyph[0] + glyph[2]) // 2),
+                    int((glyph[1] + glyph[3]) // 2)]
     try:
         crop = frame.crop(region).convert("L")
     except (AttributeError, TypeError, ValueError):
@@ -2794,6 +2966,9 @@ class Dispatch:
                 self.audit.append("escalation", step_id="selected-exact-probe",
                                   reason=str(error))
                 if time.monotonic() >= deadline:
+                    self._selection_reading = {"census": "unreadable",
+                                               "detail": str(error)[:160],
+                                               "at": datetime.now(timezone.utc).isoformat()}
                     return False
                 time.sleep(1.2)
                 continue
@@ -2805,6 +2980,19 @@ class Dispatch:
                       if (self.exact_session_title(candidate["text"], self.session_name)
                           or self.clipped_row(candidate["text"], self.session_name))
                       and self.project_of_row(rows, candidate) == self.project]
+            # Keep the census that decided this proof: a parked deliver phase
+            # leaves no audit file, so the receipt's detail is the only channel
+            # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
+            # on "could not be bound" with no reading to tell an unread sidebar
+            # from a missing highlight).
+            self._selection_reading = {
+                "highlighted": row["text"] if row else None,
+                "lane_rows": [candidate["text"] for candidate in exacts][:4],
+                "headings": sorted({self.project_of_row(rows, candidate) or "<none>"
+                                    for candidate in rows})[:4],
+                "census": len(rows),
+                "at": datetime.now(timezone.utc).isoformat(),
+            }
             lowest = max(exacts, key=lambda candidate: candidate["y"]) if exacts else None
             if row is not None and lowest is not None and row["y"] == lowest["y"]:
                 self.audit.append("verification", step_id="selected-exact-session",
@@ -2813,6 +3001,21 @@ class Dispatch:
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.8)
+
+    def selection_reading(self):
+        """The last selection proof's own readings, named in a refusal.
+
+        The deliver phase keeps no audit file when it parks, so its receipt
+        detail is the evidence a reader gets. Naming the census, the highlighted
+        row, the lane rows and the visible project headings turns "could not be
+        bound" into a fact the next cure can be aimed at.
+        """
+        reading = getattr(self, "_selection_reading", None) or {}
+        return (f"highlighted={reading.get('highlighted')!r} "
+                f"lane_rows={reading.get('lane_rows')} "
+                f"headings={reading.get('headings')} "
+                f"census={reading.get('census')} "
+                f"detail={reading.get('detail') or ''}")
 
     def selected_label_matches(self, wait=0):
         deadline = time.monotonic() + wait
@@ -4258,7 +4461,8 @@ class Dispatch:
                                   exposed=sessions[:8])
             elif not self.selected_exact_session(wait=3):
                 raise RuntimeError(
-                    "Disk Audit (f90f01e9) could not be bound to the active session")
+                    "Disk Audit (f90f01e9) could not be bound to the active session: "
+                    + self.selection_reading())
             self.yes("verify-disk-audit-tab", frame,
                      "Does the selected dark tab show the word 'Disk'?",
                      region=(1436, 0, 1551, 60))
@@ -4435,7 +4639,7 @@ class Dispatch:
             located = self.locate_chip(frame)
         except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
             located = None
-        if located is None:
+        if located is None and composer_control_box(frame) is None:
             self.audit.append("escalation", step_id="send-control-unmeasurable",
                               reason="the composer's control row could not be located")
             return None
@@ -4523,17 +4727,27 @@ class Dispatch:
             source, attributed = "prompt-line", True
         else:
             chip = self.locate_chip(frame)
-            if chip is None:
-                raise UIUnreadable(
-                    "input-unlocated",
-                    "the composer's input element could not be located: neither its "
-                    "prompt line nor its control row was readable on this frame, so "
-                    "the input was not read and no stored rectangle was used",
-                    refusal_class="MISREAD")
-            card_top = composer_card_top(frame, chip[1][1], card_right=edge)
-            band = input_row_band(chip[1], frame.size, card_right=edge,
+            if chip is not None:
+                anchor, source = chip[1], "control-row"
+            else:
+                # Measured 2026-12-02: the model chip's caret is not returned by
+                # OCR when its label is long, so ``chip_control`` sees only the
+                # scope selector and refuses a control row that is fully drawn.
+                # The control's own disc is the same row, drawn by the app and
+                # inside the card, and its box is what the band is anchored on.
+                disc = composer_control_box(frame)
+                if disc is None:
+                    raise UIUnreadable(
+                        "input-unlocated",
+                        "the composer's input element could not be located: neither "
+                        "its prompt line nor its control row was readable on this "
+                        "frame, so the input was not read and no stored rectangle "
+                        "was used",
+                        refusal_class="MISREAD")
+                anchor, source = disc, "control-disc"
+            card_top = composer_card_top(frame, anchor[1], card_right=edge)
+            band = input_row_band(anchor, frame.size, card_right=edge,
                                   card_top=card_top)
-            source = "control-row"
             attributed = card_top is not None
         self.audit.append("verification", step_id="composer-input-located",
                           band=list(band), source=source,
@@ -4726,7 +4940,7 @@ class Dispatch:
                     "rectangle that includes the client's ad slot",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
-                if (reading.get("band_source") == "control-row"
+                if (reading.get("band_source") in ("control-row", "control-disc")
                         and not reading.get("band_attributed")):
                     # R19 (#295): the control-row band is a fixed strip, not
                     # the input's own line - it can hold the transcript's tail
@@ -5829,6 +6043,18 @@ class Dispatch:
         """
         located = self.locate_chip(frame)
         if located is None:
+            # Measured 2026-12-02: the chip's caret is not read when its label is
+            # long, but the control's own disc is. Targeting the disc keeps the
+            # click on the button this frame draws instead of the stored
+            # rectangle, which on this layout sits over the microphone.
+            disc = composer_control_box(frame)
+            if disc is not None:
+                region = (max(0, disc[0] - 2), max(0, disc[1] - 2),
+                          disc[2] + 2, disc[3] + 2)
+                self.audit.append("verification", step_id="send-control-region",
+                                  region=list(region),
+                                  source="the send control's own disc")
+                return region
             # No chip to hang the row on: the card's own edge is the only
             # measurement, and a frame that cannot be measured (a stub, a closed
             # window) keeps the stored control instead of guessing one from the
@@ -6609,7 +6835,7 @@ class Dispatch:
         # an idle lane read as mid-turn; that misread is what STATUS 35/36
         # recorded as "the cue is warm continuously" and why delivery looked
         # impossible while the lane was between sessions.
-        return control_warm(frame) >= SURFACE_RUNNING_WARM
+        return control_state(frame)[0] == "running"
 
     def observe_running(self):
         if self.thread != THREAD:

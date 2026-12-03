@@ -12,7 +12,7 @@ from driver_core.executor import Consent
 from driver_core.observation import GUI, Target
 from driver_core.osal import _WindowsWindowApi
 
-from .windows_focus import activate_exact
+from .windows_focus import activate_exact, activation_refusal
 from .windows_notepad_window import NotepadWindow, WindowsWindowScreen
 
 TITLE = "vision-test.txt - Notepad"
@@ -52,6 +52,11 @@ def main():
                     vocabulary=Vocabulary("foreground-proof", "1.0.0", [FOCUS]))
 
     def focus(action, params):
+        # A proof is still a foreground change: while the driver is stopped or the
+        # suite is isolated, it refuses instead of restoring a window.
+        refusal = activation_refusal()
+        if refusal:
+            raise RuntimeError(refusal)
         target = next((window for window in windows if window.hwnd == params["hwnd"]
                        and window.pid == params["pid"]), None)
         if target is None:
@@ -87,7 +92,7 @@ def main():
         finally:
             if native.foreground() == test.hwnd:
                 act("restore-original", original)
-            if minimized:
+            if minimized and not activation_refusal():
                 native.user.ShowWindow(test.require_window(), 7)
         if native.foreground() != original.require_window():
             raise RuntimeError("prior foreground HWND did not return")
