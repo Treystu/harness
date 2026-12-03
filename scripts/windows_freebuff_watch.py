@@ -1148,6 +1148,16 @@ def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
         return None
 
 
+def store_renew(store, item, *, ttl=None):
+    """Refresh a live claim's lease at the run's start; a lapsed one stays lapsed."""
+    if store is None:
+        return None
+    try:
+        return store.renew(item) if ttl is None else store.renew(item, ttl=ttl)
+    except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def store_cause_fingerprint(cause):
     """A stable name for one failure cause, so a repeat is one state, not N."""
     return hashlib.sha256(str(cause).encode("utf-8")).hexdigest()[:16]
@@ -3071,6 +3081,12 @@ def _claim_launch(parsed, known, state_dir):
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
     }
+    # The lease must outlive the moment the run actually begins. A claim taken
+    # before the ack and receipt writes lapsed at its 900 s TTL with no attempt
+    # at all (state/claim/dyn-7387170261-2ae32937.json: claimed 20:42:51Z,
+    # expires_at 20:57:51Z, no attempts/ directory, no verdict). Renew at the
+    # run's own start so the TTL measures the run, not the paperwork before it.
+    store_renew(lease, item)
     out = state_dir / item
     try:
         out.mkdir(parents=True, exist_ok=True)

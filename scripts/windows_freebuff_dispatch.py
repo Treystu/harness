@@ -6669,6 +6669,36 @@ class Dispatch:
             raise RuntimeError(f"the lane is still in a turn ({why}); no restart input")
         self.audit.append("verification", step_id="lane-mid-turn", reason=why)
 
+    def reanchor_composer(self, attempts=3, settle=0.5):
+        """Re-anchor a composer that changed after it was verified, then send.
+
+        The pre-send guard is right to refuse a send into a composer it has not
+        verified; what was wrong was ending the duty there. Measured
+        2026-12-03 (state/hold/dyn-7305558847-918dad1a.json: reason "parked:
+        deliver: BLOCKED: composer changed between verification and send",
+        attempts 7 against cap 5): a staged draft that re-rendered between the
+        read and the send spent the duty's whole cap without ever being sent.
+
+        The re-anchor is the same act the freshness window already performs -
+        read the composer again - with the one addition the guard needs: the
+        draft is re-verified on the fresh frame before the send is allowed. The
+        bound keeps a lane that keeps changing from being typed into: after
+        ``attempts`` reads the refusal stands, unchanged.
+        """
+        for attempt in range(1, attempts + 1):
+            time.sleep(settle)
+            fresh = self.frame(f"pre-send-reanchor-draft-{attempt}")
+            try:
+                verified = self.verify_draft(fresh)
+            except RuntimeError:
+                continue
+            self.audit.append(
+                "escalation", step_id=f"pre-send-reanchor-draft-{attempt}",
+                reason="the composer changed after verification; the staged draft "
+                       "re-verified on a fresh frame and the send re-anchored to it")
+            return verified
+        raise RuntimeError("composer changed between verification and send")
+
     def _record_deferred_send(self, frame, why):
         """Record a restart that found its lane mid-turn instead of parking.
 
@@ -6799,7 +6829,16 @@ class Dispatch:
             # in-app pane animating inside COMPOSER is not the composer changing.
             box = getattr(self, "composer_text_region", None) or COMPOSER
             if not composer_unchanged(frame.crop(box), fresh.crop(box)):
-                raise RuntimeError("composer changed between verification and send")
+                # A composer that re-rendered is re-anchored and re-verified, not
+                # abandoned: ending the duty here spent a whole cap on a staged,
+                # ours-only draft (measured 2026-12-03, see reanchor_composer).
+                frame = self.reanchor_composer()
+                box = getattr(self, "composer_text_region", None) or COMPOSER
+                region = (1439, 1040, 1487, 1105) if pointer else self.send_region(frame)
+                params["point"] = self.send_arrow_point(
+                    frame, region,
+                    arrow_free=bool(getattr(self, "_arrow_free_submit", False)))
+                params["size"] = list(frame.size)
             self.guard_lane_released(fresh, "pre-send-prompt-band")
         age = time.monotonic() - observed_at
         if age > 60:

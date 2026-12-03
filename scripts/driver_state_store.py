@@ -301,6 +301,27 @@ class Store:
                 live.append(record)
         return live
 
+    def renew(self, item, *, ttl=CLAIM_TTL_SECONDS, now=None):
+        """Extend a live claim's lease from the moment it is renewed.
+
+        Measured 2026-12-03: `state/claim/dyn-7387170261-2ae32937.json` was
+        claimed at 20:42:51Z with `expires_at` 20:57:51Z, and the run had not
+        started when the TTL ran out - there is no attempt directory, no
+        receipt and no verdict for it. The claim was taken before the ack and
+        receipt writes and before the run began, so its 900 s measured the
+        paperwork in front of the run rather than the run. Renewal at the run's
+        own start makes the lease measure the work it protects.
+
+        Returns the renewed record, or ``None`` when the lease is not live (a
+        lapsed claim is not resurrected by a late renewal).
+        """
+        current = self.claim_live(item, now=now)
+        if current is None:
+            return None
+        current["expires_at"] = _stamp(_utc(now) + timedelta(seconds=ttl))
+        current["renewed_at"] = _stamp(_utc(now))
+        return self.write(KIND_CLAIM, item, current)
+
     def release(self, item, state="released"):
         record = self.read(KIND_CLAIM, item)
         if record is None:
