@@ -23,7 +23,7 @@ from . import driver_state_store
 from .windows_focus import activate_exact
 from .windows_freebuff_dispatch import (
     CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
-    LaneTurnBoundary,
+    LaneTurnBoundary, delivery_proof, live_pin,
 )
 from .windows_notepad_window import WindowsWindowScreen
 from . import freebuff_queue
@@ -426,8 +426,27 @@ def store_claim_state(item, dispatch):
     return True, ""
 
 
+def require_delivery_receipt(evidence, thread, audit, prompt_sha256=None):
+    """Item-12: the phase's own receipt proves the delivery, not a surface read.
+
+    The phase child writes ``send-receipt-<thread>.json`` inside its own
+    evidence directory when the act ran. This gate reads that receipt - never
+    the control row, and never a stored rectangle - so a delivery whose surface
+    could not be read (an ad card across the band, an unattributable control
+    row) still verifies clean, and a send that wrote no stamped receipt is
+    refused by name instead of counted on its surface.
+    """
+    ok, source, reason = delivery_proof(Path(evidence), pin=live_pin(), thread=thread,
+                                        prompt_sha256=prompt_sha256)
+    audit.append("verification", step_id="delivery-receipt", target=thread, ok=ok,
+                 source=source, reason=str(reason)[:200])
+    if not ok:
+        raise RuntimeError(reason)
+    return True
+
+
 def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=None, text_file=None,
-               env=None):
+               env=None, prompt_sha256=None):
     """Run each phase in its own trusted child, forwarding ``env`` to it (G7 uses
     this to hand the declared launch identity to the launch phase)."""
     child_env = phase_child_env(env)
@@ -509,6 +528,10 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
             raise error
         audit.append("verification", step_id=phase, target=thread, passed=True,
                      platform_state=platform_states[-1] if platform_states else None)
+        if phase in {"send", "deliver"}:
+            # Item-12: a phase that returned success must have written its own
+            # receipt. The verdict is the receipt's, not the surface's.
+            require_delivery_receipt(output / phase, thread, audit, prompt_sha256)
         if phase == "select":
             # Measured 2026-11-27 (dyn-7227546381, dyn-7227786555, dyn-7228017982):
             # select proved this lane's selection on screen and prepare, seconds
@@ -660,7 +683,7 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
                       if launch else None)
         if not run_phases(output, mission["thread"], audit, phases, standing=mission.get("standing", False),
                           timeout=mission.get("phase_timeout"), text_file=text_file,
-                          env=launch_env):
+                          env=launch_env, prompt_sha256=mission.get("prompt_sha256")):
             fallback = mission.get("fallback")
             if not fallback:
                 # The child proved the session's identity and then found its turn
