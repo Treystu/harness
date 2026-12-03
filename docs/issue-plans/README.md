@@ -1,9 +1,10 @@
 # Issue implementation queue — batch 1
 
-This directory is the execution view of the canon's #295 register. The
-authoritative order, dependencies and acceptance exits remain
-[`docs/jev-roadmap.md`](../jev-roadmap.md); this queue is generated from that
-register plus the live GitHub open-issue set.
+**Historical snapshot, not an execution queue.** This directory and
+`queue.json` preserve the October 2026 plans and receipts. Their counts, status,
+and order describe that snapshot only. Current order, dependencies, and
+acceptance are in [the canonical register](../jev-roadmap.md#canonical-burndown-register---2026-11-19-295-sergeant-filing)
+and the governing [#295 filings](https://github.com/Treystu/harness/issues/295).
 
 **Snapshot 2026-10-25:** the queue was generated at 58 open GitHub issues,
 all mapped to a canon row. Six later tracking issues (#377-#382, opened
