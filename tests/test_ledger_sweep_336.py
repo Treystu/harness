@@ -114,13 +114,21 @@ class DailySweepTests(SweepFixture):
         sweeper = LedgerSweeper(lambda: AutonomyLedger(self.path),
                                 interval=0.01, on_sweep=seen.append)
         sweeper.start()
+        # Observe the sweep evidence, not ``last_result``: the sweeper keeps one
+        # slot and rewrites it every interval, so the second tick 10 ms later
+        # ("already swept this UTC day") erases the ``ran: True`` this test is
+        # waiting for - the poll raced a window exactly one interval wide.
+        # Measured 2026-12-03, no load: 1 failure in 5 module runs on CPython
+        # 3.9.25 and 1 in 10 on 3.14.6, which is why this was read as a timer
+        # flake rather than a landed defect. ``on_sweep`` fires only for a sweep
+        # that ran and is append-only, so it cannot be overwritten.
         deadline = time.time() + 10
-        while time.time() < deadline and not (sweeper.last_result or {}).get("ran"):
+        while time.time() < deadline and not seen:
             time.sleep(0.01)
         sweeper.stop()
-        self.assertTrue(sweeper.last_result["ran"])
-        self.assertEqual(sweeper.last_result["compacted"], 1)
-        self.assertTrue(seen)
+        self.assertTrue(seen, "the timer thread never swept inside 10s")
+        self.assertTrue(seen[0]["ran"])
+        self.assertEqual(seen[0]["compacted"], 1)
         fresh = AutonomyLedger(self.path)
         status = fresh.chain_status()
         self.assertTrue(status["ok"], status)
