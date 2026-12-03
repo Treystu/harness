@@ -585,6 +585,7 @@ def local_control_state():
             "enabled": True,
             "paused": False,
             "cancelled_lanes": (),
+            "retired_dispatches": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -598,6 +599,7 @@ def local_control_state():
             "enabled": False,
             "paused": True,
             "cancelled_lanes": (),
+            "retired_dispatches": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -608,6 +610,9 @@ def local_control_state():
     lanes = data.get("cancelled_lanes") or ()
     if not isinstance(lanes, (list, tuple)):
         lanes = ()
+    retired = data.get("retired_dispatches") or ()
+    if not isinstance(retired, (list, tuple)):
+        retired = ()
     watched = data.get("watched_lanes") or (THREAD,)
     if not isinstance(watched, (list, tuple)):
         watched = (THREAD,)
@@ -615,6 +620,8 @@ def local_control_state():
         "enabled": bool(data.get("enabled", True)),
         "paused": bool(data.get("paused", False)),
         "cancelled_lanes": tuple(str(lane) for lane in lanes),
+        "retired_dispatches": tuple(str(name).strip() for name in retired
+                                    if str(name).strip()),
         "continuous_burndown": bool(data.get("continuous_burndown", True)),
         "watched_lanes": tuple(str(lane) for lane in watched),
         "antigravity_calibrated": bool(data.get("antigravity_calibrated", False)),
@@ -2891,6 +2898,27 @@ def launch_duty_revoked(comments, dispatch_id, *, filed_at="", duty_id=None):
     return False
 
 
+def dispatch_retired(parsed, retired):
+    """Is this dispatch named in the operator's retired list?
+
+    A retirement is filed on the ledger (#295); the claim path reads the dispatch
+    issue (#844). Measured 2026-12-03: #7270028906 was retired as superseded at
+    17:26Z on the ledger, and the watch kept re-attempting it every tick for an
+    hour - its live lease then held R4 against the pin carrying the cure, so the
+    cure could not be pinned at all. The control surface names the retirement
+    where the claim path reads it: by dispatch id or by comment id.
+    """
+    names = {str(name).strip().casefold() for name in retired or () if str(name).strip()}
+    if not names:
+        return False
+    for key in (parsed.get("dispatch_id"), parsed.get("comment_id")):
+        if key is None:
+            continue
+        if str(key).strip().casefold() in names:
+            return True
+    return False
+
+
 def launch_duty(comment, now=None):
     """Read the oversight's standing launch duty as a claimable delivery.
 
@@ -3619,15 +3647,16 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     return False
 
 
-def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
+def poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=()):
     """One sweep per tick; supersession filings are batched on the way out (G5)."""
     try:
-        return _poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed, cancelled=cancelled)
+        return _poll_dynamic_dispatches(known, now=now, unclaimed=unclaimed,
+                                       cancelled=cancelled, retired=retired)
     finally:
         file_supersession_batch()
 
 
-def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
+def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), retired=()):
     """Poll the live queue for new owner-approved dispatches; execute at most one.
 
     ``unclaimed`` is an optional sink: a dispatch-shaped owner comment that the
@@ -3685,6 +3714,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
             # control.json carried cancelled_lanes=["315608d2"] while the watch
             # still treated Lane 1 restarts as claimable.
             skipped_verdict(known, parsed, "the operator cancelled this lane at the control surface")
+            continue
+        if parsed["kind"] == "launch-duty" and dispatch_retired(parsed, retired):
+            # A retirement is a state change wherever it is filed: it ends the
+            # hold as well as the duty, in this same cycle, so a retired dispatch
+            # cannot keep a lease against the pin.
+            clear_duty_hold(state_dir, f"dyn-{cid}-{parsed['thread']}")
+            skipped_verdict(known, parsed, "the operator retired this dispatch at the control surface")
             continue
         if parsed["kind"] == "launch-duty" and launch_duty_revoked(
                 comments, parsed.get("dispatch_id") or "",
@@ -4173,7 +4209,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=()):
     return False
 
 
-def run_burn(receipts, known, cancelled=()):
+def run_burn(receipts, known, cancelled=(), retired=()):
     source = receipts[BURN_QUEUE]
     end = datetime.fromisoformat(source["created_at"]) + timedelta(hours=3)
     if datetime.now(timezone.utc) >= end:
@@ -4195,7 +4231,8 @@ def run_burn(receipts, known, cancelled=()):
             started = time.monotonic()
             unclaimed.clear()
             try:
-                claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed, cancelled=cancelled)
+                claimed = poll_dynamic_dispatches(known, unclaimed=unclaimed,
+                                                  cancelled=cancelled, retired=retired)
             except Exception as error:
                 report_claim_fault(known, error)
                 return
@@ -4870,7 +4907,8 @@ def main():
         print(f"lease release skipped: {type(error).__name__}: {error}", flush=True)
     if run_restoration(receipts, known):
         return
-    run_burn(receipts, known, control.get("cancelled_lanes", ()))
+    run_burn(receipts, known, control.get("cancelled_lanes", ()),
+             control.get("retired_dispatches", ()))
 
 
 def _cli(argv=None):
