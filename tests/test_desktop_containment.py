@@ -148,7 +148,14 @@ class FixtureCensusContainmentTests(unittest.TestCase):
         # The fixture draws the warm send disc and the card edge, so the
         # classification must find them on the fixture alone.
         self.assertEqual(reading["control"], "running")
-        self.assertEqual(control[0], "running")
+        # Measured 2026-12-02: this theme paints the send control as a warm disc
+        # with a black up-arrow inside it, and the fixture draws that arrow, so
+        # the cured classifier names the send arrow rather than a running turn;
+        # the warm count alone (this dict's no-classifier default, asserted
+        # above) is the rule that called it running. Supplying the classifier's
+        # own answer must agree with it.
+        self.assertEqual(control[0], "arrow")
+        self.assertEqual(dispatch.surface_reading(frame, "", control=control[0])["control"], "arrow")
         self.assertEqual(card_right, 1595)
         self.assertEqual(band, (1415, 1032, 1587, 1089))
 
