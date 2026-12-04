@@ -5722,11 +5722,12 @@ class Dispatch:
         receipt = self.surface_preflight(budget=budget, poll=poll,
                                          await_boundary=True,
                                          accept_queue=queue_when_busy,
-                                         # Owner ruling c.7323245569: a standing
+                                         # Owner ruling c.7323245569 amends
+                                         # F-COMPOSER-DRAFT-01 "every time": a
                                          # delivery relays leftover text, clears
-                                         # it, and sends - the draft is never
-                                         # what ends the pass.
-                                         clear_foreign=bool(getattr(self, "standing", False)))
+                                         # it, and sends - the draft is never what
+                                         # ends the pass, standing or not.
+                                         clear_foreign=True)
         self.require_empty_surface = True
         self.queue_ok = (receipt or {}).get("state") == "surface-verified-queue"
         try:
