@@ -4978,6 +4978,20 @@ def _scheduler_runs_the_pin():
 INTERLOCK_PREFIX = "interlock-"
 INTERLOCK_RELEASED_PREFIX = "interlock-released-"
 
+#: The pre-pair-rule desktop interlock was released under a release named for
+#: the standup dispatch, not for itself. Consumers checked that literal name
+#: while the release verb derived ``interlock-released-desktop.json``, so a
+#: release written once by the verb was invisible to the tick - two homes for
+#: one record. One map now answers for every consumer and the verb alike.
+INTERLOCK_RELEASE_ALIASES = {"desktop-interlock.json": "interlock-released-7111294374.json"}
+#: Records named for what they are rather than for the item that tripped them.
+INTERLOCK_NAMES = frozenset(INTERLOCK_RELEASE_ALIASES)
+
+
+def _is_interlock(name):
+    """One predicate for "is this an interlock record", shared by every reader."""
+    return name.startswith(INTERLOCK_PREFIX) or name in INTERLOCK_NAMES
+
 
 def unreleased_interlocks(known):
     """Every interlock checkpoint with no matching release, sorted by name.
@@ -4991,18 +5005,43 @@ def unreleased_interlocks(known):
     names = known or ()
     offenders = []
     for name in sorted(names):
-        if not name.startswith(INTERLOCK_PREFIX):
+        if not _is_interlock(name):
             continue
         if name.startswith(INTERLOCK_RELEASED_PREFIX):
             continue
-        if INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):] not in names:
+        if interlock_release_name(name) not in names:
             offenders.append(name)
     return offenders
 
 
 def interlock_release_name(name):
-    """The release checkpoint that clears ``name``."""
+    """The release checkpoint that clears ``name``.
+
+    THE one mapping: the reader (``unreleased_interlocks``), the refusal text,
+    the release verb and the tick's gate all call this, so a release written
+    once is seen by every consumer. A legacy interlock keeps the release it was
+    originally filed under rather than answering to a derived name nothing had
+    ever written.
+    """
+    if name in INTERLOCK_RELEASE_ALIASES:
+        return INTERLOCK_RELEASE_ALIASES[name]
     return INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):]
+
+
+def local_interlock_releases(watch_dir=None):
+    """Release records in the driver-watch directory, which nothing reads.
+
+    Measured 2026-12-04: ``interlock-released-dyn-7388911906-2ae32937.json`` was
+    written outside the ledger by an external release tool, so the release read
+    as done to its writer while every watch consumer still refused. The ledger
+    is the single home; this names such a file as a pointer at it instead of
+    letting it read as a release.
+    """
+    directory = Path(watch_dir) if watch_dir is not None else (Path.home() / ".harness" / "driver-watch")
+    try:
+        return sorted(path.name for path in directory.glob(INTERLOCK_RELEASED_PREFIX + "*.json"))
+    except OSError:
+        return []
 
 
 def interlock_refusal_detail(offenders):
@@ -5019,7 +5058,7 @@ def release_interlock(name, reason="", known=None):
     The target is read from the ledger first: a typo must not write a release for
     a checkpoint that does not exist, which would later read as evidence.
     """
-    if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
+    if not _is_interlock(name) or name.startswith(INTERLOCK_RELEASED_PREFIX):
         raise ValueError(f"not an interlock checkpoint: {name}")
     ledger = set(_ledger_names()) if known is None else known
     if name not in ledger:
@@ -5058,10 +5097,20 @@ def main():
     if offenders:
         report_refusal(interlock_refusal_detail(offenders))
         return
-    if "desktop-interlock.json" in known:
-        if "interlock-released-7111294374.json" not in known:
-            report_refusal("desktop-interlock.json is recorded with no release checkpoint")
-            return
+    # The desktop interlock is one interlock, judged by the same single reader
+    # and the same release mapping as every ``interlock-*`` record; the branch
+    # that used to check it separately made a second place where a release
+    # either counted or did not.
+    stray = [name for name in local_interlock_releases()
+             if interlock_release_name("desktop-interlock.json") == name
+             and "desktop-interlock.json" in known
+             and interlock_release_name("desktop-interlock.json") not in known]
+    if stray:
+        report_refusal(
+            f"a release recorded outside the ledger ({', '.join(stray)}) is a pointer, "
+            "not a release: the ledger is the single interlock home; release it with "
+            f"--release-interlock desktop-interlock.json")
+        return
     if "paused.json" in known and read_checkpoint("paused.json")["state"] == "owner-paused":
         report_refusal("paused.json records an owner pause")
         return

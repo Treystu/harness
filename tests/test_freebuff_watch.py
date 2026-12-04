@@ -4195,10 +4195,41 @@ class InterlockReleaseTests(unittest.TestCase):
                  "interlock-released-liveness-20261202-090152-0d7e2f37.json"}
         self.assertEqual(watch.unreleased_interlocks(known), [])
 
-    def test_the_desktop_interlock_is_not_judged_by_the_pair_rule(self):
-        # desktop-interlock.json answers only to interlock-released-7111294374.json
-        # (its own rule in main), so the pair rule must leave it alone.
-        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}), [])
+    def test_the_desktop_interlock_answers_to_its_one_release_name(self):
+        # 2026-12-04: the tick checked the literal interlock-released-7111294374
+        # while the release verb derived interlock-released-desktop, so a release
+        # written once was invisible to the reader - two homes for one record.
+        # The reader now judges it by the same single mapping the verb writes.
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
+        self.assertEqual(watch.unreleased_interlocks(
+            {"desktop-interlock.json", "interlock-released-7111294374.json"}), [])
+
+    def test_the_release_verb_writes_what_every_consumer_reads(self):
+        # Fixture for the single home: a release written once by the verb clears
+        # the record for the reader, the refusal detail and the tick's gate.
+        written = []
+        known = {"desktop-interlock.json"}
+        detail = watch.interlock_refusal_detail(watch.unreleased_interlocks(known))
+        self.assertIn("interlock-released-7111294374.json", detail)
+        with patch.object(watch, "_ledger_names", lambda: sorted(known)), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: (written.append(name), known.add(name))):
+            release = watch.release_interlock("desktop-interlock.json", "termination verified")
+        self.assertEqual(release, "interlock-released-7111294374.json")
+        self.assertEqual(written, ["interlock-released-7111294374.json"])
+        self.assertEqual(watch.unreleased_interlocks(known), [])
+
+    def test_a_driver_watch_release_is_a_pointer_not_a_release(self):
+        # The external release tool wrote its record outside the ledger, where no
+        # consumer reads it. It is named as a pointer, never counted as a release.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        (directory / "interlock-released-dyn-7388911906-2ae32937.json").write_text("{}")
+        self.assertEqual(watch.local_interlock_releases(directory),
+                         ["interlock-released-dyn-7388911906-2ae32937.json"])
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
 
     def test_release_writes_the_matching_checkpoint(self):
         written = []
