@@ -34,7 +34,11 @@ from .windows_freebuff_capture import TITLE, FreeBuffWindow
 from .windows_focus import activate_exact
 from .windows_notepad_window import WindowsWindowScreen
 
-GOAL = "Restart the existing Harness Lane 1 local FreeBuff session (315608d2) once in place."
+# Read from the manifest row, never restated (A7): this string had gone stale
+# naming the retired 315608d2, and any literal here is a second copy of the
+# lane's identity that no round-trip test can keep true.
+GOAL = ("Restart the existing Harness Lane 1 local FreeBuff session "
+        f"({LANE_BY_KEY['lane-1'].thread}) once in place.")
 LANE = "Lane 1 navigation row directly below the Harness project heading"
 FOCUS = Action("focus_freebuff", MUTATING, "focus_freebuff", ("title",),
                "Bring the existing FreeBuff window forward.", "gui")

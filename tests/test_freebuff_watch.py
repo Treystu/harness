@@ -1099,10 +1099,10 @@ class FreebuffWatchTests(unittest.TestCase):
             # The superseded row now gets its own durable verdict instead of
             # being skipped in silence, so the claim is not the first write.
             self.assertEqual([call.args[0] for call in write.call_args_list],
-                             ["skip-dyn-7129310215-315608d2.json",
-                              "claim-dyn-7145072019-315608d2.json",
-                              "ack-dyn-7145072019-315608d2.json",
-                              "result-dyn-7145072019-315608d2.json"])
+                             ["skip-dyn-7129310215-30cf9748.json",
+                              "claim-dyn-7145072019-30cf9748.json",
+                              "ack-dyn-7145072019-30cf9748.json",
+                              "result-dyn-7145072019-30cf9748.json"])
             self.assertEqual(write.call_args_list[0].args[1]["state"], "superseded")
             self.assertEqual(execute.call_args.args[2]["dispatch"], 7145072019)
 
@@ -1351,7 +1351,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "checkpoint", Mock()), \
                  patch.object(watch, "execute", execute):
                 self.assertFalse(watch.poll_dynamic_dispatches(
-                    {"claim-dyn-7119751841-315608d2.json"}, now=now))
+                    {"claim-dyn-7119751841-30cf9748.json"}, now=now))
             execute.assert_not_called()
 
     def test_missing_driver_runtime_is_refused_by_name_before_a_claim(self):
@@ -1730,7 +1730,7 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.poll_dynamic_dispatches(known, now=now))
             execute.assert_called_once()
-            self.assertIn("claim-dyn-995501-315608d2.json", known)
+            self.assertIn("claim-dyn-995501-30cf9748.json", known)
 
     def test_foreground_blocker_and_edge_paths_hermetic(self):
         self.assertTrue(dispatch.composer_unchanged(None, None))
@@ -2794,7 +2794,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
         execute.assert_not_called()
         names = [call.args[0] for call in write.call_args_list]
-        self.assertEqual(names, ["parked-dyn-995801-315608d2-no-prompt-registered.json"])
+        self.assertEqual(names, ["parked-dyn-995801-30cf9748-no-prompt-registered.json"])
         self.assertEqual(write.call_args.args[1]["state"], "parked: no-prompt-registered")
         self.assertIn("no-prompt-registered", posted.call_args.args[0])
         self.assertIn("No input was sent", posted.call_args.args[0])
@@ -2864,9 +2864,9 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertRegex(verdict[0], r", claimed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         self.assertRegex(verdict[0], r", completed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
-        self.assertIn("ack-dyn-996001-315608d2.json", saved)
+        self.assertIn("ack-dyn-996001-30cf9748.json", saved)
 
-        result = saved["result-dyn-996001-315608d2.json"]
+        result = saved["result-dyn-996001-30cf9748.json"]
         self.assertEqual(result["filed_at"], "2026-11-28T05:58:00Z")
         iso_stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
         self.assertRegex(result["completed_at"], iso_stamp)
@@ -2910,7 +2910,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                  patch.object(watch, "issue_comment", posted), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  patch.object(watch, "read_checkpoint",
-                              lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
+                              lambda name: {"dispatch": 996002, "thread": "30cf9748"}), \
                  patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
                  patch.object(watch, "_claim_store",
                               lambda: watch.driver_state_store.Store(
@@ -2925,7 +2925,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertIn("claim-receipt-unstamped", refusals[0])
         self.assertIn("No input was sent", refusals[0])
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
-        self.assertIn("parked-dyn-996002-315608d2-claim-receipt-unstamped.json", saved)
+        self.assertIn("parked-dyn-996002-30cf9748-claim-receipt-unstamped.json", saved)
 
 
 class ActivityGuardAttributionTests(unittest.TestCase):

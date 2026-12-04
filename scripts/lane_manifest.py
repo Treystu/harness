@@ -74,8 +74,13 @@ class Lane:
 #: lanes in: the named sessions first, then the burn-down sessions; merging and
 #: display both preserve it.
 LANES: tuple[Lane, ...] = (
-    Lane(key="lane-1", thread="315608d2", project="Harness", label="Lane 1",
-         uuid="315608d2-1531-456b-918a-f7e97db56496", stem="lane-1",
+    # A7 (gate ruling 2026-12-04, #295 c.7411579648): Lane 1 is the canon session
+    # of record, 30cf9748. This row bound 315608d2 - the retired session the v2
+    # run executed against (#295 item 4) - until the rebind. The retired id is
+    # not a lane here and must never be re-entered as one: a duty naming it has
+    # to refuse, not bind to whichever row still carries it.
+    Lane(key="lane-1", thread="30cf9748", project="Harness", label="Lane 1",
+         uuid="30cf9748-cf02-4a43-8639-76d5d4d02d3e", stem="lane-1",
          alias="lane 1", alias_rank=3),
     Lane(key="disk-audit", thread="f90f01e9", project="GitHub", label="Disk Audit",
          uuid="f90f01e9-128f-497b-b64f-2662ee4051e0", alias="disk audit", alias_rank=5),
@@ -136,6 +141,25 @@ LANES: tuple[Lane, ...] = (
 LANE_BY_KEY: dict[str, Lane] = {lane.key: lane for lane in LANES}
 LANE_BY_THREAD: dict[str, Lane] = {lane.thread: lane for lane in LANES}
 
+#: Sessions that must never be bound again, mapped to what replaced them. The
+#: lane table says which session a lane IS; this says which one it no longer is,
+#: so a bind path asks one home instead of each caller carrying its own list. A
+#: stale registry entry survives a rebind - the on-disk session-of-record for
+#: Lane 1 still named 315608d2 when the row moved - so a bind that trusts the
+#: registry alone would re-adopt the very session that was retired.
+RETIRED_SESSIONS: dict[str, str] = {
+    "315608d2-1531-456b-918a-f7e97db56496": "30cf9748-cf02-4a43-8639-76d5d4d02d3e",
+}
+
+
+def retired_session(uuid):
+    """The session that replaced a retired ``uuid``, or "" if it is not retired.
+
+    A bind time check, not a lookup: the caller already holds a UUID from some
+    evidence and asks whether it may be used at all.
+    """
+    return RETIRED_SESSIONS.get(str(uuid or "").strip().lower(), "")
+
 #: Registry files on ``main`` that carry no dispatch binding. They are listed
 #: rather than left implicit so that "not bound" is a decision a reviewer can
 #: read: a duty naming one of these resolves through filed session evidence, not
@@ -159,7 +183,7 @@ UNBOUND_REGISTRY_FILES: tuple[str, ...] = (
 def lane_for_thread(thread):
     """The row whose short thread id is exactly ``thread``, or a refusal.
 
-    A prefix is not an identity: ``315608`` is not Lane 1, and accepting it would
+    A prefix is not an identity: ``30cf97`` is not Lane 1, and accepting it would
     let a typo bind a duty to a lane nobody named.
     """
     short = str(thread or "").strip().strip("`").lower()
