@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageOps
 
 from scripts import windows_freebuff_dispatch as dispatch
+from scripts import windows_freebuff_dispatch as dispatch_module
 
 PANE_TEXT = (
     "Mission pass 1 O Stop mission ning 48:31 Plan Mission Skills Build "
@@ -1287,3 +1288,69 @@ class LiveComposerAnchorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
+    """Owner ruling c.7323245569 (2026-12-01T19:41:38Z) amends F-COMPOSER-DRAFT-01.
+
+    Foreign or leftover composer text is relayed verbatim with its SHA, then
+    cleared, then the steering prompt typed and sent. Measured 2026-12-04: a
+    standing delivery on the SCMessenger duty (`0319b9f6`) found the owner's
+    draft in the composer and refused `composer-not-empty` at the surface, so
+    the duty stayed owed; the ruling is what makes the lane proceed.
+    """
+
+    def _dispatch(self, readings, clear_effect=None):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.standing = True
+        dispatch.audit = Mock()
+        dispatch.thread = "0319b9f6"
+        dispatch.frame = Mock(return_value=Image.new("RGB", (1808, 1136)))
+        dispatch.measure_surface = Mock(side_effect=readings)
+        dispatch.relay_composer_text = Mock(return_value=True)
+        dispatch.clear_own_draft = Mock(side_effect=clear_effect)
+        dispatch._surface_record = Mock()
+        dispatch._surface_fault = lambda *a, **k: RuntimeError(a[0])
+        return dispatch
+
+    @staticmethod
+    def _reading(composer, text="", source="prompt-line", attributed=True):
+        return {"composer": composer, "control": "arrow", "warm": 0,
+                "band": [649, 601, 1265, 648], "band_source": source,
+                "band_attributed": attributed, "input_located": True,
+                "text": text, "row_sha256": "a" * 64, "placeholder": "",
+                "pane": [], "ad": [], "size": [1808, 1136]}
+
+    def test_the_owner_draft_is_relayed_then_cleared_then_the_surface_accepted(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        empty = self._reading("empty")
+        dispatch = self._dispatch([occupied, empty, empty])
+        receipt = dispatch.surface_preflight(budget=0.5, poll=0.0,
+                                            clear_foreign=True)
+        self.assertEqual(receipt["state"], "surface-verified")
+        dispatch.relay_composer_text.assert_called_once()
+        dispatch.clear_own_draft.assert_called_once()
+        cleared = [call.kwargs for call in dispatch.audit.append.call_args_list
+                   if call.kwargs.get("step_id") == "composer-foreign-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(cleared[0]["band"], [649, 601, 1265, 648])
+        self.assertEqual(cleared[0]["band_source"], "prompt-line")
+
+    def test_a_draft_that_survives_the_clear_is_still_refused(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        dispatch = self._dispatch([occupied, occupied, occupied])
+        with self.assertRaises(RuntimeError) as caught:
+            dispatch.surface_preflight(budget=0.5, poll=0.0, clear_foreign=True)
+        self.assertIn("composer-not-empty", str(caught.exception))
+        dispatch.clear_own_draft.assert_called_once()
+
+    def test_a_non_standing_dispatch_never_clears_a_draft(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        dispatch = self._dispatch([occupied, occupied])
+        dispatch.standing = False
+        with self.assertRaises(RuntimeError) as caught:
+            dispatch.surface_preflight(budget=0.5, poll=0.0)
+        self.assertIn("composer-not-empty", str(caught.exception))
+        dispatch.clear_own_draft.assert_not_called()
+        dispatch.relay_composer_text.assert_not_called()

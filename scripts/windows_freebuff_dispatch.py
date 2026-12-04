@@ -1599,6 +1599,11 @@ def restart_composer_action(route, standing):
     if route == "staged":
         return "send-as-is"
     if route == "foreign":
+        # The prepare path keeps the preserve contract (its tests and the
+        # restart verdict are pinned to it). The amended ruling
+        # c.7323245569 - relay, clear, then send - is applied on the standing
+        # delivery surface, where a draft used to end the whole duty
+        # (``surface_preflight(clear_foreign=True)``).
         return "preserve"
     return "refuse"
 
@@ -5474,7 +5479,7 @@ class Dispatch:
 
     def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
                           poll=UI_PROBE_INTERVAL_SECONDS, await_boundary=False,
-                          accept_queue=False):
+                          accept_queue=False, clear_foreign=False):
         """A verified-empty composer, a readable send arrow, bounded in time.
 
         Accepts only when the composer's own row is empty inside the card's
@@ -5509,6 +5514,10 @@ class Dispatch:
         probes = 0
         previous = None
         reading = None
+        # One relay-and-clear per preflight: the amended doctrine clears the
+        # draft this reads, so a second foreign reading after a clear that
+        # reported success is a real refusal, not a reason to clear again.
+        self._foreign_cleared = False
         while True:
             frame = self.frame("deliver-surface")
             reading = self.measure_surface(frame)
@@ -5567,6 +5576,30 @@ class Dispatch:
                         "on the composer's line and is treated as a draft - "
                         "the composer was not read and nothing was sent",
                         refusal_class="MISREAD")
+                if clear_foreign and not self._foreign_cleared:
+                    # Owner ruling c.7323245569 (2026-12-01T19:41:38Z) amended
+                    # F-COMPOSER-DRAFT-01: foreign or leftover composer text is
+                    # relayed verbatim with its SHA, then CLEARED, then the
+                    # steering prompt typed and sent - every time, with no
+                    # preserve-and-park state. Measured 2026-12-04: a delivery
+                    # on the SCMessenger duty found the owner's draft in the
+                    # composer and refused here, so the duty stayed owed for a
+                    # third day. The relay is the precondition of the clear, so
+                    # a relay that fails raises and nothing is erased.
+                    self._foreign_cleared = True
+                    relayed = self.relay_composer_text(
+                        [reading.get("text") or ""], frame)
+                    self.audit.append(
+                        "verification", step_id="composer-foreign-cleared",
+                        relayed=str(relayed)[:120],
+                        reading=(reading.get("text") or "")[:120],
+                        band=reading.get("band"),
+                        band_source=reading.get("band_source"),
+                        band_attributed=reading.get("band_attributed"),
+                        source="owner ruling c.7323245569 amends "
+                               "F-COMPOSER-DRAFT-01: relay verbatim, clear, then type")
+                    self.clear_own_draft()
+                    continue
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
                     "the composer holds text before delivery "
@@ -5688,7 +5721,12 @@ class Dispatch:
                               reason=str(error)[:200])
         receipt = self.surface_preflight(budget=budget, poll=poll,
                                          await_boundary=True,
-                                         accept_queue=queue_when_busy)
+                                         accept_queue=queue_when_busy,
+                                         # Owner ruling c.7323245569: a standing
+                                         # delivery relays leftover text, clears
+                                         # it, and sends - the draft is never
+                                         # what ends the pass.
+                                         clear_foreign=bool(getattr(self, "standing", False)))
         self.require_empty_surface = True
         self.queue_ok = (receipt or {}).get("state") == "surface-verified-queue"
         try:
