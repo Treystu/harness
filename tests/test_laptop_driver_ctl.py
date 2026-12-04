@@ -16,7 +16,21 @@ from unittest.mock import patch
 from harness import cli, laptop_driver_ctl
 from harness.errors import HarnessError
 from harness.server import make_server
+from driver_core import watch_readiness
 from tests.test_server import _request
+
+# Baseline snapshot of the `scripts` package tree, captured ONCE at module
+# import time (before any test runs).  The per-test setUp snapshot was taken
+# after earlier tests had already mutated sys.modules, so restoring to it
+# could drop modules that other test modules (e.g. test_freebuff_navigation)
+# still reference -- leaving their monkeypatches aimed at a stale/absent
+# module object.  Restoring to this stable baseline keeps every module that
+# existed at collection time available to every later test.
+_BASELINE_SCRIPTS_MODULES = {k: v for k, v in list(sys.modules.items())
+                            if k == "scripts" or k.startswith("scripts.")}
+_BASELINE_DRIVER_CORE_MODULES = {k: v for k, v in list(sys.modules.items())
+                                 if k == "driver_core" or k.startswith("driver_core.")}
+_BASELINE_MODULES = {**_BASELINE_SCRIPTS_MODULES, **_BASELINE_DRIVER_CORE_MODULES}
 
 
 class WatchLockBoundTests(unittest.TestCase):
@@ -68,6 +82,20 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         })
         env_patch.start()
         self.addCleanup(env_patch.stop)
+        # run_tick executes in this unittest process. Exercise its admission
+        # with an injected lifetime rather than assigning the test host to a
+        # kill-on-close Windows Job. Native Job semantics have isolated tests.
+        lifetime_patch = patch.object(laptop_driver_ctl.driver_process, "begin_watch_lifetime",
+            return_value={"job_name": "test-job", "pid": os.getpid(), "identity": "test-identity"})
+        lifetime_patch.start()
+        self.addCleanup(lifetime_patch.stop)
+        lifetime_probe = patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                                     return_value={"verified": True})
+        lifetime_probe.start()
+        self.addCleanup(lifetime_probe.stop)
+        readiness_probe = patch.object(watch_readiness, "require_watch_readiness", return_value={})
+        readiness_probe.start()
+        self.addCleanup(readiness_probe.stop)
         # run_tick inserts the driver root and its pinned home into sys.path and
         # imports the watch from there. A temp path or a cached scripts package
         # left behind makes later tests import another tree's modules (measured:
@@ -78,15 +106,20 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         # another test module's already-bound `watch` pointing at the old object,
         # so its patches missed the module the code now used (measured 2026-12-02:
         # two ActivityGuardAttributionTests failed only when this module ran first).
-        self._module_snapshot = {k: v for k, v in list(sys.modules.items())
-                                 if k == "scripts" or k.startswith("scripts.")}
+        self._module_snapshot = dict(_BASELINE_MODULES)
         self.addCleanup(self._restore_import_state)
 
     def _restore_import_state(self):
         sys.path[:] = self._path_snapshot
-        for key in [k for k in sys.modules if k == "scripts" or k.startswith("scripts.")]:
+        for key in [k for k in list(sys.modules)
+                    if k == "scripts" or k.startswith("scripts.")
+                    or k == "driver_core" or k.startswith("driver_core.")]:
             del sys.modules[key]
         sys.modules.update(self._module_snapshot)
+
+    def _load_runner(self, spec, module):
+        spec.loader.exec_module(module)
+        module._task_entry = lambda: ("found", str(self.watch_dir / "watch-hidden.vbs"))
 
     def test_status_and_state_transitions_start_pause_resume_stop(self):
         initial = laptop_driver_ctl.driver_watch_status()
@@ -124,6 +157,153 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             self.assertEqual(laptop_driver_ctl._scheduler_enabled(), laptop_driver_ctl.osal.IS_WINDOWS)
         self.assertEqual(laptop_driver_ctl._run_ps("Get-Date"), "")
 
+    def test_legacy_popup_task_is_disabled_only_through_the_scheduler_adapter(self):
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+                patch.object(laptop_driver_ctl, "_run_ps") as run_ps:
+            laptop_driver_ctl._disable_legacy_popup_task()
+        run_ps.assert_called_once()
+        self.assertIn(laptop_driver_ctl.LEGACY_POPUP_TASK_NAME, run_ps.call_args.args[0])
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=False), \
+                patch.object(laptop_driver_ctl, "_run_ps") as run_ps:
+            laptop_driver_ctl._disable_legacy_popup_task()
+        run_ps.assert_not_called()
+
+    def test_refresh_keeps_a_stopped_watch_pending_until_its_child_exits(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "pid": 12345, "exit_code": None}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True):
+            pending = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(pending["state"], "stop-pending")
+        self.assertIn("12345", pending["status_detail"])
+        self.assertFalse(pending["enabled"])
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stop-unverified" if os.name == "nt" else "stopped")
+
+    def test_tick_identity_mismatch_is_dead_but_unavailable_identity_is_uncertain(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "pid": 12345, "exit_code": None,
+            "process_identity": "recorded-identity"}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="different-identity"):
+            dead = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(dead["state"], "tick-died")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity", return_value=None):
+            uncertain = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(uncertain["state"], "running_tick")
+
+    def test_matching_stop_proof_confirms_empty_watch_lifetime(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        lifetime = {"job_name": "HarnessWatch-123", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-lifetime.json").write_text(json.dumps(lifetime), encoding="utf-8")
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps({
+            "state": "running", "step": "finished", "pid": 123, "identity": "tick-id",
+            "lifetime": lifetime}), encoding="utf-8")
+        (self.watch_dir / "stop-proof.json").write_text(json.dumps({
+            "job_verified": True, "job_name": "HarnessWatch-123", "tick_pid": 123,
+            "tick_identity": "tick-id"}), encoding="utf-8")
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "stopped")
+        self.assertIn("no active processes", status["status_detail"])
+
+    def test_unverified_lifetime_reports_active_or_unknown_children(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        lifetime = {"job_name": "HarnessWatch-123", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-lifetime.json").write_text(json.dumps(lifetime), encoding="utf-8")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": False, "active_processes": [124],
+                                        "detail": "child still active"}):
+            active = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(active["state"], "stop-pending")
+        self.assertEqual(active["status_detail"], "child still active")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": False, "active_processes": [],
+                                        "detail": "identity unavailable"}):
+            unknown = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unknown["state"], "stop-unverified")
+        self.assertEqual(unknown["status_detail"], "identity unavailable")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": True, "active_processes": [],
+                                        "detail": "job is empty"}):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertEqual(stopped["status_detail"], "job is empty")
+
+    def test_unverified_legacy_stop_proofs_are_named(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        heartbeat = {"state": "idle_watching", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        (self.watch_dir / "stop-proof.json").write_text(json.dumps({
+            "tick_pid": 123, "tick_identity": "tick-id", "members": [{"pid": 124}]}),
+            encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_remaining_stop_members", return_value=([], [])), \
+                patch.object(laptop_driver_ctl.osal, "IS_WINDOWS", True):
+            legacy = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(legacy["state"], "stop-unverified")
+        self.assertIn("Windows watch lifetime is unverified", legacy["status_detail"])
+
+    def test_missing_legacy_stop_proof_never_claims_tree_exit(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        heartbeat = {"state": "running", "step": "finished", "pid": 123}
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        unverified = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unverified["state"], "stop-unverified")
+        self.assertIn("no verified process-tree stop proof", unverified["status_detail"])
+
+        (self.watch_dir / "watch-tick.json").write_text("{}", encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "pid": 123, "exit_code": None}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_absence", return_value=None):
+            unproven = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unproven["state"], "stop-unverified")
+        self.assertIn("without proof of complete process-tree exit", unproven["status_detail"])
+
+    def test_windows_idle_legacy_tick_without_lifetime_proof_is_unverified(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "idle_watching", "pid": 123}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl.osal, "IS_WINDOWS", True), \
+                patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=False):
+            status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "stop-unverified")
+        self.assertIn("legacy tick has no proof", status["status_detail"])
+
+    def test_task_probe_error_is_named_and_successful_inventory_is_attested(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_task_state", side_effect=HarnessError("probe unavailable")):
+            unavailable = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unavailable["task_state"], "unavailable")
+        self.assertEqual(unavailable["legacy_popup_state"], "unavailable")
+
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+                patch.object(laptop_driver_ctl, "_task_state", return_value="disabled"), \
+                patch.object(laptop_driver_ctl.watch_readiness, "read_task_inventory", return_value=[]), \
+                patch.object(laptop_driver_ctl.watch_readiness, "watch_tasks", return_value=[]):
+            attested = laptop_driver_ctl.driver_watch_status()
+        self.assertTrue(attested["task_inventory_checked"])
+        self.assertEqual(attested["watch_tasks"], [])
+
     def test_unreadable_control_file_and_invalid_action_fail_closed(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
         (self.watch_dir / "control.json").write_bytes(
@@ -134,9 +314,18 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
 
         (self.watch_dir / "control.json").write_text("{bad json", encoding="utf-8")
         st = laptop_driver_ctl.driver_watch_status()
-        self.assertEqual(st["state"], "stopped")
+        self.assertEqual(st["state"], "stop-unverified")
+        self.assertFalse(st["enabled"])
+        with self.assertRaisesRegex(HarnessError, "control record is unreadable"):
+            laptop_driver_ctl.driver_watch_control("start")
         with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
             laptop_driver_ctl.driver_watch_control("bogus")
+
+    def test_non_object_control_record_is_rejected(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(HarnessError, "must be a JSON object"):
+            laptop_driver_ctl.driver_watch_control("start")
 
     def test_a_dead_tick_pid_is_reported_as_died_not_running(self):
         """Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still
@@ -164,7 +353,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
         with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
             stopped = laptop_driver_ctl.driver_watch_status()
-        self.assertEqual(stopped["state"], "stopped")
+        self.assertEqual(stopped["state"], "stop-unverified" if os.name == "nt" else "stopped")
         self.assertIs(stopped["tick_alive"], False)
         self.assertIn("pid 999999", stopped["status_detail"])
 
@@ -249,7 +438,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
             "HARNESS_DRIVER_WATCH_NO_ALERT": "",
         }):
-            spec.loader.exec_module(mod)
+            self._load_runner(spec, mod)
             # 1. Paused control
             (self.watch_dir / "control.json").write_text(
                 json.dumps({"enabled": True, "paused": True, "driver_root": self.tmp}),
@@ -336,6 +525,16 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("unsupported driver-watch action", err["error"])
 
+        refusal = HarnessError("competing watch owner")
+        refusal.kind = "watch_conflict"
+        refusal.watch_tasks = [{"name": "other-owner"}]
+        with patch.object(laptop_driver_ctl, "driver_watch_control", side_effect=refusal):
+            code, body = call("POST", "/api/driver/watch/control", {"action": "start"},
+                              token="secret-tok")
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error_kind"], "watch_conflict")
+        self.assertEqual(body["competing_tasks"], [{"name": "other-owner"}])
+
     def test_a_pinned_runtime_home_is_materialized_and_executed_instead_of_the_dev_tree(self):
         """G4: the tick executes committed code copied out of the dev tree, so an
         edit in progress there is never the watch's input (12 refusals 2026-11-27)."""
@@ -357,7 +556,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
             "HARNESS_DRIVER_RUNTIME_HOME": str(home_root),
         }):
-            spec.loader.exec_module(mod)
+            self._load_runner(spec, mod)
             (self.watch_dir / "control.json").write_text(
                 json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
                 encoding="utf-8")
@@ -402,7 +601,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                "HARNESS_DRIVER_RUNTIME_HOME": str(home_root),
                "HARNESS_DRIVER_REGISTRY_DIR": str(registry)}
         with patch.dict(os.environ, env):
-            spec.loader.exec_module(mod)
+            self._load_runner(spec, mod)
             (self.watch_dir / "control.json").write_text(
                 json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
                 encoding="utf-8")
@@ -456,7 +655,7 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
             "HARNESS_DRIVER_RUNTIME_HOME": str(Path(self.tmp) / "homes"),
         }):
-            spec.loader.exec_module(mod)
+            self._load_runner(spec, mod)
             (self.watch_dir / "control.json").write_text(
                 json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
                 encoding="utf-8")
@@ -563,6 +762,7 @@ class UnpublishedHeadTests(unittest.TestCase):
         self.assertNotIn("DEV TREE RAN", log)
         self.assertNotIn("PINNED HOME RAN", log)
 
+    @patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"})
     def test_the_published_test_is_the_ancestor_and_a_branch_head_is_not(self):
         import subprocess
 
@@ -570,8 +770,9 @@ class UnpublishedHeadTests(unittest.TestCase):
         repo.mkdir()
 
         def git(*args):
-            return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
-                                  text=True, check=False)
+            result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result
 
         git("init", "-q")
         git("config", "user.email", "driver@example.invalid")
@@ -963,8 +1164,11 @@ class PinnedShimProofTests(unittest.TestCase):
             self.assertTrue(windows_freebuff_watch._scheduler_runs_the_pin())
 
     def test_the_pinned_watch_repairs_a_drifted_shim_and_records_it(self):
+        from scripts import driver_scheduler
+
         (self.watch / "run-watch.py").write_text("print('old build')\n", encoding="utf-8")
-        with self._env():
+        with self._env(), patch.object(driver_scheduler, "task_entry",
+                                      return_value=("found", str(self.watch / "watch-hidden.vbs"))):
             self.assertTrue(self._watch_module()._scheduler_runs_the_pin())
         installed = (self.watch / "run-watch.py").read_text(encoding="utf-8")
         for marker in laptop_driver_ctl._RUN_WATCH_PY and (

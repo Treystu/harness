@@ -1863,6 +1863,7 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         caret_frame = Mock()
         caret_frame.crop = Mock(return_value=self._rgb_crop([(157, 55, 158, 80, 240)]))
         d.frame = Mock(return_value=caret_frame)
+        d._consume_composer_write = Mock()
         d.send(dispatch.SEND, {"thread": dispatch.SCM_THREAD, "text": dispatch.CONTINUATION})
         d.click.assert_called_once()
 
@@ -1948,6 +1949,15 @@ class ParkedDispatchIsTerminalTests(unittest.TestCase):
 
 class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
     """Ask 2 incremental ETag 304 polling, back-to-back drain, 3-timestamp SLA, and staged carriers."""
+
+    def test_monitor_state_maps_ignore_corrupt_non_dictionary_values(self):
+        for value in ("not-a-map", ["also-not-a-map"], 1):
+            with self.subTest(value=value):
+                state = {"comments_by_id": value,
+                         "standing_restarts": value,
+                         "liveness_restarts": value}
+                for key in state:
+                    self.assertEqual(watch._monitor_state_map(state, key), {})
 
     def test_sync_issue_comments_uses_since_watermark_and_etag_304_zero_quota(self):
         comments_payload = [
@@ -3136,60 +3146,38 @@ class RendererReacquisitionTests(unittest.TestCase):
         owner.renderer_point = renderer_point or (lambda params: (222, 0, 0))
         return owner
 
-    def test_a_stale_composer_handle_is_reacquired_and_typing_resumes(self):
+    def test_stale_composer_renderer_posts_nothing(self):
         user = _RendererUser({222})
         owner = self._owner(user)
         owner.composer_renderer = 111
-        Dispatch.type_text(owner, "type", {"text": "hi"})
-        self.assertEqual(owner.composer_renderer, 222)
-        self.assertEqual([post[0] for post in user.posts], [222, 222])
-        self.assertEqual([post[2] for post in user.posts], [ord("h"), ord("i")])
-        kinds = [record["kind"] for record in owner.audit.records]
-        self.assertIn("renderer-stale", kinds)
-        self.assertIn("renderer-reacquired", kinds)
+        with self.assertRaisesRegex(RuntimeError, "renderer is no longer available"):
+            owner._type_text_impl(None, {"text": owner.text})
+        self.assertEqual(user.posts, [])
+        self.assertEqual(owner.composer_renderer, 111)
 
-    def test_a_live_handle_is_not_reacquired(self):
+    def test_live_composer_renderer_posts_each_character(self):
         user = _RendererUser({111})
-        owner = self._owner(user, renderer_point=lambda params: self.fail("re-acquired a live handle"))
+        owner = self._owner(user, renderer_point=lambda params: self.fail("reacquired a live handle"))
         owner.composer_renderer = 111
-        Dispatch.type_text(owner, "type", {"text": "hi"})
+        owner._type_text_impl(None, {"text": owner.text})
         self.assertEqual([post[0] for post in user.posts], [111, 111])
+        self.assertEqual(owner._composer_posted, len(owner.text))
 
-    def test_a_stale_handle_mid_typing_resumes_at_the_first_untyped_character(self):
+    def test_starting_on_another_renderer_never_posts_the_rest(self):
         user = _RendererUser({111})
         owner = self._owner(user)
 
         def post(handle, message, wparam, lparam):
             user.posts.append((handle, message, wparam))
-            if wparam == ord("h"):
-                user.live = {222}  # the app re-rendered after the first keystroke
+            user.live = {222}
             return True
 
         user.PostMessageW = post
         owner.composer_renderer = 111
-        Dispatch.type_text(owner, "type", {"text": "hi"})
-        self.assertEqual([(post[0], post[2]) for post in user.posts],
-                         [(111, ord("h")), (222, ord("i"))])
-
-    def test_an_exhausted_reacquire_parks_with_its_own_label(self):
-        user = _RendererUser(set())
-        owner = self._owner(user)  # the stale handle is never re-bound
-        owner.composer_renderer = 111
-        user.live = {222}
-        with self.assertRaises(dispatch.RendererLost) as raised:
-            owner.renderer_point = lambda params: (333, 0, 0)
-            user.live = set()  # every re-acquired handle is stale again
-            Dispatch.type_text(owner, "type", {"text": "hi"})
-        self.assertIn("renderer-reacquire-exhausted", str(raised.exception))
-
-    def test_a_reacquire_without_a_verified_point_names_that_reason(self):
-        user = _RendererUser(set())
-        owner = self._owner(user)
-        owner.composer_point = None
-        owner.composer_renderer = 111
-        with self.assertRaises(dispatch.RendererLost) as raised:
-            Dispatch.type_text(owner, "type", {"text": "hi"})
-        self.assertIn("no verified point", str(raised.exception))
+        with self.assertRaisesRegex(RuntimeError, "renderer is no longer available"):
+            owner._type_text_impl(None, {"text": owner.text})
+        self.assertEqual([(post[0], post[2]) for post in user.posts], [(111, ord("h"))])
+        self.assertEqual(owner._composer_posted, 1)
 
     def test_a_stale_search_handle_is_reacquired_too(self):
         user = _RendererUser({222})

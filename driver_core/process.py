@@ -31,3 +31,35 @@ def terminate(pid, timeout=3.0) -> bool:
     child (a reused pid is not ours); this function never signals this process.
     """
     return osal.terminate(pid, timeout=timeout)
+
+
+def process_identity(pid) -> str:
+    """Creation token for identity-safe ownership checks; empty means unknown."""
+    return osal.process_identity(pid)
+
+
+def process_absence(pid):
+    """True if exited, False if alive, None if the OS cannot prove either."""
+    return osal.process_absence(pid)
+
+
+def process_tree(pid) -> list[dict]:
+    """Capture root and descendants before stop; an unreadable census raises."""
+    return osal.process_tree(pid)
+
+
+def terminate_owned(pid, identity, timeout=3.0, members=None) -> bool:
+    """Stop only a creation-identified root with an OS lifetime handle."""
+    return osal.terminate_owned(pid, identity, timeout=timeout, members=members)
+
+
+def begin_watch_lifetime():
+    return osal.begin_watch_lifetime()
+
+
+def watch_lifetime_status(record):
+    return osal.watch_lifetime_status(record)
+
+
+def stop_watch_lifetime(record, timeout=5.0):
+    return osal.stop_watch_lifetime(record, timeout=timeout)

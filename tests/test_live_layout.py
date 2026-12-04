@@ -266,6 +266,11 @@ class EndToEndCurrentLayoutTests(unittest.TestCase):
         instance.standing = False
         instance.audit = Mock()
         instance.click = Mock()
+        # This test pins the verified surface and arrow-free submit contract;
+        # lane identity and composer-write ownership have their own focused
+        # tests and are not part of this synthetic-frame fixture.
+        instance.verify_composer_session = Mock()
+        instance._consume_composer_write = Mock()
         instance.send_deadline = time.monotonic() + 60
         instance.frame = lambda step: frame
         instance.measure_surface = lambda f: dict(readings.pop(0) if readings else empty)

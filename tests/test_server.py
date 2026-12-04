@@ -82,6 +82,8 @@ class ServeMainTests(unittest.TestCase):
         fake_server.serve_forever.side_effect = KeyboardInterrupt
         stderr = io.StringIO()
         with (mock.patch.object(ui_server, "make_server", return_value=fake_server),
+              mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock"),
               mock.patch.object(ui_server, "load_or_create_ui_token",
                                 return_value="owner-token"),
               mock.patch.object(ui_server, "write_ui_handoff",
@@ -93,15 +95,109 @@ class ServeMainTests(unittest.TestCase):
         fake_server.serve_forever.assert_called_once()
 
     def test_unwritable_owner_state_refuses_to_start(self):
-        with mock.patch.object(
-                ui_server, "load_or_create_ui_token",
-                side_effect=OSError("private state unavailable")):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock"),
+              mock.patch.object(ui_server, "load_or_create_ui_token",
+                                side_effect=OSError("private state unavailable"))):
             with self.assertRaises(SystemExit) as exc:
                 ui_server.main([])
         self.assertEqual(exc.exception.code, 1)
 
+    def test_second_gui_instance_refuses_before_loading_owner_state(self):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock",
+                                side_effect=ui_server.GuiInstanceAlreadyRunning("held")),
+              mock.patch.object(ui_server, "load_or_create_ui_token") as load_token,
+              mock.patch("sys.stderr", io.StringIO())):
+            with self.assertRaises(SystemExit) as exc:
+                ui_server.main([])
+        self.assertEqual(exc.exception.code, 1)
+        load_token.assert_not_called()
+
+    def test_recovery_shortcut_write_failure_closes_server_and_releases_lock(self):
+        fake_server = mock.Mock()
+        fake_server.server_address = ("127.0.0.1", 8765)
+        fake_server.watch_identity = {"instance": "fixture"}
+        stderr = io.StringIO()
+        with (mock.patch.object(ui_server, "make_server", return_value=fake_server),
+              mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock") as release,
+              mock.patch.object(ui_server, "load_or_create_ui_token", return_value="owner-token"),
+              mock.patch.object(ui_server, "write_ui_handoff",
+                                side_effect=OSError("read-only handoff")),
+              mock.patch("sys.stderr", stderr)):
+            with self.assertRaises(SystemExit) as exc:
+                ui_server.main([])
+        self.assertEqual(exc.exception.code, 1)
+        fake_server.ui.uninstall_event_sink.assert_called_once()
+        fake_server.server_close.assert_called_once()
+        release.assert_called_once_with(88)
+        self.assertIn("Cannot save the user recovery shortcut", stderr.getvalue())
+
+
+class GuiInstanceLockTests(unittest.TestCase):
+    def test_override_and_contention_are_reported(self):
+        with mock.patch.dict(os.environ, {ui_server.GUI_INSTANCE_LOCK_ENV: "C:/tmp/gui.lock"}):
+            self.assertEqual(ui_server.gui_instance_lock_path(), Path("C:/tmp/gui.lock"))
+        with mock.patch.object(ui_server.osal, "acquire_file_lock",
+                               side_effect=ui_server.osal.OsalError("held")):
+            with self.assertRaisesRegex(ui_server.GuiInstanceAlreadyRunning, "already held"):
+                ui_server.acquire_gui_instance_lock(Path("unused.lock"))
+
+    def test_write_failure_is_tolerated_and_release_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "gui.lock"
+            with mock.patch.object(ui_server.os, "fsync", side_effect=OSError("disk")):
+                fd = ui_server.acquire_gui_instance_lock(path)
+            ui_server.release_gui_instance_lock(fd)
+        ui_server.release_gui_instance_lock(None)
+
+    def test_release_falls_back_to_close_and_swallows_already_closed(self):
+        with (mock.patch.object(ui_server.osal, "release_file_lock", side_effect=OSError("closed")),
+              mock.patch.object(ui_server.os, "close", side_effect=OSError("already closed")) as close):
+            ui_server.release_gui_instance_lock(123)
+        close.assert_called_once_with(123)
+
+    def test_guard_context_manager_acquires_and_releases_exactly_once(self):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=44) as acquire,
+              mock.patch.object(ui_server, "release_gui_instance_lock") as release):
+            guard = ui_server.GuiInstanceGuard(Path("isolated.lock"))
+            with guard as entered:
+                self.assertIs(entered, guard)
+                self.assertEqual(entered.fd, 44)
+            self.assertIsNone(guard.fd)
+        acquire.assert_called_once_with(Path("isolated.lock"))
+        release.assert_called_once_with(44)
+
 
 class SecurityGuardTests(ServerHarness):
+    def test_watch_readiness_route_requires_and_returns_owner_proof(self):
+        from driver_core.watch_readiness import _mac
+
+        self.httpd.ui.owner_token = "owner-secret"
+        nonce = "a" * 32
+        proof = _mac("owner-secret", b"watch-request:", nonce)
+        with tempfile.TemporaryDirectory() as folder:
+            control = Path(folder) / "control.json"
+            control.write_text(json.dumps({"enabled": True}), encoding="utf-8")
+            conn = self._conn()
+            try:
+                status, _ = _request(conn, "GET", "/api/driver/watch/readiness")
+                self.assertEqual(status, 401)
+                conn.close()
+
+                conn = self._conn()
+                with mock.patch("harness.laptop_driver_ctl.control_path",
+                                return_value=control):
+                    status, body = _request(
+                        conn, "GET", "/api/driver/watch/readiness",
+                        headers={"X-Harness-Watch-Nonce": nonce,
+                                 "X-Harness-Watch-Proof": proof})
+                self.assertEqual(status, 200)
+                self.assertEqual(body["health"]["state"], "ready")
+                self.assertTrue(body["proof"])
+            finally:
+                conn.close()
+
     def test_loopback_host_required(self):
         """DNS-rebinding guard: an attacker-chosen Host header is refused."""
         conn = self._conn()
@@ -1591,7 +1687,8 @@ class DesktopFallbackTests(unittest.TestCase):
             ui_mod.main([])
 
         save_handoff.assert_called_once_with(
-            url="http://127.0.0.1:4242/", token="owner")
+            url="http://127.0.0.1:4242/", token="owner",
+            identity=httpd.watch_identity)
         server_thread.start.assert_called_once()
         open_window.assert_called_once_with("http://127.0.0.1:4242/", "owner")
 

@@ -27,17 +27,17 @@ from . import driver_state_store
 from . import freebuff_queue
 from . import standing_prompts
 from .lane_manifest import (
-    LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
+    CONTINUATION, LaneIdentityError, lane_aliases as _lane_aliases,
+    registry_stems as _registry_stems,
     registry_stem_for as _registry_stem_for, resolve as resolve_lane,
     retired_session,
 )
 from .windows_freebuff_dispatch import (
-    BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
+    BURN_SESSIONS, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
     boot_marker, lookup_local_session_uuid,
 )
 from .windows_freebuff_runner import (
     BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
-    _hidden_subprocess_kwargs as _runner_hidden_kwargs,
     api as _DEFAULT_RUNNER_API,
     approved, execute, post_queue_comment, run_phases,
 )
@@ -85,7 +85,7 @@ ROOT = f"{LEDGER}/contents/dispatch/laptop-driver/watch/{CUTOVER}"
 WORKTREE = Path(__file__).resolve().parents[1]
 _NOT_MODIFIED = object()
 _POLL_STATS = {"requests": 0, "conditional_304s": 0}
-_GH_TOKEN_CACHE = {"token": None}
+_GH_TOKEN_CACHE: dict = {"token": None}
 RECEIPTS = {
     CUTOVER: "OVERSIGHT CUTOVER - RUNNER IS THE STANDING DISPATCH CHANNEL",
     CENSUS: "OVERSIGHT FOLLOW-UP DISPATCH - T4 ENUMERATION + T5 COMPLETION",
@@ -132,6 +132,12 @@ def _load_monitor_state():
         return {}
 
 
+def _monitor_state_map(state, key):
+    """Return a persisted map only when it has the expected container shape."""
+    value = state.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _save_monitor_state(state):
     path = monitor_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,7 +153,7 @@ def _gh_auth_token():
         res = subprocess.run(
             ["gh", "auth", "token"],
             capture_output=True, text=True, timeout=10, check=False,
-            **_runner_hidden_kwargs(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         tok = (res.stdout or "").strip() if res.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
@@ -412,7 +418,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         return comments
 
     state = _load_monitor_state()
-    cache = state.get("comments_by_id") if isinstance(state.get("comments_by_id"), dict) else {}
+    cache = _monitor_state_map(state, "comments_by_id")
     if state.get("comments_scope") != live_issue:
         # The live queue moved, or this cache predates the scope field: its rows
         # belong to a queue that can no longer be claimed from. Drop them and read
@@ -436,7 +442,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
             if not item.get("created_at") or _parse_iso(item["created_at"]) >= floor_dt
         ]
 
-    batches = [first]
+    batches: list = [first]
     page = 1
     while len(batches[-1]) >= 100:
         page += 1
@@ -472,8 +478,30 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         if not item.get("created_at") or _parse_iso(item["created_at"]) >= floor_dt
     ]
 
+def owner_stop_directive(comment):
+    """The documented Driver Manager hold, accepted only from the owner.
+
+    Quotes, references and arbitrary stop-like prose are not directives. The
+    first line names both the driver and the required hold explicitly.
+    """
+    lines = _comment_body(comment).strip().splitlines()
+    if not owner(comment) or not lines:
+        return False
+    return re.fullmatch(
+        r"OWNER STOP\s*[—–-]\s*Driver Manager \(vision driver\):\s*"
+        r"STOP UNTIL UNIFIED AND VERIFIED WORKING FULLY", lines[0].strip()) is not None
+
+
 def pause_requested():
-    for comment in sorted(_sync_issue_comments(since_floor=SINCE), key=lambda item: item.get("id", 0)):
+    comments = sorted(_sync_issue_comments(since_floor=SINCE),
+                      key=lambda item: item.get("id", 0), reverse=True)
+    for comment in comments:
+        if owner_stop_directive(comment):
+            from harness.laptop_driver_ctl import record_owner_stop_request
+            result = record_owner_stop_request(comment["id"], _comment_body(comment))
+            if result["owner_stop_active"]:
+                return comment["id"]
+    for comment in comments:
         lines = _comment_body(comment).strip().splitlines()
         if owner(comment) and lines and lines[0].strip() in {"PAUSE", "VISION-DISPATCH PAUSE"}:
             return comment["id"]
@@ -565,12 +593,28 @@ def read_checkpoint(name):
 
 
 def guard_approval():
+    guard_local_control()
     pause = pause_requested()
     if pause:
         raise RuntimeError(f"oversight PAUSE {pause} revoked pending desktop actions")
     expected = os.environ.get("HARNESS_VISION_HEAD")
     if expected and worktree_head() != expected:
         raise RuntimeError("the published driver changed during the dispatch")
+    guard_control_plane()
+    guard_local_control()
+
+
+def guard_control_plane():
+    if os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT"):
+        from driver_core.watch_readiness import require_control_plane
+
+        require_control_plane(control_path())
+
+
+def guard_local_control():
+    control = local_control_state()
+    if not control["enabled"] or control["paused"]:
+        raise RuntimeError("local driver control revoked pending desktop actions")
 
 
 def _hidden_subprocess_kwargs():
@@ -836,11 +880,11 @@ def _head_pair(root=None):
     """``(status, head, upstream)`` for the worktree, read without touching the network."""
     root = Path(root) if root is not None else runtime_root()
     if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *driver_runtime_home.RUNTIME_PATHS],
-                      cwd=root, timeout=5, check=False, **_hidden_subprocess_kwargs()).returncode:
+                      cwd=root, timeout=5, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode:
         return "dirty-scripts", "", ""
     result = subprocess.run(["git", "rev-parse", "HEAD", "@{upstream}"], cwd=root,
                             capture_output=True, text=True, timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     heads = result.stdout.splitlines()
     if result.returncode != 0 or len(heads) != 2:
         return "unreadable-upstream", "", ""
@@ -858,14 +902,14 @@ def refresh_upstream():
     """
     result = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                             cwd=runtime_root(), capture_output=True, text=True, timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     ref = result.stdout.strip()
     if result.returncode != 0 or "/" not in ref:
         return False
     remote, branch = ref.split("/", 1)
     fetched = subprocess.run(["git", "fetch", "--quiet", "--no-tags", remote, branch],
                              cwd=runtime_root(), capture_output=True, text=True, timeout=60, check=False,
-                             **_hidden_subprocess_kwargs())
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return fetched.returncode == 0
 
 
@@ -1104,6 +1148,21 @@ def store_claim(item, cid, thread, *, store=None):
     return True, "", False, store
 
 
+def store_renew(store, item, *, ttl=None):
+    """Refresh a live claim's lease at the run's start; a lapsed one stays lapsed."""
+    if store is None:
+        return None
+    try:
+        return store.renew(item) if ttl is None else store.renew(item, ttl=ttl)
+    except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def store_cause_fingerprint(cause):
+    """A stable name for one failure cause, so a repeat is one state, not N."""
+    return hashlib.sha256(str(cause).encode("utf-8")).hexdigest()[:16]
+
+
 def store_hold_fingerprint(state_dir, item):
     """The cause the live hold recorded, so the store names the same cause."""
     try:
@@ -1154,11 +1213,6 @@ def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
                               detail=detail)
     except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
         return None
-
-
-def store_cause_fingerprint(cause):
-    """A stable name for one failure cause, so a repeat is one state, not N."""
-    return hashlib.sha256(str(cause).encode("utf-8")).hexdigest()[:16]
 
 
 def lane_in_turn():
@@ -1348,7 +1402,8 @@ def registration_state(task=BOOT_TASK_NAME):
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=20,
-            **_runner_hidden_kwargs())
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     reading = ((result.stdout or "") + (result.stderr or "")).casefold()
@@ -3172,6 +3227,25 @@ def _claim_launch(parsed, known, state_dir):
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
     }
+    renewed = store_renew(lease, item)
+    if renewed is None:
+        name = f"parked-launch-{cid}-lease-not-live-at-run-start.json"
+        if name in known:
+            return False
+        checkpoint(name, {"dispatch": cid, "project": project, "item": item,
+                          "state": "parked: lease-not-live-at-run-start"})
+        if isinstance(known, set):
+            known.add(name)
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` parked: "
+            f"lease-not-live-at-run-start - the claim lapsed before the run "
+            f"started. No input was sent.")
+        try:
+            if lease is not None:
+                lease.release(item, state="expired")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
+        return True
     out = state_dir / item
     try:
         out.mkdir(parents=True, exist_ok=True)
@@ -3513,7 +3587,7 @@ def file_supersession_batch(batch=None):
 
 def antigravity_adapter_ready(control=None):
     """True when #703 Antigravity calibration receipt or control override is active."""
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if ctrl.get("antigravity_calibrated"):
         return True
     try:
@@ -3590,7 +3664,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
                                     idle_minutes=30, cooldown_minutes=20):
     """Standing Rule 7183684276: autonomous in-place restart when continuous burndown is still."""
     now = now or datetime.now(timezone.utc)
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if not ctrl.get("continuous_burndown"):
         return False
     if pause_requested():
@@ -3600,7 +3674,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         return False
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    restarts = state.get("standing_restarts") if isinstance(state.get("standing_restarts"), dict) else {}
+    restarts = _monitor_state_map(state, "standing_restarts")
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
     for lane in watched:
         if lane in cancelled or lane != THREAD:
@@ -3655,7 +3729,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_r = fresh_state.get("standing_restarts") if isinstance(fresh_state.get("standing_restarts"), dict) else {}
+            map_r = _monitor_state_map(fresh_state, "standing_restarts")
             # A deferral is a wait, not an attempt: hold it five minutes rather
             # than the full cooldown, so the restart lands in the first tick
             # where the lane is released instead of the first one after a park.
@@ -3678,7 +3752,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     names the firing.
     """
     now = now or datetime.now(timezone.utc)
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if not ctrl.get("enabled", True) or pause_requested():
         return False
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
@@ -3692,7 +3766,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,)) + tuple(
         lane for lane in pending if lane not in (ctrl.get("watched_lanes") or (THREAD,)))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    fired = state.get("liveness_restarts") if isinstance(state.get("liveness_restarts"), dict) else {}
+    fired = _monitor_state_map(state, "liveness_restarts")
     for lane, owed in sorted(pending.items()):
         if lane in cancelled or lane not in watched:
             continue
@@ -3778,8 +3852,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_l = fresh_state.get("liveness_restarts") if isinstance(
-                fresh_state.get("liveness_restarts"), dict) else {}
+            map_l = _monitor_state_map(fresh_state, "liveness_restarts")
             map_l[lane] = now.isoformat()
             fresh_state["liveness_restarts"] = map_l
             _save_monitor_state(fresh_state)
@@ -5117,7 +5190,7 @@ def main():
     pause = pause_requested()
     if pause:
         checkpoint("owner-paused.json", {"dispatch": pause, "state": "owner-paused"})
-        issue_comment(f"Vision watch ack {pause}. Paused before desktop input.")
+        issue_comment(f"Vision watch received directive {pause}. New desktop actions are blocked.")
         return
     refresh_runtime_pin(force=True)  # tick time: the home on disk wins
     receipts = validate_receipts()
