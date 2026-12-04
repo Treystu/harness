@@ -7,7 +7,7 @@ requests with no recorded caller. Every test works in a temp directory and never
 reads or writes the live laptop state.
 """
 from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import json
 import os
 from pathlib import Path
@@ -350,7 +350,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
                 try:
                     # Stop must wait for the complete earlier transaction,
                     # including its in-flight scheduler command.
-                    with self.assertRaises(TimeoutError):
+                    with self.assertRaises(FuturesTimeoutError):
                         stop.result(timeout=0.1)
                 finally:
                     release_start.set()
