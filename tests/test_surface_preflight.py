@@ -1309,7 +1309,8 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
         dispatch.frame = Mock(return_value=Image.new("RGB", (1808, 1136)))
         dispatch.measure_surface = Mock(side_effect=readings)
         dispatch.relay_composer_text = Mock(return_value=True)
-        dispatch.clear_own_draft = Mock(side_effect=clear_effect)
+        dispatch.focus_composer_for_clear = Mock(return_value=[630, 932, 1539, 1012])
+        dispatch.clear_composer = Mock(side_effect=clear_effect)
         dispatch._surface_record = Mock()
         dispatch._surface_fault = lambda *a, **k: RuntimeError(a[0])
         return dispatch
@@ -1330,7 +1331,10 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
                                             clear_foreign=True)
         self.assertEqual(receipt["state"], "surface-verified")
         dispatch.relay_composer_text.assert_called_once()
-        dispatch.clear_own_draft.assert_called_once()
+        dispatch.clear_composer.assert_called_once()
+        # The focus click is what makes the clear's keys land, and it is taken
+        # from the band measured on this frame, never a calibrated strip.
+        dispatch.focus_composer_for_clear.assert_called_once()
         cleared = [call.kwargs for call in dispatch.audit.append.call_args_list
                    if call.kwargs.get("step_id") == "composer-foreign-cleared"]
         self.assertEqual(len(cleared), 1)
@@ -1346,7 +1350,7 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
         # composer-not-empty: measured 2026-12-04, the live run relayed and
         # cleared (seq 17-18) and the composer still held the draft at seq 36.
         self.assertIn("composer-clear-refused", str(caught.exception))
-        dispatch.clear_own_draft.assert_called_once()
+        dispatch.clear_composer.assert_called_once()
 
     def test_a_non_standing_dispatch_never_clears_a_draft(self):
         occupied = self._reading("occupied", "Continue the burndown with two more")
@@ -1355,5 +1359,5 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             dispatch.surface_preflight(budget=0.5, poll=0.0)
         self.assertIn("composer-not-empty", str(caught.exception))
-        dispatch.clear_own_draft.assert_not_called()
+        dispatch.clear_composer.assert_not_called()
         dispatch.relay_composer_text.assert_not_called()

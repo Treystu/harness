@@ -5598,7 +5598,15 @@ class Dispatch:
                         band_attributed=reading.get("band_attributed"),
                         source="owner ruling c.7323245569 amends "
                                "F-COMPOSER-DRAFT-01: relay verbatim, clear, then type")
-                    self.clear_own_draft()
+                    # NOT clear_own_draft: that guard clears only this
+                    # dispatch's own text and returns False on an owner draft,
+                    # which is how the clear silently never ran. The focus
+                    # click lands on the band measured this frame, then the
+                    # clear posts its keys and verifies its own read-back.
+                    self.focus_composer_for_clear("composer-foreign-focus")
+                    self.clear_composer(
+                        "composer-foreign-clear",
+                        {"control": f"{getattr(self, 'label', 'lane')} composer"})
                     continue
                 # The clear ran and the composer still holds text: that is a
                 # clear that could not empty the editor, named as its own
@@ -5871,24 +5879,44 @@ class Dispatch:
                 return run.name
         return ""
 
+    def focus_composer_for_clear(self, step="composer-focus"):
+        """Click the composer's own measured band so the clear's keys land.
+
+        The verified clear needs the composer's own handle, which the focus
+        click records; measured 10:50Z on 5dcce2b7: the clear refused with "no
+        verified point was recorded for the composer renderer" because no focus
+        had happened yet this attempt. The point is the centre of the band the
+        locator measured on this frame, never a calibrated strip.
+        """
+        frame = self.frame(step)
+        band = self.input_text_region(frame, f"{step}-band")
+        point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
+        # The act keeps its own name for every caller: an existing test pins it
+        # (focus-verified-composer), and the frame steps carry the caller's.
+        self.act("focus-verified-composer", CLICK,
+                 {"control": f"{getattr(self, 'label', 'lane')} composer",
+                  "point": point, "size": list(frame.size)})
+        time.sleep(0.3)
+        return band
+
     def clear_own_draft(self):
-        """Clear a draft this dispatch typed, after verifying it is ours."""
+        """Clear a draft this dispatch typed, after verifying it is ours.
+
+        Measured 2026-12-04: the predecessor of this call in the foreign-draft
+        branch returned False here without clearing anything, because
+        ``own_draft_visible`` asks whether the text is a window of THIS
+        dispatch's prompt - and an owner draft is not. The clear therefore never
+        ran, wrote no ``composer-cleared`` row, and the surface refused the
+        same draft again on the next probe. Foreign text is cleared by the
+        amended doctrine through ``clear_composer`` directly, after the focus
+        click - never through this guard.
+        """
         if not self.own_draft_visible():
             return False
         self.audit.append("verification", step_id="own-draft-adopted",
                           source="a window of the approved text in the input")
         if not getattr(self, "composer_renderer", None):
-            # The verified clear needs the composer's own handle, which the
-            # focus click records; measured 10:50Z on 5dcce2b7: the clear
-            # refused with "no verified point was recorded for the composer
-            # renderer" because no focus had happened yet this attempt.
-            frame = self.frame("own-draft-focus")
-            band = self.input_text_region(frame, "own-draft-focus")
-            point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
-            self.act("focus-verified-composer", CLICK,
-                     {"control": f"{getattr(self, 'label', 'lane')} composer",
-                      "point": point, "size": list(frame.size)})
-            time.sleep(0.3)
+            self.focus_composer_for_clear("own-draft-focus")
         self.clear_composer("own-draft-clear",
                             {"control": f"{getattr(self, 'label', 'lane')} composer"})
         return True
