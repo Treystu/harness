@@ -96,18 +96,55 @@ def is_meta_model_id(label):
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 CEREBRAS_BASE_URL = "https://api.cerebras.ai/v1"
 KILO_BASE_URL = "https://ai-gateway.kilo.ai/api/v1"
+TOKENROUTER_BASE_URL = "https://api.tokenrouter.com/v1"
+NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
+#: Workers AI's OpenAI-compatible base is per-account: the account id
+#: (not a secret) is interpolated at dispatch time by
+#: direct_compat.base_url_for via resolve_cloudflare_account_id().
+CLOUDFLARE_BASE_URL_TEMPLATE = (
+    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
+#: Google AI Studio's OpenAI-compatible base (Bearer GOOGLE_API_KEY).
+GOOGLEAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GROQ_PROVIDER = "groq"
 CEREBRAS_PROVIDER = "cerebras"
 KILO_PROVIDER = "kilo"
+TOKENROUTER_PROVIDER = "tokenrouter"
+NIM_PROVIDER = "nim"
+ZAI_PROVIDER = "zai"
+CLOUDFLARE_PROVIDER = "cloudflare"
+GOOGLEAI_PROVIDER = "googleai"
 GROQ_MODEL_PREFIX = "groq/"
 CEREBRAS_MODEL_PREFIX = "cerebras/"
 KILO_MODEL_PREFIX = "kilo/"
+TOKENROUTER_MODEL_PREFIX = "tokenrouter/"
+#: The NIM namespace is "nim/", never "nvidia/": that slug is
+#: OpenRouter's author namespace (nvidia/nemotron-*:free ids ride the
+#: OpenRouter route), and a direct id must never be mistaken for one.
+NIM_MODEL_PREFIX = "nim/"
+ZAI_MODEL_PREFIX = "zai/"
+CLOUDFLARE_MODEL_PREFIX = "cloudflare/"
+#: The Google AI namespace is "googleai/", never "google/": that slug
+#: is OpenRouter's author namespace (google/gemma-*:free ids ride the
+#: OpenRouter route), and a direct id must never be mistaken for one.
+GOOGLEAI_MODEL_PREFIX = "googleai/"
 GROQ_KEY_ENV = "GROQ_API_KEY"
 GROQ_KEY_FILE = os.path.join(CONFIG_DIR, "groq.env")
 CEREBRAS_KEY_ENV = "CEREBRAS_API_KEY"
 CEREBRAS_KEY_FILE = os.path.join(CONFIG_DIR, "cerebras.env")
 KILO_KEY_ENV = "KILO_API_KEY"
 KILO_KEY_FILE = os.path.join(CONFIG_DIR, "kilo.env")
+TOKENROUTER_KEY_ENV = "TOKENROUTER_API_KEY"
+TOKENROUTER_KEY_FILE = os.path.join(CONFIG_DIR, "tokenrouter.env")
+NIM_KEY_ENV = "NVIDIA_API_KEY"
+NIM_KEY_FILE = os.path.join(CONFIG_DIR, "nvidia.env")
+ZAI_KEY_ENV = "ZAI_API_KEY"
+ZAI_KEY_FILE = os.path.join(CONFIG_DIR, "zai.env")
+CLOUDFLARE_KEY_ENV = "CLOUDFLARE_API_TOKEN"
+CLOUDFLARE_KEY_FILE = os.path.join(CONFIG_DIR, "cloudflare.env")
+CLOUDFLARE_ACCOUNT_ENV = "CLOUDFLARE_ACCOUNT_ID"
+GOOGLEAI_KEY_ENV = "GOOGLE_API_KEY"
+GOOGLEAI_KEY_FILE = os.path.join(CONFIG_DIR, "google.env")
 
 #: The key Kilo dispatch uses when no key is configured. Kilo's gateway
 #: serves its free models (e.g. the stealth Glyph Cluster) with no signup
@@ -133,10 +170,38 @@ def is_kilo_model_id(label):
     return isinstance(label, str) and label.startswith(KILO_MODEL_PREFIX)
 
 
+def is_tokenrouter_model_id(label):
+    """True when a model id or spend label names the TokenRouter backend."""
+    return isinstance(label, str) and label.startswith(TOKENROUTER_MODEL_PREFIX)
+
+
+def is_nim_model_id(label):
+    """True when a model id or spend label names the NVIDIA NIM backend."""
+    return isinstance(label, str) and label.startswith(NIM_MODEL_PREFIX)
+
+
+def is_zai_model_id(label):
+    """True when a model id or spend label names the direct Z.ai backend."""
+    return isinstance(label, str) and label.startswith(ZAI_MODEL_PREFIX)
+
+
+def is_cloudflare_model_id(label):
+    """True when a model id names the Cloudflare Workers AI backend."""
+    return isinstance(label, str) and label.startswith(CLOUDFLARE_MODEL_PREFIX)
+
+
+def is_googleai_model_id(label):
+    """True when a model id names the Google AI Studio backend."""
+    return isinstance(label, str) and label.startswith(GOOGLEAI_MODEL_PREFIX)
+
+
 def is_direct_compat_id(label):
     """True when a model id names any generic OpenAI-compatible backend."""
     return (is_groq_model_id(label) or is_cerebras_model_id(label)
-            or is_kilo_model_id(label))
+            or is_kilo_model_id(label) or is_tokenrouter_model_id(label)
+            or is_nim_model_id(label) or is_zai_model_id(label)
+            or is_cloudflare_model_id(label)
+            or is_googleai_model_id(label))
 
 
 # ---- Stealth-only zero-spend preset (HARNESS_MODEL_PRESET=stealth) ----
@@ -284,6 +349,56 @@ def assert_stealth_gate(model, settings=None):
 # 2026-11-29 (OpenRouter /api/v1/models: 475 models, 11 chat :free ids;
 # Kilo gateway: 464 models, 15 zero-priced; OpenCode Zen: 110 models,
 # 11 zero-priced but API-gated, see FREE_CATALOG_ONLY below).
+# Refresh 2026-12-04: OpenRouter 468 models, 15 zero-priced ids of
+# which 13 are chat :free (flint-v1.0 delisted, succeeded by flint-v1.1
+# and the ~recursive/flint-latest alias; new :free ids include
+# nemotron-3-nano-omni, nemotron-3.5-super-vl, nemotron-3.5-lightning,
+# ernie-5.5-flash-preview, particle-1, lfm-3-1.7b and
+# scaledown/toolcall -- a tool-call utility, not a general chat rung,
+# so it is not pooled; the two google/lyria-3-*-preview ids price $0
+# but are music models -- text+image->text+audio -- and are NOT chat
+# rungs); Kilo gateway 466 models, 17 zero-priced (glyph-cluster
+# still serving; new: reflection/beam-contributor,
+# recursive/flint-v1.1); OpenCode Zen 108 models, 10 free ids,
+# keyless API still 429 client-gated (see FREE_CATALOG_ONLY); OpenCode
+# Go hungerg-free delisted 2026-11-30 (removed from
+# FREE_CATALOG_ONLY); Vercel 530 models, 5 zero-priced, still
+# catalog-only in practice; NEW ROW -- TokenRouter (169 models):
+# exactly two catalog-$0 ids, verified on TokenRouter's own model
+# pages 2026-12-04 (deepseek/deepseek-v4.1-flash-1017-free and
+# nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free, both $0.0000/
+# $0.0000 pay-as-you-go). TokenRouter's earlier free ids
+# (qwen/qwen3.8-max-free, z-ai/glm-5.3-free) are delisted (model pages
+# 404), so TokenRouter free lanes are promo lanes: admission here rests
+# on the catalog price at refresh time, and a delisting removes the
+# offer, never re-prices it on a guess.
+# Provider free-tier refresh 2026-12-04 (provider docs/pricing, not
+# catalogs): NVIDIA NIM (build.nvidia.com) free endpoints admitted as
+# Tier 2d -- the $0 is a property of the endpoint (NVIDIA FAQ: no
+# per-token billing, ~40 RPM). Z.ai admitted as Tier 2e -- three
+# models carry a committed $0 catalog price on Z.ai's own pricing
+# page. Cloudflare Workers AI is admitted as Tier 2f on the
+# operator's explicit order (2026-12-04) with its account-plan caveat
+# recorded at the pool itself: the $0 is the 10,000 Neurons/day free
+# allocation, probe-verified through the operator's account. NOT
+# admitted, by design: Groq / Google AI Studio / SambaNova free
+# tiers are real, but their $0 is a
+# property of an ACCOUNT PLAN (free plan vs billed plan), which no API
+# response exposes -- a paid-plan key would silently bill, so these
+# lanes cannot satisfy the committed-$0 rule for a specific key and
+# stay key-ask/follow-up items on issue #891, never pooled (Groq's
+# free-plan models are baselined in the records pack as evidence for
+# that future decision; baselining is not admission). Cerebras
+# is no longer a free tier at all (one-time $5 trial credit, payment
+# method required, 30-day expiry -- Cerebras's own FAQ), Mistral's
+# free plan dropped API access in Nov 2026, and GitHub Models was
+# retired 2026-07-30; all three are struck from the key-ask list.
+# llm7.io's live catalog prices every model above $0 (89 models, 0
+# zero-priced on the 2026-12-04 pull), so its "free" gateway claims
+# are not admissible evidence. Discovery sources for the next pass:
+# the hourly stealth check's catalog polls plus provider pricing
+# pages (Groq rate-limits doc, Cloudflare Workers AI pricing doc,
+# build.nvidia.com FAQ, docs.z.ai pricing, SambaNova rate-limits doc).
 FREE_MODEL_PRESET = "free"
 
 #: Tier 1 -- free stealth/alpha, keyless, verified serving 2026-11-29.
@@ -314,10 +429,120 @@ FREE_TIER2_OPENROUTER_POOL = [
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "recursive/flint-v1.0:free",
+    "recursive/flint-v1.1:free",
     "particle-ai/particle-1:free",
     "baidu/ernie-5.5-flash-preview:free",
     "openrouter/free",
+]
+
+#: Tier 2c -- TokenRouter's catalog-$0 ids (verified on TokenRouter's own
+#: model pages 2026-12-04, see the census note above). KEY-GATED: unlike
+#: the Kilo rungs these need a TokenRouter API key, so they are NOT in the
+#: static FREE_OPTIMIZED_POOL -- free_ladder() inserts them at this tier
+#: position only when a key resolves (resolve_tokenrouter_key), and until
+#: then they are catalog-only: shipped, priced, and routed the moment a
+#: key lands in the TOKENROUTER_API_KEY slot. The DeepSeek rung heads the
+#: keyed tiers: V4.1 Flash is the family's proven general/code workhorse
+#: (the default apply class in the operator model policy), 1M context.
+#: CAUTION -- the bare id deepseek/deepseek-v4.1-flash-1017 is catalog
+#: PAID on TokenRouter ($0.075/$0.30 per 1M, its own model page); the
+#: "$0 for every account" email describes promo BILLING on that id, not
+#: committed catalog pricing, so the bare id is NOT admitted here. Only
+#: the -free catalog id, priced $0.0000/$0.0000 on its own page, is.
+FREE_TIER2_TOKENROUTER_POOL = [
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+]
+
+#: Tier 2d -- NVIDIA NIM free endpoints (build.nvidia.com; NVIDIA's own
+#: FAQ, read 2026-12-04: all catalog models free to prototype, up to
+#: 40 RPM for most models, no per-token billing). KEY-GATED the same way
+#: as Tier 2c: the $0 is a property of the endpoint, but a free
+#: build.nvidia.com API key is still required, so free_ladder() inserts
+#: these only when a key resolves (resolve_nim_key). Wire ids are the
+#: operator key's live catalog (31 models via the vault connector,
+#: 2026-12-04). LATENCY DISCIPLINE: the free endpoint is slow (~85 s
+#: on a verified chat call) and its reasoning models eat the token
+#: budget on reasoning first, so this tier is for batch/background
+#: steps with generous max_tokens only -- never latency-sensitive
+#: steps. Kimi heads the tier on capability; the Flash/Lightning
+#: rungs tail it as the least-slow options.
+FREE_TIER2_NIM_POOL = [
+    "nim/moonshotai/kimi-k3.1-pro",
+    "nim/nvidia/nemotron-3-ultra-550b-a55b",
+    "nim/mistralai/mistral-large-4-1t-a52b",
+    "nim/z-ai/glm-5.3-flash",
+    "nim/minimaxai/minimax-m3.1-flash",
+    "nim/poolside/laguna-xs-2.1",
+    "nim/nvidia/nemotron-3.5-lightning-30b-a3b",
+]
+
+#: Tier 2e -- Z.ai's catalog-$0 models (Z.ai's own API pricing page:
+#: GLM-4.7-Flash, GLM-4.5-Flash and GLM-4.6V-Flash priced $0 for input,
+#: cached input and output -- a committed model price, not a trial).
+#: KEY-GATED: a free Z.ai account key is required, so free_ladder()
+#: inserts these only when a key resolves (resolve_zai_key). Z.ai
+#: publishes no numeric rate limit for the free models, so the tier
+#: sits at the keyed tail: useful bandwidth insurance, unproven
+#: ceiling. GLM-5.3-Flash is PAID and is never admitted on the -Flash
+#: name.
+FREE_TIER2_ZAI_POOL = [
+    "zai/glm-4.7-flash",
+    "zai/glm-4.5-flash",
+    "zai/glm-4.6v-flash",
+]
+
+#: Tier 2f -- Cloudflare Workers AI (the operator's own account;
+#: wired at the operator's order 2026-12-04 and probe-verified through
+#: the vault connector: model search 200 with 52 models, an
+#: @cf/meta/llama-3.1-8b-instruct run 200 with usage.neurons = 0).
+#: The $0 here is the free allocation -- 10,000 Neurons/day on both
+#: the Free and Paid plans (Cloudflare's own pricing doc) -- not a
+#: per-model price: every Workers AI model draws on the one neuron
+#: pool, so the ladder admits the allocation-efficient text models
+#: and leaves the flagship @cf/zai-org/glm-5.3 OUT (it burns the
+#: daily allocation roughly two orders of magnitude faster for no
+#: ladder need). CAVEAT, recorded plainly: on a Paid-plan account,
+#: usage beyond 10,000 Neurons/day bills at $0.011/1,000 Neurons and
+#: no API response exposes which plan an account is on, so this tier
+#: rests on the operator's order and the verified $0 probe, not on
+#: catalog pricing alone -- the same account-plan caveat that keeps
+#: Groq/Google/SambaNova out, accepted here by name by the operator.
+#: KEY-GATED on BOTH the API token and the account id (URLs are
+#: per-account). The DeepSeek rung is a third route to the
+#: v4.1-flash-1017 model (TokenRouter, Zen-client and now Workers AI).
+FREE_TIER2_CLOUDFLARE_POOL = [
+    "cloudflare/@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    "cloudflare/@cf/openai/gpt-oss-120b",
+    "cloudflare/@cf/qwen/qwen3.8-27b",
+    "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "cloudflare/@cf/zai-org/glm-4.7-flash",
+    "cloudflare/@cf/google/gemma-4-26b-a4b-it",
+    "cloudflare/@cf/openai/gpt-oss-20b",
+    "cloudflare/@cf/meta/llama-3.1-8b-instruct",
+]
+
+#: Tier 2g -- Google AI Studio free tier (verified live on the
+#: operator's key 2026-12-04 through the vault connector: 49
+#: generateContent models; gemini-flash-lite-latest served a correct
+#: completion as gemini-3.5-flash-lite). TWO caveats ride this tier,
+#: recorded plainly: (1) DATA USE -- Google may use free-tier prompts
+#: and outputs to improve its products, including human review; this
+#: is the one free backend with that string attached, and it is part
+#: of why the tier sits at the keyed tail despite Flash's capability:
+#: prefer the no-string tiers for sensitive content. (2) The free
+#: tier is a property of the project: linking a billing account to
+#: the project flips it to paid rates, which no API response exposes
+#: -- the same account-plan caveat as Tier 2f, accepted on the
+#: operator's verified free-tier key. Free-tier limits are per-model
+#: (RPM/TPM/RPD published in AI Studio, varying by model) with 1M
+#: context on the Flash line. KEY-GATED (GOOGLE_API_KEY).
+FREE_TIER2_GOOGLEAI_POOL = [
+    "googleai/gemini-flash-lite-latest",
+    "googleai/gemini-2.5-flash",
+    "googleai/gemini-flash-latest",
+    "googleai/gemma-4-31b-it",
+    "googleai/gemma-4-26b-a4b-it",
 ]
 
 #: The shipped free ladder, cheapest-capable-first across backends: Tier 1
@@ -328,6 +553,52 @@ FREE_TIER2_OPENROUTER_POOL = [
 #: does -- the per-step-class ladder #831 asks for, scoped to $0).
 FREE_OPTIMIZED_POOL = list(dict.fromkeys(
     FREE_TIER1_POOL + FREE_TIER2_KILO_POOL + FREE_TIER2_OPENROUTER_POOL))
+
+def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
+                cloudflare_key=None, cloudflare_account_id=None,
+                google_key=None):
+    """The free ladder for a load: FREE_OPTIMIZED_POOL, with the key-gated
+    tiers (TokenRouter 2c, NIM 2d, Z.ai 2e, Cloudflare 2f, Google AI
+    2g, in that order) inserted after the keyless tiers when (and
+    only when) the matching key is present -- an explicit key wins,
+    else the configured key resolves. The Cloudflare tier needs its
+    account id beside the token. Without a key the result is exactly
+    FREE_OPTIMIZED_POOL and that tier's rungs stay catalog-only."""
+    ladder = list(FREE_OPTIMIZED_POOL)
+    at = len(FREE_TIER1_POOL) + len(FREE_TIER2_KILO_POOL)
+    for pool, key, resolver in (
+            (FREE_TIER2_TOKENROUTER_POOL, tokenrouter_key,
+             resolve_tokenrouter_key),
+            (FREE_TIER2_NIM_POOL, nim_key, resolve_nim_key),
+            (FREE_TIER2_ZAI_POOL, zai_key, resolve_zai_key)):
+        if key is None:
+            key = resolver()
+        if key:
+            for rung in reversed(pool):
+                if rung not in ladder:
+                    ladder.insert(at, rung)
+            at += len(pool)
+    cf_key = cloudflare_key
+    if cf_key is None:
+        cf_key = resolve_cloudflare_key()
+    cf_account = cloudflare_account_id
+    if cf_account is None:
+        cf_account = resolve_cloudflare_account_id()
+    if cf_key and cf_account:
+        for rung in reversed(FREE_TIER2_CLOUDFLARE_POOL):
+            if rung not in ladder:
+                ladder.insert(at, rung)
+        at += len(FREE_TIER2_CLOUDFLARE_POOL)
+    g_key = google_key
+    if g_key is None:
+        g_key = resolve_google_key()
+    if g_key:
+        for rung in reversed(FREE_TIER2_GOOGLEAI_POOL):
+            if rung not in ladder:
+                ladder.insert(at, rung)
+        at += len(FREE_TIER2_GOOGLEAI_POOL)
+    return ladder
+
 
 #: Why each ladder rung was chosen (step class, context, capability note).
 #: Recorded beside the ladder so a routing decision can cite its reason
@@ -362,12 +633,121 @@ FREE_LADDER_RATIONALE = {
         "tier2-general", 1000000,
         "same model as the Kilo rung, on the OpenRouter route -- a "
         "second route to one model is free bandwidth insurance"),
-    "recursive/flint-v1.0:free": (
-        "tier2-general", 262144, "coding-oriented free rung"),
+    "recursive/flint-v1.1:free": (
+        "tier2-general", 262144,
+        "coding-oriented free rung (v1.1, successor of the delisted "
+        "flint-v1.0 in the 2026-12-04 catalog)"),
     "particle-ai/particle-1:free": (
         "tier2-heavy", 1048576, "1M-context general rung"),
     "baidu/ernie-5.5-flash-preview:free": (
         "tier2-general", 1024000, "1M-context flash rung, preview"),
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free": (
+        "tier2-apply", 1000000,
+        "TokenRouter catalog-$0 DeepSeek V4.1 Flash (the -free id, "
+        "verified $0.0000/$0.0000 on its TokenRouter model page "
+        "2026-12-04); strongest free general/code rung, head of the "
+        "keyed tiers, key-gated (TOKENROUTER_API_KEY)"),
+    "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": (
+        "tier2-general", 256000,
+        "TokenRouter catalog-$0 Nemotron nano omni reasoning rung; a "
+        "second gateway route to a model the Kilo/OpenRouter free "
+        "pools also serve -- free bandwidth insurance, key-gated"),
+    "nim/moonshotai/kimi-k3.1-pro": (
+        "tier2-heavy", 128000,
+        "NVIDIA NIM free endpoint (no per-token billing, ~40 RPM); "
+        "strongest model on the operator key's live catalog. BATCH/"
+        "BACKGROUND ONLY: free-endpoint latency ~85 s/call and "
+        "reasoning-first token burn, key-gated (NVIDIA_API_KEY)"),
+    "nim/nvidia/nemotron-3-ultra-550b-a55b": (
+        "tier2-heavy", 1000000,
+        "NIM route to the ladder's largest free reasoning model; "
+        "batch/background only (endpoint latency), key-gated"),
+    "nim/mistralai/mistral-large-4-1t-a52b": (
+        "tier2-heavy", 128000,
+        "NIM Mistral Large 4 rung; batch/background only, key-gated"),
+    "nim/z-ai/glm-5.3-flash": (
+        "tier2-general", 128000,
+        "NIM GLM-5.3-Flash -- the connector-verified chat rung "
+        "(authenticated, usage returned); generous max_tokens "
+        "mandatory (reasoning-first burn), key-gated"),
+    "nim/minimaxai/minimax-m3.1-flash": (
+        "tier2-general", 128000,
+        "NIM MiniMax Flash general rung; batch/background only, "
+        "key-gated"),
+    "nim/poolside/laguna-xs-2.1": (
+        "tier2-code", 128000,
+        "NIM Laguna coding rung; batch/background only, key-gated"),
+    "nim/nvidia/nemotron-3.5-lightning-30b-a3b": (
+        "tier2-general", 1000000,
+        "NIM Nemotron Lightning 30B -- the tier's least-slow rung, "
+        "1M context; still batch/background discipline, key-gated"),
+    "zai/glm-4.7-flash": (
+        "tier2-general", 200000,
+        "Z.ai catalog-$0 GLM Flash (committed $0 model price on Z.ai's "
+        "pricing page, not a trial); no published rate limit, so it "
+        "sits at the keyed tail, key-gated (ZAI_API_KEY)"),
+    "zai/glm-4.5-flash": (
+        "tier2-general", 128000,
+        "Z.ai catalog-$0 GLM Flash fallback rung, key-gated"),
+    "zai/glm-4.6v-flash": (
+        "tier2-vision", 128000,
+        "Z.ai catalog-$0 vision Flash rung -- the ladder's only free "
+        "vision-capable keyed rung, key-gated"),
+    "cloudflare/@cf/deepseek-ai/deepseek-v4.1-flash-1017": (
+        "tier2-apply", 128000,
+        "Workers AI route to DeepSeek V4.1 Flash 1017 (the TokenRouter "
+        "email model) on the operator's own Cloudflare account; draws "
+        "on the 10,000 Neurons/day free allocation, key+account-gated"),
+    "cloudflare/@cf/openai/gpt-oss-120b": (
+        "tier2-general", 128000,
+        "Workers AI gpt-oss-120b -- the Groq-baselined model on a "
+        "second, allocation-priced route, key+account-gated"),
+    "cloudflare/@cf/qwen/qwen3.8-27b": (
+        "tier2-general", 128000,
+        "Workers AI Qwen3.8 rung, key+account-gated"),
+    "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast": (
+        "tier2-general", 128000,
+        "Workers AI Llama 3.3 70B fast rung, key+account-gated"),
+    "cloudflare/@cf/zai-org/glm-4.7-flash": (
+        "tier2-general", 200000,
+        "Workers AI route to the Z.ai catalog-$0 Flash, "
+        "key+account-gated"),
+    "cloudflare/@cf/google/gemma-4-26b-a4b-it": (
+        "tier2-judge", 262144,
+        "Workers AI Gemma 4 26B -- a second route to the free "
+        "ladder's judge family, key+account-gated"),
+    "cloudflare/@cf/openai/gpt-oss-20b": (
+        "tier2-general", 128000,
+        "Workers AI gpt-oss-20b, the light fast rung, "
+        "key+account-gated"),
+    "cloudflare/@cf/meta/llama-3.1-8b-instruct": (
+        "tier2-general", 128000,
+        "Workers AI Llama 3.1 8B -- the probe-verified rung (200, "
+        "usage.neurons = 0 on the 2026-12-04 connector probe), "
+        "key+account-gated"),
+    "googleai/gemini-flash-lite-latest": (
+        "tier2-general", 1000000,
+        "AI Studio free-tier Flash-Lite (verified live on the "
+        "operator's key, served as gemini-3.5-flash-lite); carries "
+        "the free-tier data-use caveat -- see the Tier 2g note, "
+        "key-gated (GOOGLE_API_KEY)"),
+    "googleai/gemini-2.5-flash": (
+        "tier2-general", 1000000,
+        "AI Studio free-tier Gemini 2.5 Flash, 1M context; data-use "
+        "caveat applies, key-gated"),
+    "googleai/gemini-flash-latest": (
+        "tier2-general", 1000000,
+        "AI Studio free-tier latest Flash alias; data-use caveat "
+        "applies, key-gated"),
+    "googleai/gemma-4-31b-it": (
+        "tier2-judge", 262144,
+        "AI Studio free-tier Gemma 4 31B -- the free ladder's judge "
+        "model on a first-party route; data-use caveat applies, "
+        "key-gated"),
+    "googleai/gemma-4-26b-a4b-it": (
+        "tier2-judge", 262144,
+        "AI Studio free-tier Gemma 4 26B fallback rung; data-use "
+        "caveat applies, key-gated"),
     "openrouter/free": (
         "tier2-tail", 200000,
         "OpenRouter's own free auto-router; the tail fallback when "
@@ -376,13 +756,21 @@ FREE_LADDER_RATIONALE = {
 
 #: Free in a catalog but NOT callable from Harness today -- shipped as
 #: data so the census is visible, never admitted to a pool:
-#: - OpenCode Zen free ids (big-pickle, seaglass-alpha-free, iceman-free,
-#:   tidepool-alpha-free, plus Tier 2 free ids): the live Zen API answers
-#:   keyless probes with 429 FreeUsageLimitError ("Free models work in
-#:   OpenCode") -- free serving is client-gated, and the API path is the
-#:   paid Go subscription, which is not authorized.
-#: - OpenCode Go free ids (iceman-contributor-free, hungerg-free): $0
-#:   tokens but a $10/mo subscription is required -- not authorized.
+#: - OpenCode Zen free ids (10 in the live catalog 2026-12-04:
+#:   big-pickle, deepseek-v4.1-flash-free -- the same DeepSeek as the
+#:   TokenRouter email, free inside Zen too -- mimo-v2.6-flash-free,
+#:   flint-40b-free, jev-1.13-free, hy4-flash-free,
+#:   nemotron-3.5-super-vl-free, nemotron-3.5-lightning-free,
+#:   iceman-free, seaglass-alpha-free; tidepool-alpha-free has left
+#:   the catalog and is removed): the live Zen API answers keyless
+#:   probes with 429 FreeUsageLimitError ("Free models work in
+#:   OpenCode") -- re-probed 2026-12-04, still client-gated, and the
+#:   API path is the paid Go subscription, which is not authorized.
+#:   They are genuinely free inside the OpenCode client itself.
+#: - OpenCode Go free ids (iceman-contributor-free): $0 tokens but a
+#:   $10/mo subscription is required -- not authorized. (hungerg-free
+#:   was delisted from the Go catalog itself on 2026-11-30 and is
+#:   removed, not carried as catalog data.)
 #: - Vercel stealth/glyph-cluster: $0 list price, but the gateway
 #:   requires a Pro/Enterprise team with purchased credits for this
 #:   model, so it is not $0-accessible in practice.
@@ -390,11 +778,16 @@ FREE_LADDER_RATIONALE = {
 #:   price exists anywhere -- watch-only, not a catalog entry.
 FREE_CATALOG_ONLY = [
     "opencode/big-pickle",
-    "opencode/seaglass-alpha-free",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/flint-40b-free",
+    "opencode/jev-1.13-free",
+    "opencode/hy4-flash-free",
+    "opencode/nemotron-3.5-super-vl-free",
+    "opencode/nemotron-3.5-lightning-free",
     "opencode/iceman-free",
-    "opencode/tidepool-alpha-free",
+    "opencode/seaglass-alpha-free",
     "opencode-go/iceman-contributor-free",
-    "opencode-go/hungerg-free",
     "vercel/stealth/glyph-cluster",
 ]
 
@@ -897,6 +1290,29 @@ DEFAULT_CEREBRAS_POOL = [
 DEFAULT_KILO_POOL = [
     "kilo/stealth/glyph-cluster",
 ]
+# TokenRouter's committed lane is its catalog-$0 pair (see
+# harness/direct_compat.py TOKENROUTER_OFFERS and the Tier 2c note
+# above); the pool assembles only when a key is configured.
+DEFAULT_TOKENROUTER_POOL = [
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+]
+# NIM's committed lane is its build.nvidia.com free-endpoint set (see
+# harness/direct_compat.py NIM_OFFERS); assembles only with a key.
+DEFAULT_NIM_POOL = list(FREE_TIER2_NIM_POOL)
+# Z.ai's committed lane is its catalog-$0 trio (see ZAI_OFFERS);
+# assembles only with a key.
+DEFAULT_ZAI_POOL = [
+    "zai/glm-4.7-flash",
+    "zai/glm-4.5-flash",
+    "zai/glm-4.6v-flash",
+]
+# Workers AI's committed lane is the Tier 2f allocation-efficient set
+# (see CLOUDFLARE_OFFERS); assembles only with token + account id.
+DEFAULT_CLOUDFLARE_POOL = list(FREE_TIER2_CLOUDFLARE_POOL)
+# Google AI Studio's committed lane is the Tier 2g free-tier set (see
+# GOOGLEAI_OFFERS); assembles only with a key.
+DEFAULT_GOOGLEAI_POOL = list(FREE_TIER2_GOOGLEAI_POOL)
 
 
 def shipped_model_ids():
@@ -932,7 +1348,11 @@ def _direct_offer_rates():
     from .meta import META_OFFERS
     rates = {}
     for mid, offer in list(_dc.GROQ_OFFERS.items()) + list(
-            _dc.CEREBRAS_OFFERS.items()) + list(_dc.KILO_OFFERS.items()):
+            _dc.CEREBRAS_OFFERS.items()) + list(_dc.KILO_OFFERS.items()) \
+            + list(_dc.TOKENROUTER_OFFERS.items()) \
+            + list(_dc.NIM_OFFERS.items()) + list(_dc.ZAI_OFFERS.items()) \
+            + list(_dc.CLOUDFLARE_OFFERS.items()) \
+            + list(_dc.GOOGLEAI_OFFERS.items()):
         rates[mid] = (offer.prompt, offer.completion)
     for mid, offer in META_OFFERS.items():
         rates[mid] = (offer.prompt, offer.completion)
@@ -947,7 +1367,10 @@ def _direct_offer_rates():
 
 
 def direct_backend_pool(*, groq_key=None, cerebras_key=None,
-                        fireworks_key=None, meta_key=None, kilo_key=None):
+                        fireworks_key=None, meta_key=None, kilo_key=None,
+                        tokenrouter_key=None, nim_key=None, zai_key=None,
+                        cloudflare_key=None, cloudflare_account_id=None,
+                        google_key=None):
     """Key-available direct-backend ids, cheapest-capable-first (W0.5 #510).
 
     Candidates are the committed Fireworks paths, Muse ids, and groq/* /
@@ -973,6 +1396,16 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
         kilo_key = resolve_kilo_key()
     if kilo_key:
         keyed.extend(DEFAULT_KILO_POOL)
+    if tokenrouter_key:
+        keyed.extend(DEFAULT_TOKENROUTER_POOL)
+    if nim_key:
+        keyed.extend(DEFAULT_NIM_POOL)
+    if zai_key:
+        keyed.extend(DEFAULT_ZAI_POOL)
+    if cloudflare_key and cloudflare_account_id:
+        keyed.extend(DEFAULT_CLOUDFLARE_POOL)
+    if google_key:
+        keyed.extend(DEFAULT_GOOGLEAI_POOL)
     if fireworks_key:
         keyed.extend(_dedup(list(DEFAULT_FIREWORKS_APPLY_POOL)
                              + list(DEFAULT_FIREWORKS_PANEL_POOL)
@@ -994,7 +1427,9 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
 
 def laptop_local_pool(*, groq_key=None, cerebras_key=None,
                       fireworks_key=None, meta_key=None, free_pool=None,
-                      kilo_key=None):
+                      kilo_key=None, tokenrouter_key=None, nim_key=None,
+                      zai_key=None, cloudflare_key=None,
+                      cloudflare_account_id=None, google_key=None):
     """The laptop-local pool (W0.5 #510): keyed direct ids, then :free rungs.
 
     ``free_pool`` defaults to ``FREE_APPLY_POOL``; callers serving another
@@ -1006,7 +1441,11 @@ def laptop_local_pool(*, groq_key=None, cerebras_key=None,
     """
     return (direct_backend_pool(
         groq_key=groq_key, cerebras_key=cerebras_key,
-        fireworks_key=fireworks_key, meta_key=meta_key, kilo_key=kilo_key)
+        fireworks_key=fireworks_key, meta_key=meta_key, kilo_key=kilo_key,
+        tokenrouter_key=tokenrouter_key, nim_key=nim_key,
+        zai_key=zai_key, cloudflare_key=cloudflare_key,
+        cloudflare_account_id=cloudflare_account_id,
+        google_key=google_key)
         + list(free_pool if free_pool is not None else FREE_APPLY_POOL))
 
 _ENV_NAMES = {
@@ -1069,6 +1508,12 @@ _ENV_NAMES = {
     "groq_key": "GROQ_API_KEY",
     "cerebras_key": "CEREBRAS_API_KEY",
     "kilo_key": "KILO_API_KEY",
+    "tokenrouter_key": "TOKENROUTER_API_KEY",
+    "nim_key": "NVIDIA_API_KEY",
+    "zai_key": "ZAI_API_KEY",
+    "cloudflare_key": "CLOUDFLARE_API_TOKEN",
+    "cloudflare_account_id": "CLOUDFLARE_ACCOUNT_ID",
+    "google_key": "GOOGLE_API_KEY",
     "use_local_pool": "HARNESS_USE_LOCAL_POOL",
     "meta_enabled": "HARNESS_META_ENABLED",
     "meta_budget_usd": "HARNESS_META_BUDGET_USD",
@@ -1306,6 +1751,146 @@ def resolve_kilo_key(key_file=None):
     return KILO_NO_KEY_SENTINEL
 
 
+def resolve_tokenrouter_key(key_file=None):
+    """Resolve the TokenRouter key: scmorc file, harness file, then env.
+
+    TokenRouter needs a real account key (sign up at tokenrouter.com,
+    then console -> API Keys -> Create Key, per the official feature
+    guide); unlike Kilo there is no keyless lane, so a missing key
+    returns None and the TokenRouter ids stay catalog-only -- the pool
+    gate and dispatch refuse them rather than posting a placeholder.
+    Only presence is ever logged; the value is never echoed.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "tokenrouter.env"),
+        os.path.join(CONFIG_DIR, "tokenrouter.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "TOKENROUTER_API_KEY") or _read_key_file(p, "HARNESS_TOKENROUTER_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("TOKENROUTER_API_KEY") or os.environ.get("HARNESS_TOKENROUTER_KEY")
+    if key:
+        eprint("[warn] using TOKENROUTER_API_KEY from the process environment; "
+               "prefer a 0600 key file for interactive use.")
+    return key or None
+
+
+def resolve_nim_key(key_file=None):
+    """Resolve the NVIDIA NIM (build.nvidia.com) key: scmorc file,
+    harness file, then env.
+
+    The free endpoints need a real (free) account key from
+    build.nvidia.com; a missing key returns None and the nim/* ids
+    stay catalog-only. Only presence is ever logged.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "nvidia.env"),
+        os.path.join(CONFIG_DIR, "nvidia.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "NVIDIA_API_KEY") or _read_key_file(p, "HARNESS_NVIDIA_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("HARNESS_NVIDIA_KEY")
+    if key:
+        eprint("[warn] using NVIDIA_API_KEY from the process environment; "
+               "prefer a 0600 key file for interactive use.")
+    return key or None
+
+
+def resolve_zai_key(key_file=None):
+    """Resolve the Z.ai key: scmorc file, harness file, then env.
+
+    A free Z.ai account key is required even for the catalog-$0
+    models; a missing key returns None and the zai/* ids stay
+    catalog-only. Only presence is ever logged.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "zai.env"),
+        os.path.join(CONFIG_DIR, "zai.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "ZAI_API_KEY") or _read_key_file(p, "HARNESS_ZAI_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("ZAI_API_KEY") or os.environ.get("HARNESS_ZAI_KEY")
+    if key:
+        eprint("[warn] using ZAI_API_KEY from the process environment; "
+               "prefer a 0600 key file for interactive use.")
+    return key or None
+
+
+def resolve_cloudflare_key(key_file=None):
+    """Resolve the Cloudflare API token: scmorc file, harness file, env.
+
+    A Workers-AI-scoped token is required; a missing token returns
+    None and the cloudflare/* ids stay catalog-only. Only presence is
+    ever logged.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "cloudflare.env"),
+        os.path.join(CONFIG_DIR, "cloudflare.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "CLOUDFLARE_API_TOKEN") or _read_key_file(p, "HARNESS_CLOUDFLARE_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("CLOUDFLARE_API_TOKEN") or os.environ.get("HARNESS_CLOUDFLARE_KEY")
+    if key:
+        eprint("[warn] using CLOUDFLARE_API_TOKEN from the process "
+               "environment; prefer a 0600 key file for interactive use.")
+    return key or None
+
+
+def resolve_cloudflare_account_id(key_file=None):
+    """Resolve the Cloudflare account id (not a secret): env, then the
+    cloudflare.env key files' CLOUDFLARE_ACCOUNT_ID line.
+
+    Workers AI URLs are per-account, so dispatch needs the id beside
+    the token; a missing id returns None and dispatch refuses rather
+    than posting to a malformed URL.
+    """
+    account = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    if account:
+        return account.strip() or None
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "cloudflare.env"),
+        os.path.join(CONFIG_DIR, "cloudflare.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "CLOUDFLARE_ACCOUNT_ID")
+        if k:
+            return k
+    return None
+
+
+def resolve_google_key(key_file=None):
+    """Resolve the Google AI Studio key: scmorc file, harness file, env.
+
+    A free-tier AI Studio key is required; a missing key returns None
+    and the googleai/* ids stay catalog-only. Only presence is logged.
+    """
+    candidates = ([key_file] if key_file else [
+        os.path.join(os.path.expanduser("~/.config/scmorc"), "google.env"),
+        os.path.join(CONFIG_DIR, "google.env"),
+    ])
+    for p in candidates:
+        k = _read_key_file(p, "GOOGLE_API_KEY") or _read_key_file(p, "HARNESS_GOOGLE_KEY")
+        if k:
+            _warn_insecure_keyfile(p)
+            return k
+    key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("HARNESS_GOOGLE_KEY")
+    if key:
+        eprint("[warn] using GOOGLE_API_KEY from the process environment; "
+               "prefer a 0600 key file for interactive use.")
+    return key or None
+
+
 def _as_bool(value):
     if isinstance(value, bool):
         return value
@@ -1362,7 +1947,10 @@ class Settings:
                   fetch_allowlist_enabled=True, fetch_allowlist_hosts=None,
                   meta_enabled=False, use_meta=False, meta_key="",
                   meta_budget_usd=0.0, groq_key="", cerebras_key="",
-                  kilo_key="", model_preset="",
+                  kilo_key="", tokenrouter_key="", nim_key="",
+                  zai_key="", cloudflare_key="",
+                  cloudflare_account_id="", google_key="",
+                  model_preset="",
                   local_pool=None, use_local_pool=False,
                   max_orch_rounds=3, fireworks_budget_explicit=None):
         self.use_free = use_free
@@ -1395,6 +1983,12 @@ class Settings:
         self.groq_key = str(groq_key or "")
         self.cerebras_key = str(cerebras_key or "")
         self.kilo_key = str(kilo_key or "")
+        self.tokenrouter_key = str(tokenrouter_key or "")
+        self.nim_key = str(nim_key or "")
+        self.zai_key = str(zai_key or "")
+        self.cloudflare_key = str(cloudflare_key or "")
+        self.cloudflare_account_id = str(cloudflare_account_id or "")
+        self.google_key = str(google_key or "")
         # The resolved model preset ("" / "muse" / "stealth"): dispatch
         # paths read it through config.stealth_preset_active, so the gate
         # load_settings enforced is the gate chat() enforces.
@@ -1543,6 +2137,8 @@ GUI_WRITABLE_SETTINGS = frozenset({
 GUI_SECRET_SETTINGS = frozenset({
     "jev_api_key", "mcp_auth_token", "expect_key_label",
     "fireworks_key", "meta_key", "groq_key", "cerebras_key", "kilo_key",
+    "tokenrouter_key", "nim_key", "zai_key", "cloudflare_key",
+    "google_key",
 })
 # Read-only in the GUI pending the #830 slices: model routing and pools,
 # token/price floors, consent defaults, MCP posture, Hourglass switches,
@@ -1560,7 +2156,7 @@ GUI_READ_ONLY_SETTINGS = frozenset({
     "hourglass_parallel", "hourglass_require_attestation",
     "hourglass_decompose", "openrouter_floor_default",
     "max_price_prompt", "max_price_completion", "jev_endpoint",
-    "use_local_pool",
+    "use_local_pool", "cloudflare_account_id",
 })
 
 # A pinned model id is data, never free text. Anything with whitespace, a
@@ -1797,6 +2393,19 @@ def load_settings(overrides=None):
     cerebras_key = (str(get("cerebras_key", "") or "").strip()
                     or resolve_cerebras_key())
     kilo_key = str(get("kilo_key", "") or "").strip() or resolve_kilo_key()
+    tokenrouter_key = (str(get("tokenrouter_key", "") or "").strip()
+                       or resolve_tokenrouter_key())
+    nim_key = (str(get("nim_key", "") or "").strip()
+               or resolve_nim_key())
+    zai_key = (str(get("zai_key", "") or "").strip()
+               or resolve_zai_key())
+    cloudflare_key = (str(get("cloudflare_key", "") or "").strip()
+                      or resolve_cloudflare_key())
+    cloudflare_account_id = (
+        str(get("cloudflare_account_id", "") or "").strip()
+        or resolve_cloudflare_account_id())
+    google_key = (str(get("google_key", "") or "").strip()
+                  or resolve_google_key())
     # Explicit opt-in for the laptop-local pool (W0.5 wiring): composing the
     # pool never changes dispatch by itself, following the use_meta /
     # use_fireworks / use_free flag pattern.
@@ -1843,12 +2452,15 @@ def load_settings(overrides=None):
         # No paid saturation is added, whatever keys exist, and
         # _enforce_free_allowlist below fails the load on any override
         # naming a model without a committed $0 price.
-        default_panel = list(FREE_OPTIMIZED_POOL)
+        _free_ladder = free_ladder(tokenrouter_key, nim_key, zai_key,
+                                   cloudflare_key,
+                                   cloudflare_account_id, google_key)
+        default_panel = list(_free_ladder)
         default_judge = FREE_JUDGE
         default_judge_top = FREE_JUDGE
-        default_apply_pool = list(FREE_OPTIMIZED_POOL)
-        default_specialist_pool = list(FREE_OPTIMIZED_POOL[:3])
-        default_escalation_pool = list(FREE_OPTIMIZED_POOL)
+        default_apply_pool = list(_free_ladder)
+        default_specialist_pool = list(_free_ladder[:3])
+        default_escalation_pool = list(_free_ladder)
     elif use_fireworks:
         default_panel = list(DEFAULT_FIREWORKS_PANEL_POOL)
         default_judge = DEFAULT_FIREWORKS_JUDGE_MODEL
@@ -1966,12 +2578,19 @@ def load_settings(overrides=None):
         # Under the free preset the local pool is exactly the shipped
         # ladder: no paid direct ids (Groq/Cerebras committed offers are
         # nonzero) and no off-ladder rungs are composed in.
-        local_pool = list(FREE_OPTIMIZED_POOL)
+        local_pool = free_ladder(tokenrouter_key, nim_key, zai_key,
+                                 cloudflare_key, cloudflare_account_id,
+                                 google_key)
     else:
         local_pool = laptop_local_pool(
             groq_key=groq_key or None, cerebras_key=cerebras_key or None,
             fireworks_key=fireworks_key or None, meta_key=meta_key or None,
-            kilo_key=kilo_key or None)
+            kilo_key=kilo_key or None,
+            tokenrouter_key=tokenrouter_key or None,
+            nim_key=nim_key or None, zai_key=zai_key or None,
+            cloudflare_key=cloudflare_key or None,
+            cloudflare_account_id=cloudflare_account_id or None,
+            google_key=google_key or None)
 
     settings = Settings(
         use_free=use_free,
@@ -1982,6 +2601,12 @@ def load_settings(overrides=None):
         groq_key=groq_key or "",
         cerebras_key=cerebras_key or "",
         kilo_key=kilo_key or "",
+        tokenrouter_key=tokenrouter_key or "",
+        nim_key=nim_key or "",
+        zai_key=zai_key or "",
+        cloudflare_key=cloudflare_key or "",
+        cloudflare_account_id=cloudflare_account_id or "",
+        google_key=google_key or "",
         model_preset=model_preset,
         local_pool=local_pool,
         use_local_pool=use_local_pool,
