@@ -5894,8 +5894,10 @@ class Dispatch:
         """
         if previous.get("row_sha256") == reading.get("row_sha256"):
             return True
-        return (previous.get("composer") == reading.get("composer") == "empty"
-                and bool(reading.get("band"))
+        band = reading.get("band") or []
+        measured = (len(band) == 4 and band[2] > band[0] and band[3] > band[1])
+        return (measured
+                and previous.get("composer") == reading.get("composer") == "empty"
                 and previous.get("band") == reading.get("band")
                 and previous.get("placeholder") == reading.get("placeholder"))
 
