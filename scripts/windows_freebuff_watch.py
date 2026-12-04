@@ -1074,11 +1074,18 @@ def store_claim(item, cid, thread, *, store=None):
         # It had no live caller (measured 2026-12-03: attempts 38 against
         # MAX_ATTEMPTS 5, one claim per tick on the same retired duty), so the
         # store's cooldown policy never ran and every tick re-took it.
+        # A10 (#295 c.7391603315): exhaustion is refused whether or not a hold
+        # stands - a released record at the cap used to re-acquire and spend a
+        # sixth attempt, so the refusal names the spent counter, not just a hold.
         if not store.retry_ready(item):
-            spent = store.held(item)
-            if spent:
-                reason = (f"terminal HELD ({spent.get('fingerprint') or 'unspecified'}): "
-                          f"{spent.get('attempts')}/{spent.get('cap')} attempts spent")
+            held = store.held(item)
+            exhausted = store.exhaustion(item)
+            if held:
+                reason = (f"terminal HELD ({held.get('fingerprint') or 'unspecified'}): "
+                          f"{held.get('attempts')}/{held.get('cap')} attempts spent")
+            elif exhausted:
+                reason = (f"attempts exhausted ({exhausted['attempts']}/{exhausted['cap']} "
+                          "spent): no claim is admitted until the cause is discharged")
             else:
                 reason = "not claimable: the store's backoff for this duty has not elapsed"
             return False, reason, _store_refusal(item, reason), store
