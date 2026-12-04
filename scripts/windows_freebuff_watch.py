@@ -27,11 +27,12 @@ from . import driver_state_store
 from . import freebuff_queue
 from . import standing_prompts
 from .lane_manifest import (
-    LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
+    CONTINUATION, LaneIdentityError, lane_aliases as _lane_aliases,
+    registry_stems as _registry_stems,
     registry_stem_for as _registry_stem_for, resolve as resolve_lane,
 )
 from .windows_freebuff_dispatch import (
-    BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
+    BURN_SESSIONS, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
     boot_marker, lookup_local_session_uuid,
 )
 from .windows_freebuff_runner import (
@@ -471,8 +472,30 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         if not item.get("created_at") or _parse_iso(item["created_at"]) >= floor_dt
     ]
 
+def owner_stop_directive(comment):
+    """The documented Driver Manager hold, accepted only from the owner.
+
+    Quotes, references and arbitrary stop-like prose are not directives. The
+    first line names both the driver and the required hold explicitly.
+    """
+    lines = _comment_body(comment).strip().splitlines()
+    if not owner(comment) or not lines:
+        return False
+    return re.fullmatch(
+        r"OWNER STOP\s*[—–-]\s*Driver Manager \(vision driver\):\s*"
+        r"STOP UNTIL UNIFIED AND VERIFIED WORKING FULLY", lines[0].strip()) is not None
+
+
 def pause_requested():
-    for comment in sorted(_sync_issue_comments(since_floor=SINCE), key=lambda item: item.get("id", 0)):
+    comments = sorted(_sync_issue_comments(since_floor=SINCE),
+                      key=lambda item: item.get("id", 0), reverse=True)
+    for comment in comments:
+        if owner_stop_directive(comment):
+            from harness.laptop_driver_ctl import record_owner_stop_request
+            result = record_owner_stop_request(comment["id"], _comment_body(comment))
+            if result["owner_stop_active"]:
+                return comment["id"]
+    for comment in comments:
         lines = _comment_body(comment).strip().splitlines()
         if owner(comment) and lines and lines[0].strip() in {"PAUSE", "VISION-DISPATCH PAUSE"}:
             return comment["id"]
@@ -564,12 +587,28 @@ def read_checkpoint(name):
 
 
 def guard_approval():
+    guard_local_control()
     pause = pause_requested()
     if pause:
         raise RuntimeError(f"oversight PAUSE {pause} revoked pending desktop actions")
     expected = os.environ.get("HARNESS_VISION_HEAD")
     if expected and worktree_head() != expected:
         raise RuntimeError("the published driver changed during the dispatch")
+    guard_control_plane()
+    guard_local_control()
+
+
+def guard_control_plane():
+    if os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT"):
+        from driver_core.watch_readiness import require_control_plane
+
+        require_control_plane(control_path())
+
+
+def guard_local_control():
+    control = local_control_state()
+    if not control["enabled"] or control["paused"]:
+        raise RuntimeError("local driver control revoked pending desktop actions")
 
 
 def _hidden_subprocess_kwargs():
@@ -1094,6 +1133,21 @@ def store_claim(item, cid, thread, *, store=None):
     except (OSError, KeyError):
         pass
     return True, "", False, store
+
+
+def store_renew(item, *, store=None, ttl=driver_state_store.CLAIM_TTL_SECONDS):
+    """Renew a claim's lease at run start. Returns the renewed record, or None.
+
+    Fail-closed: a lapsed or absent lease is never renewed, and a store that
+    cannot be opened yields None rather than a silent pass.
+    """
+    store = store or _claim_store()
+    if store is None:
+        return None
+    try:
+        return driver_state_store.ClaimGate(store).renew(item, ttl=ttl)
+    except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def store_hold_fingerprint(state_dir, item):
@@ -3081,12 +3135,25 @@ def _claim_launch(parsed, known, state_dir):
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
     }
-    # The lease must outlive the moment the run actually begins. A claim taken
-    # before the ack and receipt writes lapsed at its 900 s TTL with no attempt
-    # at all (state/claim/dyn-7387170261-2ae32937.json: claimed 20:42:51Z,
-    # expires_at 20:57:51Z, no attempts/ directory, no verdict). Renew at the
-    # run's own start so the TTL measures the run, not the paperwork before it.
-    store_renew(lease, item)
+    renewed = store_renew(lease, item)
+    if renewed is None:
+        name = f"parked-launch-{cid}-lease-not-live-at-run-start.json"
+        if name in known:
+            return False
+        checkpoint(name, {"dispatch": cid, "project": project, "item": item,
+                          "state": "parked: lease-not-live-at-run-start"})
+        if isinstance(known, set):
+            known.add(name)
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` parked: "
+            f"lease-not-live-at-run-start - the claim lapsed before the run "
+            f"started. No input was sent.")
+        try:
+            if lease is not None:
+                lease.release(item, state="expired")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
+        return True
     out = state_dir / item
     try:
         out.mkdir(parents=True, exist_ok=True)
@@ -4960,7 +5027,7 @@ def main():
     pause = pause_requested()
     if pause:
         checkpoint("owner-paused.json", {"dispatch": pause, "state": "owner-paused"})
-        issue_comment(f"Vision watch ack {pause}. Paused before desktop input.")
+        issue_comment(f"Vision watch received directive {pause}. New desktop actions are blocked.")
         return
     refresh_runtime_pin(force=True)  # tick time: the home on disk wins
     receipts = validate_receipts()

@@ -269,12 +269,14 @@ class PreflightRefusalTests(unittest.TestCase):
             queued = self._turn()
             instance = self._instance(folder, [occupied, queued])
             instance.clear_composer = Mock()
+            instance._consume_composer_write = Mock()
             with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()):
                 outcome = instance.queue_submit()
             self.assertEqual(outcome["state"], "queued")
+            instance._consume_composer_write.assert_called_once_with(focused=True)
             instance.clear_composer.assert_not_called()
 
-    def test_a_refused_queue_clears_the_draft_and_names_it(self):
+    def test_an_uncertain_queue_submit_preserves_the_draft(self):
         with tempfile.TemporaryDirectory() as folder:
             first = dispatch.surface_reading(frame_with_warm(1231), "DELIVERY-PROOF x")
             first["row_sha256"] = "row"
@@ -282,13 +284,14 @@ class PreflightRefusalTests(unittest.TestCase):
             kept["row_sha256"] = "row"
             instance = self._instance(folder, [first, kept])
             instance.clear_composer = Mock()
+            instance._consume_composer_write = Mock()
             with patch.object(dispatch.osal, "_WindowsInputApi", return_value=Mock()), \
                     patch.object(dispatch.time, "sleep", return_value=None), \
                     patch.object(dispatch.time, "monotonic", side_effect=[0, 0, 99]):
                 with self.assertRaises(dispatch.UIUnreadable) as caught:
                     instance.queue_submit()
             self.assertEqual(caught.exception.check, "queue-refused")
-            instance.clear_composer.assert_called_once()
+            instance.clear_composer.assert_not_called()
 
     def test_the_queue_receipt_outranks_a_model_guess_about_the_editor(self):
         """Measured 09:55Z on d91e9cee: the badge question answered 0.1 and parked
@@ -384,161 +387,32 @@ class PreflightRefusalTests(unittest.TestCase):
             "a note to post exactly one comment when ready, nothing more"])
         self.assertFalse(instance.saw_text("read-exact-draft", None, (0, 0, 1, 1), text))
 
-    def test_a_leftover_own_draft_is_cleared_and_a_foreign_one_is_not(self):
-        """Measured 10:22Z on 80951801: duty -03's parked draft made duty -04
-        refuse FOREIGN_TEXT. A window of the approved text is our own draft."""
-        with tempfile.TemporaryDirectory() as folder:
-            instance = self._instance(folder, [self._turn()])
-            instance.text = ("DELIVERY-PROOF 9d1c7e02 - post exactly one comment on "
-                             "issue 295 in Treystu/harness and put two timer reads")
-            instance.clear_composer = Mock()
-            instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=[
-                "post exactly one comment on issue 295 in Treystu/harness and put two"])
-            self.assertTrue(instance.own_draft_visible())
-            instance.clear_own_draft()
-            instance.act.assert_called_once()
-            self.assertEqual(instance.act.call_args.args[0], "focus-verified-composer")
-            instance.clear_composer.assert_called_once()
-            instance.clear_composer.reset_mock()
-            instance.read_lines = Mock(return_value=["Log in with Bitbucket Cloud and sign up"])
-            self.assertFalse(instance.own_draft_visible())
-            instance.clear_own_draft()
-            instance.clear_composer.assert_not_called()
-
-    def test_the_editors_own_word_drops_still_identify_our_draft(self):
-        """Measured 10:36Z on a5316adb: the OCR dropped three words and the exact
-        window test missed the draft it had typed itself."""
-        with tempfile.TemporaryDirectory() as folder:
-            instance = self._instance(folder, [self._turn()])
-            instance.text = ("DELIVERY-PROOF c73e5f10 - post exactly one comment on "
-                             "issue 295; two timer reads at least 20 seconds apart, "
-                             "each quoting the \"Session remaining\" value your "
-                             "session shows (for example: timer read 1: 12:41)")
-            instance.clear_composer = Mock()
-            instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=[
-                'at least 20 seconds apart, each quoting the "Session session shows '
-                '(for example: "timer read 1: 12:41", "timer read 2: g'])
-            self.assertTrue(instance.own_draft_visible())
-            instance.clear_own_draft()
-            instance.clear_composer.assert_called_once()
-
-    def test_a_previous_dutys_nonce_marks_its_leftover_draft_as_ours(self):
-        """Measured 11:02Z on 033f0843: duty -03's draft read back garbled past
-        any run test, but its nonce survived, and it is this channel's draft."""
-        with tempfile.TemporaryDirectory() as folder:
-            instance = self._instance(folder, [self._turn()])
-            instance.text = "DELIVERY-PROOF e4b8a1c6-033f0843 - post exactly one comment"
-            instance.clear_composer = Mock()
-            instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=[
-                '8f2c61-07c3d979Post exactly one 1: 12:41", "timer read ling else in '
-                                "the repository for this duty and do not open a PR."])
-            self.assertTrue(instance.own_draft_visible())
-            instance.clear_own_draft()
-            instance.clear_composer.assert_called_once()
-
-    def test_a_previous_dutys_prompt_left_in_the_editor_is_its_own_source(self):
-        """Measured 13:47Z on 974af7de: duty -08's prompt stayed in the editor
-        when its send failed and duty -09 refused it as FOREIGN_TEXT, because
-        identity was only ever asked of the current dispatch's text. The runner
-        writes each duty's approved prompt to `prompt.txt`, so the earlier
-        duty's own bytes are the proof that the leftover is channel text."""
+    def test_visual_prompt_similarity_cannot_authorize_clear(self):
+        prior_readings = [
+            "post exactly one comment on issue 295 in Treystu/harness and put two",
+            'at least 20 seconds apart, each quoting the "Session session shows',
+            '8f2c61-07c3d979Post exactly one 1: 12:41", "timer read ling else',
+            "is duty and do not o",
+            "decision packets recorded before execution; a pass executes without asking",
+            "from the next unfinished item and file STATUS",
+        ]
         with tempfile.TemporaryDirectory() as folder:
             runner = Path(folder)
-            old = runner / "dyn-7276756070-315608d2"
-            old.mkdir()
-            (old / "prompt.txt").write_text(
-                "DELIVERY-PROOF a17f5c93-73d281c8\nPost exactly one comment on "
-                "issue #295 in Treystu/harness. Change nothing else in the "
-                "repository for this duty and do not open a PR.", encoding="utf-8")
-            deliver = runner / "dyn-7280323808-315608d2" / "deliver"
-            deliver.mkdir(parents=True)
-            instance = self._instance(str(deliver), [self._turn()])
-            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
-                             "comment on issue #295 in Treystu/harness.")
-            instance.clear_composer = Mock()
-            instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=["is duty and do not o"])
-            self.assertTrue(instance.own_draft_visible())
-            steps = [call.kwargs.get("step_id")
-                     for call in instance.audit.append.call_args_list]
-            self.assertIn("own-draft-prior-duty", steps)
-            instance.clear_own_draft()
-            instance.clear_composer.assert_called_once()
-            # A window that is in no earlier prompt is still foreign text.
-            instance.read_lines = Mock(return_value=["some other sentence entirely"])
-            self.assertFalse(instance.own_draft_visible())
-
-    def test_a_previous_dutys_garbled_window_is_still_its_own_source(self):
-        """Measured 14:51Z on a3069ca0 (DELIVERY-PROOF-11): the leftover in
-        Lane 1's editor refused as FOREIGN_TEXT although the visible window
-        was the channel's own gate-law text, because OCR garbles the ends of
-        a scrolled window, so the reading is never an exact substring of the
-        earlier prompt - the exact-only test refused the very text the
-        channel typed. The current dispatch's text is judged by a run test
-        for this reason; an earlier duty's text earns the same standard."""
-        with tempfile.TemporaryDirectory() as folder:
-            runner = Path(folder)
-            old = runner / "dyn-7276756070-315608d2"
-            old.mkdir()
-            (old / "prompt.txt").write_text(
-                "GATE RECEIPT - Lucas Gate first, then Jev, receipt recorded "
-                "before execution; a PASS executes without asking. Post "
-                "exactly one comment on issue #295.", encoding="utf-8")
+            prior = runner / "dyn-7276756070-315608d2"
+            prior.mkdir()
+            (prior / "prompt.txt").write_text(" ".join(prior_readings), encoding="utf-8")
             deliver = runner / "dyn-7281553559-315608d2" / "deliver"
             deliver.mkdir(parents=True)
             instance = self._instance(str(deliver), [self._turn()])
-            instance.text = ("DELIVERY-PROOF b33f1d42-974af7de\nPost exactly one "
-                             "comment on issue #295 in Treystu/harness.")
-            instance.clear_composer = Mock()
+            instance.text = "DELIVERY-PROOF b33f1d42-974af7de"
             instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=[
-                "decision packets recorded before execution; a pass executes "
-                "without asking; a fail"])
-            self.assertTrue(instance.own_draft_visible())
-            steps = [call.kwargs.get("step_id")
-                     for call in instance.audit.append.call_args_list]
-            self.assertIn("own-draft-prior-duty", steps)
-            instance.clear_own_draft()
-            instance.clear_composer.assert_called_once()
-
-    def test_a_previous_duty_beyond_the_old_window_is_still_found(self):
-        """The source duty rotates out of a five-folder corpus within one
-        busy hour of duties and restarts; the search covers the day's runs,
-        so an older leftover is still identified as channel text."""
-        with tempfile.TemporaryDirectory() as folder:
-            runner = Path(folder)
-            old = runner / "dyn-7270000001-315608d2"
-            old.mkdir()
-            (old / "prompt.txt").write_text(
-                "Continue the burndown from the next unfinished item and "
-                "file STATUS at every turn boundary.", encoding="utf-8")
-            for index in range(8):
-                newer = runner / f"dyn-727000001{index}-315608d2"
-                newer.mkdir()
-                (newer / "prompt.txt").write_text(
-                    f"Unrelated duty number {index} about other work entirely.",
-                    encoding="utf-8")
-            deliver = runner / "dyn-7281553559-315608d2" / "deliver"
-            deliver.mkdir(parents=True)
-            instance = self._instance(str(deliver), [self._turn()])
-            instance.text = "DELIVERY-PROOF b33f1d42-974af7de short"
-            instance.clear_composer = Mock()
-            instance.act = Mock()
-            instance.standing = ""
-            instance.read_lines = Mock(return_value=[
-                "from the next unfinished item and file STATUS"])
-            self.assertTrue(instance.own_draft_visible())
-            steps = [call.kwargs.get("step_id")
-                     for call in instance.audit.append.call_args_list]
-            self.assertIn("own-draft-prior-duty", steps)
+            instance.composer_write_proof = Mock(side_effect=RuntimeError("value unavailable"))
+            for reading in [*prior_readings, instance.text]:
+                with self.subTest(reading=reading):
+                    instance.read_lines.return_value = [reading]
+                    self.assertFalse(instance.own_draft_visible())
+                    self.assertFalse(instance.clear_own_draft())
+            instance.act.assert_not_called()
 
     def test_a_short_shared_phrase_does_not_identify_a_draft_as_ours(self):
         """The run floor is the gate: prose that merely shares a short
@@ -893,6 +767,7 @@ class ArrowFreeSubmitTests(unittest.TestCase):
         instance.standing = False
         instance.audit = Mock()
         instance.click = Mock()
+        instance._consume_composer_write = Mock()
         instance.send_deadline = time.monotonic() + 60
         blank = frame_with_warm(0)
         instance.frame = lambda step: blank
@@ -906,6 +781,7 @@ class ArrowFreeSubmitTests(unittest.TestCase):
                                    "submit": "return-key", "point": [1, 1],
                                    "size": [1800, 1131]})
             api.return_value.type_text.assert_called_once_with("\n")
+        instance._consume_composer_write.assert_called_once_with(focused=True)
         instance.click.assert_not_called()
 
 

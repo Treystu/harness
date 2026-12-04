@@ -22,10 +22,15 @@ from .errors import HarnessError
 
 from driver_core import admission as driver_admission
 from driver_core import control_authority
+from driver_core import osal as driver_osal
 from driver_core import process as driver_process
+from driver_core import watch_readiness
+from driver_core.errors import OsalError
 
 WATCH_TASK_NAME = "HarnessLaptopDriverWatch"
 LEGACY_POPUP_TASK_NAME = "HarnessVisionWatch-7093801996"
+SUPERVISOR_TASK_NAME = "HarnessLaptopDriverSupervisor"
+KEEPALIVE_TASK_NAME = "HarnessKeepalive"
 VALID_ACTIONS = ("status", "start", "stop", "pause", "resume", "run-once")
 DEFAULT_DRIVER_ROOT = r"C:\Users\SCM\Documents\GitHub\Harness-laptop-vision-20261122"
 DEFAULT_PYTHONW = r"C:\Python314\pythonw.exe"
@@ -77,6 +82,7 @@ LOCK_PATH = WATCH_DIR / "watch.lock"
 #: while 23 ticks logged "skipped". The heartbeat is the evidence that outlives
 #: the holder's hang.
 TICK_PATH = WATCH_DIR / "watch-tick.json"
+LIFETIME_PATH = WATCH_DIR / "watch-lifetime.json"
 SKIP_PATH = WATCH_DIR / "watch-skips.json"
 #: The scheduled task's installed entry points. Adoption must carry them (R10):
 #: measured 2026-11-30, a merged pin was adopted into the runtime home while
@@ -105,10 +111,14 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _atomic_write_json(path: Path, payload: dict) -> None:
+def _atomic_write_json(path: Path, payload: dict, *, durable: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(payload, indent=2) + "\\n", encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, indent=2) + "\\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     tmp.replace(path)
 
 
@@ -136,13 +146,10 @@ def _append_log(message: str) -> None:
 
 
 def _read_control() -> dict:
-    if not CONTROL_PATH.is_file():
-        return {
-            "enabled": False,
-            "paused": False,
-            "driver_root": DEFAULT_DRIVER_ROOT,
-        }
-    return json.loads(CONTROL_PATH.read_text(encoding="utf-8-sig"))
+    data = json.loads(CONTROL_PATH.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        raise ValueError("invalid watch control record")
+    return data
 
 
 def _acquire_lock():
@@ -251,15 +258,22 @@ def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
     # recording leaves it looking healthy (the R8 shape). Measured on a host
     # without taskkill.exe (2026-11-30, POSIX): the early return skipped the
     # evidence entirely.
-    terminated = True
+    terminated = False
     try:
-        finished = subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
-                                  capture_output=True, timeout=20,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                                  check=False)
-        terminated = getattr(finished, "returncode", 0) == 0
-    except (OSError, subprocess.SubprocessError):
-        terminated = False
+        heartbeat = json.loads(TICK_PATH.read_text(encoding="utf-8"))
+        lifetime = heartbeat.get("lifetime") or {}
+        if (heartbeat.get("state") == "running" and heartbeat.get("pid") == pid
+                and heartbeat.get("started_at") == started and lifetime.get("pid") == pid
+                and lifetime.get("identity") == heartbeat.get("identity")):
+            launcher_root = str(_read_control().get("driver_root") or DEFAULT_DRIVER_ROOT)
+            sys.path.insert(0, launcher_root)
+            try:
+                from driver_core import process as lifetime_process
+                terminated = lifetime_process.stop_watch_lifetime(lifetime)["verified"]
+            finally:
+                sys.path.pop(0)
+    except (OSError, ValueError, ImportError):
+        pass
     evidence = {
         "state": "tick-wedged",
         "pid": pid,
@@ -600,7 +614,13 @@ def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures
 
 
 def run_tick(*, force: bool = False, echo: bool = False) -> int:
-    control = _read_control()
+    try:
+        control = _read_control()
+    except (OSError, ValueError) as error:
+        reason = "CONTROL_FILE_ABSENT" if isinstance(error, FileNotFoundError) else "CONTROL_FILE_UNREADABLE"
+        _atomic_write_json(STATUS_PATH, {"state": "readiness-refused", "last_error": reason,
+                                         "exit_code": 5, "last_run": _utc_now()})
+        return 5
     lock = _acquire_lock()
     if lock is None:
         expired = _expire_lock()
@@ -623,7 +643,8 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "consecutive_failures": failures,
                 "alerted_failure": _emit_failure_alert(control, 3, expired, failures),
             })
-            lock = _acquire_lock()
+            # A later invocation imports its verified pin into a fresh process.
+            return 3
     if lock is None:
         msg = f"[{_utc_now()}] skipped: another watch tick already holds {LOCK_PATH}"
         _append_log(msg)
@@ -653,7 +674,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             driver_root = str(control.get("driver_root") or DEFAULT_DRIVER_ROOT)
             now = _utc_now()
 
-            if not force and not enabled:
+            if not enabled:
                 _atomic_write_json(STATUS_PATH, {
                     "state": "stopped",
                     "enabled": False,
@@ -669,7 +690,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 })
                 return 0
 
-            if not force and paused:
+            if paused:
                 _atomic_write_json(STATUS_PATH, {
                     "state": "paused",
                     "enabled": True,
@@ -788,6 +809,35 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 if entry not in sys.path:
                     sys.path.insert(0, entry)
             os.chdir(execute_root)
+            from driver_core import process as lifetime_process, osal as lifetime_osal
+            from driver_core import watch_readiness as native_readiness
+
+            try:
+                readiness = native_readiness.require_watch_readiness(CONTROL_PATH, VBS_PATH, active=True)
+            except native_readiness.ReadinessRefused as error:
+                _atomic_write_json(STATUS_PATH, {"state": "readiness-refused", "last_error": str(error),
+                                                 "readiness_code": error.code, "exit_code": 5,
+                                                 "last_run": _utc_now()})
+                return 5
+            # Publication and final admission share START/STOP's mutex. A STOP
+            # written while the pin was loading wins before any GUI effect.
+            with lifetime_osal.audit_path_lock(str(CONTROL_PATH), timeout=30):
+                current_control = _read_control()
+                if not current_control.get("enabled") or current_control.get("paused"):
+                    _atomic_write_json(STATUS_PATH, {
+                        "state": "stopped" if not current_control.get("enabled") else "paused",
+                        "pid": os.getpid(), "exit_code": 0, "last_run": _utc_now(),
+                        "last_error": "watch admission revoked before driver startup"})
+                    return 0
+                if LIFETIME_PATH.is_file():
+                    prior_lifetime = json.loads(LIFETIME_PATH.read_text(encoding="utf-8"))
+                    if not lifetime_process.watch_lifetime_status(prior_lifetime)["verified"]:
+                        raise RuntimeError("previous watch lifetime has not been verified empty")
+                heartbeat = json.loads(TICK_PATH.read_text(encoding="utf-8"))
+                lifetime = lifetime_process.begin_watch_lifetime()
+                _atomic_write_json(LIFETIME_PATH, lifetime, durable=True)
+                heartbeat.update(identity=lifetime["identity"], lifetime=lifetime)
+                _atomic_write_json(TICK_PATH, heartbeat)
 
             _atomic_write_json(STATUS_PATH, {
                 "state": "running_tick",
@@ -806,6 +856,9 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "pid": os.getpid(),
                 "last_run": now,
                 "exit_code": None,
+                "process_identity": lifetime["identity"],
+                "lifetime": lifetime,
+                "readiness": readiness,
                 "last_error": "",
                 "consecutive_failures": int(prior.get("consecutive_failures") or 0),
                 "alerted_failure": bool(prior.get("alerted_failure")),
@@ -825,6 +878,8 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             except SystemExit as exc:
                 code = exc.code
                 exit_code = code if isinstance(code, int) else (0 if code is None else 1)
+            except native_readiness.ReadinessRefused as exc:
+                exit_code, last_error = 5, str(exc)
             except Exception as exc:
                 exit_code = 1
                 last_error = f"{type(exc).__name__}: {exc}"
@@ -852,6 +907,8 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 alerted = False
 
             final_state = "error" if exit_code != 0 else ("paused" if paused else ("stopped" if not enabled else "idle_watching"))
+            if exit_code == 5:
+                final_state = "readiness-refused"
             _atomic_write_json(STATUS_PATH, {
                 "state": final_state,
                 "enabled": enabled,
@@ -869,6 +926,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "pid": os.getpid(),
                 "last_run": finished,
                 "exit_code": exit_code,
+                "readiness": readiness,
                 "last_error": last_error,
                 "consecutive_failures": failures,
                 "alerted_failure": alerted,
@@ -918,7 +976,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Harness Laptop Driver Watch runner")
-    parser.add_argument("--force", action="store_true", help="Run one tick even if paused/stopped")
+    parser.add_argument("--force", action="store_true", help="Mark an explicitly requested tick")
     parser.add_argument("--echo", action="store_true", help="Echo tick output to stdout")
     args = parser.parse_args()
     return run_tick(force=args.force, echo=args.echo)
@@ -991,10 +1049,14 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _atomic_write_json(path: Path, data: dict) -> None:
+def _atomic_write_json(path: Path, data: dict, *, durable: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2) + "\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     tmp.replace(path)
 
 
@@ -1006,6 +1068,18 @@ def _read_json(path: Path, default: dict) -> dict:
         return loaded if isinstance(loaded, dict) else dict(default)
     except (OSError, ValueError):
         return dict(default)
+
+
+def _read_control_record(default: dict) -> dict:
+    try:
+        loaded = json.loads(control_path().read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return dict(default)
+    except (OSError, ValueError) as error:
+        raise HarnessError(f"driver watch control record is unreadable: {error}") from error
+    if not isinstance(loaded, dict):
+        raise HarnessError("driver watch control record must be a JSON object")
+    return loaded
 
 
 def _scheduler_enabled() -> bool:
@@ -1036,7 +1110,17 @@ def _task_state(name: str) -> str:
     return out or "missing"
 
 
-def _register_watch_task(vbs_path: Path) -> bool:
+def _disable_legacy_popup_task() -> None:
+    """Disable the legacy popup watcher on every install/control transition."""
+    if not _scheduler_enabled():
+        return
+    _run_ps(
+        f"if (Get-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' -ErrorAction SilentlyContinue) "
+        f"{{ Disable-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' | Out-Null }}"
+    )
+
+
+def _register_watch_task(vbs_path: Path, *, enabled: bool = False) -> bool:
     if not _scheduler_enabled():
         return False
     vbs_arg = f'//B //Nologo "{vbs_path}"'
@@ -1048,14 +1132,13 @@ def _register_watch_task(vbs_path: Path) -> bool:
         f"-RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 3650); "
         f"$settings = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries "
         f"-DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable "
-        f"-ExecutionTimeLimit (New-TimeSpan -Minutes 5); "
+        f"-ExecutionTimeLimit (New-TimeSpan -Minutes 5){'' if enabled else ' -Disable'}; "
         f"Register-ScheduledTask -TaskName '{WATCH_TASK_NAME}' -Action $action "
         f"-Trigger @($tLogon, $tRepeat) -Settings $settings "
         f"-Description 'Harness laptop driver watch (hidden, logon + 2-minute ticks)' -Force | Out-Null; "
-        f"if (Get-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' -ErrorAction SilentlyContinue) "
-        f"{{ Disable-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' | Out-Null }}"
     )
     _run_ps(script)
+    _disable_legacy_popup_task()
     _ = vbs_arg
     return True
 
@@ -1064,19 +1147,20 @@ def _set_task_state(action: str) -> None:
     if not _scheduler_enabled():
         return
     if action in ("start", "resume"):
+        _disable_legacy_popup_task()
         _run_ps(
-            f"if (Get-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' -ErrorAction SilentlyContinue) "
-            f"{{ Disable-ScheduledTask -TaskName '{LEGACY_POPUP_TASK_NAME}' | Out-Null }}; "
             f"if (Get-ScheduledTask -TaskName '{WATCH_TASK_NAME}' -ErrorAction SilentlyContinue) "
             f"{{ Enable-ScheduledTask -TaskName '{WATCH_TASK_NAME}' | Out-Null; "
             f"Start-ScheduledTask -TaskName '{WATCH_TASK_NAME}' }}"
         )
     elif action == "stop":
+        _disable_legacy_popup_task()
         _run_ps(
             f"if (Get-ScheduledTask -TaskName '{WATCH_TASK_NAME}' -ErrorAction SilentlyContinue) "
             f"{{ Disable-ScheduledTask -TaskName '{WATCH_TASK_NAME}' | Out-Null }}"
         )
     elif action == "run-once":
+        _disable_legacy_popup_task()
         _run_ps(
             f"if (Get-ScheduledTask -TaskName '{WATCH_TASK_NAME}' -ErrorAction SilentlyContinue) "
             f"{{ Start-ScheduledTask -TaskName '{WATCH_TASK_NAME}' }}"
@@ -1095,13 +1179,6 @@ def _pid_alive(pid) -> bool:
     return osal.pid_alive(pid)
 
 
-#: The tick envelope the runner reads, for the stop path's "is this the live tick"
-#: test. A recorded tick older than this plus a margin is not the child a stop
-#: should terminate.
-_CTL_TICK_ENVELOPE_SECONDS = float(
-    os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1020") or 1020)
-
-
 def _tick_age_seconds(tick):
     """How long ago the recorded tick started, or ``None`` when unreadable."""
     raw = str((tick or {}).get("started_at") or "")
@@ -1112,16 +1189,13 @@ def _tick_age_seconds(tick):
     return max(0.0, (datetime.now(timezone.utc) - started).total_seconds())
 
 
-def _verify_stopped(pid, timeout=5.0):
-    """Wait up to ``timeout`` for ``pid`` to disappear; return (gone, waited)."""
-    if not pid:
-        return True, 0.0
-    started = time.monotonic()
-    while time.monotonic() - started < timeout:
-        if not osal.pid_alive(pid):
-            return True, time.monotonic() - started
-        time.sleep(0.1)
-    return not osal.pid_alive(pid), time.monotonic() - started
+def _recorded_lifetime(heartbeat, status):
+    path = watch_dir() / "watch-lifetime.json"
+    if path.is_file():
+        # An unreadable published record is uncertainty, never a missing job.
+        return _read_json(path, {})
+    record = heartbeat.get("lifetime") or status.get("lifetime")
+    return record if record is None or isinstance(record, dict) else {}
 
 
 def driver_watch_status() -> dict:
@@ -1135,32 +1209,151 @@ def driver_watch_status() -> dict:
         "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
     }
-    ctl = _read_json(control_path(), default_ctl)
+    control_error = ""
+    try:
+        ctl = _read_control_record(default_ctl)
+    except HarnessError as error:
+        ctl, control_error = default_ctl, str(error)
     tick = _read_json(status_path(), {})
+    heartbeat = _read_json(watch_dir() / "watch-tick.json", {})
+    lifetime = _recorded_lifetime(heartbeat, tick)
     enabled = bool(ctl.get("enabled", False))
     paused = bool(ctl.get("paused", False))
     effective = "stopped" if not enabled else ("paused" if paused else (tick.get("state") or "running"))
     tick_state = str(tick.get("state") or "")
     running_record = tick_state in ("running_tick", "running") and tick.get("exit_code") is None
     tick_alive = _pid_alive(tick.get("pid")) if (running_record and tick.get("pid")) else None
+    tick_identity = tick.get("process_identity")
+    if running_record and tick_identity and tick.get("pid"):
+        actual_identity = driver_process.process_identity(tick["pid"])
+        if actual_identity and actual_identity != tick_identity:
+            tick_alive = False
+        elif not actual_identity and tick_alive:
+            tick_alive = None
     tick_dead = tick_alive is False
     if enabled and not paused and tick_dead:
         # A dead pid with a running record is not health: name it, never report
         # it. A pause is the owner's act and outranks the tick record; the
         # detail still names the dead pid, so the pause does not hide it.
         effective = "tick-died"
+    detail = (f"the last tick recorded pid {tick.get('pid')} but that process is gone"
+              if tick_dead else "")
+    if not enabled and tick_alive:
+        # Disabling future ticks does not stop a child already running. Keep
+        # this visible on every refresh until the recorded child is gone.
+        effective = "stop-pending"
+        detail = (f"the watch is disabled but pid {tick.get('pid')} is still running; "
+                  "stopped is not reported until it is gone")
+    if not enabled:
+        proof = _read_json(watch_dir() / "stop-proof.json", {})
+        if (heartbeat.get("state") == "running" and heartbeat.get("step") == "acquired"
+                and not heartbeat.get("lifetime") and heartbeat.get("pid")):
+            absence = driver_process.process_absence(heartbeat["pid"])
+            effective = "stop-pending" if absence is False else "stop-unverified"
+            detail = "the launcher has acquired the tick but has no verified lifetime exit"
+        elif lifetime is not None:
+            if (proof.get("job_verified") is True and lifetime.get("job_name")
+                    and proof.get("job_name") == lifetime.get("job_name")
+                    and proof.get("tick_pid") == lifetime.get("pid")
+                    and proof.get("tick_identity") == lifetime.get("identity")):
+                effective, detail = "stopped", "the watch lifetime has no active processes"
+            else:
+                outcome = driver_process.watch_lifetime_status(lifetime)
+                detail = outcome["detail"]
+                if outcome["verified"]:
+                    effective = "stopped"
+                else:
+                    effective = "stop-pending" if outcome.get("active_processes") else "stop-unverified"
+        elif ((proof.get("tick_pid") == heartbeat.get("pid")
+                and proof.get("tick_identity") == heartbeat.get("identity")
+                or proof.get("tick_pid") == tick.get("pid")
+                and proof.get("tick_identity") == tick.get("process_identity"))
+                and proof.get("members")):
+            survivors, unknown = _remaining_stop_members(proof["members"])
+            if survivors or unknown:
+                effective = "stop-pending" if survivors else "stop-unverified"
+                detail = f"stop verification: live recorded processes={survivors}; uncertain processes={unknown}"
+            elif os.name == "nt":
+                effective = "stop-unverified"
+                detail = "captured legacy processes exited; complete Windows watch lifetime is unverified"
+            else:
+                effective = "stopped"
+                detail = "the captured tick process tree has exited"
+        elif heartbeat.get("state") == "running" and not tick_alive:
+            effective = "stop-unverified"
+            detail = "the recorded tick has no verified process-tree stop proof; child termination is unverified"
+        elif (running_record and tick.get("pid") and (os.name == "nt" and tick_dead
+              or driver_process.process_absence(tick["pid"]) is None)):
+            effective = "stop-unverified"
+            detail = f"the running tick recorded pid {tick['pid']} without proof of complete process-tree exit"
+        elif os.name == "nt" and tick.get("pid") and tick_state in {"idle_watching", "error"}:
+            effective = "stop-unverified"
+            detail = "the last legacy tick has no proof of complete Windows watch lifetime exit"
+    try:
+        task_state = _task_state(WATCH_TASK_NAME)
+        legacy_popup_state = _task_state(LEGACY_POPUP_TASK_NAME)
+        supervisor_task_state = _task_state(SUPERVISOR_TASK_NAME)
+        keepalive_task_state = _task_state(KEEPALIVE_TASK_NAME)
+    except HarnessError:
+        task_state = legacy_popup_state = "unavailable"
+        supervisor_task_state = keepalive_task_state = "unavailable"
+    task_inventory = []
+    inventory_checked = False
+    if _scheduler_enabled():
+        try:
+            task_inventory = watch_readiness.watch_tasks(watch_readiness.read_task_inventory(),
+                                                          watch_dir() / "watch-hidden.vbs")
+            inventory_checked = True
+        except watch_readiness.ReadinessRefused:
+            pass
+    enabled_competitors = [row["name"] for row in task_inventory
+                           if row["role"] == "competing" and row["enabled"]]
+    _disabled_states = {"disabled", "missing", "not-windows-or-disabled"}
+    _canonical_states = {"ready", "running", "queued", "disabled"}
+    watcher_unified = (
+        task_state.lower() in _canonical_states
+        and supervisor_task_state.lower() in _disabled_states
+        and keepalive_task_state.lower() in _disabled_states
+        and legacy_popup_state.lower() in _disabled_states
+        and not enabled_competitors
+        and (not _scheduler_enabled() or inventory_checked))
+    if control_error:
+        effective, detail = "stop-unverified", control_error
+    elif (effective == "stopped"
+          and task_state.lower() not in {"disabled", "missing", "not-windows-or-disabled"}):
+        effective, detail = "stop-unverified", f"scheduled watch task state is {task_state}"
+    elif (effective == "stopped"
+          and (supervisor_task_state.lower() not in {"disabled", "missing", "not-windows-or-disabled"}
+               or keepalive_task_state.lower() not in {"disabled", "missing", "not-windows-or-disabled"}
+               or legacy_popup_state.lower() not in {"disabled", "missing", "not-windows-or-disabled"})):
+        effective, detail = "stop-unverified", (
+            f"competing watcher enabled: supervisor={supervisor_task_state}, "
+            f"keepalive={keepalive_task_state}, legacy={legacy_popup_state}")
+    elif effective == "stopped" and enabled_competitors:
+        effective, detail = "stop-unverified", "competing watcher enabled: " + ", ".join(enabled_competitors)
+    elif effective == "stopped" and _scheduler_enabled() and not inventory_checked:
+        effective, detail = "stop-unverified", "scheduled watch task inventory is unverified"
     return {
         "state": effective,
         "tick_alive": tick_alive,
-        "status_detail": (f"the last tick recorded pid {tick.get('pid')} but that process is gone"
-                          if tick_dead else ""),
+        "tick_identity_recorded": bool(tick_identity),
+        "lifetime": lifetime or {},
+        "status_detail": detail,
         "enabled": enabled,
         "paused": paused,
         "driver_root": ctl.get("driver_root", DEFAULT_DRIVER_ROOT),
         "task_name": WATCH_TASK_NAME,
-        "task_state": _task_state(WATCH_TASK_NAME),
+        "task_state": task_state,
         "legacy_popup_task": LEGACY_POPUP_TASK_NAME,
-        "legacy_popup_state": _task_state(LEGACY_POPUP_TASK_NAME),
+        "legacy_popup_state": legacy_popup_state,
+        "supervisor_task": SUPERVISOR_TASK_NAME,
+        "supervisor_task_state": supervisor_task_state,
+        "keepalive_task": KEEPALIVE_TASK_NAME,
+        "keepalive_task_state": keepalive_task_state,
+        "watch_tasks": task_inventory,
+        "task_inventory_checked": inventory_checked,
+        "watcher_unified": watcher_unified,
+        "competing_watchers": enabled_competitors,
         "last_run": tick.get("last_run"),
         "exit_code": tick.get("exit_code"),
         "pid": tick.get("pid"),
@@ -1171,6 +1364,7 @@ def driver_watch_status() -> dict:
         "runtime_detail": tick.get("runtime_detail") or "",
         "dispatch_issue": int(dispatch_issue(ctl)),
         "last_error": tick.get("last_error") or "",
+        "readiness": tick.get("readiness"),
         "control_file": str(control_path()),
         "stop_authority": control_authority.stop_authority(ctl),
         "shas": _sha_report(tick),
@@ -1190,15 +1384,80 @@ def _sha_report(tick):
                                        installed=installed, executing=executing)
 
 
+def _remaining_stop_members(members):
+    """Prove each captured process gone, distinguishing PID reuse and outage."""
+    survivors, unknown = [], []
+    for member in members:
+        pid, identity = member.get("pid"), member.get("identity")
+        current = driver_process.process_identity(pid)
+        absence = driver_process.process_absence(pid)
+        # A different nonempty creation token proves the captured process is
+        # gone even when its PID is now owned by somebody else.
+        if identity and current and current != identity:
+            continue
+        if absence is True:
+            continue
+        if not identity or absence is None:
+            unknown.append(pid)
+        elif current == identity:
+            survivors.append(pid)
+        else:
+            unknown.append(pid)
+    return survivors, unknown
+
+
 def driver_watch_control(action: str, *, driver_root: str | None = None, by: str = "harness-ctl",
                          owner_authorized: bool = False) -> dict:
     """Apply one declared watch control action and return the updated status."""
+    if str(action or "").strip().lower() == "status":
+        return driver_watch_status()
+    verb = str(action or "").strip().lower()
+    generation = (control_authority.stop_generation(_read_control_record({}))
+                  if owner_authorized and verb in {"start", "resume", "run-once"} else None)
+    try:
+        # GUI requests, CLI processes and installer share this retained
+        # cross-process lock. The scheduler operation belongs to the same
+        # transaction as the control write: an older start must never enable
+        # the task after a newer stop has disabled it.
+        with driver_osal.audit_path_lock(str(control_path()), timeout=30):
+            return _driver_watch_control_locked(
+                action, driver_root=driver_root, by=by, owner_authorized=owner_authorized,
+                owner_stop_generation=generation)
+    except OsalError as error:
+        raise HarnessError(f"driver watch control unavailable: {error}") from error
+
+
+def record_owner_stop_request(comment_id: int, reason: str) -> dict:
+    """Persist an authenticated oversight stop without claiming a child exited.
+
+    Called from the watch's own action guards, including child processes. It
+    must not terminate its parent or wait for itself while holding the mutex.
+    The controlling process separately proves termination before any STOP ACK.
+    """
+    with driver_osal.audit_path_lock(str(control_path()), timeout=30):
+        ctl = _read_control_record({})
+        source = f"owner-github-{int(comment_id)}"
+        resumed_comment = ctl.get("owner_resumed_stop_comment")
+        if isinstance(resumed_comment, int) and int(comment_id) <= resumed_comment:
+            return {"owner_stop_active": False}
+        if ctl.get("owner_stop_comment") != int(comment_id) or ctl.get("enabled", False):
+            ctl = control_authority.record_stop(ctl, by=source)
+            ctl.update(updated_by=source, updated_at=_utc_now(),
+                       owner_stop_comment=int(comment_id), owner_stop_reason=str(reason))
+            _atomic_write_json(control_path(), ctl, durable=True)
+        _set_task_state("stop")
+        return dict(driver_watch_status(), owner_stop_active=True)
+
+
+def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
+                                 by: str = "harness-ctl", owner_authorized: bool = False,
+                                 owner_stop_generation=None) -> dict:
     verb = str(action or "").strip().lower()
     if verb not in VALID_ACTIONS:
         raise HarnessError(f"unsupported driver-watch action {action!r}; choose from {list(VALID_ACTIONS)}")
     if verb == "status":
         return driver_watch_status()
-    ctl = _read_json(control_path(), {
+    ctl = _read_control_record({
         "enabled": False,
         "paused": False,
         "python": DEFAULT_PYTHONW,
@@ -1207,15 +1466,31 @@ def driver_watch_control(action: str, *, driver_root: str | None = None, by: str
         "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
     })
+    # Preserve the authority of legacy owner records before updating the
+    # writer name (pause, install or another stop cannot downgrade the hold).
+    if control_authority.stop_authority(ctl) == "owner":
+        ctl["stop_authority"] = "owner"
     if driver_root:
         ctl["driver_root"] = driver_root
+    readiness = None
     if verb in ("start", "resume", "run-once"):
         # An owner STOP outranks every operator path (measured 2026-12-02: the CLI
         # enabled at 19:49:24Z and an owner stop landed 74s later; nothing in the
         # code stopped a later operator start from overriding it).
+        if owner_authorized and control_authority.stop_generation(ctl) != owner_stop_generation:
+            error = HarnessError("STOP_GENERATION_CHANGED: a newer STOP holds the watch")
+            error.kind = "STOP_GENERATION_CHANGED"
+            raise error
         refusal = control_authority.start_refusal(ctl, owner_authorized=owner_authorized)
         if refusal:
             raise HarnessError(refusal)
+        try:
+            readiness = watch_readiness.require_watch_readiness(control_path(), watch_dir() / "watch-hidden.vbs")
+        except watch_readiness.ReadinessRefused as reason:
+            error = HarnessError(str(reason))
+            error.kind = reason.code
+            error.watch_tasks = reason.tasks
+            raise error from reason
     if verb in ("start", "resume"):
         ctl = control_authority.record_start(ctl, by=by, owner_authorized=owner_authorized)
     elif verb == "pause":
@@ -1224,40 +1499,80 @@ def driver_watch_control(action: str, *, driver_root: str | None = None, by: str
         ctl = control_authority.record_stop(ctl, by=by)
     ctl["updated_at"] = _utc_now()
     ctl["updated_by"] = by
-    _atomic_write_json(control_path(), ctl)
-    _set_task_state(verb)
+    _atomic_write_json(control_path(), ctl, durable=True)
+    if verb != "stop":
+        _set_task_state(verb)
+        result = driver_watch_status()
+        if readiness is not None:
+            result["readiness"] = readiness
+        return result
+    scheduler_error = ""
+    try:
+        _set_task_state(verb)
+    except HarnessError as error:
+        scheduler_error = str(error)
+    result = _stop_recorded_watch()
+    if scheduler_error:
+        result["scheduler_error"] = scheduler_error
+    return result
+
+
+def _stop_recorded_watch() -> dict:
+    started = time.monotonic()
+    # STOPPED is a claim about the child, not about the task state: stop the
+    # recorded tick and verify it. A tick that started before the stop was
+    # still holding its lock when control.json said enabled=false (measured
+    # 2026-12-02: tick 19:49:29Z, stop 19:50:39Z), so disabling the task alone
+    # is not a stop. The pid is killed only when the tick record agrees it is
+    # the running tick: a reused pid is not ours to kill.
+    tick = _read_json(watch_dir() / "watch-tick.json", {})
+    status = _read_json(status_path(), {})
+    pid = status.get("pid") or tick.get("pid")
+    terminated = False
+    kill_refusal = ""
+    lifetime = _recorded_lifetime(tick, status)
+    if lifetime is not None:
+        pid = lifetime.get("pid")
+        outcome = driver_process.stop_watch_lifetime(lifetime, timeout=5.0)
+        terminated = bool(outcome.get("verified"))
+        _atomic_write_json(watch_dir() / "stop-proof.json", {
+            "tick_pid": lifetime.get("pid"), "tick_identity": lifetime.get("identity"),
+            "job_name": lifetime.get("job_name"), "job_verified": terminated,
+            "detail": outcome.get("detail"), "requested_at": _utc_now()}, durable=True)
+        if not terminated:
+            kill_refusal = str(outcome.get("detail") or "watch lifetime termination unverified")
+    elif pid and osal.pid_alive(pid):
+        age = _tick_age_seconds(tick)
+        identity = str(tick.get("identity") or "")
+        current_identity = driver_process.process_identity(pid)
+        if (tick.get("pid") == pid and tick.get("state") == "running"
+                and identity and current_identity == identity):
+            try:
+                members = driver_process.process_tree(pid)
+                if (not members or members[0].get("identity") != identity
+                        or any(not member.get("identity") for member in members)):
+                    raise OsalError("process-tree creation identities are incomplete")
+                _atomic_write_json(watch_dir() / "stop-proof.json", {
+                    "tick_pid": pid, "tick_identity": identity,
+                    "members": members, "requested_at": _utc_now()})
+                if driver_process.process_identity(pid) != identity:
+                    raise OsalError("tick creation identity changed before termination")
+                terminated = driver_process.terminate_owned(
+                    pid, identity, timeout=3.0, members=members)
+            except OsalError as error:
+                kill_refusal = f"pid {pid}: process-tree identity is unverified: {error}"
+        else:
+            kill_refusal = (f"pid {pid} is alive but does not match the recorded tick "
+                            f"(tick pid={tick.get('pid')!r}, state={tick.get('state')!r}, "
+                            f"age={age!r}, creation identity matched={bool(identity and identity == current_identity)}); "
+                            "refusing to kill it")
     result = driver_watch_status()
-    if verb == "stop":
-        # STOPPED is a claim about the child, not about the task state: stop the
-        # recorded tick and verify it. A tick that started before the stop was
-        # still holding its lock when control.json said enabled=false (measured
-        # 2026-12-02: tick 19:49:29Z, stop 19:50:39Z), so disabling the task alone
-        # is not a stop. The pid is killed only when the tick record agrees it is
-        # the running tick: a reused pid is not ours to kill.
-        tick = _read_json(watch_dir() / "watch-tick.json", {}) or {}
-        pid = _read_json(status_path(), {}).get("pid") or tick.get("pid")
-        terminated = False
-        kill_refusal = ""
-        if pid and osal.pid_alive(pid):
-            age = _tick_age_seconds(tick)
-            if (tick.get("pid") == pid and tick.get("state") == "running"
-                    and age is not None and age <= _CTL_TICK_ENVELOPE_SECONDS + 300):
-                terminated = driver_process.terminate(pid, timeout=3.0)
-            else:
-                kill_refusal = (f"pid {pid} is alive but does not match the recorded tick "
-                                f"(tick pid={tick.get('pid')!r}, state={tick.get('state')!r}, "
-                                f"age={age!r}); refusing to kill it")
-        gone, waited = _verify_stopped(pid, timeout=5.0)
-        result["child_gone"] = gone
-        result["child_pid"] = pid
-        result["child_terminated"] = terminated
-        result["child_wait_seconds"] = round(waited, 2)
-        if kill_refusal:
-            result["child_kill_refusal"] = kill_refusal
-        if not gone:
-            result["state"] = "stop-pending"
-            result["status_detail"] = (f"the scheduled task is disabled but pid {pid} is still running; "
-                                       "STOPPED is not reported until it is gone")
+    result["child_gone"] = result["state"] == "stopped"
+    result["child_pid"] = pid
+    result["child_terminated"] = terminated
+    result["child_wait_seconds"] = round(time.monotonic() - started, 2)
+    if kill_refusal:
+        result["child_kill_refusal"] = kill_refusal
     return result
 
 
@@ -1265,6 +1580,17 @@ def install_laptop_watch(
     *, driver_root: str | None = None, pythonw: str = DEFAULT_PYTHONW, python_exe: str = DEFAULT_PYTHON,
 ) -> dict:
     """Materialize the standalone hidden watch wrapper templates in the watch directory."""
+    try:
+        with driver_osal.audit_path_lock(str(control_path()), timeout=30):
+            return _install_laptop_watch_locked(
+                driver_root=driver_root, pythonw=pythonw, python_exe=python_exe)
+    except OsalError as error:
+        raise HarnessError(f"driver watch install unavailable: {error}") from error
+
+
+def _install_laptop_watch_locked(
+    *, driver_root: str | None = None, pythonw: str = DEFAULT_PYTHONW, python_exe: str = DEFAULT_PYTHON,
+) -> dict:
     wdir = watch_dir()
     hdir = wdir.parent
     wdir.mkdir(parents=True, exist_ok=True)
@@ -1276,8 +1602,8 @@ def install_laptop_watch(
     ps1.write_text(_DRIVER_CTL_PS1.replace("__PYTHON__", python_exe), encoding="utf-8")
     cmd = hdir / "driver-ctl.cmd"
     cmd.write_text(_DRIVER_CTL_CMD.format(harness_dir=hdir), encoding="utf-8")
-    ctl = _read_json(control_path(), {
-        "enabled": True,
+    ctl = _read_control_record({
+        "enabled": False,
         "paused": False,
         "python": pythonw,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
@@ -1287,6 +1613,8 @@ def install_laptop_watch(
         "updated_at": _utc_now(),
         "updated_by": "install",
     })
+    if control_authority.stop_authority(ctl) == "owner":
+        ctl["stop_authority"] = "owner"
     if driver_root:
         ctl["driver_root"] = driver_root
         ctl["updated_at"] = _utc_now()
@@ -1297,8 +1625,8 @@ def install_laptop_watch(
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
     ctl["dispatch_issue"] = int(dispatch_issue(ctl))
-    _atomic_write_json(control_path(), ctl)
-    task_registered = _register_watch_task(vbs)
+    _atomic_write_json(control_path(), ctl, durable=True)
+    task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
         "watch_dir": str(wdir),
         "runner": str(runner),

@@ -1,4 +1,5 @@
 """Shared local-UI token storage for the desktop and serve entrypoints."""
+import json
 import os
 import secrets
 
@@ -73,7 +74,7 @@ def load_or_create_ui_token(config_dir=None):
     return token
 
 
-def write_ui_handoff(config_dir=None, url=None, token=None):
+def write_ui_handoff(config_dir=None, url=None, token=None, *, identity=None):
     """Write a private browser shortcut and a non-secret recovery note."""
     if config_dir is None:
         from .config import CONFIG_DIR
@@ -96,4 +97,10 @@ def write_ui_handoff(config_dir=None, url=None, token=None):
         shortcut_path,
         "[InternetShortcut]\nURL=" + url + "#" + token + "\n",
     )
+    if identity is not None:
+        from driver_core.watch_readiness import HANDOFF
+
+        _atomic_private_write(os.path.join(config_dir, HANDOFF),
+                              json.dumps({"origin": url, "identity": identity},
+                                         default=str) + "\n")
     return shortcut_path
