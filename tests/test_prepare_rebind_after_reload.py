@@ -32,7 +32,7 @@ def shim(*, band=False, title=False, titles=None):
     dispatch = object.__new__(Dispatch)
     dispatch.audit = Mock()
     dispatch.label = "Lane 1"
-    dispatch.thread = "315608d2"
+    dispatch.thread = dispatch_module.THREAD
     dispatch.project = "Harness"
     dispatch.recovering = False
     dispatch.allow_navigation = True
@@ -130,7 +130,7 @@ class ReloadRebindTests(unittest.TestCase):
     def test_a_proven_pick_reaches_the_draft_without_the_title_fallback(self):
         dispatch = self._reload_shim(titles=[False, False])
         dispatch.navigate_by_session_list = Mock(return_value=True)
-        dispatch.routes = Mock(side_effect=[[], [dispatch_module.PINNED_UUIDS["315608d2"]]])
+        dispatch.routes = Mock(side_effect=[[], [dispatch_module.PINNED_UUIDS[dispatch_module.THREAD]]])
         self.assertTrue(dispatch.reestablish_if_reloaded("prepare"))
         dispatch.prepare_draft.assert_called_once()
         dispatch.navigate_by_session_list.assert_called_once()
