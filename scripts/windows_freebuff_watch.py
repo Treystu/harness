@@ -1202,11 +1202,6 @@ def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
         return None
 
 
-def store_cause_fingerprint(cause):
-    """A stable name for one failure cause, so a repeat is one state, not N."""
-    return hashlib.sha256(str(cause).encode("utf-8")).hexdigest()[:16]
-
-
 def lane_in_turn():
     """Is the lane mid-turn (the composer's stop disc), idle, or unreadable?
 
