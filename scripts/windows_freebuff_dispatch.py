@@ -5899,10 +5899,22 @@ class Dispatch:
         if previous.get("row_sha256") == reading.get("row_sha256"):
             return True
         band = reading.get("band") or []
-        measured = (len(band) == 4 and band[2] > band[0] and band[3] > band[1])
-        return (measured
+        other = previous.get("band") or []
+        measured = all(len(item) == 4 and item[2] > item[0] and item[3] > item[1]
+                       for item in (band, other))
+        if not measured:
+            return False
+        # The locator can anchor the same editor on different rungs of its own
+        # ladder between two reads (control-disc, then the card's interior, as
+        # measured 2026-12-04 after a clear), so the rectangles differ while the
+        # row is identical. Two measured bands that overlap vertically and
+        # horizontally are the same row; a band that moved is not.
+        overlap = (min(band[2], other[2]) > max(band[0], other[0])
+                   and min(band[3], other[3]) > max(band[1], other[1]))
+        return (overlap
                 and previous.get("composer") == reading.get("composer") == "empty"
-                and previous.get("band") == reading.get("band")
+                and bool(previous.get("input_located", True))
+                and bool(reading.get("input_located", True))
                 and previous.get("placeholder") == reading.get("placeholder"))
 
     def focus_composer_for_clear(self, step="composer-focus"):

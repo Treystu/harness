@@ -1387,6 +1387,13 @@ class ComposerRowRepeatTests(unittest.TestCase):
         second = self._reading(composer="occupied", sha="b" * 64)
         self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
 
+    def test_two_anchors_of_one_row_are_one_row(self):
+        # control-disc, then the card's own interior: different rectangles,
+        # same editor - measured after a live clear.
+        disc = self._reading(sha="a" * 64, band=(630, 900, 1539, 1000))
+        interior = self._reading(sha="b" * 64, band=(630, 958, 1539, 1012))
+        self.assertTrue(dispatch.Dispatch.row_repeats(disc, interior))
+
     def test_a_row_that_moved_is_not_the_same_row(self):
         first = self._reading(sha="a" * 64)
         second = self._reading(sha="b" * 64, band=(630, 700, 1539, 780))
