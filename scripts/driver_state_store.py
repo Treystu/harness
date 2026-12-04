@@ -271,6 +271,9 @@ class Store:
             "claimed_at": _stamp(started),
             "expires_at": _stamp(started + timedelta(seconds=ttl)),
             "attempts": int((current or {}).get("attempts") or 0) + 1,
+            # The cap rides with the record that spends it, so a claim carrying
+            # no hold can still be judged against the policy that made it.
+            "cap": int((current or {}).get("cap") or MAX_ATTEMPTS),
         }, exclusive=True)
 
     def claim_live(self, item, now=None):
@@ -366,9 +369,32 @@ class Store:
         record.pop("released_at", None)
         return dict(self.write(KIND_CLAIM, item, record), terminal=False)
 
+    def exhaustion(self, item, cap=MAX_ATTEMPTS):
+        """The spent attempts of an exhausted record, or ``None``.
+
+        A10 (#295 c.7391603315, dot's audit c.7391481814): admission checked a
+        hold and a backoff, never exhaustion. Measured offline at cebac587 and
+        702a8fd8, a released record already at five attempts re-acquired (-> 6)
+        and a failed park then held terminally at 7. The cap is therefore a
+        property of the record, not of whichever hold file happens to survive
+        it: a record at or past its cap is exhausted whether or not a hold
+        stands beside it.
+        """
+        current = self.read(KIND_CLAIM, item) or self.read(KIND_DISPATCH, item) or {}
+        try:
+            spent = int(current.get("attempts") or 0)
+            limit = int(current.get("cap") or cap)
+        except (TypeError, ValueError):
+            return None
+        if spent >= limit:
+            return {"attempts": spent, "cap": limit}
+        return None
+
     def retry_ready(self, item, now=None):
-        """False while a hold stands or the last failure's backoff has not elapsed."""
+        """False while a hold stands, an exhausted record is spent, or backoff runs."""
         if self.held(item) is not None:
+            return False
+        if self.exhaustion(item) is not None:
             return False
         current = self.read(KIND_CLAIM, item) or self.read(KIND_DISPATCH, item) or {}
         next_at = current.get("next_attempt_at")
@@ -440,6 +466,13 @@ class ClaimGate:
         if held:
             raise ClaimRefused(
                 f"terminal HELD ({held.get('fingerprint') or 'unspecified'})")
+        spent = self.store.exhaustion(item)
+        if spent:
+            # A10: the cap holds the duty even when the hold record is gone; a
+            # claim at the cap is a sixth attempt on a five-attempt policy.
+            raise ClaimRefused(
+                f"attempts exhausted ({spent['attempts']}/{spent['cap']} spent): "
+                "the record is not claimable until its cause is discharged")
         try:
             return self.store.claim(item, dispatch=dispatch or "", thread=thread or "",
                                     ttl=ttl, now=now)
