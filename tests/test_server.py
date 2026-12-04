@@ -82,6 +82,8 @@ class ServeMainTests(unittest.TestCase):
         fake_server.serve_forever.side_effect = KeyboardInterrupt
         stderr = io.StringIO()
         with (mock.patch.object(ui_server, "make_server", return_value=fake_server),
+              mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock"),
               mock.patch.object(ui_server, "load_or_create_ui_token",
                                 return_value="owner-token"),
               mock.patch.object(ui_server, "write_ui_handoff",
@@ -93,12 +95,47 @@ class ServeMainTests(unittest.TestCase):
         fake_server.serve_forever.assert_called_once()
 
     def test_unwritable_owner_state_refuses_to_start(self):
-        with mock.patch.object(
-                ui_server, "load_or_create_ui_token",
-                side_effect=OSError("private state unavailable")):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock"),
+              mock.patch.object(ui_server, "load_or_create_ui_token",
+                                side_effect=OSError("private state unavailable"))):
             with self.assertRaises(SystemExit) as exc:
                 ui_server.main([])
         self.assertEqual(exc.exception.code, 1)
+
+    def test_second_gui_instance_refuses_before_loading_owner_state(self):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock",
+                                side_effect=RuntimeError("held")),
+              mock.patch.object(ui_server, "load_or_create_ui_token") as load_token,
+              mock.patch("sys.stderr", io.StringIO())):
+            with self.assertRaises(SystemExit) as exc:
+                ui_server.main([])
+        self.assertEqual(exc.exception.code, 1)
+        load_token.assert_not_called()
+
+
+class GuiInstanceLockTests(unittest.TestCase):
+    def test_override_and_contention_are_reported(self):
+        with mock.patch.dict(os.environ, {ui_server.GUI_INSTANCE_LOCK_ENV: "C:/tmp/gui.lock"}):
+            self.assertEqual(ui_server.gui_instance_lock_path(), Path("C:/tmp/gui.lock"))
+        with mock.patch.object(ui_server.osal, "acquire_file_lock",
+                               side_effect=ui_server.osal.OsalError("held")):
+            with self.assertRaisesRegex(ui_server.GuiInstanceAlreadyRunning, "already held"):
+                ui_server.acquire_gui_instance_lock(Path("unused.lock"))
+
+    def test_write_failure_is_tolerated_and_release_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "gui.lock"
+            with mock.patch.object(ui_server.os, "fsync", side_effect=OSError("disk")):
+                fd = ui_server.acquire_gui_instance_lock(path)
+            ui_server.release_gui_instance_lock(fd)
+        ui_server.release_gui_instance_lock(None)
+
+    def test_release_falls_back_to_close_and_swallows_already_closed(self):
+        with (mock.patch.object(ui_server.osal, "release_file_lock", side_effect=OSError("closed")),
+              mock.patch.object(ui_server.os, "close", side_effect=OSError("already closed")) as close):
+            ui_server.release_gui_instance_lock(123)
+        close.assert_called_once_with(123)
 
 
 class SecurityGuardTests(ServerHarness):

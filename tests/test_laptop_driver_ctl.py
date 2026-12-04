@@ -172,6 +172,39 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             stopped = laptop_driver_ctl.driver_watch_status()
         self.assertEqual(stopped["state"], "stop-unverified" if os.name == "nt" else "stopped")
 
+    def test_tick_identity_mismatch_is_dead_but_unavailable_identity_is_uncertain(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "pid": 12345, "exit_code": None,
+            "process_identity": "recorded-identity"}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="different-identity"):
+            dead = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(dead["state"], "tick-died")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity", return_value=None):
+            uncertain = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(uncertain["state"], "running_tick")
+
+    def test_matching_stop_proof_confirms_empty_watch_lifetime(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        lifetime = {"job_name": "HarnessWatch-123", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-lifetime.json").write_text(json.dumps(lifetime), encoding="utf-8")
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps({
+            "state": "running", "step": "finished", "pid": 123, "identity": "tick-id",
+            "lifetime": lifetime}), encoding="utf-8")
+        (self.watch_dir / "stop-proof.json").write_text(json.dumps({
+            "job_verified": True, "job_name": "HarnessWatch-123", "tick_pid": 123,
+            "tick_identity": "tick-id"}), encoding="utf-8")
+        status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "stopped")
+        self.assertIn("no active processes", status["status_detail"])
+
     def test_unreadable_control_file_and_invalid_action_fail_closed(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
         (self.watch_dir / "control.json").write_bytes(
@@ -188,6 +221,12 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             laptop_driver_ctl.driver_watch_control("start")
         with self.assertRaisesRegex(HarnessError, "unsupported driver-watch action"):
             laptop_driver_ctl.driver_watch_control("bogus")
+
+    def test_non_object_control_record_is_rejected(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(HarnessError, "must be a JSON object"):
+            laptop_driver_ctl.driver_watch_control("start")
 
     def test_a_dead_tick_pid_is_reported_as_died_not_running(self):
         """Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still
@@ -386,6 +425,16 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         code, err = call("POST", "/api/driver/watch/control", {"action": "invalid"}, token="secret-tok")
         self.assertEqual(code, 400)
         self.assertIn("unsupported driver-watch action", err["error"])
+
+        refusal = HarnessError("competing watch owner")
+        refusal.kind = "watch_conflict"
+        refusal.watch_tasks = [{"name": "other-owner"}]
+        with patch.object(laptop_driver_ctl, "driver_watch_control", side_effect=refusal):
+            code, body = call("POST", "/api/driver/watch/control", {"action": "start"},
+                              token="secret-tok")
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error_kind"], "watch_conflict")
+        self.assertEqual(body["competing_tasks"], [{"name": "other-owner"}])
 
     def test_a_pinned_runtime_home_is_materialized_and_executed_instead_of_the_dev_tree(self):
         """G4: the tick executes committed code copied out of the dev tree, so an

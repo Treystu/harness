@@ -34,6 +34,13 @@ class DriverReadinessTests(unittest.TestCase):
             with self.subTest(health=health):
                 self.assertFalse(self.assess(health)["ready"])
 
+    def test_missing_control_path_and_malformed_task_rows_refuse(self):
+        health = {"authenticated": True, "state": "ready", "control_file": None}
+        result = self.assess(health, rows=[None, {"name": ""}])
+        self.assertFalse(result["ready"])
+        self.assertIn("control-api-state-identity-mismatch", result["refusals"])
+        self.assertEqual(result["refusals"].count("watch-task-inventory-malformed"), 2)
+
     def test_enabled_competitors_and_unknown_suspected_owners_refuse(self):
         for role in ("competing", "unknown", "new-unrecognized-role"):
             rows = [{"name": "declared-watch", "enabled": True, "role": "canonical"},
