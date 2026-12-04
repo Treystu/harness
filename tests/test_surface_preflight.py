@@ -1361,3 +1361,38 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
         self.assertIn("composer-not-empty", str(caught.exception))
         dispatch.clear_composer.assert_not_called()
         dispatch.relay_composer_text.assert_not_called()
+
+
+class ComposerRowRepeatTests(unittest.TestCase):
+    """An empty row that a blinking caret repaints is still the same row.
+
+    Measured 2026-12-04: after the SCMessenger duty's draft was cleared, the
+    empty composer failed the byte-for-byte repeat and the delivery refused
+    surface-unstable; the caret inside the band is what changed the pixels.
+    """
+
+    @staticmethod
+    def _reading(composer="empty", sha="a" * 64, band=(630, 932, 1539, 1012),
+                 placeholder="Ask Freebuff... Use / for commands, @ for files"):
+        return {"composer": composer, "row_sha256": sha, "band": list(band),
+                "placeholder": placeholder}
+
+    def test_a_caret_repaint_of_the_same_empty_row_repeats(self):
+        first = self._reading(sha="a" * 64)
+        second = self._reading(sha="b" * 64)
+        self.assertTrue(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_an_occupied_row_is_still_judged_on_its_pixels(self):
+        first = self._reading(composer="occupied", sha="a" * 64)
+        second = self._reading(composer="occupied", sha="b" * 64)
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_a_row_that_moved_is_not_the_same_row(self):
+        first = self._reading(sha="a" * 64)
+        second = self._reading(sha="b" * 64, band=(630, 700, 1539, 780))
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_a_reading_without_a_band_is_never_accepted_as_a_repeat(self):
+        first = self._reading(sha="a" * 64, band=(0, 0, 0, 0))
+        second = self._reading(sha="b" * 64, band=(0, 0, 0, 0))
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))

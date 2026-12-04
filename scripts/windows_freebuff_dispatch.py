@@ -5647,7 +5647,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "running"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 receipt = {"state": "surface-verified-queue", "probes": probes,
                            "budget_seconds": budget, "reading": reading,
                            "at": datetime.now(timezone.utc).isoformat()}
@@ -5661,7 +5661,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "absent"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 # item 12 step 3b (#295): the send control is not readable on
                 # this renderer - measured 2026-12-01 with warm=0 on two duties
                 # at once - and a control that cannot be seen cannot be required
@@ -5686,7 +5686,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "arrow"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 receipt = {"state": "surface-verified", "probes": probes,
                            "budget_seconds": budget, "reading": reading,
                            "at": datetime.now(timezone.utc).isoformat()}
@@ -5878,6 +5878,26 @@ class Dispatch:
             if match.size >= self._PRIOR_DUTY_MIN_RUN:
                 return run.name
         return ""
+
+    @staticmethod
+    def row_repeats(previous, reading):
+        """Do two readings describe the same composer row?
+
+        The row is hashed from its pixels, so a caret blinking inside an
+        otherwise empty band changes the hash between two reads of the same
+        row. Measured 2026-12-04: the SCMessenger duty's draft was cleared (the
+        clear's own read-backs and its select-all pass), the empty row then
+        failed to repeat byte-for-byte, and the delivery refused
+        ``surface-unstable`` on a composer that was in fact empty. Two empty
+        readings of the same band whose placeholder reads the same are the same
+        row; the pixel hash stays the test whenever either read carries text.
+        """
+        if previous.get("row_sha256") == reading.get("row_sha256"):
+            return True
+        return (previous.get("composer") == reading.get("composer") == "empty"
+                and bool(reading.get("band"))
+                and previous.get("band") == reading.get("band")
+                and previous.get("placeholder") == reading.get("placeholder"))
 
     def focus_composer_for_clear(self, step="composer-focus"):
         """Click the composer's own measured band so the clear's keys land.
