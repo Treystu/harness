@@ -2753,6 +2753,80 @@ def _delivered(out):
         return True
 
 
+def deferral_marker(item):
+    """The one local name for "this duty has been attempted and deferred" (A13)."""
+    return f"deferral-{item}.json"
+
+
+def record_duty_deferral(state_dir, item, cid, thread, reason):
+    """Mark a deferred duty so never-tried duties claim ahead of it (A13).
+
+    Measured 2026-12-03 (the A13 filing's cycle evidence): the two SCMessenger
+    duties (filed 17:51Z, 18:56Z) deferred every cycle and re-took their
+    filing-order priority on the next tick, so the Desktop duties filed 22:51Z
+    sat unclaimed 34 minutes behind them. A deferral is a wait, not an attempt
+    at the work: the duty keeps its lease state and stays claimable, but it
+    yields its place in line to duties that have never been tried. Filing order
+    still holds inside each class.
+    """
+    name = deferral_marker(item)
+    state_dir = Path(state_dir)
+    prior = {}
+    try:
+        prior = json.loads((state_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        prior = {}
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # The mark is an ordering hint, never a gate: a state directory that
+        # cannot be written leaves the duty in filing order, as before.
+        return
+    _write_local(state_dir, name, {
+        "dispatch": cid,
+        "thread": thread,
+        "state": "deferred",
+        "reason": str(reason)[:200],
+        "deferrals": int((prior or {}).get("deferrals") or 0) + 1,
+        "deferred_at": _utc_stamp(datetime.now(timezone.utc)),
+    })
+
+
+def clear_duty_deferral(state_dir, item):
+    """A delivered (or failed) duty is no longer a deferring one (A13)."""
+    try:
+        (Path(state_dir) / deferral_marker(item)).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def deferred_duty_dispatches(state_dir):
+    """Dispatch ids carrying a deferral mark: the class that yields (A13)."""
+    marks = set()
+    try:
+        for path in Path(state_dir).glob("deferral-dyn-*.json"):
+            marks.add(path.name[len("deferral-dyn-"):].split("-", 1)[0])
+    except OSError:
+        pass
+    return marks
+
+
+def claim_order(comments, parsed_by_id, deferred_dispatches):
+    """A13: never-tried duties claim first; filing order holds within each class.
+
+    ``comments`` arrives in filing order. A duty that has already deferred is
+    moved behind every duty that has not, so one recycling deferral cannot
+    starve a fresh duty filed behind it. The sort is stable, so the queue's own
+    order is untouched inside both classes.
+    """
+    def yields(comment):
+        parsed = parsed_by_id.get(comment.get("id")) or {}
+        dispatch = parsed.get("comment_id", comment.get("id"))
+        return 1 if str(dispatch) in deferred_dispatches else 0
+
+    return sorted(comments, key=yields)
+
+
 def claim_settled(known, item):
     """Has this dispatch already been claimed, parked or resulted?
 
@@ -3736,14 +3810,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
     # L1-STOP-1014. Every dispatch says "execute only while this episode is still
     # OPEN"; this is that condition in code, from GitHub evidence alone.
     newest_restart = {}
+    parsed_by_id = {}
     for comment in comments:
         parsed = parse_dynamic_dispatch(comment, now=now)
+        if parsed:
+            parsed_by_id[comment.get("id")] = parsed
         if parsed and parsed["kind"] == "restart":
             lane = parsed["thread"]
             newest_restart[lane] = max(newest_restart.get(lane, 0), parsed["comment_id"])
     claimable = 0
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
-    for comment in comments:
+    # A13: a duty that deferred yields to duties that have never been tried; a
+    # recycling deferral therefore cannot starve the queue filed behind it.
+    for comment in claim_order(comments, parsed_by_id, deferred_duty_dispatches(state_dir)):
         # R8: a scan that stops advancing inside this loop is the wedge the log
         # showed as 23 silent skips; the envelope names it instead.
         tick_envelope(f"claim-scan-{comment.get('id')}")
@@ -3804,6 +3883,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # starved every item behind it: measured 2026-11-29 22:24:43Z -
             # 22:30:37Z, every tick deferred #7251861405 and never reached the
             # armed duty #7263199512.
+            record_duty_deferral(state_dir, f"dyn-{cid}-{parsed['thread']}", cid,
+                                 parsed["thread"], "the lane is in a turn")
             heartbeat(known, f"deferring #{cid}: `{parsed['thread']}` is in a turn",
                       current_evidence())
             return "deferred"
@@ -3875,6 +3956,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             if antigravity_adapter_ready():
                 require_driver_runtime()
                 if not desktop_idle():
+                    record_duty_deferral(state_dir, f"dyn-{cid}-antigravity", cid,
+                                         "antigravity", "waiting for owner desktop idle")
                     heartbeat(known, "waiting for owner desktop idle", current_evidence())
                     return "deferred"
                 checkpoint(claim, {"dispatch": cid, "target": "antigravity", "kind": "antigravity-restart"})
@@ -3932,6 +4015,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             report_foreground_blocked(known, cid, thread, blocker)
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
+            record_duty_deferral(state_dir, item, cid, thread,
+                                 f"foreground blocked by {blocker[2]!r}")
             return "deferred"
         # F-DESKTOP-IDLE-01: measured 2026-12-01T21:04:38Z, duty #7263199512 /
         # `315608d2` was "unclaimed after 170017s (>300s) while waiting for
@@ -3961,6 +4046,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # never written.
             store_outcome(lease, item, "deferred", cid=cid, thread=thread,
                           detail="desktop busy: lease released, no input sent")
+            record_duty_deferral(state_dir, item, cid, thread,
+                                 "desktop busy: lease released, no input sent")
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s,
                                     "waiting for owner desktop idle")
@@ -4233,6 +4320,16 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                 issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
         finally:
             _clear_comments_etag()
+        # A13: the duty's class is a property of how this attempt ended. A wait
+        # that hands the duty back (deferred, re-armed, held at a turn
+        # boundary) leaves it in the queue behind never-tried duties; a
+        # delivery or a failed attempt takes it out of that class.
+        if (status.startswith("deferred")
+                or status.startswith("re-armed")
+                or status.startswith("held at the turn boundary")):
+            record_duty_deferral(state_dir, item, cid, thread, status)
+        else:
+            clear_duty_deferral(state_dir, item)
         # Latency receipts (oversight 7157864331 rule 3): every verdict carries
         # filed, claimed and completed, so pickup latency is auditable from the
         # filings alone instead of reconstructed from checkpoint mtimes.

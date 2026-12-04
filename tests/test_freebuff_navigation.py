@@ -1990,29 +1990,47 @@ class BusyLaneDeferralTests(unittest.TestCase):
             self.assertEqual(dispatch.lane_busy(self._control_frame(False)),
                              (False, "the send control shows its arrow"))
 
-    def test_a_flat_unreadable_control_counts_as_busy(self):
-        """Deferring is always safe; sending into an unknown composer is not."""
+    def test_a_flat_unreadable_control_is_unreadable_never_busy(self):
+        """A0: the absence of a readable control is not proof of a running turn.
+
+        Measured 2026-12-03 (the A0 filing's evidence): ~3.5 hours of deferred
+        deliveries on "lane busy: neither the prompt line nor the send control
+        could be read" against a stopped app. Unreadable is its own outcome now.
+        """
         from PIL import Image
         dispatch = self._dispatch(tempfile.gettempdir(), None)
         dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
         flat = Image.new("RGB", (1800, 1131), (255, 255, 255))
-        self.assertTrue(dispatch.lane_busy(flat)[0])
+        self.assertEqual(dispatch.lane_busy(flat),
+                         (None, dispatch_module.LANE_UNREADABLE))
+
+    def test_a_standing_restart_on_an_unreadable_surface_refuses_by_name(self):
+        """A0: the refusal is named, bounded, and never a "deferred" marker."""
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = self._dispatch(tmp, None)
+            dispatch.send_region = Mock(return_value=(1180, 1052, 1235, 1109))
+            with self.assertRaisesRegex(RuntimeError, "lane unreadable"):
+                dispatch.guard_lane_released(
+                    Image.new("RGB", (1800, 1131), (255, 255, 255)))
+            self.assertFalse((Path(tmp) / "deferred-send.json").exists())
 
     def test_a_frame_whose_control_row_cannot_be_measured_is_never_idle(self):
         """The stored control rectangle lives in the browser pane on this layout.
 
         Measured 2026-11-29: a degenerate capture (no column edge, chip
         unreadable) read "arrow" from the stored rectangle, which on the live
-        window is the pane's login card, not the Send control.
+        window is the pane's login card, not the Send control. A0 keeps the
+        "never idle" half and drops "busy": the frame is simply unreadable.
         """
         dispatch = self._dispatch(tempfile.gettempdir(), None)
         dispatch.locate_chip = Mock(return_value=None)
         frame = self._control_frame(False)
         self.assertIsNone(dispatch.control_running(frame))
         self.assertEqual(dispatch.lane_busy(frame),
-                         (True, "neither the prompt line nor the send control could be read"))
+                         (None, dispatch_module.LANE_UNREADABLE))
 
-    def test_two_prompt_lines_are_ambiguous_and_count_as_busy(self):
+    def test_two_prompt_lines_are_ambiguous_and_read_unreadable(self):
         """Two hits mean the band caught something that is not this composer."""
         from PIL import Image
         dispatch = object.__new__(Dispatch)
@@ -2024,7 +2042,7 @@ class BusyLaneDeferralTests(unittest.TestCase):
         frame = Image.new("RGB", (1800, 1131), (255, 255, 255))
         self.assertIsNone(dispatch.prompt_hit(frame))
         self.assertEqual(dispatch.lane_busy(frame),
-                         (True, "neither the prompt line nor the send control could be read"))
+                         (None, dispatch_module.LANE_UNREADABLE))
 
     def test_a_busy_standing_restart_defers_with_no_input_and_a_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
