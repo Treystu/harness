@@ -1185,6 +1185,30 @@ class LiveComposerAnchorTests(unittest.TestCase):
         self.assertLess(band[3], round(1131 * dispatch.CARD_FURNITURE_RATIO))
         self.assertFalse(dispatch.boxes_overlap(band, (700, 870, 1180, 900)))
 
+    def test_the_mid_window_composer_layout_is_located(self):
+        """Measured 2026-12-04 on the live 1808x1136 window.
+
+        The chat was new, so the composer sat at y 585-729 - mid-window - while
+        every anchor was calibrated to the bottom of the window (the prompt
+        search started at 0.74 of the height, the card scan at the frame's
+        bottom). The live probe read ``band_source: unlocated`` with the
+        placeholder plainly drawn on screen. The card scan now covers the whole
+        frame and the furniture row is measured from the card's own ink.
+        """
+        image = Image.new("RGB", (1808, 1136), (253, 234, 226))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((650, 585, 1550, 729), fill=(255, 247, 244))
+        draw.rectangle((668, 700, 720, 716), fill=(210, 96, 74))
+        draw.rectangle((730, 702, 900, 714), fill=(60, 60, 60))
+        instance = self._empty_instance(image)
+        band, source, attributed = instance.locate_input_band(image)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        self.assertGreaterEqual(band[1], 585)
+        self.assertLess(band[3], 700)  # above the app's own furniture row
+        self.assertGreater(band[3] - band[1], 20)
+        self.assertLessEqual(band[2], 1550)
+
     def test_the_refusal_names_each_anchor_that_failed(self):
         frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
         instance = self._empty_instance(frame)

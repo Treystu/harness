@@ -943,6 +943,18 @@ def composer_card_edge(frame):
 #: The live card is 139 px tall (963-1102); a run of white shorter than this is
 #: a toolbar, a toast or a pane, not the composer, and is not an anchor.
 CARD_MIN_HEIGHT = 40
+#: The shortest white run that can be the card's own width, in pixels.
+CARD_MIN_WIDTH = 200
+#: Rows at or below this luma carry the app's own furniture (labels, chips,
+#: controls). Measured 2026-12-04 on the live 1808x1136 frame: the card's
+#: placeholder is drawn light, while the "Build Plan Mission Skills" row and
+#: the model chip are dark - which is what separates the input's text row from
+#: the furniture beneath it.
+CARD_FURNITURE_INK = 120
+#: Ink blocks closer together than this many rows are one furniture row: the
+#: toolbar labels and the control row sit 34 rows apart on the calibrated
+#: layout, and the input's text row does not.
+CARD_FURNITURE_GAP = 45
 #: The top of the composer's own furniture row - the toolbar labels and the
 #: control row - as a fraction of the frame's height. Measured at 0.902-0.911
 #: on the 1800x1131 captures ("Mission Skills" at 1020-1030, chip at 1064-1078)
@@ -985,83 +997,144 @@ def composer_card_rect(frame, *, card_right=None, fraction=CARD_ROW_FRACTION,
         return None
     if width < 1 or height < 1:
         return None
-    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
-    left = max(0, min(COMPOSER[0] + 10, width - 1))
-    right = max(left + 1, min(width, edge))
-    span = right - left
-    if span < 120:
-        return None
 
-    def card_row(y):
+    # The card is searched across the whole frame. Measured 2026-12-04 on the
+    # live 1808x1136 window: the composer sits at y 585-729 - mid-window, above
+    # the transcript area - so a scan anchored on the frame's own bottom, or on
+    # the calibrated right edge, cannot see the one card the app has drawn, and
+    # every delivery on that layout refused as ``input-unlocated``.
+    def widest_run(y):
+        """The widest bounded card-white run on this row: (left, width)."""
         try:
-            raw = rgb.crop((left, y, right, y + 1)).tobytes()
+            raw = rgb.crop((0, y, width, y + 1)).tobytes()
         except (AttributeError, TypeError, ValueError):
             return None
         if not isinstance(raw, (bytes, bytearray)):
             return None
-        light = 0
-        for index in range(0, len(raw) - 2, 3):
-            if (raw[index] >= 238 and raw[index + 1] >= 238
-                    and raw[index + 2] >= 238):
-                light += 1
-        return light / span >= fraction
+        best = (0, 0)
+        start = run = 0
+        for x in range(width):
+            index = x * 3
+            light = (raw[index] >= 238 and raw[index + 1] >= 238
+                     and raw[index + 2] >= 238)
+            if light:
+                if run == 0:
+                    start = x
+                run += 1
+                continue
+            if run > best[1]:
+                best = (start, run)
+            run = 0
+        if run > best[1]:
+            best = (start, run)
+        return best
 
-    bottom = None
-    for y in range(height - 1, max(-1, height - 1 - scan), -1):
-        verdict = card_row(y)
+    def card_row(y):
+        run = widest_run(y)
+        if run is None:
+            return None, run
+        return run[1] >= CARD_MIN_WIDTH, run
+
+    blocks = []
+    start_row = None
+    runs = {}
+    for y in range(height):
+        verdict, run = card_row(y)
         if verdict is None:
             return None
         if verdict:
-            bottom = y
-            break
-    if bottom is None:
+            if start_row is None:
+                start_row = y
+            runs[y] = run
+            continue
+        if start_row is not None:
+            blocks.append((start_row, y - 1))
+            start_row = None
+    if start_row is not None:
+        blocks.append((start_row, height - 1))
+    best = None
+    for top, bottom in blocks:
+        if bottom - top + 1 < CARD_MIN_HEIGHT:
+            continue
+        mid = runs.get((top + bottom) // 2) or widest_run((top + bottom) // 2)
+        if mid is None or mid[1] < CARD_MIN_WIDTH:
+            continue
+        # A run that reaches the frame's own edge is not a card edge: a uniform
+        # fixture, or a card drawn full width, cannot be shown to have one.
+        if mid[0] + mid[1] >= width - 40:
+            continue
+        if best is None or (bottom - top) > (best[1] - best[0]):
+            best = (top, bottom, mid)
+    if best is None:
         return None
-    top = bottom
-    while top - 1 >= 0:
-        verdict = card_row(top - 1)
-        if verdict is None:
-            return None
-        if not verdict:
-            break
-        top -= 1
-    else:
-        # Card-white ran to the frame's own top: no page separates the card
-        # from the advertisement above it, so the edge was never measured.
+    top, bottom, (run_left, run_width) = best
+    if top == 0:
+        # Card-white to the frame's own top: no page separates the card from the
+        # advertisement above it, so the edge was never measured.
         return None
-    if bottom - top < CARD_MIN_HEIGHT:
-        return None
-    mid = (top + bottom) // 2
+    return (max(0, run_left), top, min(width, run_left + run_width), bottom)
+
+
+def card_ink_rows(frame, rect, *, ink=CARD_FURNITURE_INK):
+    """The card's own rows that carry dark furniture, top to bottom.
+
+    Measured 2026-12-04 on the live frame: the card's placeholder is drawn
+    light, and the "Build Plan Mission Skills" row and the model chip are dark.
+    That is the difference between the input's own text row and the furniture
+    under it, and it is measured on the frame rather than assumed from a
+    fraction of the card's height.
+    """
+    left, top, right, bottom = rect
     try:
-        row = rgb.crop((0, mid, width, mid + 1)).tobytes()
+        crop = frame.crop(rect).convert("L")
     except (AttributeError, TypeError, ValueError):
         return None
-    if not isinstance(row, (bytes, bytearray)):
+    if crop.size != (right - left, bottom - top):
         return None
-    start = run = 0
-    run_left = run_width = 0
-    limit = min(width, edge + 40)
-    for x in range(limit):
-        index = x * 3
-        light = (row[index] >= 238 and row[index + 1] >= 238
-                 and row[index + 2] >= 238)
-        if light:
-            if run == 0:
-                start = x
-            run += 1
+    width = crop.size[0]
+    margin = max(4, width // 12)
+    rows = []
+    pixels = crop.load()
+    for y in range(crop.size[1]):
+        dark = 0
+        for x in range(margin, max(margin + 1, width - margin)):
+            if pixels[x, y] <= ink:
+                dark += 1
+        if dark >= 3:
+            rows.append(top + y)
+    return rows
+
+
+def card_furniture_top(frame, rect, *, gap=CARD_FURNITURE_GAP):
+    """The top of the card's own furniture, measured inside the card.
+
+    The band must stop above the toolbar and the control row, or their labels
+    read as a draft (measured 2026-11-30: "Skills" filed an empty composer as
+    occupied). Blocks closer together than ``gap`` rows are one furniture row -
+    the toolbar and the control row sit 34 rows apart on the calibrated layout -
+    while the input's text row is separated from them by more than that.
+    """
+    rows = card_ink_rows(frame, rect)
+    if not rows:
+        return None
+    blocks = []
+    start = previous = rows[0]
+    for y in rows[1:]:
+        if y - previous > 8:
+            blocks.append((start, previous))
+            start = y
+        previous = y
+    blocks.append((start, previous))
+    top = blocks[-1][0]
+    for block in reversed(blocks[:-1]):
+        if top - block[1] <= gap:
+            top = block[0]
             continue
-        if run > run_width:
-            run_left, run_width = start, run
-        run = 0
-    if run > run_width:
-        run_left, run_width = start, run
-    # A run that reaches the end of the search is not a card edge: a uniform
-    # fixture, or a card drawn full width, cannot be shown to have one.
-    if run_width < 120 or run_left + run_width >= limit:
-        return None
-    return (max(0, run_left), top + 1, min(width, run_left + run_width), bottom)
+        break
+    return top
 
 
-def card_interior_band(rect, size, *, card_right=None,
+def card_interior_band(rect, size, *, card_right=None, furniture_top=None,
                        ratio=CARD_FURNITURE_RATIO, pad=CARD_INTERIOR_PAD):
     """The input's own band inside the composer card's measured interior.
 
@@ -1073,9 +1146,13 @@ def card_interior_band(rect, size, *, card_right=None,
     """
     left, top, right, bottom = rect
     width, height = size
-    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
+    # The card's own measured right edge is the clip: the calibrated constant
+    # belongs to a layout where the card ends at 1265, and the live 2026-12-04
+    # frame draws it at 1550, so clipping there would cut the input in half.
+    edge = card_right if isinstance(card_right, int) else right
     try:
-        furniture = int(round(height * ratio))
+        furniture = (int(furniture_top) if furniture_top is not None
+                     else int(round(height * ratio)))
     except (TypeError, ValueError):
         return None
     band_left = max(0, left + pad[0])
@@ -5038,7 +5115,13 @@ class Dispatch:
             edge = message_column_right(frame)
         except (AttributeError, TypeError, ValueError):
             edge = right
-        return (left, top, min(right, edge), bottom)
+        # The search runs from the top of the message column, not from the
+        # calibrated 0.74 of its height. Measured 2026-12-04 on the live
+        # 1808x1136 frame: the composer sits at y 585-729 with its placeholder
+        # plainly drawn, while the calibrated band started at 841 and read the
+        # sidebar's own rows - so the placeholder was never seen and the read
+        # fell all the way through to ``input-unlocated``.
+        return (left, 0, min(right, edge), bottom)
 
     def prompt_hit(self, frame, step="composer-prompt-band"):
         """The composer's own prompt line, or None unless it is exactly one hit.
@@ -5222,9 +5305,15 @@ class Dispatch:
             causes.append("control-disc: no warm control box was drawn in the "
                           "control region (an empty composer paints none)")
             rect = composer_card_rect(frame, card_right=edge)
-            band = (card_interior_band(rect, frame.size, card_right=edge)
-                    if rect is not None else None)
+            band = None
+            furniture = None
+            if rect is not None:
+                furniture = card_furniture_top(frame, rect)
+                band = card_interior_band(rect, frame.size, card_right=rect[2],
+                                          furniture_top=furniture)
             if band is not None:
+                self.audit.append("verification", step_id="composer-card-measured",
+                                  rect=list(rect), furniture_top=furniture)
                 return self._input_located(band, "card-interior", True, rect[1])
             causes.append("card-interior: the composer card's own interior was "
                           "not measurable on this frame, so no band inside it "
