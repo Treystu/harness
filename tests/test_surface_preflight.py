@@ -717,7 +717,13 @@ class AdSurfaceIsolationTests(unittest.TestCase):
             self.assertEqual(caught.exception.refusal_class, "MISREAD")
             reading = instance.measure_surface(ad_frame())
             self.assertFalse(reading["input_located"])
-            self.assertLessEqual(reading["band"][2], dispatch.COMPOSER_CARD_RIGHT)
+            # A14: no stored rectangle is substituted. There is no band to
+            # report, no text read through the ad slot's rows and no digest
+            # taken from them; the cause travels instead.
+            self.assertIsNone(reading["band"])
+            self.assertEqual(reading["text"], "")
+            self.assertEqual(reading["sha256"], "")
+            self.assertIn("no stored rectangle was sampled", reading["locate_error"])
 
 
 class RefusalTaxonomyTests(unittest.TestCase):
@@ -1113,6 +1119,112 @@ class LiveComposerAnchorTests(unittest.TestCase):
             instance.locate_input_band(frame)
         self.assertEqual(caught.exception.check, "input-unlocated")
         self.assertEqual(caught.exception.refusal_class, "MISREAD")
+
+    def _empty_instance(self, frame):
+        """An empty composer: no draft, so no OCR line and no warm disc."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(tempfile.mkdtemp())
+        instance.label = "Lane 2"
+        instance.frame = lambda step: frame
+        instance.locate_chip = Mock(return_value=None)
+        instance.read_line_boxes = Mock(return_value=[])
+        instance.read_lines = Mock(return_value=[])
+        return instance
+
+    def test_an_empty_composer_is_located_by_its_cards_own_interior(self):
+        """A14: the surface a delivery is aimed at had no anchor at all.
+
+        An empty composer paints no control disc, and on a window that is not
+        the calibrated size its placeholder line and the model chip's caret are
+        exactly what OCR misses - so all three old anchors failed and every
+        delivery on the live probe reads refused as ``input-unlocated`` (#844,
+        composer='empty', band_source='unlocated'). The composer card's own
+        drawn interior is measured on the frame instead, and it is the one
+        anchor that is drawn in every state.
+        """
+        frame = live_frame(disc=False)
+        ad = (700, 880, 1180, 940)
+        ImageDraw.Draw(frame).rectangle(list(ad), outline=(214, 214, 214))
+        instance = self._empty_instance(frame)
+        band, source, attributed = instance.locate_input_band(frame)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        # Inside the card this frame drew, above its furniture row, and never
+        # touching the Sponsored card above it.
+        self.assertGreaterEqual(band[1], LIVE_CARD[1])
+        self.assertLess(band[1], band[3])
+        self.assertLess(band[3], round(LIVE_SIZE[1] * dispatch.CARD_FURNITURE_RATIO))
+        self.assertLessEqual(band[2], LIVE_CARD[2])
+        self.assertFalse(dispatch.boxes_overlap(band, ad))
+        reading = instance.measure_surface(frame)
+        self.assertTrue(reading["input_located"])
+        self.assertEqual(reading["composer"], "empty")
+        self.assertEqual(reading["band_source"], "card-interior")
+        self.assertEqual(reading["locate_error"], "")
+
+    def test_the_refusal_names_each_anchor_that_failed(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.locate_input_band(frame)
+        message = str(caught.exception)
+        for anchor in ("prompt-line", "control-row", "control-disc",
+                       "card-interior"):
+            self.assertIn(anchor, message)
+        self.assertIn("no stored rectangle was sampled", message)
+
+    def test_a_card_that_reaches_the_frames_top_is_not_an_anchor(self):
+        # Card-white to the frame's own top means no page separates the card
+        # from the advertisement above it, so the rectangle cannot be shown to
+        # exclude the ad slot and is refused rather than assumed.
+        frame = Image.new("RGB", LIVE_SIZE, (255, 255, 255))
+        self.assertIsNone(dispatch.composer_card_rect(frame))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.locate_input_band(frame)
+        self.assertEqual(caught.exception.check, "input-unlocated")
+        self.assertIn("card-interior", str(caught.exception))
+
+    def test_an_unlocated_input_is_never_sampled_through_a_stored_rectangle(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        seen = []
+
+        def read(step, frame, region, scale=2):
+            seen.append(tuple(region))
+            return []
+
+        instance.read_line_boxes = read
+        reading = instance.measure_surface(frame)
+        self.assertFalse(reading["input_located"])
+        self.assertIsNone(reading["band"])
+        self.assertEqual(reading["text"], "")
+        self.assertEqual(reading["sha256"], "")
+        self.assertIn("prompt-line", reading["locate_error"])
+        for region in seen:
+            self.assertNotEqual(region, dispatch.COMPOSER_TEXT)
+            self.assertNotEqual(region, dispatch.SURFACE_COMPOSER_ROW)
+
+    def test_the_input_region_refuses_instead_of_returning_a_stored_rectangle(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable):
+            instance.input_text_region(frame)
+
+    def test_the_preflight_files_the_unlocated_cause(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        instance.prepare_draft = Mock()
+        instance.send_draft = Mock()
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.surface_preflight(budget=0.01, poll=0)
+        self.assertEqual(caught.exception.check, "input-unlocated")
+        record = json.loads(
+            (instance.output / "failure.json").read_text(encoding="utf-8"))
+        self.assertIn("card-interior", record["observed"]["locate_error"])
+        instance.prepare_draft.assert_not_called()
+        instance.send_draft.assert_not_called()
 
     def test_the_send_target_is_the_disc_not_the_microphone(self):
         frame = live_frame()

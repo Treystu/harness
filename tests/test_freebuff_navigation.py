@@ -1381,6 +1381,10 @@ class RevealLaneRowTests(unittest.TestCase):
         dispatch.audit = Mock()
         dispatch.scroll_sidebar_to_top = Mock(return_value=Mock(size=(1800, 1131)))
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        # The composer's band is a measured fact, not a stored rectangle (A14);
+        # a Mock frame cannot be measured, so the locator is stubbed here and
+        # covered on its own in tests/test_surface_preflight.py.
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.settled_roster = Mock(side_effect=[(Mock(), page) for page in pages])
         dispatch.scroll_by = Mock(return_value=True)
         return dispatch
@@ -1557,6 +1561,7 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         dispatch.choose = Mock()
         dispatch.type_literal = Mock()
         dispatch.frame = Mock(return_value=frame)
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.stop_visible = Mock(return_value=True)
         dispatch.act = Mock()
         with patch("scripts.windows_freebuff_dispatch.resume_staged_session",
@@ -1846,6 +1851,7 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         dispatch.relay_composer_text = Mock()
         dispatch.act = Mock()
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.verify_draft = Mock()
         return dispatch
 
@@ -2544,6 +2550,7 @@ class ComposerClearReadbackTests(unittest.TestCase):
         dispatch.renderer_alive = Mock(return_value=True)
         dispatch.reacquire_renderer = Mock(return_value="h")
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         queue = [list(row) for row in readings]
         dispatch.read_lines = Mock(
             side_effect=lambda step, frame, region: queue.pop(0) if queue else [])

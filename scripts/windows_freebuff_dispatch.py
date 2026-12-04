@@ -939,6 +939,154 @@ def composer_card_edge(frame):
     return measured if measured is not None else COMPOSER_CARD_RIGHT
 
 
+#: The shortest card interior, in rows, that is treated as a composer card.
+#: The live card is 139 px tall (963-1102); a run of white shorter than this is
+#: a toolbar, a toast or a pane, not the composer, and is not an anchor.
+CARD_MIN_HEIGHT = 40
+#: The top of the composer's own furniture row - the toolbar labels and the
+#: control row - as a fraction of the frame's height. Measured at 0.902-0.911
+#: on the 1800x1131 captures ("Mission Skills" at 1020-1030, chip at 1064-1078)
+#: and 0.905 on the 1920x1140 window. 0.89 keeps the input band above that row:
+#: a band that ran down to the chip read the toolbar's own "Skills" as composer
+#: text (measured 2026-11-30).
+CARD_FURNITURE_RATIO = 0.89
+#: Padding for a card-interior band: it keeps the card's own 1 px border out of
+#: the crop at every edge, and stops the read before the furniture row.
+CARD_INTERIOR_PAD = (10, 6, 10, 6)
+
+
+def composer_card_rect(frame, *, card_right=None, fraction=CARD_ROW_FRACTION,
+                      scan=CARD_TOP_SCAN_ROWS):
+    """The composer card's own interior rectangle, measured on this frame.
+
+    The composer is a bordered card whose interior is near-white while the page
+    behind it - and the client's Sponsored card drawn on that page directly
+    above - is tinted. This walks that distinction in pixels, so the input has
+    an anchor on a frame where no text anchor exists: an empty composer paints
+    no warm control disc, and its placeholder line and model chip are exactly
+    what OCR misses when the window is not the calibrated size. Every anchor
+    the read owned before this one was text or warm furniture, so the surface
+    the driver is most often told to deliver into - an empty composer - was the
+    one surface with no anchor at all (A14: ``input-unlocated`` on the live
+    probe reads, #844).
+
+    A rectangle is returned only when both ends were measured on this frame:
+    rows of card-white that run to the top of the scan are not a card the read
+    can prove sits below the ad slot, so the answer is ``None`` and the caller
+    refuses by name. That is the whole point of measuring here - a band inside
+    a measured card cannot include the ad slot, while a stored rectangle can.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
+    left = max(0, min(COMPOSER[0] + 10, width - 1))
+    right = max(left + 1, min(width, edge))
+    span = right - left
+    if span < 120:
+        return None
+
+    def card_row(y):
+        try:
+            raw = rgb.crop((left, y, right, y + 1)).tobytes()
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if not isinstance(raw, (bytes, bytearray)):
+            return None
+        light = 0
+        for index in range(0, len(raw) - 2, 3):
+            if (raw[index] >= 238 and raw[index + 1] >= 238
+                    and raw[index + 2] >= 238):
+                light += 1
+        return light / span >= fraction
+
+    bottom = None
+    for y in range(height - 1, max(-1, height - 1 - scan), -1):
+        verdict = card_row(y)
+        if verdict is None:
+            return None
+        if verdict:
+            bottom = y
+            break
+    if bottom is None:
+        return None
+    top = bottom
+    while top - 1 >= 0:
+        verdict = card_row(top - 1)
+        if verdict is None:
+            return None
+        if not verdict:
+            break
+        top -= 1
+    else:
+        # Card-white ran to the frame's own top: no page separates the card
+        # from the advertisement above it, so the edge was never measured.
+        return None
+    if bottom - top < CARD_MIN_HEIGHT:
+        return None
+    mid = (top + bottom) // 2
+    try:
+        row = rgb.crop((0, mid, width, mid + 1)).tobytes()
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(row, (bytes, bytearray)):
+        return None
+    start = run = 0
+    run_left = run_width = 0
+    limit = min(width, edge + 40)
+    for x in range(limit):
+        index = x * 3
+        light = (row[index] >= 238 and row[index + 1] >= 238
+                 and row[index + 2] >= 238)
+        if light:
+            if run == 0:
+                start = x
+            run += 1
+            continue
+        if run > run_width:
+            run_left, run_width = start, run
+        run = 0
+    if run > run_width:
+        run_left, run_width = start, run
+    # A run that reaches the end of the search is not a card edge: a uniform
+    # fixture, or a card drawn full width, cannot be shown to have one.
+    if run_width < 120 or run_left + run_width >= limit:
+        return None
+    return (max(0, run_left), top + 1, min(width, run_left + run_width), bottom)
+
+
+def card_interior_band(rect, size, *, card_right=None,
+                       ratio=CARD_FURNITURE_RATIO, pad=CARD_INTERIOR_PAD):
+    """The input's own band inside the composer card's measured interior.
+
+    The text area is the top of the card: it starts below the card's border and
+    stops above the furniture row, so the toolbar's labels are never read as a
+    draft. ``rect`` is a rectangle this frame measured (``composer_card_rect``),
+    never a stored constant - a band derived from one layout is exactly what
+    sampled the Sponsored card (R1, #295 c.7265897201).
+    """
+    left, top, right, bottom = rect
+    width, height = size
+    edge = card_right if isinstance(card_right, int) else COMPOSER_CARD_RIGHT
+    try:
+        furniture = int(round(height * ratio))
+    except (TypeError, ValueError):
+        return None
+    band_left = max(0, left + pad[0])
+    band_top = max(0, top + pad[1])
+    band_right = min(width, edge, right - pad[2])
+    band_bottom = min(bottom, furniture) - pad[3]
+    if band_right - band_left < 40 or band_bottom - band_top < 8:
+        return None
+    return (band_left, band_top, band_right, band_bottom)
+
+
 def ocr_scale(width, scale=2, max_width=OCR_MAX_WIDTH):
     """The upscale that fits the OCR engine's own limit.
 
@@ -4982,6 +5130,13 @@ class Dispatch:
         except OSError:
             pass
 
+    def _input_located(self, band, source, attributed, card_top):
+        """Record and return one located input band."""
+        self.audit.append("verification", step_id="composer-input-located",
+                          band=list(band), source=source,
+                          attributed=attributed, card_top=card_top)
+        return band, source, attributed
+
     def _surface_fault(self, check, reading, probes, budget, detail,
                        refusal_class=""):
         record = {"fault": "UI_UNREADABLE", "check": check,
@@ -5000,84 +5155,103 @@ class Dispatch:
                             refusal_class=refusal_class)
 
     def locate_input_band(self, frame, step="composer-input-locate"):
-        """Locate the composer's input element and return its own band (R1).
+        """Locate the composer's input element and return its own band (R1/A14).
 
         Semantic first: the composer's rendered prompt line is the app saying
         where its input is, and the band derived from it stops at the card's
         edge and never reaches above the line. A draft hides the prompt, so the
-        fallback anchor is the composer's own control row - also drawn by the
-        app, also below the Sponsored card. When neither anchor can be read the
-        read is refused by name: the stored rectangle is never a substitute,
-        because a rectangle read off one layout is exactly what sampled the ad
-        (measured 2026-11-29/30; #295 c.7265897201).
+        next anchor is the composer's own control row - also drawn by the app,
+        also below the Sponsored card. Then the control's own disc, which is
+        drawn only while the composer holds text. Last is the composer card's
+        own drawn interior (``composer_card_rect``): the one thing the app draws
+        in every state, including an empty composer, which paints no disc and
+        whose placeholder line and chip caret OCR is measured to miss (A14).
+
+        When no anchor can be read the read is refused by name, and the refusal
+        lists each anchor with the reason it failed: the stored rectangle is
+        never a substitute, because a rectangle read off one layout - including
+        the client's Sponsored card that sits directly above the composer - is
+        exactly what sampled the ad (measured 2026-11-29/30; #295 c.7265897201).
 
         Returns ``(band, source, attributed)``; raises
         ``UIUnreadable('input-unlocated')``. ``attributed`` says whether the band
         provably is the input's own text area. A prompt-line band is, because the
-        app drew its prompt inside it. A control-row band is only when the card's
-        own top edge was measured on this frame, so the band starts inside the
-        card instead of in the transcript above it - the difference between a
-        real draft being named and being refused as unattributable prose.
+        app drew its prompt inside it. A card-interior band is, because it lies
+        inside a card measured on this frame and therefore cannot reach the ad
+        slot. A control-row or control-disc band is only when the card's own top
+        edge was measured on this frame, so the band starts inside the card
+        instead of in the transcript above it - the difference between a real
+        draft being named and being refused as unattributable prose.
         """
         edge = composer_card_edge(frame)
-        card_top = None
+        causes = []
         hit = self.prompt_hit(frame, step=f"{step}-prompt")
         if hit is not None:
             band = input_band_from_anchor(hit["box"], frame.size, card_right=edge)
-            source, attributed = "prompt-line", True
+            return self._input_located(band, "prompt-line", True, None)
+        causes.append("prompt-line: the composer's prompt line was not readable "
+                      "on this frame")
+        chip = self.locate_chip(frame)
+        if chip is not None:
+            anchor, source = chip[1], "control-row"
         else:
-            chip = self.locate_chip(frame)
-            if chip is not None:
-                anchor, source = chip[1], "control-row"
-            else:
-                # Measured 2026-12-02: the model chip's caret is not returned by
-                # OCR when its label is long, so ``chip_control`` sees only the
-                # scope selector and refuses a control row that is fully drawn.
-                # The control's own disc is the same row, drawn by the app and
-                # inside the card, and its box is what the band is anchored on.
-                # The disc is read without the card edge, because on a frame
-                # where a neighbouring pane's white card wins the edge rows the
-                # edge is unmeasurable and ``composer_control_box`` -- which
-                # requires it -- refuses a disc the app has plainly drawn. That
-                # left the composer with no anchor whenever a draft hid its
-                # prompt line (measured 2026-12-03, dyn-7266893401-315608d2:
-                # ``ui-unreadable: input-unlocated``). The disc is warm, solid,
-                # control-sized and carries the send glyph, so it is an anchor
-                # on its own; the calibrated region it is found in ends inside
-                # the card on every measured layout.
-                disc = composer_control_box(frame) or composer_control_candidate(frame)
-                if disc is None:
-                    raise UIUnreadable(
-                        "input-unlocated",
-                        "the composer's input element could not be located: neither "
-                        "its prompt line nor its control row was readable on this "
-                        "frame, so the input was not read and no stored rectangle "
-                        "was used",
-                        refusal_class="MISREAD")
-                anchor, source = disc, "control-disc"
-            card_top = composer_card_top(frame, anchor[1], card_right=edge)
-            band = input_row_band(anchor, frame.size, card_right=edge,
-                                  card_top=card_top)
-            attributed = card_top is not None
-        self.audit.append("verification", step_id="composer-input-located",
-                          band=list(band), source=source,
-                          attributed=attributed, card_top=card_top)
-        return band, source, attributed
+            causes.append("control-row: the model chip's chevron pair was not "
+                          "returned by OCR")
+            # Measured 2026-12-02: the model chip's caret is not returned by
+            # OCR when its label is long, so ``chip_control`` sees only the
+            # scope selector and refuses a control row that is fully drawn.
+            # The control's own disc is the same row, drawn by the app and
+            # inside the card, and its box is what the band is anchored on.
+            # The disc is read without the card edge, because on a frame
+            # where a neighbouring pane's white card wins the edge rows the
+            # edge is unmeasurable and ``composer_control_box`` -- which
+            # requires it -- refuses a disc the app has plainly drawn. That
+            # left the composer with no anchor whenever a draft hid its
+            # prompt line (measured 2026-12-03, dyn-7266893401-315608d2:
+            # ``ui-unreadable: input-unlocated``). The disc is warm, solid,
+            # control-sized and carries the send glyph, so it is an anchor
+            # on its own; the calibrated region it is found in ends inside
+            # the card on every measured layout.
+            disc = composer_control_box(frame) or composer_control_candidate(frame)
+            if disc is not None:
+                card_top = composer_card_top(frame, disc[1], card_right=edge)
+                band = input_row_band(disc, frame.size, card_right=edge,
+                                      card_top=card_top)
+                return self._input_located(band, "control-disc",
+                                           card_top is not None, card_top)
+            causes.append("control-disc: no warm control box was drawn in the "
+                          "control region (an empty composer paints none)")
+            rect = composer_card_rect(frame, card_right=edge)
+            band = (card_interior_band(rect, frame.size, card_right=edge)
+                    if rect is not None else None)
+            if band is not None:
+                return self._input_located(band, "card-interior", True, rect[1])
+            causes.append("card-interior: the composer card's own interior was "
+                          "not measurable on this frame, so no band inside it "
+                          "could be proven to exclude the ad slot")
+            raise UIUnreadable(
+                "input-unlocated",
+                "the composer's input element could not be located on this frame "
+                "(" + "; ".join(causes) + "); the input was not read and no "
+                "stored rectangle was sampled",
+                refusal_class="MISREAD")
+
+        card_top = composer_card_top(frame, anchor[1], card_right=edge)
+        band = input_row_band(anchor, frame.size, card_right=edge,
+                              card_top=card_top)
+        return self._input_located(band, source, card_top is not None, card_top)
 
     def input_text_region(self, frame, step="composer-input"):
-        """The input's band on this frame, card-clipped when it cannot be located.
+        """The input's band on this frame, or a refusal that names its cause.
 
-        The fallback can never cross the card's right edge, so an unlocated
-        layout still cannot sample the pane or the ad slot; the escalation is
-        recorded so the miss is named rather than silent.
+        There is no stored-rectangle fallback. The old one clipped the stored
+        rectangle to the card's right edge only, so it still spanned the rows
+        the client's Sponsored card is drawn on - and it was the last thing a
+        delivery had to stand on, which is how every refused read became an
+        ``input-unlocated`` refusal instead of a located input (A14). A caller
+        that cannot get a band gets the named refusal and acts on nothing.
         """
-        try:
-            region, source, _attributed = self.locate_input_band(
-                frame, step=step)
-        except UIUnreadable as error:
-            region, source = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame)), "unlocated"
-            self.audit.append("escalation", step_id=f"{step}-unlocated",
-                              reason=str(error)[:200])
+        region, source, _attributed = self.locate_input_band(frame, step=step)
         self.composer_text_region = region
         self.audit.append("verification", step_id=f"{step}-band",
                           band=list(region), source=source)
@@ -5141,26 +5315,38 @@ class Dispatch:
         # c.7265897201). The band is now derived from the input's own anchor.
         locate_error = ""
         attributed = False
+        band = None
+        band_source = "unlocated"
+        text = ""
+        digest = ""
+        error = ""
         try:
             band, band_source, attributed = self.locate_input_band(frame)
             input_located = True
-        except UIUnreadable as error:
-            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW,
-                                            composer_card_edge(frame)), "unlocated"
+        except UIUnreadable as error_at:
+            # No stored rectangle is sampled here. The old fallback cropped a
+            # rectangle that spans the rows the client's Sponsored card is
+            # drawn on, so an unlocated read still produced a digest, an OCR
+            # pass and a classification from the ad slot's pixels (A14). An
+            # unlocated surface is now a surface with no band, no text and the
+            # cause named; the preflight refuses it by that name.
             input_located = False
-            locate_error = str(error)[:200]
+            # The whole cause travels: the refusal names every anchor that was
+            # tried and why it failed, which is the diagnosis the next duty
+            # reads (A14).
+            locate_error = str(error_at)[:700]
             self.audit.append("escalation", step_id="surface-input-unlocated",
                               reason=locate_error)
-        crop = frame.crop(band).convert("RGB")
-        digest = hashlib.sha256(crop.tobytes()).hexdigest()
-        try:
-            lines = self.read_line_boxes("deliver-surface-band", frame, band, scale=3)
-            text = " ".join(line.get("text") or "" for line in lines)
-            error = ""
-        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
-            text, error = "", str(exc)[:200]
-            self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
-        if band_source == "control-row" and not composer_text_is_empty(text):
+        if input_located:
+            crop = frame.crop(band).convert("RGB")
+            digest = hashlib.sha256(crop.tobytes()).hexdigest()
+            try:
+                lines = self.read_line_boxes("deliver-surface-band", frame, band, scale=3)
+                text = " ".join(line.get("text") or "" for line in lines)
+            except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
+                text, error = "", str(exc)[:200]
+                self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
+        if input_located and band_source == "control-row" and not composer_text_is_empty(text):
             # The control-row band is a fixed strip derived from the chip's box,
             # so on a layout where the chip sits high it lands on the
             # transcript's tail instead of the input's line - and the delivery
@@ -5178,7 +5364,7 @@ class Dispatch:
         running = self.control_running(frame)
         control = "absent" if running is None else ("running" if running else "arrow")
         reading = surface_reading(frame, text, digest=digest, control=control)
-        reading["band"] = list(band)
+        reading["band"] = list(band) if band else None
         reading["band_source"] = band_source
         reading["band_attributed"] = bool(attributed)
         reading["input_located"] = input_located
@@ -5226,8 +5412,16 @@ class Dispatch:
         while True:
             frame = self.frame("deliver-surface")
             reading = self.measure_surface(frame)
-            reading["row_sha256"] = hashlib.sha256(
-                frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
+            if reading.get("band"):
+                # The repeat test compares the input's own band.
+                reading["row_sha256"] = hashlib.sha256(
+                    frame.crop(tuple(reading["band"])).convert("RGB").tobytes()).hexdigest()
+            elif reading.get("input_located") is not False:
+                # A reading that claims a located input but carries no band (a
+                # test double) keeps the stored repaint probe. It is never read
+                # as composer text: the classification comes from the band.
+                reading["row_sha256"] = hashlib.sha256(
+                    frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
             probes += 1
             # Every decisive read is terminal: the control paints 1231 warm
             # pixels against the idle arrow's 219, and text in the composer is
@@ -7029,10 +7223,11 @@ class Dispatch:
         point = None
         placeholder = "Ask Freebuff... Use / for commands, @ for files"
         located = self.locate_placeholder(frame)
-        # R1: the input's own band, anchored on the app's prompt line when it is
-        # readable and on its control row when a draft hides it. The stored
-        # rectangle is only ever the card-clipped fallback, never the read.
-        input_region = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame))
+        # R1/A14: the input's own band, anchored on the app's prompt line when it
+        # is readable, its control row or disc when a draft hides it, and its
+        # card's own drawn interior on an empty composer. There is no stored
+        # rectangle: an unlocated read refuses by name instead (A14).
+        input_region = None
         if located is not None:
             point, self.composer_text_region = located
             input_region = self.composer_text_region
