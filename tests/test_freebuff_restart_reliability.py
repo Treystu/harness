@@ -1229,7 +1229,7 @@ class RegistryPinTests(unittest.TestCase):
         expected = {
             # Every registered prompt is pinned: the ten rows of the #960 table
             # cannot drift without this test failing.
-            "lane-1.md": "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3",
+            "lane-1.md": "0e37f30b5584401093f4befe12b65dbb180f951a1af0f5451e67df990d97888f",
             "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
             "scm-lane-b.md": "b97634bebcffe03c3e9b4c261e32a746628b9540373759ea517c0fd954ac13b8",
             "lane-2.md": "3cb098a920cfb468a7dfe6e885be108d5f50b2e01c1de7f5b116d290831db00b",
@@ -1265,6 +1265,15 @@ class RegistryPinTests(unittest.TestCase):
         self.assertEqual(
             hashlib.sha256(data).hexdigest(),
             "173aafce5b7e69f6f0898a4839ec8b268710bb3ec7eaa0bdd16dac76eda9fa8c")
+        # The 2026-12-03 cure replaced the check-in steer with the standing
+        # mission text; the steer's admitted bytes are archived the same way,
+        # verifying against the digest the pin carried until this change.
+        archived_steer = root / "history" / "lane-1-2026-12-03.md"
+        self.assertTrue(archived_steer.is_file())
+        data = archived_steer.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(),
+            "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3")
         # Registration and installed-runtime parity: the installer copies the
         # published bytes into the pinned home, and the parser resolves those
         # exact bytes. The archive is not a registration.
@@ -1277,8 +1286,9 @@ class RegistryPinTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256(resolved["text"].encode("utf-8")
                                .replace(b"\r\n", b"\n")).hexdigest(),
-                "468a26d8aab122e7acbf7448a56faa2be2411a5c3936668b5501e674d7af70f3")
+                "0e37f30b5584401093f4befe12b65dbb180f951a1af0f5451e67df990d97888f")
             self.assertNotIn("lane-1-2026-11-22", standing_prompts.registered(home))
+            self.assertNotIn("lane-1-2026-12-03", standing_prompts.registered(home))
 
 
 if __name__ == "__main__":
