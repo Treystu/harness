@@ -1441,3 +1441,47 @@ class EmptyEditorPointTests(unittest.TestCase):
         dispatch = self._dispatch({"state": "surface-verified-arrow-free"})
         point = dispatch.empty_editor_point(Mock(), (640, 900, 1200, 1000))
         self.assertEqual(point, [920, 950])
+
+
+class StagedTextPrimaryReadTests(unittest.TestCase):
+    """An exact OCR read of the staged text is proof, not a prompt for a guess.
+
+    Measured 2026-12-04 on the SCMessenger duty: the draft was typed and read
+    back verbatim (`acontinueinfull`), then Jev answered 0.19 to "does the
+    visible text read exactly ..." and the delivery stopped with the message in
+    the composer. The 0.90 threshold is untouched; a partial read still asks.
+    """
+
+    BAND = (630, 958, 1539, 1012)
+    TEXT = "continue in full"
+
+    def _dispatch(self, lines):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.text = self.TEXT
+        dispatch.thread = "0319b9f6"
+        dispatch.phase = "deliver"
+        dispatch.composer_text_region = self.BAND
+        dispatch.audit = Mock()
+        dispatch.yes = Mock()
+        dispatch.saw_text = Mock(return_value=True)
+        dispatch.read_line_boxes = Mock(return_value=lines)
+        return dispatch
+
+    def test_an_exact_read_back_is_the_proof(self):
+        dispatch = self._dispatch([{"text": "continue in full"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_not_called()
+        row = [call.kwargs for call in dispatch.audit.append.call_args_list
+               if call.kwargs.get("step_id") == "verify-staged-text-primary"][-1]
+        self.assertEqual(row["band"], list(self.BAND))
+
+    def test_the_read_is_tolerant_of_how_the_editor_wraps_it(self):
+        dispatch = self._dispatch([{"text": "continue in"}, {"text": "full"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_not_called()
+
+    def test_a_partial_read_still_asks_the_model(self):
+        dispatch = self._dispatch([{"text": "continue in fu"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_called_once()
+        self.assertEqual(dispatch.yes.call_args.args[0], "verify-staged-text")

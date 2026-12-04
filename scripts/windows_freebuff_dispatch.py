@@ -6861,9 +6861,33 @@ class Dispatch:
                                   lines=len(lines or ()),
                                   source="the staged text's own OCR lines")
                 region = tight
+        if pointer:
+            self.yes("verify-staged-text", frame,
+                     "Is this user-entered text a D-007 mission pointer?",
+                     region=region)
+            return frame
+        # A primary read outranks a second opinion. The staged text was already
+        # read back off this frame before this point (a read that did not match
+        # raises by name), so when the OCR lines carry the whole staged text the
+        # question is redundant - and it was also wrong: measured 2026-12-04 on
+        # the SCMessenger duty, Jev answered 0.19 about a composer whose text
+        # the OCR had just read verbatim (`acontinueinfull`), and a delivery
+        # with the message typed stopped there. The exact containment test is
+        # the same squash_text the carrying read uses; a partial read still
+        # asks the model, and the model's 0.90 is untouched.
+        try:
+            exact_lines = self.read_line_boxes("read-staged-exact", frame, region, scale=3)
+        except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
+            exact_lines = None
+        wanted = squash_text(self.text)
+        joined = squash_text(" ".join(line.get("text") or "" for line in (exact_lines or ())))
+        if wanted and wanted in joined:
+            self.audit.append("verification", step_id="verify-staged-text-primary",
+                              source="an exact OCR read of the staged text",
+                              band=list(region), characters=len(wanted))
+            return frame
         self.yes("verify-staged-text", frame,
-                 ("Is this user-entered text a D-007 mission pointer?" if pointer else
-                  f"Does the visible text read exactly '{self.text}'?"),
+                 f"Does the visible text read exactly '{self.text}'?",
                  region=region)
         return frame
 
