@@ -37,7 +37,6 @@ from .windows_freebuff_dispatch import (
 )
 from .windows_freebuff_runner import (
     BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
-    _hidden_subprocess_kwargs as _runner_hidden_kwargs,
     api as _DEFAULT_RUNNER_API,
     approved, execute, post_queue_comment, run_phases,
 )
@@ -130,6 +129,12 @@ def _load_monitor_state():
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _monitor_state_map(state, key):
+    """Return a persisted map only when it has the expected container shape."""
+    value = state.get(key)
+    return value if isinstance(value, dict) else {}
 
 
 def _save_monitor_state(state):
@@ -412,7 +417,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         return comments
 
     state = _load_monitor_state()
-    cache = state.get("comments_by_id") or {}
+    cache = _monitor_state_map(state, "comments_by_id")
     if state.get("comments_scope") != live_issue:
         # The live queue moved, or this cache predates the scope field: its rows
         # belong to a queue that can no longer be claimed from. Drop them and read
@@ -3568,7 +3573,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         return False
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    restarts = state.get("standing_restarts") or {}
+    restarts = _monitor_state_map(state, "standing_restarts")
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
     for lane in watched:
         if lane in cancelled or lane != THREAD:
@@ -3623,7 +3628,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_r = fresh_state.get("standing_restarts") or {}
+            map_r = _monitor_state_map(fresh_state, "standing_restarts")
             # A deferral is a wait, not an attempt: hold it five minutes rather
             # than the full cooldown, so the restart lands in the first tick
             # where the lane is released instead of the first one after a park.
@@ -3660,7 +3665,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,)) + tuple(
         lane for lane in pending if lane not in (ctrl.get("watched_lanes") or (THREAD,)))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    fired = state.get("liveness_restarts") or {}
+    fired = _monitor_state_map(state, "liveness_restarts")
     for lane, owed in sorted(pending.items()):
         if lane in cancelled or lane not in watched:
             continue
@@ -3746,7 +3751,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_l = fresh_state.get("liveness_restarts") or {}
+            map_l = _monitor_state_map(fresh_state, "liveness_restarts")
             map_l[lane] = now.isoformat()
             fresh_state["liveness_restarts"] = map_l
             _save_monitor_state(fresh_state)

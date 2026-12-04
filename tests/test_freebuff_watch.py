@@ -1852,6 +1852,15 @@ class ParkedDispatchIsTerminalTests(unittest.TestCase):
 class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
     """Ask 2 incremental ETag 304 polling, back-to-back drain, 3-timestamp SLA, and staged carriers."""
 
+    def test_monitor_state_maps_ignore_corrupt_non_dictionary_values(self):
+        for value in ("not-a-map", ["also-not-a-map"], 1):
+            with self.subTest(value=value):
+                state = {"comments_by_id": value,
+                         "standing_restarts": value,
+                         "liveness_restarts": value}
+                for key in state:
+                    self.assertEqual(watch._monitor_state_map(state, key), {})
+
     def test_sync_issue_comments_uses_since_watermark_and_etag_304_zero_quota(self):
         comments_payload = [
             {

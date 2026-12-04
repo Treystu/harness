@@ -1046,7 +1046,10 @@ def warm_bounds(frame, region=None):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    left = int(cast(int, left or 0)); top = int(cast(int, top or 0)); right = int(cast(int, right or 0)); bottom = int(cast(int, bottom or 0))
+    left = int(cast(int, left or 0))
+    top = int(cast(int, top or 0))
+    right = int(cast(int, right or 0))
+    bottom = int(cast(int, bottom or 0))
     return (int(cast(int, area[0])) + left, int(cast(int, area[1])) + top,
             int(cast(int, area[0])) + right + 1, int(cast(int, area[1])) + bottom + 1), count
 
@@ -1072,7 +1075,10 @@ def dark_bounds(frame, box):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    left = int(cast(int, left or 0)); top = int(cast(int, top or 0)); right = int(cast(int, right or 0)); bottom = int(cast(int, bottom or 0))
+    left = int(cast(int, left or 0))
+    top = int(cast(int, top or 0))
+    right = int(cast(int, right or 0))
+    bottom = int(cast(int, bottom or 0))
     return (int(cast(int, box[0])) + left, int(cast(int, box[1])) + top,
             int(cast(int, box[0])) + right + 1, int(cast(int, box[1])) + bottom + 1), count
 

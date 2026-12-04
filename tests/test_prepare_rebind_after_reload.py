@@ -128,14 +128,16 @@ class ReloadRebindTests(unittest.TestCase):
         dispatch.prepare_draft.assert_not_called()
 
     def test_a_proven_pick_reaches_the_draft_without_the_title_fallback(self):
-        dispatch = self._reload_shim(titles=[False, True])
+        dispatch = self._reload_shim(titles=[False, False])
         dispatch.navigate_by_session_list = Mock(return_value=True)
-        dispatch.routes = Mock(side_effect=[[], ["315608d2"]])
+        dispatch.routes = Mock(side_effect=[[], [dispatch_module.PINNED_UUIDS["315608d2"]]])
         self.assertTrue(dispatch.reestablish_if_reloaded("prepare"))
         dispatch.prepare_draft.assert_called_once()
-        # One initial reload check and one selection probe precede the click;
-        # route evidence proves the pick without another title fallback.
-        self.assertEqual(dispatch.open_tab_matches.call_count, 2)
+        dispatch.navigate_by_session_list.assert_called_once()
+        self.assertTrue(any(
+            call.kwargs.get("step_id") == "prepare-rebind-session-list"
+            and call.kwargs.get("source") == "session-list"
+            for call in dispatch.audit.append.call_args_list))
 
 
 if __name__ == "__main__":

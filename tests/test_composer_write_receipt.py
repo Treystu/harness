@@ -40,6 +40,14 @@ class ComposerWriteReceiptTests(unittest.TestCase):
     def test_manual_identical_text_without_receipt_is_preserved(self):
         self.assertFalse(self.proof.owns(self.text, self.text))
 
+    def test_unproven_lane_refuses_composer_write_session(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch._selection_proves_lane = Mock(return_value=False)
+        with self.assertRaisesRegex(RuntimeError,
+                                    "composer-write-session-not-proved"):
+            dispatch.verify_composer_session()
+        dispatch._selection_proves_lane.assert_called_once_with()
+
     def test_same_prefix_nonce_or_shared_prose_is_not_ownership(self):
         for manual in ("DELIVERY-PROOF deadbeef-12345678", self.text[:35], self.text):
             with self.subTest(manual=manual):
