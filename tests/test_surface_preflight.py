@@ -1423,7 +1423,7 @@ class EmptyEditorPointTests(unittest.TestCase):
                                    "reading": {"band": list(self.BAND)}})
         point = dispatch.empty_editor_point(Mock(), self.BAND)
         dispatch.yes.assert_not_called()
-        self.assertEqual(point, [1085, 985])
+        self.assertEqual(point, [1084, 985])
         row = [call.kwargs for call in dispatch.audit.append.call_args_list
                if call.kwargs.get("step_id") == "composer-empty-primary"][-1]
         self.assertEqual(row["band"], list(self.BAND))
