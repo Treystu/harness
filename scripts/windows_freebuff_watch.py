@@ -85,7 +85,7 @@ ROOT = f"{LEDGER}/contents/dispatch/laptop-driver/watch/{CUTOVER}"
 WORKTREE = Path(__file__).resolve().parents[1]
 _NOT_MODIFIED = object()
 _POLL_STATS = {"requests": 0, "conditional_304s": 0}
-_GH_TOKEN_CACHE = {"token": None}
+_GH_TOKEN_CACHE: dict = {"token": None}
 RECEIPTS = {
     CUTOVER: "OVERSIGHT CUTOVER - RUNNER IS THE STANDING DISPATCH CHANNEL",
     CENSUS: "OVERSIGHT FOLLOW-UP DISPATCH - T4 ENUMERATION + T5 COMPLETION",
@@ -147,7 +147,7 @@ def _gh_auth_token():
         res = subprocess.run(
             ["gh", "auth", "token"],
             capture_output=True, text=True, timeout=10, check=False,
-            **_runner_hidden_kwargs(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         tok = (res.stdout or "").strip() if res.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
@@ -412,7 +412,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
         return comments
 
     state = _load_monitor_state()
-    cache = state.get("comments_by_id") if isinstance(state.get("comments_by_id"), dict) else {}
+    cache = state.get("comments_by_id") or {}
     if state.get("comments_scope") != live_issue:
         # The live queue moved, or this cache predates the scope field: its rows
         # belong to a queue that can no longer be claimed from. Drop them and read
@@ -436,7 +436,7 @@ def _sync_issue_comments(since_floor=DYNAMIC_SINCE):
             if not item.get("created_at") or _parse_iso(item["created_at"]) >= floor_dt
         ]
 
-    batches = [first]
+    batches: list = [first]
     page = 1
     while len(batches[-1]) >= 100:
         page += 1
@@ -874,11 +874,11 @@ def _head_pair(root=None):
     """``(status, head, upstream)`` for the worktree, read without touching the network."""
     root = Path(root) if root is not None else runtime_root()
     if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *driver_runtime_home.RUNTIME_PATHS],
-                      cwd=root, timeout=5, check=False, **_hidden_subprocess_kwargs()).returncode:
+                      cwd=root, timeout=5, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode:
         return "dirty-scripts", "", ""
     result = subprocess.run(["git", "rev-parse", "HEAD", "@{upstream}"], cwd=root,
                             capture_output=True, text=True, timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     heads = result.stdout.splitlines()
     if result.returncode != 0 or len(heads) != 2:
         return "unreadable-upstream", "", ""
@@ -896,14 +896,14 @@ def refresh_upstream():
     """
     result = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                             cwd=runtime_root(), capture_output=True, text=True, timeout=5, check=False,
-                            **_hidden_subprocess_kwargs())
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     ref = result.stdout.strip()
     if result.returncode != 0 or "/" not in ref:
         return False
     remote, branch = ref.split("/", 1)
     fetched = subprocess.run(["git", "fetch", "--quiet", "--no-tags", remote, branch],
                              cwd=runtime_root(), capture_output=True, text=True, timeout=60, check=False,
-                             **_hidden_subprocess_kwargs())
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return fetched.returncode == 0
 
 
@@ -1389,7 +1389,8 @@ def registration_state(task=BOOT_TASK_NAME):
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=20,
-            **_runner_hidden_kwargs())
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     reading = ((result.stdout or "") + (result.stderr or "")).casefold()
@@ -3120,7 +3121,7 @@ def _claim_launch(parsed, known, state_dir):
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
     }
-    renewed = store_renew(item, store=lease)
+    renewed = store_renew(lease, item)
     if renewed is None:
         name = f"parked-launch-{cid}-lease-not-live-at-run-start.json"
         if name in known:
@@ -3480,7 +3481,7 @@ def file_supersession_batch(batch=None):
 
 def antigravity_adapter_ready(control=None):
     """True when #703 Antigravity calibration receipt or control override is active."""
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if ctrl.get("antigravity_calibrated"):
         return True
     try:
@@ -3557,7 +3558,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
                                     idle_minutes=30, cooldown_minutes=20):
     """Standing Rule 7183684276: autonomous in-place restart when continuous burndown is still."""
     now = now or datetime.now(timezone.utc)
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if not ctrl.get("continuous_burndown"):
         return False
     if pause_requested():
@@ -3567,7 +3568,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         return False
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    restarts = state.get("standing_restarts") if isinstance(state.get("standing_restarts"), dict) else {}
+    restarts = state.get("standing_restarts") or {}
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
     for lane in watched:
         if lane in cancelled or lane != THREAD:
@@ -3622,7 +3623,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_r = fresh_state.get("standing_restarts") if isinstance(fresh_state.get("standing_restarts"), dict) else {}
+            map_r = fresh_state.get("standing_restarts") or {}
             # A deferral is a wait, not an attempt: hold it five minutes rather
             # than the full cooldown, so the restart lands in the first tick
             # where the lane is released instead of the first one after a park.
@@ -3645,7 +3646,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     names the firing.
     """
     now = now or datetime.now(timezone.utc)
-    ctrl = control if control is not None else local_control_state()
+    ctrl = control if control is not None else (local_control_state() or {})
     if not ctrl.get("enabled", True) or pause_requested():
         return False
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
@@ -3659,7 +3660,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
     watched = tuple(ctrl.get("watched_lanes") or (THREAD,)) + tuple(
         lane for lane in pending if lane not in (ctrl.get("watched_lanes") or (THREAD,)))
     state = _load_monitor_state() if _monitor_enabled() else {}
-    fired = state.get("liveness_restarts") if isinstance(state.get("liveness_restarts"), dict) else {}
+    fired = state.get("liveness_restarts") or {}
     for lane, owed in sorted(pending.items()):
         if lane in cancelled or lane not in watched:
             continue
@@ -3745,8 +3746,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         })
         if _monitor_enabled():
             fresh_state = _load_monitor_state()
-            map_l = fresh_state.get("liveness_restarts") if isinstance(
-                fresh_state.get("liveness_restarts"), dict) else {}
+            map_l = fresh_state.get("liveness_restarts") or {}
             map_l[lane] = now.isoformat()
             fresh_state["liveness_restarts"] = map_l
             _save_monitor_state(fresh_state)

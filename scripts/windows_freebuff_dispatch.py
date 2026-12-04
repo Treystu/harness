@@ -5,6 +5,7 @@ import base64
 import ctypes
 import hashlib
 import io
+from typing import cast
 import json
 import os
 import re
@@ -1045,8 +1046,9 @@ def warm_bounds(frame, region=None):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    return (int(area[0]) + left, int(area[1]) + top,
-            int(area[0]) + right + 1, int(area[1]) + bottom + 1), count
+    left = int(cast(int, left or 0)); top = int(cast(int, top or 0)); right = int(cast(int, right or 0)); bottom = int(cast(int, bottom or 0))
+    return (int(cast(int, area[0])) + left, int(cast(int, area[1])) + top,
+            int(cast(int, area[0])) + right + 1, int(cast(int, area[1])) + bottom + 1), count
 
 
 def dark_bounds(frame, box):
@@ -1070,8 +1072,9 @@ def dark_bounds(frame, box):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    return (int(box[0]) + left, int(box[1]) + top,
-            int(box[0]) + right + 1, int(box[1]) + bottom + 1), count
+    left = int(cast(int, left or 0)); top = int(cast(int, top or 0)); right = int(cast(int, right or 0)); bottom = int(cast(int, bottom or 0))
+    return (int(cast(int, box[0])) + left, int(cast(int, box[1])) + top,
+            int(cast(int, box[0])) + right + 1, int(cast(int, box[1])) + bottom + 1), count
 
 
 def control_warm(frame):
@@ -2044,7 +2047,7 @@ class Dispatch:
         self.search_point = None
         self.search_size = None
         self.allow_navigation = False
-        self.phase = None
+        self.phase: object = None
         self.send_deadline = None
         self.send_composer = None
         self.audit = AuditLog(output / "driver.jsonl")
@@ -2496,6 +2499,8 @@ class Dispatch:
                     Target("existing FreeBuff desktop", GUI), self.output / f"{step}.png"))
         except RuntimeError as error:
             raise RuntimeError(f"{step}: {error}") from error
+        if capture.payload is None:
+            raise RuntimeError(f"{step}: capture produced no payload")
         (self.output / f"{step}.png").write_bytes(capture.payload)
         self.audit.append("capture", step_id=step, **capture.summary(),
                           foreground=self.window.api.foreground() == self.window.handle,
@@ -2525,9 +2530,10 @@ class Dispatch:
         latency_ms = round((time.monotonic() - started) * 1000, 1)
         if not response.ok:
             raise RuntimeError(f"{step}: {response.outcome}: {response.detail}")
-        answers = response.payload["answers"]
-        usage = response.payload.get("usage")
-        self.audit.append("decision", step_id=step, goal=self.goal, model=response.payload.get("model"),
+        payload = response.payload or {}
+        answers = payload["answers"]
+        usage = payload.get("usage")
+        self.audit.append("decision", step_id=step, goal=self.goal, model=payload.get("model"),
                           answers=answers, usage=usage, latency_ms=latency_ms)
         return answers
 
@@ -2753,7 +2759,7 @@ class Dispatch:
         found by every path that matches or types a name, including the harness
         doubles that set only ``thread`` and ``label``.
         """
-        return SESSION_TITLES.get(getattr(self, "thread", None), self.label)
+        return SESSION_TITLES.get(str(getattr(self, "thread", "") or ""), self.label)
 
     @classmethod
     def row_matches(cls, text, label):
@@ -6659,6 +6665,7 @@ class Dispatch:
         # posted 'X' appeared and ten posted backspaces removed ten characters),
         # so the clear now posts _CLEAR_BACKSPACES per pass and re-reads after
         # each pass until the composer is empty, bounded by _CLEAR_PASSES.
+        pass_no = 0
         for pass_no in range(1, self._CLEAR_PASSES + 1):
             for attempt in range(1, self._CLEAR_BACKSPACES + 1):
                 if attempt % 16 == 1 and not self.renderer_alive(hit):
@@ -7254,6 +7261,7 @@ class Dispatch:
                          "Is there a small button or badge labeled Tab below the gray text?",
                          region=(642, 937, 1195, 1048))
                 point = self.locate_exact_text("locate-tab-hint", frame, "Tab", (646, 1007, 707, 1051))
+                point = list(point)
                 point[1] -= 68
         else:
             raise RuntimeError(f"composer-route: stopped on {route!r} without typing")
@@ -7514,7 +7522,7 @@ def main():
                 raise RuntimeError(
                     "launch requires --text-file carrying the lane's registered standing prompt")
             carrier = next((line.strip() for line in dispatch.text.splitlines() if line.strip()), "")
-            record = launch_lane(
+            record: dict = launch_lane(
                 dispatch,
                 project=os.environ.get("HARNESS_LAUNCH_PROJECT", ""),
                 title=os.environ.get("HARNESS_LAUNCH_TITLE", ""),
