@@ -105,7 +105,7 @@ class ServeMainTests(unittest.TestCase):
 
     def test_second_gui_instance_refuses_before_loading_owner_state(self):
         with (mock.patch.object(ui_server, "acquire_gui_instance_lock",
-                                side_effect=RuntimeError("held")),
+                                side_effect=ui_server.GuiInstanceAlreadyRunning("held")),
               mock.patch.object(ui_server, "load_or_create_ui_token") as load_token,
               mock.patch("sys.stderr", io.StringIO())):
             with self.assertRaises(SystemExit) as exc:
