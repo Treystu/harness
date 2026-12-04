@@ -1396,3 +1396,48 @@ class ComposerRowRepeatTests(unittest.TestCase):
         first = self._reading(sha="a" * 64, band=(0, 0, 0, 0))
         second = self._reading(sha="b" * 64, band=(0, 0, 0, 0))
         self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+
+class EmptyEditorPointTests(unittest.TestCase):
+    """The typing point comes from the band the locator measured.
+
+    Measured 2026-12-04 on the SCMessenger duty: the surface had verified the
+    composer empty on its anchored band, then prepare asked a model about a Tab
+    badge on the calibrated strip (642, 937, 1195, 1048) and refused at 0.14 and
+    0.15 against 0.90. The badge is not drawn in that state and the editor need
+    not be inside that strip.
+    """
+
+    BAND = (630, 958, 1539, 1012)
+
+    def _dispatch(self, receipt):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.audit = Mock()
+        dispatch.yes = Mock()
+        dispatch.surface_receipt = receipt
+        return dispatch
+
+    def test_the_delivery_surfaces_own_proof_is_the_answer(self):
+        dispatch = self._dispatch({"state": "surface-verified",
+                                   "reading": {"band": list(self.BAND)}})
+        point = dispatch.empty_editor_point(Mock(), self.BAND)
+        dispatch.yes.assert_not_called()
+        self.assertEqual(point, [1085, 985])
+        row = [call.kwargs for call in dispatch.audit.append.call_args_list
+               if call.kwargs.get("step_id") == "composer-empty-primary"][-1]
+        self.assertEqual(row["band"], list(self.BAND))
+        self.assertEqual(row["source"], "the delivery surface's own anchored reads")
+
+    def test_without_a_receipt_the_model_is_asked_on_the_measured_band(self):
+        dispatch = self._dispatch(None)
+        dispatch.empty_editor_point(Mock(), self.BAND)
+        dispatch.yes.assert_called_once()
+        region = dispatch.yes.call_args.kwargs["region"]
+        self.assertEqual(region, self.BAND)
+        self.assertNotEqual(region, (642, 937, 1195, 1048))
+
+    def test_the_click_is_the_centre_of_that_band(self):
+        dispatch = self._dispatch({"state": "surface-verified-arrow-free"})
+        point = dispatch.empty_editor_point(Mock(), (640, 900, 1200, 1000))
+        self.assertEqual(point, [920, 950])

@@ -5748,6 +5748,10 @@ class Dispatch:
                                          # ends the pass, standing or not.
                                          clear_foreign=True)
         self.require_empty_surface = True
+        # The receipt is this run's own proof that the editor is empty on the
+        # band the locator measured; prepare reads it instead of asking a model
+        # about a badge on a strip that need not contain the composer.
+        self.surface_receipt = receipt
         self.queue_ok = (receipt or {}).get("state") == "surface-verified-queue"
         try:
             self.prepare_draft()
@@ -7395,6 +7399,41 @@ class Dispatch:
             return "staged"
         return "foreign"
 
+    def empty_editor_point(self, frame, input_region):
+        """Where to click to type, from evidence this run already earned.
+
+        Measured 2026-12-04 (the SCMessenger duty, `0319b9f6`): the delivery
+        surface had verified this composer empty - two anchored reads of the
+        input's own band, the send control an arrow - and prepare then asked a
+        model whether a *Tab badge* was drawn on the calibrated strip
+        ``(642, 937, 1195, 1048)``. The editor is not inside that strip on this
+        layout, the badge is not drawn in this state, and the model answered
+        0.14, then 0.15 on a second run, against the 0.90 the gate requires. The
+        duty was refused on a cosmetic guess about a rectangle that need not
+        contain the composer at all.
+
+        A primary read outranks a model question here, exactly as it already
+        does for a confirmed placeholder and for a queue surface - both cured
+        after the same shape parked ready lanes at 0.45 and 0.1. When the
+        delivery surface has proved the editor empty on the band the locator
+        measured, that proof is the answer and the click goes to the band's own
+        centre. With no such proof the model is still consulted, but on the
+        measured band, never on a dock-wide strip.
+        """
+        receipt = getattr(self, "surface_receipt", None)
+        if receipt:
+            self.audit.append(
+                "verification", step_id="composer-empty-primary",
+                source="the delivery surface's own anchored reads",
+                state=receipt.get("state"), band=list(input_region))
+        else:
+            self.yes("verify-empty-editor", frame,
+                     "Does this crop show the composer's input line with its gray "
+                     "placeholder and no typed text?",
+                     region=input_region)
+        left, top, right, bottom = input_region
+        return [round((left + right) / 2), round((top + bottom) / 2)]
+
     def prepare_draft(self):
         self.foreign_preserved = ""
         if not getattr(self, "recovering", False):
@@ -7566,11 +7605,7 @@ class Dispatch:
                     left, top, right, bottom = input_region
                     point = [round((left + right) / 2), round((top + bottom) / 2)]
             else:
-                self.yes("verify-empty-editor", frame,
-                         "Is there a small button or badge labeled Tab below the gray text?",
-                         region=(642, 937, 1195, 1048))
-                point = self.locate_exact_text("locate-tab-hint", frame, "Tab", (646, 1007, 707, 1051))
-                point[1] -= 68
+                point = self.empty_editor_point(frame, input_region)
         else:
             raise RuntimeError(f"composer-route: stopped on {route!r} without typing")
         self.act("focus-verified-composer", CLICK,
