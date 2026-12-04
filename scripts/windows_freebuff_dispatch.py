@@ -36,7 +36,11 @@ from .windows_freebuff_capture import TITLE, FreeBuffWindow
 from .windows_focus import activate_exact
 from .windows_notepad_window import WindowsWindowScreen
 
-GOAL = "Restart the existing Harness Lane 1 local FreeBuff session (315608d2) once in place."
+# Read from the manifest row, never restated (A7): this string had gone stale
+# naming the retired 315608d2, and any literal here is a second copy of the
+# lane's identity that no round-trip test can keep true.
+GOAL = ("Restart the existing Harness Lane 1 local FreeBuff session "
+        f"({LANE_BY_KEY['lane-1'].thread}) once in place.")
 LANE = "Lane 1 navigation row directly below the Harness project heading"
 FOCUS = Action("focus_freebuff", MUTATING, "focus_freebuff", ("title",),
                "Bring the existing FreeBuff window forward.", "gui")
@@ -1201,6 +1205,11 @@ def up_arrow_glyph(frame, box):
     except (TypeError, IndexError):
         return None
     return None
+
+
+#: A0 (#295 c.7394485392): the one name for a surface whose turn state cannot
+#: be read. Unreadable is its own outcome, never a stand-in for "busy".
+LANE_UNREADABLE = "neither the prompt line nor the send control could be read"
 
 
 def control_state(frame):
@@ -2409,8 +2418,16 @@ class Dispatch:
             else:
                 self.verify_active_session()
             fresh = self.frame("send-executor-fresh")
-            if (not composer_unchanged(self.send_composer, fresh.crop(COMPOSER))
-                    or self.turn_running(fresh)):
+            if not composer_unchanged(self.send_composer, fresh.crop(COMPOSER)):
+                raise RuntimeError("the standing composer changed after approval")
+            busy = self.turn_running(fresh)
+            if busy is None:
+                # A0: unreadable is its own refusal, named; it is never read as
+                # a released lane and never folded into "busy".
+                raise RuntimeError(
+                    f"lane unreadable: {LANE_UNREADABLE}; the standing send "
+                    "refuses an unknown composer by name")
+            if busy:
                 raise RuntimeError("the standing composer changed after approval")
         if self.send_deadline is None or time.monotonic() > self.send_deadline:
             # The executor's own identity pass can outlive the window the caller
@@ -5657,15 +5674,21 @@ class Dispatch:
             refusal_class="IN_TURN")
 
     def lane_busy(self, frame, step="composer-prompt-band"):
-        """Whether this lane is mid-turn, read from the app's own signals.
+        """Whether this lane is mid-turn: ``True``, ``False``, or ``None`` unreadable.
 
-        With an empty composer the app answers in words: a running turn renders
-        "Type a message — added to the queue", an idle one its ordinary prompt.
-        Once the draft is staged the placeholder is gone by design, so the
-        control itself answers: a running turn paints the warm stop disc, an
-        idle lane the arrow. An unreadable control counts as busy, because
-        deferring a restart is always safe and sending into an unknown composer
-        is not.
+        A0 (#295 c.7394485392): in-turn classification rests on POSITIVE
+        evidence and nothing else. With an empty composer the app answers in
+        words - a running turn renders "Type a message - added to the queue",
+        an idle one its ordinary prompt. Once the draft is staged the
+        placeholder is gone by design, so the control itself answers: a running
+        turn paints the warm stop disc, an idle lane the arrow. When neither
+        can be read the surface is UNREADABLE (``None``), never busy: the
+        absence of a readable control is not proof of a running turn. Measured
+        2026-12-03 (the filing's own evidence): both owed deliveries deferred
+        for ~3.5 hours as "lane busy: neither the prompt line nor the send
+        control could be read" against an idle app, because unreadable had been
+        folded into busy. Unreadable now refuses by name at the caller; it
+        never defers as occupancy.
         """
         hit = self.prompt_hit(frame, step)
         if hit is not None:
@@ -5674,7 +5697,7 @@ class Dispatch:
             return False, "the composer shows its ordinary prompt"
         running = self.control_running(frame)
         if running is None:
-            return True, "neither the prompt line nor the send control could be read"
+            return None, LANE_UNREADABLE
         if running:
             return True, "the send control shows the running turn's stop disc"
         return False, "the send control shows its arrow"
@@ -6753,6 +6776,14 @@ class Dispatch:
         ordinary one-shot run keeps its own gates.
         """
         busy, why = self.lane_busy(frame, step)
+        if busy is None:
+            # A0: an unreadable surface is refused by name, not deferred as
+            # occupancy and never sent into. The refusal is bounded (it spends
+            # the duty's attempt) instead of recycling as a "deferred" that
+            # starves the queue behind it.
+            raise RuntimeError(
+                f"lane unreadable: {why}; the send waits for a readable control "
+                "rather than treating an unknown composer as released")
         if not busy:
             return
         if self.standing:
@@ -6985,7 +7016,10 @@ class Dispatch:
             # answers whether the turn is now running, so the proof and the
             # refusal can never measure two different layouts.
             busy, why = self.lane_busy(frame, f"platform-prompt-{observation}")
-            if not busy:
+            if busy is not True:
+                # A0: only positive evidence is a running turn; an unreadable
+                # observation is not proof the send landed, so keep observing
+                # rather than calling the surface running.
                 notice = self.platform_refusal_notice(f"platform-refusal-{observation}", frame)
                 if notice:
                     self.audit.append("escalation", step_id="platform-refused", reason=notice)
@@ -7108,12 +7142,18 @@ class Dispatch:
         # A4: the tier is checked on the verified lane, before any input, so a
         # restart can never land on the free pool.
         self.verify_tier(frame)
-        if (self.scoped_input and self.turn_running(frame)
-                and not getattr(self, "queue_ok", False)):
+        if self.scoped_input and not getattr(self, "queue_ok", False):
             # The queue channel is the one case where a running turn is the
             # target rather than the obstacle: the verified queue surface has
             # already established that typed text is held for the boundary.
-            raise RuntimeError("the requested session is already running; no restart input")
+            # A0: an unreadable surface keeps the refusal and names it; it is
+            # never read as a released lane.
+            busy = self.turn_running(frame)
+            if busy is None:
+                raise RuntimeError(
+                    f"lane unreadable: {LANE_UNREADABLE}; no restart input")
+            if busy:
+                raise RuntimeError("the requested session is already running; no restart input")
         # Primary-source cues before the model: a live stop control means the
         # lane is mid-turn (no restart input), and the placeholder's own glyphs
         # mean an empty editor. Jev decides only what these cannot (measured:
@@ -7310,7 +7350,13 @@ class Dispatch:
         return bool(self.turn_running(frame) or self.working_banner("corroborate-working", frame) is not None)
 
     def turn_running(self, frame):
-        return self.lane_busy(frame)[0]
+        """The lane's turn state: ``True``, ``False``, or ``None`` unreadable.
+
+        A0: unreadable is its own answer, never ``True`` (busy). A caller that
+        must refuse an unknown composer tests ``is None`` explicitly; a caller
+        asking whether a turn is running gets positive evidence only.
+        """
+        return self.lane_busy(frame)[0] is True
 
     @staticmethod
     def stop_visible(frame):

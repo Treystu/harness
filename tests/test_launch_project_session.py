@@ -177,9 +177,18 @@ class LaunchIdentityTests(unittest.TestCase):
         self.assertIn("thread-uuid-malformed", str(raised.exception))
 
     def test_a_uuid_that_contradicts_the_pinned_one_is_refused(self):
+        # The contradiction is built from the pin, never restated beside it. As
+        # the literal ``315608d2-0000-...`` this probe stopped contradicting
+        # anything the moment A7 moved Lane 1's pin, and then passed only where
+        # the laptop's FreeBuff store still held 315608d2 - the second evidence
+        # source ``launch_identity`` consults. Hermetically that store is absent
+        # and every leg read "LaunchRefused not raised" (#988 at fd679b2c).
+        pinned = dispatch.PINNED_UUIDS[dispatch.THREAD]
+        contradiction = pinned[:-12] + "0" * 12
+        self.assertNotEqual(contradiction, pinned)
         with self.assertRaises(dispatch.LaunchRefused) as raised:
             dispatch.launch_identity("lane-seven", "Lane Seven",
-                                     "315608d2-0000-0000-0000-000000000000", "Muse Spark")
+                                     contradiction, "Muse Spark")
         self.assertIn("thread-uuid-mismatch", str(raised.exception))
 
     def test_a_project_that_is_not_a_slug_is_refused(self):

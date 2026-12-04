@@ -133,7 +133,7 @@ class TypedRefusalTests(unittest.TestCase):
 
     def test_a_prefix_is_not_an_identity(self):
         with self.assertRaises(manifest.LaneIdentityError) as caught:
-            manifest.lane_for_thread("315608")
+            manifest.lane_for_thread("30cf97")
         self.assertEqual(caught.exception.reason, "unknown-lane")
 
     def test_an_unknown_thread_and_an_empty_one_refuse_separately(self):
@@ -240,6 +240,107 @@ class TypedRefusalTests(unittest.TestCase):
             ambiguous, re.search("INSTRUCTION:", ambiguous)))
         self.assertEqual(watch._launch_duty_lane(
             single, re.search("INSTRUCTION:", single)), dispatch.THREAD)
+
+
+class LaneOneRebindTests(unittest.TestCase):
+    """A7: Lane 1 binds the canon session of record; the retired id is gone.
+
+    #295 item 4 is the defect this pins: the v2 run executed against the
+    retired session because a lane's identity was a static map. The rebind is
+    only correct if every surface reads one row, if the retired id cannot be
+    addressed as a lane, and if no second copy of a pinned UUID exists to go
+    stale the next time a session is replaced.
+    """
+
+    CANON_THREAD = "30cf9748"
+    CANON_UUID = "30cf9748-cf02-4a43-8639-76d5d4d02d3e"
+    RETIRED_UUID = "315608d2-1531-456b-918a-f7e97db56496"
+
+    def test_lane_one_binds_the_canon_session_of_record(self):
+        lane = manifest.LANE_BY_KEY["lane-1"]
+        self.assertEqual(lane.thread, self.CANON_THREAD)
+        self.assertEqual(lane.uuid, self.CANON_UUID)
+        # The constants the consumers have always used are the row, not copies.
+        self.assertEqual(dispatch.THREAD, self.CANON_THREAD)
+        self.assertEqual(dispatch.PINNED_UUIDS[self.CANON_THREAD], self.CANON_UUID)
+        self.assertIs(manifest.LANE_BY_THREAD[self.CANON_THREAD], lane)
+        # The goal text is derived, so it cannot name a retired session again.
+        self.assertIn(self.CANON_THREAD, dispatch.GOAL)
+        self.assertNotIn("315608d2", dispatch.GOAL)
+
+    def test_the_retired_session_is_not_addressable_as_a_lane(self):
+        # A duty naming the retired session must refuse by name, never bind to
+        # whichever row still carries it.
+        with self.assertRaises(manifest.LaneIdentityError) as caught:
+            manifest.lane_for_thread("315608d2")
+        self.assertEqual(caught.exception.reason, "unknown-lane")
+        self.assertNotIn(self.RETIRED_UUID, manifest.pinned_uuids().values())
+
+    def test_the_retirement_table_is_the_one_home(self):
+        # A bind path asks this table, so the retired id and its replacement
+        # live in exactly one place and a row can never be pinned to a retired
+        # session in the first place.
+        self.assertEqual(manifest.retired_session(self.RETIRED_UUID), self.CANON_UUID)
+        self.assertEqual(manifest.retired_session(self.RETIRED_UUID.upper()), self.CANON_UUID)
+        self.assertEqual(manifest.retired_session(self.CANON_UUID), "")
+        self.assertEqual(manifest.retired_session(""), "")
+        for lane in manifest.LANES:
+            with self.subTest(lane=lane.key):
+                self.assertEqual(manifest.retired_session(lane.uuid), "")
+        # Every retirement names a replacement that a live row actually carries.
+        live = {lane.uuid for lane in manifest.LANES}
+        for retired, replacement in manifest.RETIRED_SESSIONS.items():
+            with self.subTest(retired=retired[:8]):
+                self.assertIn(replacement, live)
+                self.assertNotEqual(retired, replacement)
+
+    def test_every_pinned_uuid_starts_with_its_thread(self):
+        # The bijection the census reads: a thread id is its UUID's first eight
+        # characters, so a row can never be pinned into another lane's session.
+        for lane in manifest.LANES:
+            if lane.uuid:
+                with self.subTest(lane=lane.key):
+                    self.assertTrue(lane.uuid.startswith(lane.thread),
+                                    f"{lane.key}: {lane.uuid} is not {lane.thread}'s box")
+
+    def test_no_script_restates_a_pinned_uuid(self):
+        # The table is the one place a session UUID is written. A copy anywhere
+        # else is a second binding that no round trip keeps true - exactly how
+        # this rebind came to be needed.
+        root = Path(__file__).resolve().parents[1]
+        pattern = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                             r"[0-9a-f]{4}-[0-9a-f]{12}")
+        known = set(manifest.pinned_uuids().values()) | {self.RETIRED_UUID}
+        offenders = []
+        for path in (root / "scripts").glob("*.py"):
+            if path.name == "lane_manifest.py":
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                offenders += [f"scripts/{path.name}:{number}: {hit}"
+                              for hit in pattern.findall(line) if hit in known]
+        self.assertEqual(offenders, [])
+
+    def test_no_test_addresses_a_retired_session_by_uuid(self):
+        # A7's census read scripts/ but not tests/, so one stale probe survived
+        # in tests/test_launch_project_session.py: it asserted a refusal of
+        # 315608d2-0000-... that the moved pin no longer gives, and it passed
+        # only because this laptop's FreeBuff store still holds 315608d2. Every
+        # hermetic leg read "LaunchRefused not raised" (#988 at fd679b2c). A
+        # retired session may appear by UUID in a test only where retirement is
+        # the subject.
+        root = Path(__file__).resolve().parents[1]
+        retired = [re.compile(rf"\b{uuid[:8]}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-"
+                              rf"[0-9a-f]{{4}}-[0-9a-f]{{12}}\b")
+                   for uuid in manifest.RETIRED_SESSIONS]
+        allowed = {"test_lane_manifest.py", "test_freebuff_restart_reliability.py"}
+        offenders = []
+        for path in (root / "tests").rglob("*.py"):
+            if path.name in allowed:
+                continue
+            text = path.read_text(encoding="utf-8")
+            offenders += [f"{path.relative_to(root).as_posix()}: {hit}"
+                          for pattern in retired for hit in pattern.findall(text)]
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

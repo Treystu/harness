@@ -160,6 +160,80 @@ class HealthyDutyTests(unittest.TestCase):
         self.assertTrue(ok, reason)
 
 
+class AtCapWithoutAHoldTests(unittest.TestCase):
+    """A10 (#295 c.7391603315): the cap is the record's, not a surviving hold's.
+
+    Dot's offline replay at cebac587 and 702a8fd8: a released record already at
+    five attempts re-acquired (-> 6) and a failed park then held terminally at
+    7, because admission checked a hold and a backoff and never exhaustion.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        self.store = _store(self.root)
+
+    def _seed(self, attempts, **extra):
+        record = {
+            "dispatch": DISPATCH,
+            "thread": THREAD,
+            "state": "released",
+            "claimed_at": "2026-12-03T19:18:50Z",
+            "expires_at": "2026-12-03T19:33:50Z",
+            "attempts": attempts,
+        }
+        record.update(extra)
+        self.store.write(state_store.KIND_CLAIM, ITEM, record)
+        self.assertIsNone(self.store.held(ITEM), "the fixture must carry no hold")
+
+    def test_a_released_record_at_the_cap_is_not_retry_ready(self):
+        self._seed(state_store.MAX_ATTEMPTS)
+        self.assertFalse(self.store.retry_ready(ITEM))
+        self.assertEqual(self.store.exhaustion(ITEM),
+                         {"attempts": state_store.MAX_ATTEMPTS,
+                          "cap": state_store.MAX_ATTEMPTS})
+
+    def test_the_cap_the_record_carries_is_the_one_that_holds(self):
+        self._seed(3, cap=3)
+        self.assertIsNotNone(self.store.exhaustion(ITEM))
+        self.assertFalse(self.store.retry_ready(ITEM))
+
+    def test_claim_refuses_an_at_cap_record_and_spends_nothing(self):
+        self._seed(state_store.MAX_ATTEMPTS)
+        ok, reason, _first, store = watch.store_claim(ITEM, DISPATCH, THREAD,
+                                                      store=self.store)
+        self.assertFalse(ok)
+        self.assertIn("attempts exhausted", reason)
+        self.assertIn("5/5", reason)
+        self.assertIs(store, self.store)
+        # Refused before any claim was taken: the counter must not move.
+        self.assertEqual(self.store.read(state_store.KIND_CLAIM, ITEM)["attempts"],
+                         state_store.MAX_ATTEMPTS)
+        self.assertIsNone(self.store.claim_live(ITEM))
+
+    def test_the_gate_refuses_an_at_cap_record_without_a_hold(self):
+        self._seed(state_store.MAX_ATTEMPTS)
+        with self.assertRaises(state_store.ClaimRefused) as caught:
+            state_store.ClaimGate(self.store).acquire(ITEM, dispatch=DISPATCH,
+                                                      thread=THREAD)
+        self.assertIn("attempts exhausted", str(caught.exception))
+        self.assertIsNone(self.store.claim_live(ITEM))
+
+    def test_an_elapsed_backoff_at_the_cap_is_refused_too(self):
+        self._seed(state_store.MAX_ATTEMPTS, next_attempt_at="2026-12-03T19:20:00Z")
+        self.assertFalse(self.store.retry_ready(ITEM),
+                         "exhaustion refuses even when the backoff has elapsed")
+
+    def test_one_below_the_cap_is_still_claimable(self):
+        self._seed(state_store.MAX_ATTEMPTS - 1)
+        self.assertIsNone(self.store.exhaustion(ITEM))
+        ok, reason, _, _ = watch.store_claim(ITEM, DISPATCH, THREAD, store=self.store)
+        self.assertTrue(ok, reason)
+        self.assertEqual(self.store.read(state_store.KIND_CLAIM, ITEM)["attempts"],
+                         state_store.MAX_ATTEMPTS)
+
+
 class FingerprintTests(unittest.TestCase):
     def test_one_cause_is_one_fingerprint(self):
         self.assertEqual(watch.store_cause_fingerprint("parked: BLOCKED"),

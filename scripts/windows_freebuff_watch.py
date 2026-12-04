@@ -30,6 +30,7 @@ from .lane_manifest import (
     CONTINUATION, LaneIdentityError, lane_aliases as _lane_aliases,
     registry_stems as _registry_stems,
     registry_stem_for as _registry_stem_for, resolve as resolve_lane,
+    retired_session,
 )
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
@@ -1117,11 +1118,18 @@ def store_claim(item, cid, thread, *, store=None):
         # It had no live caller (measured 2026-12-03: attempts 38 against
         # MAX_ATTEMPTS 5, one claim per tick on the same retired duty), so the
         # store's cooldown policy never ran and every tick re-took it.
+        # A10 (#295 c.7391603315): exhaustion is refused whether or not a hold
+        # stands - a released record at the cap used to re-acquire and spend a
+        # sixth attempt, so the refusal names the spent counter, not just a hold.
         if not store.retry_ready(item):
-            spent = store.held(item)
-            if spent:
-                reason = (f"terminal HELD ({spent.get('fingerprint') or 'unspecified'}): "
-                          f"{spent.get('attempts')}/{spent.get('cap')} attempts spent")
+            held = store.held(item)
+            exhausted = store.exhaustion(item)
+            if held:
+                reason = (f"terminal HELD ({held.get('fingerprint') or 'unspecified'}): "
+                          f"{held.get('attempts')}/{held.get('cap')} attempts spent")
+            elif exhausted:
+                reason = (f"attempts exhausted ({exhausted['attempts']}/{exhausted['cap']} "
+                          "spent): no claim is admitted until the cause is discharged")
             else:
                 reason = "not claimable: the store's backoff for this duty has not elapsed"
             return False, reason, _store_refusal(item, reason), store
@@ -2601,9 +2609,21 @@ def bind_duty_session(lane, *, dispatch=None):
     no session of record could be verified, or the lane's evidence shows the
     session rotated away from the recorded one, which is exactly the condition
     that let v2 be typed into a retired session.
+
+    The retirement refusal is enforced here rather than trusted to the
+    evidence, because the evidence is what goes stale: a registry entry that
+    survived a rebind still names the retired session, and the app's own store
+    still reports it until the lane rotates. Either way the duty holds and says
+    which session it refused - and the refusal comes before any branch writes,
+    so a retired id is never recorded as a binding.
     """
     live = lookup_local_session_uuid(lane) or ""
     recorded = (session_of_record(lane) or {}).get("uuid") or ""
+    for candidate in (live, recorded):
+        replacement = retired_session(candidate)
+        if replacement:
+            return "", (f"the evidence points at the retired session {candidate[:8]}; "
+                         f"the duty holds until the lane is bound to {replacement[:8]}")
     if live and recorded and live != recorded:
         record_session_of_record(lane, live, source="local-storage-rotation", dispatch=dispatch)
         return "", ("the lane's session of record rotated "
@@ -2793,6 +2813,82 @@ def _delivered(out):
             return not any("\"already-running\"" in line for line in fh)
     except OSError:
         return True
+
+
+def deferral_marker(item):
+    """The one local name for "this duty has been attempted and deferred" (A13)."""
+    return f"deferral-{item}.json"
+
+
+def record_duty_deferral(state_dir, item, cid, thread, reason):
+    """Mark a deferred duty so never-tried duties claim ahead of it (A13).
+
+    Measured 2026-12-03 (the A13 filing's cycle evidence): the two SCMessenger
+    duties (filed 17:51Z, 18:56Z) deferred every cycle and re-took their
+    filing-order priority on the next tick, so the Desktop duties filed 22:51Z
+    sat unclaimed 34 minutes behind them. A deferral is a wait, not an attempt
+    at the work: the duty keeps its lease state and stays claimable, but it
+    yields its place in line to duties that have never been tried. Filing order
+    still holds inside each class.
+    """
+    name = deferral_marker(item)
+    state_dir = Path(state_dir)
+    prior = {}
+    try:
+        prior = json.loads((state_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        prior = {}
+    if not isinstance(prior, dict):
+        prior = {}
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # The mark is an ordering hint, never a gate: a state directory that
+        # cannot be written leaves the duty in filing order, as before.
+        return
+    _write_local(state_dir, name, {
+        "dispatch": cid,
+        "thread": thread,
+        "state": "deferred",
+        "reason": str(reason)[:200],
+        "deferrals": int((prior or {}).get("deferrals") or 0) + 1,
+        "deferred_at": _utc_stamp(datetime.now(timezone.utc)),
+    })
+
+
+def clear_duty_deferral(state_dir, item):
+    """A delivered (or failed) duty is no longer a deferring one (A13)."""
+    try:
+        (Path(state_dir) / deferral_marker(item)).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def deferred_duty_dispatches(state_dir):
+    """Dispatch ids carrying a deferral mark: the class that yields (A13)."""
+    marks = set()
+    try:
+        for path in Path(state_dir).glob("deferral-dyn-*.json"):
+            marks.add(path.name[len("deferral-dyn-"):].split("-", 1)[0])
+    except OSError:
+        pass
+    return marks
+
+
+def claim_order(comments, parsed_by_id, deferred_dispatches):
+    """A13: never-tried duties claim first; filing order holds within each class.
+
+    ``comments`` arrives in filing order. A duty that has already deferred is
+    moved behind every duty that has not, so one recycling deferral cannot
+    starve a fresh duty filed behind it. The sort is stable, so the queue's own
+    order is untouched inside both classes.
+    """
+    def yields(comment):
+        parsed = parsed_by_id.get(comment.get("id")) or {}
+        dispatch = parsed.get("comment_id", comment.get("id"))
+        return 1 if str(dispatch) in deferred_dispatches else 0
+
+    return sorted(comments, key=yields)
 
 
 def claim_settled(known, item):
@@ -3122,6 +3218,11 @@ def _claim_launch(parsed, known, state_dir):
         "text": prompt["text"],
         "prompt_file": prompt["file"],
         "prompt_sha256": prompt["sha256"],
+        # A11: the claim receipt stamped the pin above, and the runner gates on
+        # the mission's stamp. Carrying it here makes claim, mission and receipt
+        # one pin, so a launch is never refused as unstamped after its receipt
+        # proved it - nor accepted blind if the home moved under the claim.
+        "pin": launch_claim.get("pin") or {},
         "launch": {"project": project, "title": parsed["title"],
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
@@ -3796,14 +3897,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
     # L1-STOP-1014. Every dispatch says "execute only while this episode is still
     # OPEN"; this is that condition in code, from GitHub evidence alone.
     newest_restart = {}
+    parsed_by_id = {}
     for comment in comments:
         parsed = parse_dynamic_dispatch(comment, now=now)
+        if parsed:
+            parsed_by_id[comment.get("id")] = parsed
         if parsed and parsed["kind"] == "restart":
             lane = parsed["thread"]
             newest_restart[lane] = max(newest_restart.get(lane, 0), parsed["comment_id"])
     claimable = 0
     state_dir = Path(os.environ["LOCALAPPDATA"]) / "harness-freebuff-runner"
-    for comment in comments:
+    # A13: a duty that deferred yields to duties that have never been tried; a
+    # recycling deferral therefore cannot starve the queue filed behind it.
+    for comment in claim_order(comments, parsed_by_id, deferred_duty_dispatches(state_dir)):
         # R8: a scan that stops advancing inside this loop is the wedge the log
         # showed as 23 silent skips; the envelope names it instead.
         tick_envelope(f"claim-scan-{comment.get('id')}")
@@ -3864,6 +3970,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # starved every item behind it: measured 2026-11-29 22:24:43Z -
             # 22:30:37Z, every tick deferred #7251861405 and never reached the
             # armed duty #7263199512.
+            record_duty_deferral(state_dir, f"dyn-{cid}-{parsed['thread']}", cid,
+                                 parsed["thread"], "the lane is in a turn")
             heartbeat(known, f"deferring #{cid}: `{parsed['thread']}` is in a turn",
                       current_evidence())
             return "deferred"
@@ -3935,6 +4043,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             if antigravity_adapter_ready():
                 require_driver_runtime()
                 if not desktop_idle():
+                    record_duty_deferral(state_dir, f"dyn-{cid}-antigravity", cid,
+                                         "antigravity", "waiting for owner desktop idle")
                     heartbeat(known, "waiting for owner desktop idle", current_evidence())
                     return "deferred"
                 checkpoint(claim, {"dispatch": cid, "target": "antigravity", "kind": "antigravity-restart"})
@@ -3992,6 +4102,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             report_foreground_blocked(known, cid, thread, blocker)
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s, f"foreground blocked by {blocker[2]!r}")
+            record_duty_deferral(state_dir, item, cid, thread,
+                                 f"foreground blocked by {blocker[2]!r}")
             return "deferred"
         # F-DESKTOP-IDLE-01: measured 2026-12-01T21:04:38Z, duty #7263199512 /
         # `315608d2` was "unclaimed after 170017s (>300s) while waiting for
@@ -4021,6 +4133,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # never written.
             store_outcome(lease, item, "deferred", cid=cid, thread=thread,
                           detail="desktop busy: lease released, no input sent")
+            record_duty_deferral(state_dir, item, cid, thread,
+                                 "desktop busy: lease released, no input sent")
             if age_s > 300:
                 report_stale_pickup(known, cid, thread, age_s,
                                     "waiting for owner desktop idle")
@@ -4293,6 +4407,16 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                 issue_comment(f"Vision watch #{cid} / `{thread}` {status}.")
         finally:
             _clear_comments_etag()
+        # A13: the duty's class is a property of how this attempt ended. A wait
+        # that hands the duty back (deferred, re-armed, held at a turn
+        # boundary) leaves it in the queue behind never-tried duties; a
+        # delivery or a failed attempt takes it out of that class.
+        if (status.startswith("deferred")
+                or status.startswith("re-armed")
+                or status.startswith("held at the turn boundary")):
+            record_duty_deferral(state_dir, item, cid, thread, status)
+        else:
+            clear_duty_deferral(state_dir, item)
         # Latency receipts (oversight 7157864331 rule 3): every verdict carries
         # filed, claimed and completed, so pickup latency is auditable from the
         # filings alone instead of reconstructed from checkpoint mtimes.
@@ -4927,6 +5051,20 @@ def _scheduler_runs_the_pin():
 INTERLOCK_PREFIX = "interlock-"
 INTERLOCK_RELEASED_PREFIX = "interlock-released-"
 
+#: The pre-pair-rule desktop interlock was released under a release named for
+#: the standup dispatch, not for itself. Consumers checked that literal name
+#: while the release verb derived ``interlock-released-desktop.json``, so a
+#: release written once by the verb was invisible to the tick - two homes for
+#: one record. One map now answers for every consumer and the verb alike.
+INTERLOCK_RELEASE_ALIASES = {"desktop-interlock.json": "interlock-released-7111294374.json"}
+#: Records named for what they are rather than for the item that tripped them.
+INTERLOCK_NAMES = frozenset(INTERLOCK_RELEASE_ALIASES)
+
+
+def _is_interlock(name):
+    """One predicate for "is this an interlock record", shared by every reader."""
+    return name.startswith(INTERLOCK_PREFIX) or name in INTERLOCK_NAMES
+
 
 def unreleased_interlocks(known):
     """Every interlock checkpoint with no matching release, sorted by name.
@@ -4940,18 +5078,43 @@ def unreleased_interlocks(known):
     names = known or ()
     offenders = []
     for name in sorted(names):
-        if not name.startswith(INTERLOCK_PREFIX):
+        if not _is_interlock(name):
             continue
         if name.startswith(INTERLOCK_RELEASED_PREFIX):
             continue
-        if INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):] not in names:
+        if interlock_release_name(name) not in names:
             offenders.append(name)
     return offenders
 
 
 def interlock_release_name(name):
-    """The release checkpoint that clears ``name``."""
+    """The release checkpoint that clears ``name``.
+
+    THE one mapping: the reader (``unreleased_interlocks``), the refusal text,
+    the release verb and the tick's gate all call this, so a release written
+    once is seen by every consumer. A legacy interlock keeps the release it was
+    originally filed under rather than answering to a derived name nothing had
+    ever written.
+    """
+    if name in INTERLOCK_RELEASE_ALIASES:
+        return INTERLOCK_RELEASE_ALIASES[name]
     return INTERLOCK_RELEASED_PREFIX + name[len(INTERLOCK_PREFIX):]
+
+
+def local_interlock_releases(watch_dir=None):
+    """Release records in the driver-watch directory, which nothing reads.
+
+    Measured 2026-12-04: ``interlock-released-dyn-7388911906-2ae32937.json`` was
+    written outside the ledger by an external release tool, so the release read
+    as done to its writer while every watch consumer still refused. The ledger
+    is the single home; this names such a file as a pointer at it instead of
+    letting it read as a release.
+    """
+    directory = Path(watch_dir) if watch_dir is not None else (Path.home() / ".harness" / "driver-watch")
+    try:
+        return sorted(path.name for path in directory.glob(INTERLOCK_RELEASED_PREFIX + "*.json"))
+    except OSError:
+        return []
 
 
 def interlock_refusal_detail(offenders):
@@ -4968,7 +5131,7 @@ def release_interlock(name, reason="", known=None):
     The target is read from the ledger first: a typo must not write a release for
     a checkpoint that does not exist, which would later read as evidence.
     """
-    if not name.startswith(INTERLOCK_PREFIX) or name.startswith(INTERLOCK_RELEASED_PREFIX):
+    if not _is_interlock(name) or name.startswith(INTERLOCK_RELEASED_PREFIX):
         raise ValueError(f"not an interlock checkpoint: {name}")
     ledger = set(_ledger_names()) if known is None else known
     if name not in ledger:
@@ -5007,10 +5170,20 @@ def main():
     if offenders:
         report_refusal(interlock_refusal_detail(offenders))
         return
-    if "desktop-interlock.json" in known:
-        if "interlock-released-7111294374.json" not in known:
-            report_refusal("desktop-interlock.json is recorded with no release checkpoint")
-            return
+    # The desktop interlock is one interlock, judged by the same single reader
+    # and the same release mapping as every ``interlock-*`` record; the branch
+    # that used to check it separately made a second place where a release
+    # either counted or did not.
+    stray = [name for name in local_interlock_releases()
+             if interlock_release_name("desktop-interlock.json") == name
+             and "desktop-interlock.json" in known
+             and interlock_release_name("desktop-interlock.json") not in known]
+    if stray:
+        report_refusal(
+            f"a release recorded outside the ledger ({', '.join(stray)}) is a pointer, "
+            "not a release: the ledger is the single interlock home; release it with "
+            f"--release-interlock desktop-interlock.json")
+        return
     if "paused.json" in known and read_checkpoint("paused.json")["state"] == "owner-paused":
         report_refusal("paused.json records an owner pause")
         return

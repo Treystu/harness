@@ -1,6 +1,7 @@
 """Tests for the FreeBuff watch, runner, and SCM project census."""
 
 from datetime import datetime, timedelta, timezone
+import contextlib
 import hashlib
 import json
 import os
@@ -1099,12 +1100,109 @@ class FreebuffWatchTests(unittest.TestCase):
             # The superseded row now gets its own durable verdict instead of
             # being skipped in silence, so the claim is not the first write.
             self.assertEqual([call.args[0] for call in write.call_args_list],
-                             ["skip-dyn-7129310215-315608d2.json",
-                              "claim-dyn-7145072019-315608d2.json",
-                              "ack-dyn-7145072019-315608d2.json",
-                              "result-dyn-7145072019-315608d2.json"])
+                             ["skip-dyn-7129310215-30cf9748.json",
+                              "claim-dyn-7145072019-30cf9748.json",
+                              "ack-dyn-7145072019-30cf9748.json",
+                              "result-dyn-7145072019-30cf9748.json"])
             self.assertEqual(write.call_args_list[0].args[1]["state"], "superseded")
             self.assertEqual(execute.call_args.args[2]["dispatch"], 7145072019)
+
+    def test_a_deferred_duty_yields_to_a_fresh_one_and_filing_order_holds(self):
+        """A13: one recycling deferral cannot starve the queue filed behind it.
+
+        The A13 filing's cycle evidence: two SCMessenger duties deferred every
+        cycle and re-took their filing-order priority, and the two Desktop
+        duties filed after them sat unclaimed for 34 minutes. A duty that has
+        deferred moves behind every duty that has not; the queue's own order is
+        untouched inside both classes.
+        """
+        comments = [{"id": 100}, {"id": 200}, {"id": 300}]
+        parsed_by_id = {100: {"comment_id": 100}, 200: {"comment_id": 200},
+                        300: {"comment_id": 300}}
+        self.assertEqual([c["id"] for c in watch.claim_order(
+            comments, parsed_by_id, {"100", "300"})], [200, 100, 300])
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "harness-freebuff-runner"
+            state_dir.mkdir()
+            watch.record_duty_deferral(state_dir, "dyn-7305558847-918dad1a",
+                                       7305558847, "918dad1a", "lane busy")
+            self.assertEqual(watch.deferred_duty_dispatches(state_dir),
+                             {"7305558847"})
+            watch.clear_duty_deferral(state_dir, "dyn-7305558847-918dad1a")
+            self.assertEqual(watch.deferred_duty_dispatches(state_dir), set())
+
+    def test_a_deferring_duty_does_not_starve_a_fresh_restart_behind_it(self):
+        """A13 acceptance: a deferring duty and a fresh duty in one queue.
+
+        The older launch duty answers "deferred" at its own deliver window
+        (its lane is busy) while the newer restart's lane is free. On the next
+        sweep the deferring duty yields and the fresh duty is claimed in that
+        same cycle. The mid-turn probe is False throughout, so the only thing
+        moving the claim to the fresh duty is the fairness rule.
+        """
+        now = datetime(2026, 12, 3, 23, 40, tzinfo=timezone.utc)
+        older = {
+            "id": 7305558847, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-12-03T17:51:00Z",
+            "body": ("DISPATCH ID: LAUNCH-TEST-A13 (deferring duty)\n"
+                     "INSTRUCTION: deliver to Lane 1 (lane-1.md), verbatim and in full:\n"
+                     "```\nrun the full burndown pass\n```\n"),
+        }
+        fresh = {
+            "id": 7307000001, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-12-03T22:51:00Z",
+            "body": ("RESTART DISPATCH — Lane 2, episode L2-STOP-7\n"
+                     'Runner action requested: restart with "continue in full".\n'),
+        }
+        pin = {"head_sha": "821fef2feb14b2a342aca76c53f84cd8da5d5790",
+               "verified": True, "reason": ""}
+        calls = []
+
+        def fake_execute(out, item, mission, digest, phases, outcome=None):
+            calls.append(mission["dispatch"])
+            outcome["state"] = ("deferred: lane busy: the lane is in a turn"
+                                if mission["dispatch"] == 7305558847
+                                else "verified running")
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, watch.THREAD, "9ecc3453")
+            state_dir = Path(tmp) / "harness-freebuff-runner"
+            state_dir.mkdir(exist_ok=True)
+            execute = Mock(side_effect=fake_execute)
+            patches = (
+                patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                          "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}),
+                patch.object(watch, "api", return_value=[older, fresh]),
+                patch.object(watch, "guard_approval", Mock()),
+                patch.object(watch, "desktop_idle", lambda: True),
+                patch.object(watch, "lane_in_turn", lambda: False),
+                patch.object(watch, "foreground_blocker", return_value=None),
+                patch.object(watch, "checkpoint", Mock()),
+                patch.object(watch, "issue_comment", Mock(return_value=None)),
+                patch.object(watch, "advance_cursor", Mock()),
+                patch.object(watch, "bind_duty_session", Mock(return_value=("", ""))),
+                patch.object(watch, "read_checkpoint",
+                             lambda name: {"dispatch": 7305558847, "pin": pin}),
+                patch.object(watch.claim_receipt, "receipt",
+                             lambda *a, **k: {"dispatch": a[0], "pin": pin}),
+                patch.object(watch.claim_receipt, "pin_of", lambda home: pin),
+                runtime_present(),
+                patch.object(watch, "execute", execute),
+            )
+            with contextlib.ExitStack() as stack:
+                for entry in patches:
+                    stack.enter_context(entry)
+                # Sweep 1: the older duty runs and answers "deferred".
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+                self.assertEqual(calls, [7305558847])
+                self.assertEqual(watch.deferred_duty_dispatches(state_dir),
+                                 {"7305558847"})
+                # Sweep 2: the fresh restart claims in the same cycle although
+                # it is filed later, and the deferring duty keeps its mark.
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+            self.assertEqual(calls, [7305558847, 7307000001])
+            self.assertIn("7305558847", watch.deferred_duty_dispatches(state_dir))
 
     def test_poll_reports_a_dispatch_it_cannot_parse_instead_of_nothing_to_claim(self):
         now = datetime(2026, 11, 24, 23, 0, tzinfo=timezone.utc)
@@ -1351,7 +1449,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "checkpoint", Mock()), \
                  patch.object(watch, "execute", execute):
                 self.assertFalse(watch.poll_dynamic_dispatches(
-                    {"claim-dyn-7119751841-315608d2.json"}, now=now))
+                    {"claim-dyn-7119751841-30cf9748.json"}, now=now))
             execute.assert_not_called()
 
     def test_missing_driver_runtime_is_refused_by_name_before_a_claim(self):
@@ -1730,7 +1828,7 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.poll_dynamic_dispatches(known, now=now))
             execute.assert_called_once()
-            self.assertIn("claim-dyn-995501-315608d2.json", known)
+            self.assertIn("claim-dyn-995501-30cf9748.json", known)
 
     def test_foreground_blocker_and_edge_paths_hermetic(self):
         self.assertTrue(dispatch.composer_unchanged(None, None))
@@ -2804,7 +2902,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                 self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
         execute.assert_not_called()
         names = [call.args[0] for call in write.call_args_list]
-        self.assertEqual(names, ["parked-dyn-995801-315608d2-no-prompt-registered.json"])
+        self.assertEqual(names, ["parked-dyn-995801-30cf9748-no-prompt-registered.json"])
         self.assertEqual(write.call_args.args[1]["state"], "parked: no-prompt-registered")
         self.assertIn("no-prompt-registered", posted.call_args.args[0])
         self.assertIn("No input was sent", posted.call_args.args[0])
@@ -2874,9 +2972,9 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertRegex(verdict[0], r", claimed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         self.assertRegex(verdict[0], r", completed \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
-        self.assertIn("ack-dyn-996001-315608d2.json", saved)
+        self.assertIn("ack-dyn-996001-30cf9748.json", saved)
 
-        result = saved["result-dyn-996001-315608d2.json"]
+        result = saved["result-dyn-996001-30cf9748.json"]
         self.assertEqual(result["filed_at"], "2026-11-28T05:58:00Z")
         iso_stamp = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
         self.assertRegex(result["completed_at"], iso_stamp)
@@ -2920,7 +3018,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
                  patch.object(watch, "issue_comment", posted), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  patch.object(watch, "read_checkpoint",
-                              lambda name: {"dispatch": 996002, "thread": "315608d2"}), \
+                              lambda name: {"dispatch": 996002, "thread": "30cf9748"}), \
                  patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
                  patch.object(watch, "_claim_store",
                               lambda: watch.driver_state_store.Store(
@@ -2935,7 +3033,7 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         self.assertIn("claim-receipt-unstamped", refusals[0])
         self.assertIn("No input was sent", refusals[0])
         saved = {call.args[0]: call.args[1] for call in write.call_args_list}
-        self.assertIn("parked-dyn-996002-315608d2-claim-receipt-unstamped.json", saved)
+        self.assertIn("parked-dyn-996002-30cf9748-claim-receipt-unstamped.json", saved)
 
 
 class ActivityGuardAttributionTests(unittest.TestCase):
@@ -3193,6 +3291,58 @@ class LaunchClaimTests(unittest.TestCase):
         self.assertEqual(mission["launch"]["thread_uuid"], self.UUID)
         self.assertEqual(mission["launch"]["model"], "Muse Spark 1.3 High")
         self.assertEqual(mission["prompt_sha256"], "deadbeef")
+
+    def test_a_complete_launch_mission_carries_the_claim_pin(self):
+        # A11 (measured 2026-12-04): the claim receipt stamped the pin but the
+        # mission omitted it, so the runner refused its own launch as
+        # ``claim-receipt-unstamped``. One pin now flows claim -> mission.
+        prompt = {"lane": "Lane 7", "slug": "lane-7", "file": "lane-7.md",
+                  "text": "continue in full", "sha256": "deadbeef"}
+        pin = {"head_sha": "a" * 40, "runtime_home": "/pinned", "verified": True,
+               "reason": ""}
+        stamped = {"dispatch": 991001, "thread": self.UUID, "sha256": "digest",
+                   "pin": pin, "at": "2026-12-04T00:00:00Z"}
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve", return_value=prompt), \
+                patch.object(watch.claim_receipt, "receipt", return_value=stamped), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment"), \
+                patch.object(watch, "execute", return_value=False) as execute:
+            ran = watch._claim_launch(self._parsed(comment_id=991002), set(), self.state_dir)
+        self.assertTrue(ran)
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["pin"], pin)
+        # The runner's gate accepts exactly what the claim stamped.
+        ok, reason, _ = watch.claim_receipt.verify(
+            {"pin": mission["pin"]}, {"head_sha": "a" * 40, "verified": True})
+        self.assertTrue(ok, reason)
+
+    def test_a_launch_whose_receipt_is_unstamped_hands_the_runner_no_pin(self):
+        # The omission must not be "fixed" by inventing a stamp: an unproven
+        # receipt reaches the runner as an unstamped mission and is refused there.
+        prompt = {"lane": "Lane 7", "slug": "lane-7", "file": "lane-7.md",
+                  "text": "continue in full", "sha256": "deadbeef"}
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve", return_value=prompt), \
+                patch.object(watch.claim_receipt, "receipt",
+                             return_value={"dispatch": 991001, "thread": self.UUID,
+                                           "sha256": "digest"}), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment"), \
+                patch.object(watch, "execute", return_value=False) as execute:
+            ran = watch._claim_launch(self._parsed(comment_id=991003), set(), self.state_dir)
+        self.assertTrue(ran)
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["pin"], {})
+        ok, reason, _ = watch.claim_receipt.gate(mission["pin"])
+        self.assertFalse(ok)
+        self.assertEqual(reason, watch.claim_receipt.UNSTAMPED)
 
 
 class SupersessionSweepTests(unittest.TestCase):
@@ -4033,10 +4183,41 @@ class InterlockReleaseTests(unittest.TestCase):
                  "interlock-released-liveness-20261202-090152-0d7e2f37.json"}
         self.assertEqual(watch.unreleased_interlocks(known), [])
 
-    def test_the_desktop_interlock_is_not_judged_by_the_pair_rule(self):
-        # desktop-interlock.json answers only to interlock-released-7111294374.json
-        # (its own rule in main), so the pair rule must leave it alone.
-        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}), [])
+    def test_the_desktop_interlock_answers_to_its_one_release_name(self):
+        # 2026-12-04: the tick checked the literal interlock-released-7111294374
+        # while the release verb derived interlock-released-desktop, so a release
+        # written once was invisible to the reader - two homes for one record.
+        # The reader now judges it by the same single mapping the verb writes.
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
+        self.assertEqual(watch.unreleased_interlocks(
+            {"desktop-interlock.json", "interlock-released-7111294374.json"}), [])
+
+    def test_the_release_verb_writes_what_every_consumer_reads(self):
+        # Fixture for the single home: a release written once by the verb clears
+        # the record for the reader, the refusal detail and the tick's gate.
+        written = []
+        known = {"desktop-interlock.json"}
+        detail = watch.interlock_refusal_detail(watch.unreleased_interlocks(known))
+        self.assertIn("interlock-released-7111294374.json", detail)
+        with patch.object(watch, "_ledger_names", lambda: sorted(known)), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: (written.append(name), known.add(name))):
+            release = watch.release_interlock("desktop-interlock.json", "termination verified")
+        self.assertEqual(release, "interlock-released-7111294374.json")
+        self.assertEqual(written, ["interlock-released-7111294374.json"])
+        self.assertEqual(watch.unreleased_interlocks(known), [])
+
+    def test_a_driver_watch_release_is_a_pointer_not_a_release(self):
+        # The external release tool wrote its record outside the ledger, where no
+        # consumer reads it. It is named as a pointer, never counted as a release.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        (directory / "interlock-released-dyn-7388911906-2ae32937.json").write_text("{}")
+        self.assertEqual(watch.local_interlock_releases(directory),
+                         ["interlock-released-dyn-7388911906-2ae32937.json"])
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
 
     def test_release_writes_the_matching_checkpoint(self):
         written = []
