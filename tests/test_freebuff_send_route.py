@@ -21,6 +21,10 @@ def _dispatch(selection, standing=True, thread="2ae32937"):
     dispatch.routes = Mock(return_value=[])
     dispatch.selected_exact_session = Mock(return_value=selection)
     dispatch.require_foreground = Mock(return_value=1)
+    # The composer's band is measured on the frame (A14) and a Mock frame
+    # cannot be measured; these tests pin the identity route, not the locator,
+    # which is covered in tests/test_surface_preflight.py.
+    dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
     return dispatch
 
 
