@@ -157,6 +157,13 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             self.assertEqual(laptop_driver_ctl._scheduler_enabled(), laptop_driver_ctl.osal.IS_WINDOWS)
         self.assertEqual(laptop_driver_ctl._run_ps("Get-Date"), "")
 
+    def test_legacy_popup_task_is_disabled_only_through_the_scheduler_adapter(self):
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+                patch.object(laptop_driver_ctl, "_run_ps") as run_ps:
+            laptop_driver_ctl._disable_legacy_popup_task()
+        run_ps.assert_called_once()
+        self.assertIn(laptop_driver_ctl.LEGACY_POPUP_TASK_NAME, run_ps.call_args.args[0])
+
     def test_refresh_keeps_a_stopped_watch_pending_until_its_child_exits(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
         (self.watch_dir / "control.json").write_text(
@@ -204,6 +211,59 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         status = laptop_driver_ctl.driver_watch_status()
         self.assertEqual(status["state"], "stopped")
         self.assertIn("no active processes", status["status_detail"])
+
+    def test_unverified_lifetime_reports_active_or_unknown_children(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        lifetime = {"job_name": "HarnessWatch-123", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-lifetime.json").write_text(json.dumps(lifetime), encoding="utf-8")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": False, "active_processes": [124],
+                                        "detail": "child still active"}):
+            active = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(active["state"], "stop-pending")
+        self.assertEqual(active["status_detail"], "child still active")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": False, "active_processes": [],
+                                        "detail": "identity unavailable"}):
+            unknown = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unknown["state"], "stop-unverified")
+        self.assertEqual(unknown["status_detail"], "identity unavailable")
+
+    def test_unverified_legacy_stop_proofs_are_named(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        heartbeat = {"state": "idle_watching", "pid": 123, "identity": "tick-id"}
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        (self.watch_dir / "stop-proof.json").write_text(json.dumps({
+            "tick_pid": 123, "tick_identity": "tick-id", "members": [{"pid": 124}]}),
+            encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_remaining_stop_members", return_value=([], [])), \
+                patch.object(laptop_driver_ctl.osal, "IS_WINDOWS", True):
+            legacy = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(legacy["state"], "stop-unverified")
+        self.assertIn("Windows watch lifetime is unverified", legacy["status_detail"])
+
+    def test_missing_legacy_stop_proof_never_claims_tree_exit(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        heartbeat = {"state": "running", "step": "finished", "pid": 123}
+        (self.watch_dir / "watch-tick.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+        unverified = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unverified["state"], "stop-unverified")
+        self.assertIn("no verified process-tree stop proof", unverified["status_detail"])
+
+        (self.watch_dir / "watch-tick.json").write_text("{}", encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "running_tick", "pid": 123, "exit_code": None}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_absence", return_value=None):
+            unproven = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unproven["state"], "stop-unverified")
+        self.assertIn("without proof of complete process-tree exit", unproven["status_detail"])
 
     def test_unreadable_control_file_and_invalid_action_fail_closed(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)

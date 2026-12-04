@@ -137,6 +137,17 @@ class GuiInstanceLockTests(unittest.TestCase):
             ui_server.release_gui_instance_lock(123)
         close.assert_called_once_with(123)
 
+    def test_guard_context_manager_acquires_and_releases_exactly_once(self):
+        with (mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=44) as acquire,
+              mock.patch.object(ui_server, "release_gui_instance_lock") as release):
+            guard = ui_server.GuiInstanceGuard(Path("isolated.lock"))
+            with guard as entered:
+                self.assertIs(entered, guard)
+                self.assertEqual(entered.fd, 44)
+            self.assertIsNone(guard.fd)
+        acquire.assert_called_once_with(Path("isolated.lock"))
+        release.assert_called_once_with(44)
+
 
 class SecurityGuardTests(ServerHarness):
     def test_watch_readiness_route_requires_and_returns_owner_proof(self):
