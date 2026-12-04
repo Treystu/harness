@@ -301,6 +301,27 @@ class Store:
                 live.append(record)
         return live
 
+    def renew(self, item, *, ttl=CLAIM_TTL_SECONDS, now=None):
+        """Extend a live lease from this moment; refuse to resurrect a lapsed one.
+
+        A claim that has already expired is not renewed: the at-most-once claim
+        is never quietly re-issued. Returns the renewed record, or ``None``
+        when there is no live lease to extend.
+        """
+        record = self.read(KIND_CLAIM, item)
+        if not record or record.get("state") != "claimed":
+            return None
+        try:
+            if _parse(record["expires_at"]) <= _utc(now):
+                return None
+        except (ValueError, KeyError, TypeError):
+            return None
+        moment = _utc(now)
+        record["claimed_at"] = _stamp(moment)
+        record["expires_at"] = _stamp(moment + timedelta(seconds=ttl))
+        record["renewed_at"] = _stamp(moment)
+        return self.write(KIND_CLAIM, item, record)
+
     def release(self, item, state="released"):
         record = self.read(KIND_CLAIM, item)
         if record is None:
@@ -445,6 +466,16 @@ class ClaimGate:
                                     ttl=ttl, now=now)
         except StateConflict as error:
             raise ClaimRefused(f"a live claim already holds this duty ({error})") from error
+
+    def renew(self, item, *, ttl=CLAIM_TTL_SECONDS, now=None):
+        """Renew a live lease, or return ``None`` for a lapsed/absent one."""
+        held = self.store.held(item)
+        if held:
+            return None
+        record = self.store.claim_live(item, now=now)
+        if record is None:
+            return None
+        return self.store.renew(item, ttl=ttl, now=now)
 
     def discharge(self, item, state, *, dispatch=None, thread=None, detail=""):
         """Record the outcome and release the lease: a receipt ends the claim."""

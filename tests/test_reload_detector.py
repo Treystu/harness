@@ -114,6 +114,13 @@ class ReloadReopenTests(unittest.TestCase):
         instance.prepare_draft = Mock()
         instance.navigate_by_session_list = Mock(return_value=session_list)
         instance.navigate_by_unique_prefix = Mock(return_value=prefix)
+        instance.navigate_by_panel_exact = Mock(return_value=False)
+        instance.identify_by_content = Mock(return_value=False)
+        instance.identify_by_route = Mock(return_value=False)
+        # The rebind reads the running app for proof; the tests drive that read
+        # directly. Default: nothing is proved by looking, so the route mocks
+        # above decide what happens.
+        instance._selection_proves_lane = Mock(return_value=None)
         return instance
 
     def test_an_open_lane_is_re_anchored_without_a_click(self):
@@ -125,10 +132,13 @@ class ReloadReopenTests(unittest.TestCase):
         steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
         self.assertIn("prepare-reload-already-open", steps)
 
-    def test_a_lane_that_is_not_open_is_still_navigated(self):
+    def test_a_lane_that_is_not_open_is_rebound_from_a_proving_route(self):
         instance = self._dispatch(open_tab=False, session_list=True)
+        instance._selection_proves_lane = Mock(side_effect=[None, "selection"])
         self.assertTrue(instance.reestablish_if_reloaded("prepare"))
         instance.navigate_by_session_list.assert_called_once()
+        steps = [call.kwargs.get("step_id") for call in instance.audit.append.call_args_list]
+        self.assertIn("prepare-rebind-session-list", steps)
 
     def test_a_lane_that_cannot_be_re_opened_still_refuses_by_name(self):
         """No bypass: the raise survives for the case it was written for."""
@@ -137,8 +147,8 @@ class ReloadReopenTests(unittest.TestCase):
             instance.reestablish_if_reloaded("prepare")
         self.assertEqual(
             str(raised.exception),
-            "prepare: the app reloaded and 'Lane 1' could not be re-opened "
-            "from the project session list")
+            "prepare: the app reloaded and 'Lane 1' could not be re-bound from its own "
+            "evidence (unique prefix, search panel, session list, lane markers, pinned route)")
 
 
 if __name__ == "__main__":

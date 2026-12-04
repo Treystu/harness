@@ -976,27 +976,61 @@ async function renderDriver(root) {
   // Laptop Driver Watch operator control card (GitHub oversight dispatch)
   const watchPill = $("span", { id: "driver-watch-pill", class: "driver-status-pill pill-warn" }, "checking...");
   const watchMeta = $("p", { id: "driver-watch-meta", class: "muted small", style: "margin: 0.4rem 0;" }, "Loading laptop watch state...");
+  const watchDetail = $("p", { id: "driver-watch-detail", class: "small", role: "status", "aria-live": "polite" });
+  const watchError = $("p", { id: "driver-watch-error", class: "small", role: "alert" });
+  const watchLog = $("pre", { id: "driver-watch-log", class: "muted small" });
   const watchCard = $("section", { id: "driver-watch-card", class: "pane-section" },
     $("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:0.6rem; flex-wrap:wrap;" },
       $("h3", { style: "margin:0;" }, "Laptop Driver Watch"), watchPill),
-    watchMeta);
+    watchMeta, watchDetail, watchError);
   const paintWatch = (data) => {
     const st = data.state || "unknown";
     const ok = st === "running" || st === "idle_watching";
     watchPill.className = `driver-status-pill ${ok ? "pill-good" : "pill-warn"}`;
     watchPill.textContent = st;
-    watchMeta.textContent = `task=${data.task_state || "n/a"} | popup=${data.legacy_popup_state || "n/a"} | last=${data.last_run || "none"} | sha=${(data.head_sha || "").slice(0, 8) || "none"}`;
+    const liveness = data.tick_alive === true ? "live" : data.tick_alive === false ? "gone" : "unknown";
+    watchMeta.textContent = `task=${data.task_state || "n/a"} | popup=${data.legacy_popup_state || "n/a"} | unified=${Boolean(data.watcher_unified)} | paused=${Boolean(data.paused)} | stop authority=${data.stop_authority || "unknown"} | tick=${data.pid ?? "none"} (${liveness}) | last=${data.last_run || "none"} | sha=${(data.head_sha || "").slice(0, 8) || "none"}`;
+    watchLog.textContent = (data.log_tail || []).join("\n");
+    watchDetail.textContent = [data.status_detail, data.child_kill_refusal,
+      data.last_error, data.runtime_detail].filter(Boolean).join(" | ");
   };
-  const refreshWatch = async () => paintWatch(await api("/api/driver/watch/status"));
-  const sendWatch = async (action) => paintWatch(await postJson("/api/driver/watch/control", { action }));
+  let watchSequence = 0;
+  let watchPending = 0;
+  const watchButtons = [];
+  const requestWatch = async (action) => {
+    const sequence = ++watchSequence;
+    watchPending += 1;
+    // Stop remains available while a start/resume request is pending.
+    for (const button of watchButtons) button.disabled = button.id !== "btn-watch-stop";
+    watchError.textContent = "";
+    watchDetail.textContent = action ? `Requesting ${action}...` : "Refreshing watch status...";
+    try {
+      const data = action
+        ? await postJson("/api/driver/watch/control", { action })
+        : await api("/api/driver/watch/status");
+      if (sequence === watchSequence) paintWatch(data);
+    } catch (error) {
+      if (sequence === watchSequence) {
+        watchError.textContent = `Watch ${action || "status"} failed: ${error.message}`;
+        watchDetail.textContent = "Refresh to check the current watch state.";
+      }
+    } finally {
+      watchPending -= 1;
+      if (!watchPending) for (const button of watchButtons) button.disabled = false;
+    }
+  };
+  const refreshWatch = () => requestWatch();
+  const sendWatch = (action) => requestWatch(action);
   watchCard.append($("div", { style: "display:flex; gap:0.5rem; flex-wrap:wrap; margin-top:0.4rem;" },
     $("button", { id: "btn-watch-start", class: "pane-fetch", type: "button", onclick: () => sendWatch("start") }, "Start"),
     $("button", { id: "btn-watch-pause", class: "pane-fetch", type: "button", onclick: () => sendWatch("pause") }, "Pause"),
     $("button", { id: "btn-watch-resume", class: "pane-fetch", type: "button", onclick: () => sendWatch("resume") }, "Resume"),
     $("button", { id: "btn-watch-stop", class: "pane-fetch", type: "button", onclick: () => sendWatch("stop") }, "Stop"),
     $("button", { id: "btn-watch-refresh", class: "pane-fetch", type: "button", onclick: refreshWatch }, "Refresh")));
+  watchButtons.push(...watchCard.querySelectorAll("button"));
+  watchCard.append(watchLog);
   root.append(watchCard);
-  refreshWatch().catch((e) => { watchMeta.textContent = `Watch status error: ${e.message}`; });
+  refreshWatch();
 
   // Section 2: Unified Multi-Step Request Driver
   const driveSec = $("section", { class: "pane-section" }, $("h3", {}, "Jev Driver — Multi-Step Request Engine"));

@@ -264,8 +264,8 @@ class FreebuffNavigationTests(unittest.TestCase):
         """R1: the two-minute watch console must not park a valid send."""
         activate = Mock(return_value=True)
         dispatch = foreground_shim(111, [222, 111], transient=True)
-        with patch("scripts.windows_freebuff_dispatch.activate_exact", activate), \
-             patch("scripts.windows_freebuff_dispatch.time.sleep", Mock()):
+        with patch.dict(Dispatch.require_foreground.__globals__, {"activate_exact": activate}), \
+             patch("time.sleep", Mock()):
             self.assertEqual(dispatch.require_foreground(), 111)
         activate.assert_called_once()
         self.assertTrue(any(
@@ -765,6 +765,8 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
         dispatch.scroll_by = Mock(return_value=False)
         dispatch.click_exact_row = Mock()
+        # The band and posted-title readings are independent proofs (#978).
+        dispatch.open_tab_matches = Mock(return_value=False)
         dispatch.walk_session_list = Mock(
             side_effect=AssertionError("the archived-tail walk must not run"))
         return dispatch
@@ -1556,8 +1558,8 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         dispatch.frame = Mock(return_value=frame)
         dispatch.stop_visible = Mock(return_value=True)
         dispatch.act = Mock()
-        with patch("scripts.windows_freebuff_dispatch.resume_staged_session",
-                   return_value="resumed") as resume:
+        resume = Mock(return_value="resumed")
+        with patch.dict(Dispatch.prepare_draft.__globals__, {"resume_staged_session": resume}):
             dispatch.prepare_draft()
         resume.assert_called_once()
         self.assertEqual(dispatch.resume_outcome, "resumed")
@@ -2813,3 +2815,94 @@ class Item12SendReceiptTests(unittest.TestCase):
                 record = dispatch.record_send_receipt("send")
             self.assertEqual(record["pin"], "")
             self.assertTrue((Path(tmp) / f"send-receipt-{self.THREAD}.json").is_file())
+
+
+class RebindAfterReloadTests(unittest.TestCase):
+    """The prepare re-bind cure: one failed click is never a verdict."""
+
+    def dispatch(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.audit = Mock()
+        dispatch.label = "Lane 1"
+        dispatch.thread = "315608d2"
+        dispatch.project = "Harness"
+        dispatch.allow_navigation = False
+        dispatch.recovering = False
+        return dispatch
+
+    def test_an_already_proved_selection_needs_no_navigation(self):
+        dispatch = self.dispatch()
+        dispatch._selection_proves_lane = Mock(return_value="open-tab")
+        dispatch.navigate_by_unique_prefix = Mock(return_value=True)
+        self.assertEqual(dispatch.rebind_lane("prepare"), "already-selected")
+        dispatch.navigate_by_unique_prefix.assert_not_called()
+
+    def test_a_click_that_does_not_prove_the_lane_moves_to_the_next_route(self):
+        dispatch = self.dispatch()
+        # First read: nothing selected. After the prefix click: still not this
+        # lane. After the panel click: the exact selection proves it.
+        dispatch._selection_proves_lane = Mock(side_effect=[None, None, "selection"])
+        dispatch.navigate_by_unique_prefix = Mock(return_value=True)
+        dispatch.navigate_by_panel_exact = Mock(return_value=True)
+        dispatch.navigate_by_session_list = Mock(return_value=True)
+        self.assertEqual(dispatch.rebind_lane("prepare"), "panel-exact")
+        dispatch.navigate_by_unique_prefix.assert_called_once()
+        dispatch.navigate_by_panel_exact.assert_called_once()
+        dispatch.navigate_by_session_list.assert_not_called()
+        reasons = [call.kwargs.get("reason") for call in dispatch.audit.append.call_args_list]
+        self.assertTrue(any("trying the next evidence route" in str(reason)
+                            for reason in reasons))
+
+    def test_the_lanes_own_content_markers_bind_it_when_names_fail(self):
+        dispatch = self.dispatch()
+        dispatch._selection_proves_lane = Mock(side_effect=[None, "selection"])
+        dispatch.navigate_by_unique_prefix = Mock(return_value=False)
+        dispatch.navigate_by_panel_exact = Mock(return_value=False)
+        dispatch.navigate_by_session_list = Mock(return_value=False)
+        dispatch.identify_by_content = Mock(return_value=True)
+        dispatch.identify_by_route = Mock(return_value=True)
+        self.assertEqual(dispatch.rebind_lane("prepare"), "content-markers")
+        dispatch.identify_by_route.assert_not_called()
+
+    def test_a_route_that_raises_is_recorded_and_the_next_route_runs(self):
+        dispatch = self.dispatch()
+        dispatch._selection_proves_lane = Mock(side_effect=[None, "route"])
+        dispatch.navigate_by_unique_prefix = Mock(side_effect=RuntimeError("no search field"))
+        dispatch.navigate_by_panel_exact = Mock(return_value=True)
+        self.assertEqual(dispatch.rebind_lane("prepare"), "panel-exact")
+        steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("prepare-rebind-unique-prefix", steps)
+
+    def test_no_route_that_proves_the_lane_is_one_named_refusal(self):
+        dispatch = self.dispatch()
+        dispatch._selection_proves_lane = Mock(return_value=None)
+        for name in ("navigate_by_unique_prefix", "navigate_by_panel_exact",
+                     "navigate_by_session_list", "identify_by_content", "identify_by_route"):
+            setattr(dispatch, name, Mock(return_value=True))
+        self.assertIsNone(dispatch.rebind_lane("prepare"))
+
+    def test_reestablish_rebinds_a_reload_instead_of_parking_it(self):
+        dispatch = self.dispatch()
+        dispatch.reloaded = Mock(return_value=True)
+        dispatch.frame = Mock(return_value=Mock())
+        dispatch.open_tab_matches = Mock(return_value=False)
+        dispatch.stable_window = Mock()
+        dispatch.rebind_lane = Mock(return_value="pinned-route")
+        dispatch.settle_view = Mock()
+        dispatch.prepare_draft = Mock()
+        self.assertTrue(dispatch.reestablish_if_reloaded("prepare"))
+        dispatch.prepare_draft.assert_called_once()
+        self.assertFalse(dispatch.recovering)
+        dispatch.audit.append.assert_any_call(
+            "verification", step_id="prepare-reopened", label="Lane 1",
+            evidence="pinned-route")
+
+    def test_reestablish_names_the_evidence_routes_when_no_route_can_rebind(self):
+        dispatch = self.dispatch()
+        dispatch.reloaded = Mock(return_value=True)
+        dispatch.frame = Mock(return_value=Mock())
+        dispatch.open_tab_matches = Mock(return_value=False)
+        dispatch.stable_window = Mock()
+        dispatch.rebind_lane = Mock(return_value=None)
+        with self.assertRaisesRegex(RuntimeError, "re-bound from its own evidence"):
+            dispatch.reestablish_if_reloaded("prepare")

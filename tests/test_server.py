@@ -1591,7 +1591,8 @@ class DesktopFallbackTests(unittest.TestCase):
             ui_mod.main([])
 
         save_handoff.assert_called_once_with(
-            url="http://127.0.0.1:4242/", token="owner")
+            url="http://127.0.0.1:4242/", token="owner",
+            identity=httpd.watch_identity)
         server_thread.start.assert_called_once()
         open_window.assert_called_once_with("http://127.0.0.1:4242/", "owner")
 
