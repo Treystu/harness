@@ -113,6 +113,26 @@ class ServeMainTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, 1)
         load_token.assert_not_called()
 
+    def test_recovery_shortcut_write_failure_closes_server_and_releases_lock(self):
+        fake_server = mock.Mock()
+        fake_server.server_address = ("127.0.0.1", 8765)
+        fake_server.watch_identity = {"instance": "fixture"}
+        stderr = io.StringIO()
+        with (mock.patch.object(ui_server, "make_server", return_value=fake_server),
+              mock.patch.object(ui_server, "acquire_gui_instance_lock", return_value=88),
+              mock.patch.object(ui_server, "release_gui_instance_lock") as release,
+              mock.patch.object(ui_server, "load_or_create_ui_token", return_value="owner-token"),
+              mock.patch.object(ui_server, "write_ui_handoff",
+                                side_effect=OSError("read-only handoff")),
+              mock.patch("sys.stderr", stderr)):
+            with self.assertRaises(SystemExit) as exc:
+                ui_server.main([])
+        self.assertEqual(exc.exception.code, 1)
+        fake_server.ui.uninstall_event_sink.assert_called_once()
+        fake_server.server_close.assert_called_once()
+        release.assert_called_once_with(88)
+        self.assertIn("Cannot save the user recovery shortcut", stderr.getvalue())
+
 
 class GuiInstanceLockTests(unittest.TestCase):
     def test_override_and_contention_are_reported(self):

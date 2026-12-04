@@ -163,6 +163,10 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             laptop_driver_ctl._disable_legacy_popup_task()
         run_ps.assert_called_once()
         self.assertIn(laptop_driver_ctl.LEGACY_POPUP_TASK_NAME, run_ps.call_args.args[0])
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=False), \
+                patch.object(laptop_driver_ctl, "_run_ps") as run_ps:
+            laptop_driver_ctl._disable_legacy_popup_task()
+        run_ps.assert_not_called()
 
     def test_refresh_keeps_a_stopped_watch_pending_until_its_child_exits(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
@@ -230,6 +234,12 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             unknown = laptop_driver_ctl.driver_watch_status()
         self.assertEqual(unknown["state"], "stop-unverified")
         self.assertEqual(unknown["status_detail"], "identity unavailable")
+        with patch.object(laptop_driver_ctl.driver_process, "watch_lifetime_status",
+                          return_value={"verified": True, "active_processes": [],
+                                        "detail": "job is empty"}):
+            stopped = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stopped["state"], "stopped")
+        self.assertEqual(stopped["status_detail"], "job is empty")
 
     def test_unverified_legacy_stop_proofs_are_named(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
@@ -264,6 +274,35 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             unproven = laptop_driver_ctl.driver_watch_status()
         self.assertEqual(unproven["state"], "stop-unverified")
         self.assertIn("without proof of complete process-tree exit", unproven["status_detail"])
+
+    def test_windows_idle_legacy_tick_without_lifetime_proof_is_unverified(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        (self.watch_dir / "status.json").write_text(json.dumps({
+            "state": "idle_watching", "pid": 123}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl.osal, "IS_WINDOWS", True), \
+                patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=False):
+            status = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(status["state"], "stop-unverified")
+        self.assertIn("legacy tick has no proof", status["status_detail"])
+
+    def test_task_probe_error_is_named_and_successful_inventory_is_attested(self):
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
+        with patch.object(laptop_driver_ctl, "_task_state", side_effect=HarnessError("probe unavailable")):
+            unavailable = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(unavailable["task_state"], "unavailable")
+        self.assertEqual(unavailable["legacy_popup_state"], "unavailable")
+
+        with patch.object(laptop_driver_ctl, "_scheduler_enabled", return_value=True), \
+                patch.object(laptop_driver_ctl, "_task_state", return_value="disabled"), \
+                patch.object(laptop_driver_ctl.watch_readiness, "read_task_inventory", return_value=[]), \
+                patch.object(laptop_driver_ctl.watch_readiness, "watch_tasks", return_value=[]):
+            attested = laptop_driver_ctl.driver_watch_status()
+        self.assertTrue(attested["task_inventory_checked"])
+        self.assertEqual(attested["watch_tasks"], [])
 
     def test_unreadable_control_file_and_invalid_action_fail_closed(self):
         self.watch_dir.mkdir(parents=True, exist_ok=True)
