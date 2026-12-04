@@ -1,6 +1,7 @@
 """Tests for the FreeBuff watch, runner, and SCM project census."""
 
 from datetime import datetime, timedelta, timezone
+import contextlib
 import hashlib
 import json
 import os
@@ -1105,6 +1106,103 @@ class FreebuffWatchTests(unittest.TestCase):
                               "result-dyn-7145072019-30cf9748.json"])
             self.assertEqual(write.call_args_list[0].args[1]["state"], "superseded")
             self.assertEqual(execute.call_args.args[2]["dispatch"], 7145072019)
+
+    def test_a_deferred_duty_yields_to_a_fresh_one_and_filing_order_holds(self):
+        """A13: one recycling deferral cannot starve the queue filed behind it.
+
+        The A13 filing's cycle evidence: two SCMessenger duties deferred every
+        cycle and re-took their filing-order priority, and the two Desktop
+        duties filed after them sat unclaimed for 34 minutes. A duty that has
+        deferred moves behind every duty that has not; the queue's own order is
+        untouched inside both classes.
+        """
+        comments = [{"id": 100}, {"id": 200}, {"id": 300}]
+        parsed_by_id = {100: {"comment_id": 100}, 200: {"comment_id": 200},
+                        300: {"comment_id": 300}}
+        self.assertEqual([c["id"] for c in watch.claim_order(
+            comments, parsed_by_id, {"100", "300"})], [200, 100, 300])
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "harness-freebuff-runner"
+            state_dir.mkdir()
+            watch.record_duty_deferral(state_dir, "dyn-7305558847-918dad1a",
+                                       7305558847, "918dad1a", "lane busy")
+            self.assertEqual(watch.deferred_duty_dispatches(state_dir),
+                             {"7305558847"})
+            watch.clear_duty_deferral(state_dir, "dyn-7305558847-918dad1a")
+            self.assertEqual(watch.deferred_duty_dispatches(state_dir), set())
+
+    def test_a_deferring_duty_does_not_starve_a_fresh_restart_behind_it(self):
+        """A13 acceptance: a deferring duty and a fresh duty in one queue.
+
+        The older launch duty answers "deferred" at its own deliver window
+        (its lane is busy) while the newer restart's lane is free. On the next
+        sweep the deferring duty yields and the fresh duty is claimed in that
+        same cycle. The mid-turn probe is False throughout, so the only thing
+        moving the claim to the fresh duty is the fairness rule.
+        """
+        now = datetime(2026, 12, 3, 23, 40, tzinfo=timezone.utc)
+        older = {
+            "id": 7305558847, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-12-03T17:51:00Z",
+            "body": ("DISPATCH ID: LAUNCH-TEST-A13 (deferring duty)\n"
+                     "INSTRUCTION: deliver to Lane 1 (lane-1.md), verbatim and in full:\n"
+                     "```\nrun the full burndown pass\n```\n"),
+        }
+        fresh = {
+            "id": 7307000001, "user": {"id": watch.OWNER_ID},
+            "created_at": "2026-12-03T22:51:00Z",
+            "body": ("RESTART DISPATCH — Lane 2, episode L2-STOP-7\n"
+                     'Runner action requested: restart with "continue in full".\n'),
+        }
+        pin = {"head_sha": "821fef2feb14b2a342aca76c53f84cd8da5d5790",
+               "verified": True, "reason": ""}
+        calls = []
+
+        def fake_execute(out, item, mission, digest, phases, outcome=None):
+            calls.append(mission["dispatch"])
+            outcome["state"] = ("deferred: lane busy: the lane is in a turn"
+                                if mission["dispatch"] == 7305558847
+                                else "verified running")
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, watch.THREAD, "9ecc3453")
+            state_dir = Path(tmp) / "harness-freebuff-runner"
+            state_dir.mkdir(exist_ok=True)
+            execute = Mock(side_effect=fake_execute)
+            patches = (
+                patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                          "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}),
+                patch.object(watch, "api", return_value=[older, fresh]),
+                patch.object(watch, "guard_approval", Mock()),
+                patch.object(watch, "desktop_idle", lambda: True),
+                patch.object(watch, "lane_in_turn", lambda: False),
+                patch.object(watch, "foreground_blocker", return_value=None),
+                patch.object(watch, "checkpoint", Mock()),
+                patch.object(watch, "issue_comment", Mock(return_value=None)),
+                patch.object(watch, "advance_cursor", Mock()),
+                patch.object(watch, "bind_duty_session", Mock(return_value=("", ""))),
+                patch.object(watch, "read_checkpoint",
+                             lambda name: {"dispatch": 7305558847, "pin": pin}),
+                patch.object(watch.claim_receipt, "receipt",
+                             lambda *a, **k: {"dispatch": a[0], "pin": pin}),
+                patch.object(watch.claim_receipt, "pin_of", lambda home: pin),
+                runtime_present(),
+                patch.object(watch, "execute", execute),
+            )
+            with contextlib.ExitStack() as stack:
+                for entry in patches:
+                    stack.enter_context(entry)
+                # Sweep 1: the older duty runs and answers "deferred".
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+                self.assertEqual(calls, [7305558847])
+                self.assertEqual(watch.deferred_duty_dispatches(state_dir),
+                                 {"7305558847"})
+                # Sweep 2: the fresh restart claims in the same cycle although
+                # it is filed later, and the deferring duty keeps its mark.
+                self.assertTrue(watch.poll_dynamic_dispatches(set(), now=now))
+            self.assertEqual(calls, [7305558847, 7307000001])
+            self.assertIn("7305558847", watch.deferred_duty_dispatches(state_dir))
 
     def test_poll_reports_a_dispatch_it_cannot_parse_instead_of_nothing_to_claim(self):
         now = datetime(2026, 11, 24, 23, 0, tzinfo=timezone.utc)
