@@ -765,7 +765,8 @@ class SelectBindsVisibleLaneTests(unittest.TestCase):
         dispatch.scroll_sidebar_to_top = Mock(return_value=frame)
         dispatch.scroll_by = Mock(return_value=False)
         dispatch.click_exact_row = Mock()
-        # The band and posted-title readings are independent proofs (#978).
+        # These rows test the band reading; the open-title proof that now backs
+        # it up is a separate reading and is answered here, not left to capture.
         dispatch.open_tab_matches = Mock(return_value=False)
         dispatch.walk_session_list = Mock(
             side_effect=AssertionError("the archived-tail walk must not run"))

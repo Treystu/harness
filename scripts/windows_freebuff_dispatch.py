@@ -3486,12 +3486,18 @@ class Dispatch:
             evidence = self.rebind_lane(step)
         finally:
             self.allow_navigation = allowed
-        if evidence is None:
-            raise RuntimeError(
-                f"{step}: the app reloaded and {self.label!r} could not be re-bound from its own "
-                "evidence (unique prefix, search panel, session list, lane markers, pinned route)")
-        self.audit.append("verification", step_id=f"{step}-reopened", label=self.label,
-                          evidence=evidence)
+        if not opened and self.open_tab_matches(f"{step}-reload-tab-after-pick"):
+            # The picker could not prove its click, but the app is showing this
+            # lane: re-establishing it is done. Refusing here is what parked
+            # every reload on a lane that was already open (measured 2026-12-03).
+            self.audit.append("verification", step_id=f"{step}-reload-open-after-pick",
+                              label=self.label,
+                              source="the open session title; the picker could not prove its click")
+            opened = True
+        if not opened:
+            raise RuntimeError(f"{step}: the app reloaded and {self.label!r} could not be re-opened "
+                               "from the project session list")
+        self.audit.append("verification", step_id=f"{step}-reopened", label=self.label)
         self.settle_view(f"{step}-reopened-settle", seconds=25)
         self.recovering = True
         try:
