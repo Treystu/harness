@@ -3304,6 +3304,58 @@ class LaunchClaimTests(unittest.TestCase):
         self.assertEqual(mission["launch"]["model"], "Muse Spark 1.3 High")
         self.assertEqual(mission["prompt_sha256"], "deadbeef")
 
+    def test_a_complete_launch_mission_carries_the_claim_pin(self):
+        # A11 (measured 2026-12-04): the claim receipt stamped the pin but the
+        # mission omitted it, so the runner refused its own launch as
+        # ``claim-receipt-unstamped``. One pin now flows claim -> mission.
+        prompt = {"lane": "Lane 7", "slug": "lane-7", "file": "lane-7.md",
+                  "text": "continue in full", "sha256": "deadbeef"}
+        pin = {"head_sha": "a" * 40, "runtime_home": "/pinned", "verified": True,
+               "reason": ""}
+        stamped = {"dispatch": 991001, "thread": self.UUID, "sha256": "digest",
+                   "pin": pin, "at": "2026-12-04T00:00:00Z"}
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve", return_value=prompt), \
+                patch.object(watch.claim_receipt, "receipt", return_value=stamped), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment"), \
+                patch.object(watch, "execute", return_value=False) as execute:
+            ran = watch._claim_launch(self._parsed(comment_id=991002), set(), self.state_dir)
+        self.assertTrue(ran)
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["pin"], pin)
+        # The runner's gate accepts exactly what the claim stamped.
+        ok, reason, _ = watch.claim_receipt.verify(
+            {"pin": mission["pin"]}, {"head_sha": "a" * 40, "verified": True})
+        self.assertTrue(ok, reason)
+
+    def test_a_launch_whose_receipt_is_unstamped_hands_the_runner_no_pin(self):
+        # The omission must not be "fixed" by inventing a stamp: an unproven
+        # receipt reaches the runner as an unstamped mission and is refused there.
+        prompt = {"lane": "Lane 7", "slug": "lane-7", "file": "lane-7.md",
+                  "text": "continue in full", "sha256": "deadbeef"}
+        with patch.object(watch, "runtime_root", return_value=Path("/pinned")), \
+                patch.object(watch.standing_prompts, "resolve", return_value=prompt), \
+                patch.object(watch.claim_receipt, "receipt",
+                             return_value={"dispatch": 991001, "thread": self.UUID,
+                                           "sha256": "digest"}), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "issue_comment"), \
+                patch.object(watch, "execute", return_value=False) as execute:
+            ran = watch._claim_launch(self._parsed(comment_id=991003), set(), self.state_dir)
+        self.assertTrue(ran)
+        mission = execute.call_args.args[2]
+        self.assertEqual(mission["pin"], {})
+        ok, reason, _ = watch.claim_receipt.gate(mission["pin"])
+        self.assertFalse(ok)
+        self.assertEqual(reason, watch.claim_receipt.UNSTAMPED)
+
 
 class SupersessionSweepTests(unittest.TestCase):
     """G5: the sweep dispositions in one filing per tick, not one per dispatch.
@@ -4143,10 +4195,41 @@ class InterlockReleaseTests(unittest.TestCase):
                  "interlock-released-liveness-20261202-090152-0d7e2f37.json"}
         self.assertEqual(watch.unreleased_interlocks(known), [])
 
-    def test_the_desktop_interlock_is_not_judged_by_the_pair_rule(self):
-        # desktop-interlock.json answers only to interlock-released-7111294374.json
-        # (its own rule in main), so the pair rule must leave it alone.
-        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}), [])
+    def test_the_desktop_interlock_answers_to_its_one_release_name(self):
+        # 2026-12-04: the tick checked the literal interlock-released-7111294374
+        # while the release verb derived interlock-released-desktop, so a release
+        # written once was invisible to the reader - two homes for one record.
+        # The reader now judges it by the same single mapping the verb writes.
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
+        self.assertEqual(watch.unreleased_interlocks(
+            {"desktop-interlock.json", "interlock-released-7111294374.json"}), [])
+
+    def test_the_release_verb_writes_what_every_consumer_reads(self):
+        # Fixture for the single home: a release written once by the verb clears
+        # the record for the reader, the refusal detail and the tick's gate.
+        written = []
+        known = {"desktop-interlock.json"}
+        detail = watch.interlock_refusal_detail(watch.unreleased_interlocks(known))
+        self.assertIn("interlock-released-7111294374.json", detail)
+        with patch.object(watch, "_ledger_names", lambda: sorted(known)), \
+                patch.object(watch, "checkpoint",
+                             lambda name, event: (written.append(name), known.add(name))):
+            release = watch.release_interlock("desktop-interlock.json", "termination verified")
+        self.assertEqual(release, "interlock-released-7111294374.json")
+        self.assertEqual(written, ["interlock-released-7111294374.json"])
+        self.assertEqual(watch.unreleased_interlocks(known), [])
+
+    def test_a_driver_watch_release_is_a_pointer_not_a_release(self):
+        # The external release tool wrote its record outside the ledger, where no
+        # consumer reads it. It is named as a pointer, never counted as a release.
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(directory, ignore_errors=True))
+        (directory / "interlock-released-dyn-7388911906-2ae32937.json").write_text("{}")
+        self.assertEqual(watch.local_interlock_releases(directory),
+                         ["interlock-released-dyn-7388911906-2ae32937.json"])
+        self.assertEqual(watch.unreleased_interlocks({"desktop-interlock.json"}),
+                         ["desktop-interlock.json"])
 
     def test_release_writes_the_matching_checkpoint(self):
         written = []
