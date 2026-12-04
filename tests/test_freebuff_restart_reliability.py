@@ -437,12 +437,12 @@ class DutyHoldTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "session-registry.json"
             path.with_suffix(".jsonl").write_text(
-                json.dumps({"lane": "315608d2", "uuid": "315608d2-1531-456b-918a-f7e97db56496",
+                json.dumps({"lane": "30cf9748", "uuid": "30cf9748-cf02-4a43-8639-76d5d4d02d3e",
                             "source": "local-storage-first-binding", "recorded_at":
                             "2026-11-29T17:46:41Z"}) + "\n", encoding="utf-8")
             with patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(path)}):
-                record = watch.session_of_record("315608d2")
-            self.assertEqual(record["uuid"], "315608d2-1531-456b-918a-f7e97db56496")
+                record = watch.session_of_record("30cf9748")
+            self.assertEqual(record["uuid"], "30cf9748-cf02-4a43-8639-76d5d4d02d3e")
 
 
 class DischargedPendingTests(unittest.TestCase):
@@ -560,6 +560,36 @@ class SessionOfRecordTests(unittest.TestCase):
 
     def _registry(self, folder):
         return patch.dict(os.environ, {"HARNESS_SESSION_REGISTRY": str(Path(folder) / "reg.json")})
+
+    def test_a_retired_session_is_refused_at_bind_time(self):
+        """A7: the app's store still reports the retired session after a rebind.
+
+        The registry alone would re-adopt it - the on-disk record for Lane 1
+        still named 315608d2 when the row moved to 30cf9748 - so the bind asks
+        the retirement table before any branch writes and refuses on either
+        piece of evidence.
+        """
+        retired = "315608d2-1531-456b-918a-f7e97db56496"
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"), \
+                patch.object(watch, "lookup_local_session_uuid", return_value=retired):
+            bound, detail = watch.bind_duty_session("30cf9748", dispatch=7)
+            self.assertEqual(bound, "")
+            self.assertIn("retired session 315608d2", detail)
+            self.assertIn("30cf9748", detail)
+            # A refused id is not a binding: nothing was recorded.
+            self.assertEqual(watch.session_of_record("30cf9748"), {})
+
+    def test_a_retired_session_of_record_is_refused_when_storage_is_unreadable(self):
+        retired = "315608d2-1531-456b-918a-f7e97db56496"
+        with tempfile.TemporaryDirectory() as folder, self._registry(folder), \
+                patch.object(watch, "checkpoint"):
+            (Path(folder) / "reg.json").write_text(
+                json.dumps({"30cf9748": {"uuid": retired}}), encoding="utf-8")
+            with patch.object(watch, "lookup_local_session_uuid", return_value=None):
+                bound, detail = watch.bind_duty_session("30cf9748", dispatch=7)
+            self.assertEqual(bound, "")
+            self.assertIn("retired session 315608d2", detail)
 
     def test_the_first_binding_is_recorded_from_local_evidence(self):
         with tempfile.TemporaryDirectory() as folder, self._registry(folder), \

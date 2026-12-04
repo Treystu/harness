@@ -29,6 +29,7 @@ from . import standing_prompts
 from .lane_manifest import (
     LaneIdentityError, lane_aliases as _lane_aliases, registry_stems as _registry_stems,
     registry_stem_for as _registry_stem_for, resolve as resolve_lane,
+    retired_session,
 )
 from .windows_freebuff_dispatch import (
     BURN_SESSIONS, CONTINUATION, DISK_THREAD, SCM_THREAD, SESSIONS, THREAD, VISION_THREAD,
@@ -2546,9 +2547,21 @@ def bind_duty_session(lane, *, dispatch=None):
     no session of record could be verified, or the lane's evidence shows the
     session rotated away from the recorded one, which is exactly the condition
     that let v2 be typed into a retired session.
+
+    The retirement refusal is enforced here rather than trusted to the
+    evidence, because the evidence is what goes stale: a registry entry that
+    survived a rebind still names the retired session, and the app's own store
+    still reports it until the lane rotates. Either way the duty holds and says
+    which session it refused - and the refusal comes before any branch writes,
+    so a retired id is never recorded as a binding.
     """
     live = lookup_local_session_uuid(lane) or ""
     recorded = (session_of_record(lane) or {}).get("uuid") or ""
+    for candidate in (live, recorded):
+        replacement = retired_session(candidate)
+        if replacement:
+            return "", (f"the evidence points at the retired session {candidate[:8]}; "
+                         f"the duty holds until the lane is bound to {replacement[:8]}")
     if live and recorded and live != recorded:
         record_session_of_record(lane, live, source="local-storage-rotation", dispatch=dispatch)
         return "", ("the lane's session of record rotated "
