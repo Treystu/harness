@@ -2776,6 +2776,8 @@ def record_duty_deferral(state_dir, item, cid, thread, reason):
         prior = json.loads((state_dir / name).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         prior = {}
+    if not isinstance(prior, dict):
+        prior = {}
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
