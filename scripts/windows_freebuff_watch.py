@@ -3163,6 +3163,11 @@ def _claim_launch(parsed, known, state_dir):
         "text": prompt["text"],
         "prompt_file": prompt["file"],
         "prompt_sha256": prompt["sha256"],
+        # A11: the claim receipt stamped the pin above, and the runner gates on
+        # the mission's stamp. Carrying it here makes claim, mission and receipt
+        # one pin, so a launch is never refused as unstamped after its receipt
+        # proved it - nor accepted blind if the home moved under the claim.
+        "pin": launch_claim.get("pin") or {},
         "launch": {"project": project, "title": parsed["title"],
                    "thread_uuid": parsed["thread"], "model": parsed["model"],
                    "lane": parsed["lane"]},
