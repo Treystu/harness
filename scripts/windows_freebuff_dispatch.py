@@ -234,6 +234,7 @@ SESSIONS = _sessions()
 # is not in the same frame is refused rather than guessed.
 PROJECT_OF = _project_of()
 PROJECT_HEADINGS = ("GitHub", "harness CLOUD", "Harness", "SCMessenger",
+                    "SCMessenger CLOUD",
                     "DriverUnificationVerification",
                     "Kalshi-Trader", "BigEnergyCo CLOUD", "BigEnergyCo",
                     "Agensi Skills Local", "agensi-skills", "civicscope(cloud)")
@@ -3067,7 +3068,11 @@ class Dispatch:
         """
         found, heading = [], None
         for row in rows:
-            if cls.project_of_row(rows, row) != project:
+            # A row is in the lane's project when its heading is that project or
+            # the app's own CLOUD/LOCAL variant of it (measured 2026-12-04: the
+            # SCMessenger heading reads "SCMessenger CLOUD", so a strict compare
+            # left every row under it unbound and the lane invisible).
+            if not cls._in_project(cls.project_of_row(rows, row), project):
                 continue
             if not cls.row_matches(row["text"], label):
                 continue
@@ -3352,7 +3357,7 @@ class Dispatch:
         exacts = [candidate for candidate in rows
                   if (self.exact_session_title(candidate["text"], self.session_name)
                       or self.clipped_row(candidate["text"], self.session_name))
-                  and self.project_of_row(rows, candidate) == self.project]
+                  and self._in_project(self.project_of_row(rows, candidate), self.project)]
         # Keep the census that decided this proof: a parked deliver phase
         # leaves no audit file, so the receipt's detail is the only channel
         # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
@@ -4049,6 +4054,11 @@ class Dispatch:
         return found
 
     @staticmethod
+    def _in_project(heading, project):
+        """Is this row's heading this lane's project, or its CLOUD/LOCAL twin?"""
+        return heading == project or Dispatch._same_project_family(heading, project)
+
+    @staticmethod
     def _same_project_family(heading, project):
         """The app keeps a CLOUD and a LOCAL of one project under two headings.
 
@@ -4572,7 +4582,8 @@ class Dispatch:
                               rows=[row["text"] for row in found][:6])
             return False
         heading = next((row for row in rows
-                        if self.heading_name(row["text"]) == self.project), None)
+                        if self._in_project(self.heading_name(row["text"]),
+                                            self.project)), None)
         if heading is None:
             return None
         # The lane's project is on screen but collapsed: open it once, re-census,
