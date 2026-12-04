@@ -1163,6 +1163,28 @@ class LiveComposerAnchorTests(unittest.TestCase):
         self.assertEqual(reading["band_source"], "card-interior")
         self.assertEqual(reading["locate_error"], "")
 
+    def test_the_card_interior_holds_on_the_calibrated_layout(self):
+        """The layout the stored rectangles were measured on, with the ad drawn.
+
+        1800x1131: the card at 640-1251 with its own top at 937, and the
+        Sponsored card on the page above it. The band must be inside the card
+        and outside the ad, which is the property the stored rectangle could
+        not hold on a layout it was not measured on.
+        """
+        image = Image.new("RGB", (1800, 1131), (250, 236, 231))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((700, 870, 1180, 900), outline=(214, 214, 214))
+        draw.rectangle((640, 937, 1251, 1110), fill=(255, 255, 255))
+        instance = self._empty_instance(image)
+        band, source, attributed = instance.locate_input_band(image)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        self.assertGreaterEqual(band[1], 937)
+        self.assertGreater(band[1], AD_ROW[3])
+        self.assertLessEqual(band[2], 1251)
+        self.assertLess(band[3], round(1131 * dispatch.CARD_FURNITURE_RATIO))
+        self.assertFalse(dispatch.boxes_overlap(band, (700, 870, 1180, 900)))
+
     def test_the_refusal_names_each_anchor_that_failed(self):
         frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
         instance = self._empty_instance(frame)
