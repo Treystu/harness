@@ -1342,7 +1342,10 @@ class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
         dispatch = self._dispatch([occupied, occupied, occupied])
         with self.assertRaises(RuntimeError) as caught:
             dispatch.surface_preflight(budget=0.5, poll=0.0, clear_foreign=True)
-        self.assertIn("composer-not-empty", str(caught.exception))
+        # Named as a clear that could not empty the editor, not as a second
+        # composer-not-empty: measured 2026-12-04, the live run relayed and
+        # cleared (seq 17-18) and the composer still held the draft at seq 36.
+        self.assertIn("composer-clear-refused", str(caught.exception))
         dispatch.clear_own_draft.assert_called_once()
 
     def test_a_non_standing_dispatch_never_clears_a_draft(self):

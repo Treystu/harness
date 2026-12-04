@@ -5600,6 +5600,17 @@ class Dispatch:
                                "F-COMPOSER-DRAFT-01: relay verbatim, clear, then type")
                     self.clear_own_draft()
                     continue
+                # The clear ran and the composer still holds text: that is a
+                # clear that could not empty the editor, named as its own
+                # failure with the reading that survived it - never a silent
+                # second composer-not-empty, which reads as if nothing was done.
+                if self._foreign_cleared:
+                    raise self._surface_fault(
+                        "composer-clear-refused", reading, probes, budget,
+                        "the relay and the clear ran, and the composer still "
+                        f"holds text ({reading.get('text', '')[:120]!r}) - "
+                        "nothing was typed over it and nothing was sent",
+                        refusal_class="FOREIGN_TEXT")
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
                     "the composer holds text before delivery "
