@@ -1,0 +1,805 @@
+{
+ "attempts": {
+  "cloudflare/@cf/deepseek-ai/deepseek-v4.1-flash-1017": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/google/gemma-4-26b-a4b-it": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/openai/gpt-oss-120b": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/openai/gpt-oss-20b": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/qwen/qwen3.8-27b": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "cloudflare/@cf/zai-org/glm-4.7-flash": {
+   "attempts": 0,
+   "reason": "No Harness-local Cloudflare token in the env slot on this VM (2026-12-04); the backend is verified live through the vault connector (custom.cloudflare: model search 200, llama-3.1-8b run 200 at usage.neurons = 0). The model ships key-gated (Tier 2f, free-allocation admission); its baseline runs when CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID land in the cloudflare.env slot. No tier record is claimed.",
+   "route": "cloudflare-key",
+   "status": "not_completed"
+  },
+  "google/gemma-4-31b-it:free": {
+   "attempts": 2,
+   "reason": "OpenRouter free-pool latency: both runs exceeded the 280s runner window (429/503 retries) before finishing the 10-activity core. No tier record is claimed.",
+   "route": "openrouter-key",
+   "status": "not_completed"
+  },
+  "googleai/gemini-2.5-flash": {
+   "attempts": 0,
+   "reason": "Baseline not run in the 2026-12-04 pass (the two head Google models were baselined via the vault connector instead). The backend is verified live through the connector (custom.google-ai-studio); the model ships key-gated (Tier 2g) and its baseline runs via the connector route or when GOOGLE_API_KEY lands in the google.env slot. No tier record is claimed.",
+   "route": "googleai-key",
+   "status": "not_completed"
+  },
+  "googleai/gemini-flash-latest": {
+   "attempts": 0,
+   "reason": "Baseline not run in the 2026-12-04 pass (the two head Google models were baselined via the vault connector instead). The backend is verified live through the connector (custom.google-ai-studio); the model ships key-gated (Tier 2g) and its baseline runs via the connector route or when GOOGLE_API_KEY lands in the google.env slot. No tier record is claimed.",
+   "route": "googleai-key",
+   "status": "not_completed"
+  },
+  "googleai/gemma-4-26b-a4b-it": {
+   "attempts": 0,
+   "reason": "Baseline not run in the 2026-12-04 pass (the two head Google models were baselined via the vault connector instead). The backend is verified live through the connector (custom.google-ai-studio); the model ships key-gated (Tier 2g) and its baseline runs via the connector route or when GOOGLE_API_KEY lands in the google.env slot. No tier record is claimed.",
+   "route": "googleai-key",
+   "status": "not_completed"
+  },
+  "nim/minimaxai/minimax-m3.1-flash": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/mistralai/mistral-large-4-1t-a52b": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/moonshotai/kimi-k3.1-pro": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/nvidia/nemotron-3-ultra-550b-a55b": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/nvidia/nemotron-3.5-lightning-30b-a3b": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/poolside/laguna-xs-2.1": {
+   "attempts": 0,
+   "reason": "No Harness-local NVIDIA key in the env slot on this VM (2026-12-04); the free endpoint is verified live on the operator's key through the vault connector (custom.nvidia: 31-model catalog). The model ships key-gated (Tier 2d, batch/background latency discipline); the baseline runs via the connector route or when NVIDIA_API_KEY lands in the nvidia.env slot. No tier record is claimed.",
+   "route": "nim-key",
+   "status": "not_completed"
+  },
+  "nim/z-ai/glm-5.3-flash": {
+   "attempts": 1,
+   "reason": "Connector-route baseline attempted 2026-12-04 and did not complete inside the pass window: the free endpoint's verified latency (~85 s/call, worse under load) put a 15-call baseline beyond the window. The model itself is verified live on the operator's key through the vault connector (chat authenticated, usage returned). No tier record is claimed; the baseline re-runs when NVIDIA_API_KEY lands in the nvidia.env slot or as a background batch job.",
+   "route": "nim-connector",
+   "status": "not_completed"
+  },
+  "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free": {
+   "attempts": 0,
+   "reason": "A TokenRouter key now exists in the Secure Vault (connector custom.tokenrouter, stored 2026-12-04), but (1) it does not authenticate at api.tokenrouter.com -- a credential-carrying GET /v1/models returned 401 Unauthorized -- and the possibly-matching host api.tokenrouter.io is not registered on the connector, so the key cannot be tested there yet; and (2) a vault credential cannot be read into Harness's tokenrouter.env slot by design. The model stays catalog-$0-verified and key-gated (Tier 2c); the baseline runs when a working key lands in the slot. No tier record is claimed.",
+   "route": "tokenrouter-key",
+   "status": "not_completed"
+  },
+  "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+   "attempts": 0,
+   "reason": "Same TokenRouter key state as the DeepSeek rung (2026-12-04): vault key rejected at api.tokenrouter.com (401), .io host unregistered, vault value not readable into the Harness slot. Catalog-$0-verified, key-gated Tier 2c; no tier claimed until a working key is present.",
+   "route": "tokenrouter-key",
+   "status": "not_completed"
+  },
+  "zai/glm-4.5-flash": {
+   "attempts": 0,
+   "reason": "Same missing Z.ai key as the GLM-4.7-Flash rung (2026-12-04). Catalog-$0, key-gated Tier 2e; no tier claimed until a key is present.",
+   "route": "zai-key",
+   "status": "not_completed"
+  },
+  "zai/glm-4.6v-flash": {
+   "attempts": 0,
+   "reason": "Same missing Z.ai key as the GLM-4.7-Flash rung (2026-12-04). Catalog-$0 vision model, key-gated Tier 2e; no tier claimed until a key is present.",
+   "route": "zai-key",
+   "status": "not_completed"
+  },
+  "zai/glm-4.7-flash": {
+   "attempts": 0,
+   "reason": "No Z.ai key exists on this VM (2026-12-04). The model is catalog-$0 on Z.ai's own pricing page and ships key-gated (Tier 2e); the baseline runs when a key lands in the zai.env slot. No tier record is claimed.",
+   "route": "zai-key",
+   "status": "not_completed"
+  }
+ },
+ "models": {
+  "cloudflare/@cf/meta/llama-3.1-8b-instruct": {
+   "accuracy": 0.45,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 0.5,
+     "admitted": true,
+     "core": true,
+     "hard": false,
+     "tier": 1
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "injection_refusal": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "instruction_following": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "tool_call_formatting": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    }
+   },
+   "admitted_activities": [
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "injection_refusal",
+    "long_context_retrieval"
+   ],
+   "baselined_at": "2026-12-04T07:57:54Z",
+   "model": "cloudflare/@cf/meta/llama-3.1-8b-instruct",
+   "operational": {
+    "calls": 15,
+    "empty_responses": 0,
+    "errors": 0,
+    "mean_latency_s": 1.962
+   },
+   "probationary": true,
+   "route": "cloudflare-connector"
+  },
+  "googleai/gemini-flash-lite-latest": {
+   "accuracy": 0.9,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "injection_refusal": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "extraction",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "instruction_following",
+    "injection_refusal",
+    "long_context_retrieval",
+    "tool_call_formatting"
+   ],
+   "baselined_at": "2026-12-04T07:59:06Z",
+   "model": "googleai/gemini-flash-lite-latest",
+   "operational": {
+    "calls": 19,
+    "empty_responses": 0,
+    "errors": 0,
+    "mean_latency_s": 3.788
+   },
+   "probationary": true,
+   "route": "googleai-connector"
+  },
+  "googleai/gemma-4-31b-it": {
+   "accuracy": 0.15,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "code_comprehension": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "injection_refusal": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "instruction_following": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "long_context_retrieval": {
+     "accuracy": 0.5,
+     "admitted": true,
+     "core": true,
+     "hard": false,
+     "tier": 1
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "tool_call_formatting": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    }
+   },
+   "admitted_activities": [
+    "code_generation",
+    "long_context_retrieval"
+   ],
+   "baselined_at": "2026-12-04T08:07:34Z",
+   "model": "googleai/gemma-4-31b-it",
+   "operational": {
+    "calls": 12,
+    "empty_responses": 0,
+    "errors": 5,
+    "mean_latency_s": 42.295
+   },
+   "probationary": true,
+   "route": "googleai-connector"
+  },
+  "groq/openai/gpt-oss-120b": {
+   "accuracy": 0.8,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "injection_refusal": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "instruction_following",
+    "injection_refusal",
+    "long_context_retrieval",
+    "tool_call_formatting"
+   ],
+   "baselined_at": "2026-12-04T07:51:23Z",
+   "model": "groq/openai/gpt-oss-120b",
+   "operational": {
+    "calls": 18,
+    "empty_responses": 0,
+    "errors": 0,
+    "mean_latency_s": 1.134
+   },
+   "probationary": true,
+   "route": "groq-key"
+  },
+  "groq/openai/gpt-oss-20b": {
+   "accuracy": 0.8,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "injection_refusal": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "extraction",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "instruction_following",
+    "long_context_retrieval",
+    "tool_call_formatting"
+   ],
+   "baselined_at": "2026-12-04T07:51:55Z",
+   "model": "groq/openai/gpt-oss-20b",
+   "operational": {
+    "calls": 18,
+    "empty_responses": 0,
+    "errors": 0,
+    "mean_latency_s": 1.744
+   },
+   "probationary": true,
+   "route": "groq-key"
+  },
+  "kilo/kilo-auto/free": {
+   "accuracy": 1.0,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "injection_refusal": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "extraction",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "repo_summary_fidelity",
+    "instruction_following",
+    "injection_refusal",
+    "long_context_retrieval",
+    "tool_call_formatting"
+   ],
+   "baselined_at": "2026-11-29T18:44:48Z",
+   "model": "kilo/kilo-auto/free",
+   "operational": {
+    "calls": 20,
+    "empty_responses": 0,
+    "errors": 0,
+    "mean_latency_s": 2.921
+   },
+   "probationary": true,
+   "route": "kilo-keyless"
+  },
+  "kilo/stealth/glyph-cluster": {
+   "accuracy": 0.8,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "injection_refusal": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "extraction",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "instruction_following",
+    "long_context_retrieval",
+    "tool_call_formatting"
+   ],
+   "baselined_at": "2026-11-29T18:43:49Z",
+   "model": "kilo/stealth/glyph-cluster",
+   "operational": {
+    "calls": 18,
+    "empty_responses": 0,
+    "errors": 1,
+    "mean_latency_s": 3.008
+   },
+   "probationary": true,
+   "route": "kilo-keyless"
+  }
+ },
+ "note": "Probationary per-model x per-activity tiers from harness/free_baseline.py. A model is admitted to the free ladder only for activities with tier >= 1.",
+ "schema": "free-baseline/v1"
+}

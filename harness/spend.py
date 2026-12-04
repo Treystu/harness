@@ -767,6 +767,21 @@ class SpendGovernor:
             # Pre-guard kept for clarity: an empty call list costs nothing.
             return 0.0, []
         models = [m_ for _, m_, _, _ in calls]
+        # Stealth preset gates (config.assert_stealth_gate): under
+        # HARNESS_MODEL_PRESET=stealth every preflighted model must be a
+        # qualifying stealth/alpha $0 model, and the priced worst case
+        # below must come out at exactly $0 -- any nonzero estimate is
+        # refused here, before dispatch, whatever the budget ceiling is.
+        from .config import (assert_free_gate, assert_stealth_gate,
+                             free_preset_active, stealth_preset_active)
+        _stealth = stealth_preset_active()
+        _free_opt = free_preset_active()
+        if _stealth:
+            for m_ in models:
+                assert_stealth_gate(m_)
+        if _free_opt:
+            for m_ in models:
+                assert_free_gate(m_)
         pricing = self.fetch_pricing(models)
         prompt_tokens = estimate_prompt_tokens(prompt_text)
         total = 0.0
@@ -776,6 +791,13 @@ class SpendGovernor:
             cost = (prompt_tokens + extra) * pp + max_tokens * cp
             breakdown.append((label, model, cost))
             total += cost
+        if (_stealth or _free_opt) and total > 0.0:
+            reason = (
+                f"zero-spend preset refuses preflight: worst-case "
+                f"estimate ${total:.6f} is not $0")
+            self._record_refusal(site="preflight", reason=reason,
+                                 requested=total)
+            raise HarnessError(reason)
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             if self.spent + self._outstanding + total > ceiling:
