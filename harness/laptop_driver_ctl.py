@@ -1273,7 +1273,7 @@ def driver_watch_status() -> dict:
             if survivors or unknown:
                 effective = "stop-pending" if survivors else "stop-unverified"
                 detail = f"stop verification: live recorded processes={survivors}; uncertain processes={unknown}"
-            elif os.name == "nt":
+            elif osal.IS_WINDOWS:
                 effective = "stop-unverified"
                 detail = "captured legacy processes exited; complete Windows watch lifetime is unverified"
             else:
@@ -1282,11 +1282,11 @@ def driver_watch_status() -> dict:
         elif heartbeat.get("state") == "running" and not tick_alive:
             effective = "stop-unverified"
             detail = "the recorded tick has no verified process-tree stop proof; child termination is unverified"
-        elif (running_record and tick.get("pid") and (os.name == "nt" and tick_dead
+        elif (running_record and tick.get("pid") and (osal.IS_WINDOWS and tick_dead
               or driver_process.process_absence(tick["pid"]) is None)):
             effective = "stop-unverified"
             detail = f"the running tick recorded pid {tick['pid']} without proof of complete process-tree exit"
-        elif os.name == "nt" and tick.get("pid") and tick_state in {"idle_watching", "error"}:
+        elif osal.IS_WINDOWS and tick.get("pid") and tick_state in {"idle_watching", "error"}:
             effective = "stop-unverified"
             detail = "the last legacy tick has no proof of complete Windows watch lifetime exit"
     try:

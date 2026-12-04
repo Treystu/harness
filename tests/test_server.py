@@ -102,6 +102,34 @@ class ServeMainTests(unittest.TestCase):
 
 
 class SecurityGuardTests(ServerHarness):
+    def test_watch_readiness_route_requires_and_returns_owner_proof(self):
+        from driver_core.watch_readiness import _mac
+
+        self.httpd.ui.owner_token = "owner-secret"
+        nonce = "a" * 32
+        proof = _mac("owner-secret", b"watch-request:", nonce)
+        with tempfile.TemporaryDirectory() as folder:
+            control = Path(folder) / "control.json"
+            control.write_text(json.dumps({"enabled": True}), encoding="utf-8")
+            conn = self._conn()
+            try:
+                status, _ = _request(conn, "GET", "/api/driver/watch/readiness")
+                self.assertEqual(status, 401)
+                conn.close()
+
+                conn = self._conn()
+                with mock.patch("harness.laptop_driver_ctl.control_path",
+                                return_value=control):
+                    status, body = _request(
+                        conn, "GET", "/api/driver/watch/readiness",
+                        headers={"X-Harness-Watch-Nonce": nonce,
+                                 "X-Harness-Watch-Proof": proof})
+                self.assertEqual(status, 200)
+                self.assertEqual(body["health"]["state"], "ready")
+                self.assertTrue(body["proof"])
+            finally:
+                conn.close()
+
     def test_loopback_host_required(self):
         """DNS-rebinding guard: an attacker-chosen Host header is refused."""
         conn = self._conn()
