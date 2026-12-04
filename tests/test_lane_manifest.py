@@ -320,6 +320,28 @@ class LaneOneRebindTests(unittest.TestCase):
                               for hit in pattern.findall(line) if hit in known]
         self.assertEqual(offenders, [])
 
+    def test_no_test_addresses_a_retired_session_by_uuid(self):
+        # A7's census read scripts/ but not tests/, so one stale probe survived
+        # in tests/test_launch_project_session.py: it asserted a refusal of
+        # 315608d2-0000-... that the moved pin no longer gives, and it passed
+        # only because this laptop's FreeBuff store still holds 315608d2. Every
+        # hermetic leg read "LaunchRefused not raised" (#988 at fd679b2c). A
+        # retired session may appear by UUID in a test only where retirement is
+        # the subject.
+        root = Path(__file__).resolve().parents[1]
+        retired = [re.compile(rf"\b{uuid[:8]}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-"
+                              rf"[0-9a-f]{{4}}-[0-9a-f]{{12}}\b")
+                   for uuid in manifest.RETIRED_SESSIONS]
+        allowed = {"test_lane_manifest.py", "test_freebuff_restart_reliability.py"}
+        offenders = []
+        for path in (root / "tests").rglob("*.py"):
+            if path.name in allowed:
+                continue
+            text = path.read_text(encoding="utf-8")
+            offenders += [f"{path.relative_to(root).as_posix()}: {hit}"
+                          for pattern in retired for hit in pattern.findall(text)]
+        self.assertEqual(offenders, [])
+
 
 if __name__ == "__main__":
     unittest.main()
