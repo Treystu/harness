@@ -42,8 +42,8 @@ The store and the gate are **injected**, not imported: this package is
 vendored self-contained (stdlib plus relative imports only), while the C1
 store lives in ``scripts/``. Production wiring passes the real
 ``scripts.driver_state_store.Store`` and ``ClaimGate``; the record-kind
-literals below are bound to that store's kinds (``KIND_DISPATCH`` /
-``KIND_RECEIPT`` / ``KIND_CLAIM``), and the tests exercise the real store,
+literals below are bound to that store's kinds (``RECORD_DISPATCH`` /
+``RECORD_RECEIPT`` / ``RECORD_CLAIM``), and the tests exercise the real store,
 so a drift in either surface fails loudly instead of silently splitting
 the queue's home.
 """
@@ -63,10 +63,13 @@ DISPATCH_SCHEMA = "store-dispatch@1"
 #: The C1 record kinds this intake touches, bound to
 #: ``scripts.driver_state_store``'s ``KIND_*`` constants by value. The
 #: store is injected, so the binding is by contract and by test, not by
-#: import (see the module docstring).
-KIND_DISPATCH = "dispatch"
-KIND_RECEIPT = "receipt"
-KIND_CLAIM = "claim"
+#: import (see the module docstring). They are not named ``KIND_*`` here:
+#: that prefix is the audit log's own vocabulary, owned by
+#: :mod:`driver_core.audit`, and a second declaration of it is exactly
+#: the split this package refuses.
+RECORD_DISPATCH = "dispatch"
+RECORD_RECEIPT = "receipt"
+RECORD_CLAIM = "claim"
 
 #: The dispatch record's states -- the C1 dispatch kind's own states. A
 #: store-native dispatch is ``armed`` when filed, ``consumed`` once its
@@ -140,7 +143,7 @@ def file_dispatch(store, dispatch_id, *, kind, payload, lane):
         raise DispatchRefused(
             f"the payload for dispatch {dispatch_id!r} is not "
             f"JSON-serialisable: {exc}") from None
-    existing = store.read(KIND_DISPATCH, dispatch_id)
+    existing = store.read(RECORD_DISPATCH, dispatch_id)
     if existing is not None:
         if not _is_ours(existing):
             raise DispatchRefused(
@@ -153,7 +156,7 @@ def file_dispatch(store, dispatch_id, *, kind, payload, lane):
                 "different payload; a refiled dispatch under a spent id "
                 "is a different dispatch and needs a new id")
         return existing, False
-    record = store.write(KIND_DISPATCH, dispatch_id, {
+    record = store.write(RECORD_DISPATCH, dispatch_id, {
         "schema": DISPATCH_SCHEMA,
         "dispatch": dispatch_id,
         "lane": lane,
@@ -169,7 +172,7 @@ def file_dispatch(store, dispatch_id, *, kind, payload, lane):
 def read_dispatch(store, dispatch_id):
     """The dispatch record, from the store only, or ``None``."""
     _check_id(dispatch_id)
-    record = store.read(KIND_DISPATCH, dispatch_id)
+    record = store.read(RECORD_DISPATCH, dispatch_id)
     return record if _is_ours(record) else None
 
 
@@ -180,7 +183,7 @@ def pending_dispatches(store):
     filtered to this intake's schema and the armed state. Nothing here --
     or anywhere in this module -- consults GitHub to learn what is owed.
     """
-    records = [record for record in store.records(KIND_DISPATCH)
+    records = [record for record in store.records(RECORD_DISPATCH)
                if _is_ours(record) and record.get("state") == STATE_ARMED]
     records.sort(key=lambda record: (str(record.get("at") or ""),
                                      str(record.get("item") or "")))
@@ -207,7 +210,7 @@ def claim_dispatch(store, gate, dispatch_id, *, thread, ttl=None, now=None):
         raise DispatchRefused(
             f"dispatch {dispatch_id!r} is {record.get('state')!r}; only "
             "an armed dispatch can be claimed")
-    receipt = store.read(KIND_RECEIPT, dispatch_id)
+    receipt = store.read(RECORD_RECEIPT, dispatch_id)
     if receipt is not None and receipt.get("state") == "delivered":
         raise DispatchRefused(
             f"dispatch {dispatch_id!r} already carries a delivered "
@@ -240,7 +243,7 @@ def discharge_dispatch(store, gate, dispatch_id, state, *, detail=""):
     if record is None:
         raise DispatchRefused(
             f"no store-native dispatch {dispatch_id!r} exists to discharge")
-    receipt = store.read(KIND_RECEIPT, dispatch_id)
+    receipt = store.read(RECORD_RECEIPT, dispatch_id)
     if receipt is not None and receipt.get("state") == "delivered":
         if state != "delivered":
             raise DispatchRefused(
@@ -249,7 +252,7 @@ def discharge_dispatch(store, gate, dispatch_id, state, *, detail=""):
         # A crash between the gate's receipt write and its claim release
         # leaves the lease standing over a discharged dispatch; completing
         # the release is the rest of that same discharge, not a new one.
-        claim = store.read(KIND_CLAIM, dispatch_id)
+        claim = store.read(RECORD_CLAIM, dispatch_id)
         if claim is not None and claim.get("state") == "claimed":
             store.release(dispatch_id)
     else:
@@ -258,7 +261,7 @@ def discharge_dispatch(store, gate, dispatch_id, state, *, detail=""):
     if state == "delivered" and record.get("state") == STATE_ARMED:
         updated = dict(record)
         updated["state"] = STATE_CONSUMED
-        store.write(KIND_DISPATCH, dispatch_id, updated)
+        store.write(RECORD_DISPATCH, dispatch_id, updated)
     return receipt
 
 
@@ -277,10 +280,10 @@ def resume_dispatch(store, dispatch_id):
     record = read_dispatch(store, dispatch_id)
     if record is None:
         return "absent", None
-    receipt = store.read(KIND_RECEIPT, dispatch_id)
+    receipt = store.read(RECORD_RECEIPT, dispatch_id)
     if receipt is not None and receipt.get("state") == "delivered":
         return "discharged", receipt
-    claim = store.read(KIND_CLAIM, dispatch_id)
+    claim = store.read(RECORD_CLAIM, dispatch_id)
     if claim is not None and claim.get("state") == "claimed":
         return "claimed", claim
     return "armed", record
@@ -295,7 +298,7 @@ def mirror_text(record):
     reflection.
     """
     kind = record.get("kind")
-    if kind == KIND_RECEIPT:
+    if kind == RECORD_RECEIPT:
         return (
             f"store-dispatch receipt: dispatch {record.get('dispatch')} "
             f"state {record.get('state')}\n"
@@ -330,11 +333,11 @@ def mirror_pending(store, post):
     for record in store.pending_mirror():
         kind = record.get("kind")
         item = record.get("item")
-        if kind == KIND_DISPATCH:
+        if kind == RECORD_DISPATCH:
             if not _is_ours(record):
                 continue
-        elif kind == KIND_RECEIPT:
-            owner = store.read(KIND_DISPATCH, str(record.get("dispatch")))
+        elif kind == RECORD_RECEIPT:
+            owner = store.read(RECORD_DISPATCH, str(record.get("dispatch")))
             if not _is_ours(owner):
                 continue
         else:
