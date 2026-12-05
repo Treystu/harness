@@ -29,7 +29,7 @@ from . import standing_prompts
 from .lane_manifest import (
     CONTINUATION, LaneIdentityError, lane_aliases as _lane_aliases,
     registry_stems as _registry_stems,
-    registry_stem_for as _registry_stem_for, resolve as resolve_lane,
+    registry_stem_for as _registry_stem_for, lane_for_handle as _lane_for_handle,
     retired_session,
 )
 from .windows_freebuff_dispatch import (
@@ -1707,10 +1707,18 @@ def _lane_thread_from_dispatch(body):
                 return tid
     # The banner and ``Lane:`` paths refuse ambiguity too: a line naming two
     # lanes must not bind whichever alias sorts first (#971 review).
+    #
+    # U2: the line is resolved by a canonical handle only - a session UUID, its
+    # pinned thread, a registry stem, or a dispatch alias. The painted row
+    # title is navigation, not identity: the owner has retitled sessions, and a
+    # delivery bound to the title would move with the rename. A title-only line
+    # is refused by name.
+    named = None
     try:
-        named = resolve_lane(text)
-    except LaneIdentityError:
-        return None
+        named = _lane_for_handle(text)
+    except LaneIdentityError as error:
+        if error.reason == "ambiguous-lane":
+            return None
     if named is not None:
         return named.thread
     if not lane_line and non_empty:
@@ -1718,11 +1726,10 @@ def _lane_thread_from_dispatch(body):
         if stopped := _OPENING_STOPPED.search(head_block):
             subj = stopped.group(1).casefold()
             try:
-                named = resolve_lane(subj)
-            except LaneIdentityError:
-                return None
-            if named is not None:
-                return named.thread
+                return _lane_for_handle(subj).thread
+            except LaneIdentityError as error:
+                if error.reason == "ambiguous-lane":
+                    return None
     return None
 
 
@@ -1838,10 +1845,16 @@ def designated_text(body, instruction=None):
 
 
 def _lane_name(thread):
-    """The lane's registered name, from SESSIONS or the registry's evidence."""
+    """The lane's registered name, from the manifest table alone.
+
+    U2: the registry's session UUID is an identity, not a name. Substituting it
+    here made the prompt lookup depend on whichever UUID the registry happened
+    to hold, so a moved session changed the lane's name. A row with no table
+    entry keeps its canonical thread and is parked by stem if it has one.
+    """
     if thread in SESSIONS:
         return SESSIONS[thread][0]
-    return (session_of_record(thread) or {}).get("uuid") or str(thread)
+    return str(thread)
 
 
 def lane_prompt(thread, parsed):
@@ -3052,13 +3065,14 @@ def _launch_duty_lane(body, instruction):
     line = tail.splitlines()[0] if tail.splitlines() else ""
     # One instruction line naming two lanes is a refusal, not a race between
     # table orders (#960 ask 2): the duty is parked instead of being delivered
-    # to whichever row happened to sort first.
+    # to whichever row happened to sort first. U2: the line's handle must be
+    # canonical (session UUID, pinned thread, registry stem) - a display name is
+    # not an identity to deliver to.
     try:
-        named = resolve_lane(line)
-    except LaneIdentityError:
-        return None
-    if named is not None:
-        return named.thread
+        return _lane_for_handle(line).thread
+    except LaneIdentityError as error:
+        if error.reason == "ambiguous-lane":
+            return None
     if (thread := _lane_thread_from_dispatch(body)) is not None:
         return thread
     # The lane may be named only by the session evidence this runtime already
@@ -3404,9 +3418,11 @@ def refusal_reason(comment, *, now=None):
         # is parked as ambiguous, not lumped in with a duty naming none.
         line = (body[instruction.end():].splitlines() or [""])[0]
         try:
-            resolve_lane(line)
-        except LaneIdentityError:
-            return "ambiguous-lane"
+            _lane_for_handle(line)
+        except LaneIdentityError as error:
+            if error.reason == "ambiguous-lane":
+                return "ambiguous-lane"
+            return "no-lane"
         return "no-lane"
     if not restart_dispatch(body):
         return "banner-names-no-restart"

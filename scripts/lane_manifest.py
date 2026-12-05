@@ -28,6 +28,16 @@ rejects a thread that matches no row or only a prefix of one, and
 ``lane_for_name`` rejects a name that matches more than one row. Ambiguity is a
 typed ``LaneIdentityError`` carrying its own reason, so a caller parks the duty
 by name instead of binding it to whichever row happened to sort first.
+
+U2 (identity unification, c.7424924328) narrows which lookups the DELIVERY path
+may use. A delivery resolves a lane through ``lane_for_uuid`` or
+``lane_for_handle`` - a full session UUID, its 8-character thread, or a registry
+stem - and never through a painted sidebar title or display name
+(``lane_for_name``/``resolve`` remain for registry administration and the
+prompt/stem grammar). The app's row label is navigation, not identity: the
+owner has retitled sessions before (2ae32937 became the Driver Manager work),
+and a lane whose identity moved with its label would be re-addressed by whoever
+renamed it.
 """
 
 from __future__ import annotations
@@ -101,8 +111,13 @@ LANES: tuple[Lane, ...] = (
          label="Vision Driver Standup and Audit",
          uuid="6d39cf4f-2469-4f47-8cf0-3948309f5f2b", alias="vision driver standup",
          alias_rank=6),
+    # U2 (c.7424924328): the owner-supplied canon set pins this row's full UUID.
+    # Before it, BigEnergyCo had no pinned UUID at all, so the registry fallback
+    # could stand any recorded value as its identity (A4).
     Lane(key="bigenergyco", thread="0d7e2f37", project="BigEnergyCo",
-         label="BigEnergyCo Full Burndown", alias="bigenergyco", alias_rank=7,
+         label="BigEnergyCo Full Burndown",
+         uuid="0d7e2f37-066e-47ad-bdb8-052b10ba65c1",
+         alias="bigenergyco", alias_rank=7,
          markers=("466", "467"), burn=True),
     Lane(key="kalshi", thread="7d4a9b14", project="Kalshi-Trader",
          label="Kalshi Paper Burndown", alias="kalshi", alias_rank=9, burn=True),
@@ -113,8 +128,12 @@ LANES: tuple[Lane, ...] = (
     Lane(key="lane-2", thread="9ecc3453", project="Harness", label="Lane 2",
          app_title="Carrier Census Verification Mission", stem="lane-2",
          alias="lane 2", alias_rank=4, burn=True),
+    # U2 (c.7424924328): pinned from the owner-supplied canon set, so the audit
+    # lane's identity no longer depends on its title or on an unpinned registry
+    # entry standing in for it.
     Lane(key="harness-audit", thread="918dad1a", project="Harness",
-         label="Harness Audit Lane", alias="harness audit", alias_rank=8, burn=True),
+         label="Harness Audit Lane", uuid="918dad1a-1ff0-4059-b827-c9e4da76748d",
+         alias="harness audit", alias_rank=8, burn=True),
     Lane(key="scmessenger-audit", thread="0319b9f6", project="SCMessenger",
          label="SCMessenger Audit Lane",
          uuid="0319b9f6-d5da-4327-9632-296f7ab42adf",
@@ -140,6 +159,7 @@ LANES: tuple[Lane, ...] = (
 
 LANE_BY_KEY: dict[str, Lane] = {lane.key: lane for lane in LANES}
 LANE_BY_THREAD: dict[str, Lane] = {lane.thread: lane for lane in LANES}
+LANE_BY_UUID: dict[str, Lane] = {lane.uuid: lane for lane in LANES if lane.uuid}
 
 #: Sessions that must never be bound again, mapped to what replaced them. The
 #: lane table says which session a lane IS; this says which one it no longer is,
@@ -197,8 +217,103 @@ def lane_for_thread(thread):
     raise LaneIdentityError("unknown-lane", f"no row carries thread {short!r}")
 
 
+def lane_for_uuid(reference):
+    """The row a session UUID names, or a typed refusal.
+
+    Accepts the full session UUID or its 8-character thread (which is the
+    UUID's own first eight hex digits, pinned by ``test_every_pinned_uuid_starts_
+    with_its_thread``). A prefix of either, a retired UUID and an unknown UUID
+    are refusals: identity is exact.
+    """
+    text = str(reference or "").strip().strip("`").lower()
+    if not text:
+        raise LaneIdentityError("no-thread", "the lane reference carries no session id")
+    row = LANE_BY_UUID.get(text)
+    if row is not None:
+        return row
+    if retired_session(text):
+        raise LaneIdentityError(
+            "unknown-lane", f"{text!r} is the retired session {retired_session(text)[:8]} replaced")
+    if text in LANE_BY_THREAD:
+        return LANE_BY_THREAD[text]
+    if re.fullmatch(r"[0-9a-f]{1,7}", text):
+        raise LaneIdentityError("unknown-lane", f"{text!r} is a prefix, not a pinned session")
+    raise LaneIdentityError("unknown-lane", f"no row carries session {text!r}")
+
+
+def lane_for_handle(reference):
+    """The one row a canonical handle names, or a typed refusal.
+
+    This is the DELIVERY path's lookup. A handle is a full session UUID, its
+    thread, a registry stem (``lane-1`` / ``lane-1.md``), or a dispatch alias
+    (``scm-lane-a``'s ``scmessenger``); the text may carry other words around
+    one handle (``deliver to Lane 1 (lane-1.md)``), and every handle in it must
+    name the same row. The painted title and display label are deliberately not
+    handles: the app's own row text is navigation, and a renamed sidebar row
+    must not change which lane a delivery resolves to.
+    """
+    text = str(reference or "").strip().strip("`")
+    if not text:
+        raise LaneIdentityError("no-thread", "the lane reference carries no handle")
+    whole = text.casefold()
+    if whole in LANE_BY_UUID:
+        return LANE_BY_UUID[whole]
+    if whole in LANE_BY_THREAD:
+        return LANE_BY_THREAD[whole]
+    for lane in LANES:
+        if lane.stem and whole in (lane.stem.casefold(), f"{lane.stem.casefold()}.md"):
+            return lane
+    hits = _handle_hits(text)
+    if not hits:
+        raise LaneIdentityError(
+            "unknown-lane",
+            f"{text!r} carries no session UUID, pinned thread or registry stem")
+    if len(hits) > 1:
+        raise LaneIdentityError(
+            "ambiguous-lane",
+            "names more than one lane: " + ", ".join(lane.key for lane in hits))
+    return hits[0]
+
+
+def _handle_hits(text):
+    """Distinct rows whose canonical handle appears as a token in ``text``.
+
+    Same containment rule as ``lanes_named``: where one handle lies wholly
+    inside another - ``scmessenger`` inside ``scmessenger audit`` - only the
+    longer one counts, because the shorter is part of the longer lane's own
+    name and reading it as a second lane made a single-lane duty ambiguous.
+    """
+    spans = []
+    for lane in LANES:
+        patterns = [rf"\b{re.escape(lane.thread)}\b"]
+        if lane.uuid:
+            patterns.append(rf"\b{re.escape(lane.uuid)}\b")
+        if lane.stem:
+            patterns.append(rf"\b{re.escape(lane.stem)}\.md\b")
+        if lane.alias:
+            patterns.append(rf"\b{re.escape(lane.alias)}\b")
+        for pattern in patterns:
+            for match in re.finditer(pattern, text, re.I):
+                spans.append((match.start(), match.end(), lane))
+    found, seen = [], set()
+    for start, end, lane in spans:
+        contained = any(other[0] <= start and end <= other[1]
+                        and (other[1] - other[0]) > (end - start)
+                        for other in spans)
+        if contained or lane.key in seen:
+            continue
+        seen.add(lane.key)
+        found.append(lane)
+    return found
+
+
 def lane_for_name(name):
-    """The single row a lane name/stem/alias/title refers to, or a refusal."""
+    """The single row a lane name/stem/alias/title refers to, or a refusal.
+
+    Registry administration only (filings, prompt registration). The delivery
+    path uses ``lane_for_uuid``/``lane_for_handle``: a display name is not an
+    identity to deliver work to (U2).
+    """
     wanted = str(name or "").strip().strip("`").lower()
     if not wanted:
         raise LaneIdentityError("unknown-lane", "the lane reference carries no name")
@@ -265,7 +380,7 @@ def registry_stem_for(reference):
     text = str(reference or "").strip().strip("`")
     if not text:
         return ""
-    for lookup in (lane_for_thread, lane_for_name):
+    for lookup in (lane_for_thread, lane_for_uuid, lane_for_name):
         try:
             row = lookup(text)
         except LaneIdentityError:

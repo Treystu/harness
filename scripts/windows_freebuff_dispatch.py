@@ -27,7 +27,7 @@ from driver_core.observation import GUI, Target
 
 from .lane_manifest import (
     CONTINUATION as CONTINUATION,
-    LANE_BY_KEY,
+    LANE_BY_KEY, LANE_BY_THREAD, LaneIdentityError, lane_for_uuid,
     burn_sessions as _burn_sessions, lane_markers as _lane_markers,
     pinned_uuids as _pinned_uuids, project_of as _project_of,
     session_titles as _session_titles, sessions as _sessions,
@@ -2036,6 +2036,15 @@ class Dispatch:
             wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
         self.output = output
         self.key = key
+        # U2: a delivery arrives with a lane reference, and a full session UUID
+        # resolves to its canonical row before anything else runs. The row - not
+        # the caller's string - supplies the thread, label, project and goal;
+        # a launch still names a project slug that has no row yet.
+        try:
+            thread = lane_for_uuid(thread).thread
+        except LaneIdentityError:
+            row = LANE_BY_THREAD.get(str(thread or "").strip().lower())
+            thread = row.thread if row is not None else thread
         self.thread = thread
         self.scoped_input = scoped_input
         self.standing = standing
