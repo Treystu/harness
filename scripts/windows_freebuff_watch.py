@@ -3756,6 +3756,20 @@ def _standing_lane_still(lane, comments=(), *, idle_minutes=30, cooldown_minutes
     return True
 
 
+def pin_of_record():
+    """The executing home's verified pin: the one stamp every mission carries.
+
+    Item 13 / A11 / A16 / #961: the runner gates every execution on the
+    mission's stamp against its own home, so every path that hands ``execute``
+    a mission must stamp it here. One reader (``claim_receipt.pin_of``) and one
+    home (``runtime_root``) - a second pin source is exactly the defect A11
+    cured on the claim path and #961 names as an obligation on every admitted
+    path. An unreadable home yields an unverified record, never a fabricated
+    stamp, so fail-closed is preserved at the runner.
+    """
+    return claim_receipt.pin_of(runtime_root())
+
+
 def standing_restart_mission(lane, dispatch, item):
     """A standing-restart mission, stamped at construction with the pin of record.
 
@@ -3781,7 +3795,7 @@ def standing_restart_mission(lane, dispatch, item):
         "phase_timeout": dynamic_phase_timeout(item),
         # A16: claim path and standing path read one pin home, so a restart is
         # admitted on the bytes it will execute rather than parked for silence.
-        "pin": claim_receipt.pin_of(runtime_root()),
+        "pin": pin_of_record(),
     }
 
 
@@ -4760,7 +4774,10 @@ def run_burn(receipts, known, cancelled=(), retired=()):
         out = state_dir / item
         try:
             out.mkdir(parents=True)
-            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True}
+            # #961: an admitted burn mission carries the same pin as every other
+            # path, or the runner refuses it as unstamped before any input.
+            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True,
+                       "pin": pin_of_record()}
             if dispatch_id == CENSUS:
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
@@ -5055,7 +5072,10 @@ def run_restoration(receipts, known):
         output = state_dir / item
         try:
             output.mkdir(parents=True)
-            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True}
+            # #961: the restoration path is admitted exactly like every other,
+            # so it carries the same pin of record.
+            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True,
+                       "pin": pin_of_record()}
             mission["phase_timeout"] = dynamic_phase_timeout(item)
             if item.endswith(("-last-work-identity-cure", "-ocr-glyph-prefix-cure",
                               "-vision-transcript-crop-cure", "-mission-draft-identity-cure")):

@@ -4110,6 +4110,30 @@ class StandingRestartPinTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn(reason, {claim_receipt.PIN_UNKNOWN, claim_receipt.UNSTAMPED})
 
+    def test_every_mission_literal_the_watch_constructs_carries_a_pin(self):
+        """#961: the obligation is on every admitted path, not the one cured.
+
+        The runner refuses a mission with no stamp before any input, so a path
+        that builds its own mission literal and forgets the pin is a path that
+        parks every time it is admitted. Measured 2026-12-05: the standing
+        restart path had this defect (A16); the legacy burn and restoration
+        paths built the same unstamped literal and were found in the same read.
+        """
+        import ast
+        tree = ast.parse(Path(watch.__file__).read_text(encoding="utf-8"))
+        offenders = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
+                continue
+            if not any(isinstance(target, ast.Name) and target.id == "mission"
+                       for target in node.targets):
+                continue
+            keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
+            if "pin" not in keys:
+                offenders.append(node.lineno)
+        self.assertEqual(offenders, [],
+                         f"mission literals without a pin at lines {offenders}")
+
     def test_the_burndown_restart_carries_the_same_single_pin(self):
         from scripts import claim_receipt
         with tempfile.TemporaryDirectory() as tmp:
