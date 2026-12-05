@@ -631,6 +631,7 @@ def local_control_state():
             "paused": False,
             "cancelled_lanes": (),
             "retired_dispatches": (),
+            "retirement_transcripts": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -645,6 +646,7 @@ def local_control_state():
             "paused": True,
             "cancelled_lanes": (),
             "retired_dispatches": (),
+            "retirement_transcripts": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -658,6 +660,9 @@ def local_control_state():
     retired = data.get("retired_dispatches") or ()
     if not isinstance(retired, (list, tuple)):
         retired = ()
+    transcripts = data.get("retirement_transcripts") or ()
+    if not isinstance(transcripts, (list, tuple)):
+        transcripts = ()
     watched = data.get("watched_lanes") or (THREAD,)
     if not isinstance(watched, (list, tuple)):
         watched = (THREAD,)
@@ -667,6 +672,10 @@ def local_control_state():
         "cancelled_lanes": tuple(str(lane) for lane in lanes),
         "retired_dispatches": tuple(str(name).strip() for name in retired
                                     if str(name).strip()),
+        # A8: the provenance the transcription writer wrote in the same act. The
+        # skip reads the list above; this names the ruling behind it for filings.
+        "retirement_transcripts": tuple(item for item in transcripts
+                                        if isinstance(item, dict)),
         "continuous_burndown": bool(data.get("continuous_burndown", True)),
         "watched_lanes": tuple(str(lane) for lane in watched),
         "antigravity_calibrated": bool(data.get("antigravity_calibrated", False)),
@@ -3093,8 +3102,8 @@ def launch_duty_revoked(comments, dispatch_id, *, filed_at="", duty_id=None):
     return False
 
 
-def dispatch_retired(parsed, retired):
-    """Is this dispatch named in the operator's retired list?
+def retired_name(parsed, retired):
+    """The control-file record that retires this dispatch, or "".
 
     A retirement is filed on the ledger (#295); the claim path reads the dispatch
     issue (#844). Measured 2026-12-03: #7270028906 was retired as superseded at
@@ -3102,16 +3111,27 @@ def dispatch_retired(parsed, retired):
     hour - its live lease then held R4 against the pin carrying the cure, so the
     cure could not be pinned at all. The control surface names the retirement
     where the claim path reads it: by dispatch id or by comment id.
+
+    The matched record is returned, not just a verdict, because the skip is
+    evidence: a filing that says "the operator retired this" without naming the
+    record it read cannot show which retirement it honored (A8).
     """
-    names = {str(name).strip().casefold() for name in retired or () if str(name).strip()}
+    names = {str(name).strip().casefold(): str(name).strip()
+             for name in retired or () if str(name).strip()}
     if not names:
-        return False
+        return ""
     for key in (parsed.get("dispatch_id"), parsed.get("comment_id")):
         if key is None:
             continue
-        if str(key).strip().casefold() in names:
-            return True
-    return False
+        matched = names.get(str(key).strip().casefold())
+        if matched:
+            return matched
+    return ""
+
+
+def dispatch_retired(parsed, retired):
+    """Is this dispatch named in the operator's retired list?"""
+    return bool(retired_name(parsed, retired))
 
 
 def launch_duty(comment, now=None):
@@ -3962,12 +3982,17 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # still treated Lane 1 restarts as claimable.
             skipped_verdict(known, parsed, "the operator cancelled this lane at the control surface")
             continue
-        if parsed["kind"] == "launch-duty" and dispatch_retired(parsed, retired):
+        retired_record = retired_name(parsed, retired)
+        if parsed["kind"] == "launch-duty" and retired_record:
             # A retirement is a state change wherever it is filed: it ends the
             # hold as well as the duty, in this same cycle, so a retired dispatch
-            # cannot keep a lease against the pin.
+            # cannot keep a lease against the pin. A8: the filing names the
+            # control-file record the skip read.
             clear_duty_hold(state_dir, f"dyn-{cid}-{parsed['thread']}")
-            skipped_verdict(known, parsed, "the operator retired this dispatch at the control surface")
+            skipped_verdict(
+                known, parsed,
+                "the operator retired this dispatch at the control surface "
+                f"(record `{retired_record}`)")
             continue
         if parsed["kind"] == "launch-duty" and launch_duty_revoked(
                 comments, parsed.get("dispatch_id") or "",

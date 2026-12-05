@@ -1449,6 +1449,66 @@ def record_owner_stop_request(comment_id: int, reason: str) -> dict:
         return dict(driver_watch_status(), owner_stop_active=True)
 
 
+RETIRED_DISPATCHES_KEY = "retired_dispatches"
+RETIREMENT_TRANSCRIPTS_KEY = "retirement_transcripts"
+
+
+def _retirement_name(dispatch_id) -> str:
+    """The name a retirement is written under, or a refusal.
+
+    The skip reads names casefolded and stripped, so the writer stores the id
+    the way a dispatch presents it (a comment id or a DISPATCH ID) rather than
+    guessing a canonical form. An empty name is refused here, not written: a
+    retirement that names nothing cannot be honored by any reader.
+    """
+    name = str(dispatch_id or "").strip().strip("`")
+    if not name:
+        raise HarnessError("a retirement must name the dispatch it retires")
+    return name
+
+
+def retire_dispatch(dispatch_id, *, ruling: str = "", reason: str = "",
+                    by: str = "harness-ctl") -> dict:
+    """Transcribe a ruled retirement into the dispatch control file, in one act.
+
+    A8 (#295 c.7424578801, canary defect (i)): a retirement, once ruled, was
+    never transcribed by any code path. A census found no writer at all, so the
+    watcher's ``dispatch_retired`` skip could only honor what the file already
+    carried - and it did not carry #7266893401, retired by ruling, quiet only
+    because its claim had settled and the attempt cap refused it.
+
+    The write is the act: the ID and the ruling that retired it land in one
+    atomic write, under the same cross-process lock every control verb takes, so
+    a tick never sees a retirement without its provenance. A repeat retirement
+    of the same name is the same record, not a second act. The scope fence is
+    deliberate: this writes the record the skip already reads, and does not
+    widen the skip's kind scope (a separate registered residual).
+    """
+    name = _retirement_name(dispatch_id)
+    at = _utc_now()
+    with driver_osal.audit_path_lock(str(control_path()), timeout=30):
+        ctl = _read_control_record({})
+        retired = [str(item).strip() for item in (ctl.get(RETIRED_DISPATCHES_KEY) or ())
+                   if str(item).strip()]
+        if name not in retired:
+            retired.append(name)
+        ctl[RETIRED_DISPATCHES_KEY] = retired
+        transcripts = ctl.get(RETIREMENT_TRANSCRIPTS_KEY)
+        if not isinstance(transcripts, list):
+            transcripts = []
+        record = {"dispatch": name, "ruling": str(ruling or "").strip(),
+                  "reason": str(reason or "").strip(), "by": str(by or ""), "at": at}
+        transcripts = [item for item in transcripts
+                       if isinstance(item, dict)
+                       and str(item.get("dispatch") or "") != name]
+        transcripts.append(record)
+        ctl[RETIREMENT_TRANSCRIPTS_KEY] = transcripts
+        ctl["updated_at"] = at
+        ctl["updated_by"] = str(by or "harness-ctl")
+        _atomic_write_json(control_path(), ctl, durable=True)
+    return {"dispatch": name, "retired_dispatches": retired, "transcript": record}
+
+
 def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
                                  by: str = "harness-ctl", owner_authorized: bool = False,
                                  owner_stop_generation=None) -> dict:
@@ -1646,8 +1706,23 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--owner", action="store_true",
                         help="Owner authorization to start past an owner STOP")
+    parser.add_argument("--retire-dispatch", metavar="DISPATCH", default="",
+                        help="Transcribe a ruled retirement into the control file")
+    parser.add_argument("--ruling", default="",
+                        help="The ruling (comment id or url) that retired the dispatch")
+    parser.add_argument("--reason", default="", help="Why the dispatch is retired")
     opts = parser.parse_args(argv)
     try:
+        if opts.retire_dispatch:
+            result = retire_dispatch(opts.retire_dispatch, ruling=opts.ruling,
+                                     reason=opts.reason,
+                                     by="owner-cli" if opts.owner else "cli")
+            if opts.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"retired {result['dispatch']}; "
+                      f"retired_dispatches={result['retired_dispatches']}")
+            return 0
         if opts.action == "install":
             result = install_laptop_watch(driver_root=opts.driver_root)
         else:
