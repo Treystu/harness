@@ -137,7 +137,7 @@ class VocabularyDeclarationTests(unittest.TestCase):
 
     def test_the_vocabulary_versions_the_change(self):
         self.assertEqual(DEFAULT_VOCABULARY.identity(),
-                         "driver-core-actions@1.1.0")
+                         "driver-core-actions@1.2.0")
 
 
 class ConsentBindingTests(unittest.TestCase):
