@@ -1,5 +1,5 @@
 CHECK-IN STEER — Carrier Census Verification Mission (Lane 2,
-Harness). Canon 250861b0 governs: Lucas Gate first, then Jev,
+Harness). Canon 60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0 governs: Lucas Gate first, then Jev,
 receipt before execution. FIRST, verify this session has device
 tools (shell, local files). If it does not, file ONE notice of
 that state on harness #295 and end the turn — do not loop, do not
