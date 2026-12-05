@@ -269,6 +269,101 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(record["input"], [])
 
 
+class OsalHandTests(unittest.TestCase):
+    """The production hand, with the OS boundary faked at osal itself."""
+
+    def setUp(self):
+        self.hand = gd.OsalGuiHand()
+
+    def test_launch_refuses_an_undeclared_app_by_name(self):
+        output, detail = self.hand.launch("solitaire")
+        self.assertIsNone(output)
+        self.assertIn("not in the declared launch allowlist", detail)
+
+    def test_launch_hands_the_declared_value_to_the_launcher(self):
+        with mock.patch.dict(gd.APP_ALLOWLIST,
+                             {"widget": {"windows": "widget.exe"}},
+                             clear=True), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "launch_app",
+                                  return_value=({"app": "widget"}, "")) as go:
+            output, detail = self.hand.launch("widget")
+        self.assertEqual(output, {"app": "widget"})
+        go.assert_called_once_with("widget", "widget.exe")
+
+    def test_launch_names_a_platform_the_allowlist_does_not_declare(self):
+        with mock.patch.dict(gd.APP_ALLOWLIST,
+                             {"widget": {"darwin": "Widget"}}, clear=True), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"):
+            output, detail = self.hand.launch("widget")
+        self.assertIsNone(output)
+        self.assertIn("no launch declaration for windows", detail)
+
+    def test_locate_accepts_the_app_in_the_foreground(self):
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")):
+            fields, detail = self.hand.locate("notepad")
+        self.assertEqual(fields["foreground_app"], "Notepad")
+
+    def test_locate_refuses_a_different_foreground_and_names_it(self):
+        other = {"foreground_app": "Other", "window_title": "Elsewhere"}
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(other, "")):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNone(fields)
+        self.assertIn("'Other'", detail)
+
+    def test_locate_passes_a_describe_refusal_through(self):
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(None, "no foreground window")):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNone(fields)
+        self.assertEqual(detail, "no foreground window")
+
+    def test_the_save_gesture_sends_its_three_primitives_in_order(self):
+        sent = []
+
+        def fake_send(kind, value=None, **kwargs):
+            sent.append((kind, value))
+            return True, ""
+
+        with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
+            ok, detail = self.hand.save_as("run-123.txt")
+        self.assertTrue(ok)
+        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt"),
+                                ("key", "enter")])
+
+    def test_the_save_gesture_stops_at_the_first_refusal(self):
+        sent = []
+
+        def fake_send(kind, value=None, **kwargs):
+            sent.append((kind, value))
+            return (False, "no backend") if kind == "type" else (True, "")
+
+        with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
+            ok, detail = self.hand.save_as("run-123.txt")
+        self.assertFalse(ok)
+        self.assertIn("'type'", detail)
+        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt")])
+
+    def test_type_and_close_go_through_the_one_input_boundary(self):
+        with mock.patch.object(gd.osal, "send_input",
+                               return_value=(True, "")) as send:
+            self.assertEqual(self.hand.type_text("abc"), (True, ""))
+            self.assertEqual(self.hand.close_app(), (True, ""))
+        self.assertEqual(send.call_args_list,
+                         [mock.call("type", value="abc"),
+                          mock.call("key", value="alt+f4")])
+
+    def test_a_screenshot_is_the_capture_machinerys_own_result(self):
+        with mock.patch.object(gd.osal, "capture_screen",
+                               return_value=("/frames/a.png", "")) as cap:
+            self.assertEqual(self.hand.screenshot(), ("/frames/a.png", ""))
+        cap.assert_called_once_with()
+
+
 class RegistryTests(unittest.TestCase):
     def test_the_kind_registers_only_behind_both_gates(self):
         self.assertIn("gui_task", build_driver_registry(
