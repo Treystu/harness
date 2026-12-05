@@ -249,7 +249,7 @@ class OfferedActionTests(unittest.TestCase):
         offered = offered_actions(DEFAULT_VOCABULARY, self.registry.names())
         self.assertEqual(set(offered), set(self.registry.names()))
         self.assertEqual(len(offered), 12)
-        self.assertEqual(len(DEFAULT_VOCABULARY.names()), 15)
+        self.assertEqual(len(DEFAULT_VOCABULARY.names()), 16)
 
     def test_the_three_names_nothing_implements_are_withheld(self):
         offered = offered_actions(DEFAULT_VOCABULARY, self.registry.names())
