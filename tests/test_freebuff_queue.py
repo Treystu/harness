@@ -64,9 +64,10 @@ class OneQueueIdTests(_StateDir, unittest.TestCase):
                 with self.assertRaises(queue.QueueStateMissing):
                     read()
         self.assertIsNone(queue.load()["current"])
-        # ctl refuses by name too: control.json is not a second home.
-        with self.assertRaises(ctl.HarnessError):
-            ctl.dispatch_issue({"dispatch_issue": 684})
+        # ctl reports absence instead of naming a queue: control.json's copy is
+        # never a second home, and 0 is the explicit "nothing designated".
+        self.assertEqual(ctl.dispatch_issue({"dispatch_issue": 684}), "")
+        self.assertEqual(ctl.dispatch_issue_number({"dispatch_issue": 684}), 0)
 
     def test_a_comment_is_never_attributed_to_an_undesignated_queue(self):
         self.assertFalse(queue.comment_belongs_to_queue(LEGACY_DISPATCH))
