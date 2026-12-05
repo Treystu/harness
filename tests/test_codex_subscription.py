@@ -533,5 +533,137 @@ class LoginHelperTests(BundleTestCase):
         self.assertIn("state mismatch", outcome.get("result", ""))
 
 
+class RoutingPriorityTests(unittest.TestCase):
+    """The owner's routing-priority policy: shadow price for ranking,
+    (0.0, 0.0) / subscription_quota for spend, never free admission."""
+
+    MAPPED = "codex-subscription/gpt-5.1-codex"
+    UNMAPPED = "codex-subscription/gpt-5.4"
+
+    def _rank_env(self, value):
+        env = dict(os.environ)
+        if value is None:
+            env.pop(config.CODEX_SUBSCRIPTION_RANK_ENV, None)
+        else:
+            env[config.CODEX_SUBSCRIPTION_RANK_ENV] = value
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    @staticmethod
+    def _blended(rate):
+        in_tok, out_tok = config.DIRECT_POOL_WORKLOAD
+        return in_tok * rate[0] + out_tok * rate[1]
+
+    def test_default_mode_shadow_is_the_api_equivalent_price(self):
+        with self._rank_env(None):
+            self.assertEqual(cs.subscription_rank_mode(), "api_equivalent")
+            self.assertEqual(cs.subscription_shadow_price(self.MAPPED),
+                             (1.25e-6, 1.0e-5))
+            self.assertEqual(
+                cs.subscription_shadow_price(
+                    "codex-subscription/gpt-5.1-codex-mini"),
+                (0.25e-6, 2.0e-6))
+
+    def test_unmapped_model_gets_the_conservative_default_never_zero(self):
+        with self._rank_env(None):
+            shadow = cs.subscription_shadow_price(self.UNMAPPED)
+            self.assertEqual(
+                shadow, config.CODEX_SUBSCRIPTION_DEFAULT_SHADOW_PRICE)
+            self.assertNotEqual(shadow, (0.0, 0.0))
+            for _, prompt, completion in (
+                    config.CODEX_SUBSCRIPTION_API_EQUIVALENTS.values()):
+                self.assertGreaterEqual(shadow[0], prompt)
+                self.assertGreaterEqual(shadow[1], completion)
+
+    def test_free_mode_shadow_is_zero(self):
+        with self._rank_env("free"):
+            self.assertEqual(cs.subscription_rank_mode(), "free")
+            self.assertEqual(cs.subscription_shadow_price(self.MAPPED),
+                             (0.0, 0.0))
+            self.assertEqual(cs.subscription_shadow_price(self.UNMAPPED),
+                             (0.0, 0.0))
+
+    def test_unrecognized_mode_value_resolves_to_the_default(self):
+        with self._rank_env("bogus"):
+            self.assertEqual(cs.subscription_rank_mode(), "api_equivalent")
+            self.assertNotEqual(cs.subscription_shadow_price(self.MAPPED),
+                                (0.0, 0.0))
+
+    def test_shadow_price_unknown_wire_id_fails_closed(self):
+        with self._rank_env(None):
+            with self.assertRaises(HarnessError):
+                cs.subscription_shadow_price("codex-subscription/gpt-9-nope")
+
+    def test_default_ranking_below_free_and_comparable_to_equivalent(self):
+        zero_id = "groq/openai/gpt-oss-20b"
+        real_rates = config._direct_offer_rates
+
+        def rates_with_zero_candidate():
+            rates = real_rates()
+            rates[zero_id] = (0.0, 0.0)
+            return rates
+
+        with self._rank_env(None), mock.patch.object(
+                config, "_direct_offer_rates", rates_with_zero_candidate):
+            pool = config.direct_backend_pool(
+                groq_key="g", codex_subscription=True)
+        # Below genuinely-free capacity: the $0 candidate ranks first.
+        self.assertLess(pool.index(zero_id), pool.index(self.MAPPED))
+        # Comparable to its API equivalent: the blended ranking cost IS
+        # the blended cost of the equivalent's published API rates.
+        _, eq_prompt, eq_completion = (
+            config.CODEX_SUBSCRIPTION_API_EQUIVALENTS["gpt-5.1-codex"])
+        self.assertEqual(
+            self._blended(cs.subscription_shadow_price(self.MAPPED)),
+            self._blended((eq_prompt, eq_completion)))
+        self.assertGreater(
+            self._blended(cs.subscription_shadow_price(self.MAPPED)), 0.0)
+
+    def test_free_mode_ranks_the_tier_at_zero_in_the_pool(self):
+        with self._rank_env("free"):
+            pool = config.direct_backend_pool(
+                groq_key="g", codex_subscription=True)
+            rates = config._direct_offer_rates()
+        self.assertEqual(rates[self.MAPPED], (0.0, 0.0))
+        groq_positions = [i for i, m in enumerate(pool)
+                          if m.startswith("groq/")]
+        sub_positions = [i for i, m in enumerate(pool)
+                         if is_codex_subscription_id(m)]
+        self.assertTrue(sub_positions and groq_positions)
+        self.assertLess(max(sub_positions), min(groq_positions))
+
+    def test_tier_joins_the_local_pool_only_with_presence(self):
+        with self._rank_env(None):
+            without = config.laptop_local_pool()
+            with_tier = config.laptop_local_pool(codex_subscription=True)
+        self.assertFalse(any(is_codex_subscription_id(m) for m in without))
+        direct_half = with_tier[:len(with_tier) - len(config.FREE_APPLY_POOL)]
+        self.assertTrue(any(is_codex_subscription_id(m)
+                            for m in direct_half))
+        self.assertEqual(with_tier[len(direct_half):],
+                         list(config.FREE_APPLY_POOL))
+
+    def test_spend_accounting_is_unchanged_in_both_modes(self):
+        for value in (None, "free"):
+            with self._rank_env(value):
+                governor = SpendGovernor(
+                    ExplodingTransport(), "key",
+                    byok_prefixes_path=os.path.join(
+                        tempfile.mkdtemp(), "byok.txt"))
+                self.assertEqual(governor.fetch_pricing([MODEL]),
+                                 {MODEL: (0.0, 0.0)})
+
+    def test_free_ladder_admission_excludes_the_tier_in_both_modes(self):
+        from harness.availability import is_free_model
+        free_ids = (set(config.FREE_PANEL_POOL) | {config.FREE_JUDGE}
+                    | set(config.FREE_APPLY_POOL)
+                    | set(config.SPECIALIST_POOL_FREE)
+                    | set(config.ESCALATION_POOL_FREE))
+        for value in (None, "free"):
+            with self._rank_env(value):
+                self.assertFalse(any(is_codex_subscription_id(m)
+                                     for m in free_ids))
+                self.assertFalse(is_free_model(MODEL))
+
+
 if __name__ == "__main__":
     unittest.main()

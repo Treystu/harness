@@ -14,6 +14,17 @@ never admitted to any free pool, free preset, or $0 claim. Usage records
 carry ``cost: 0.0`` with ``cost_basis="subscription_quota"`` so reports
 can always tell a subscription-quota call from a genuinely free one.
 
+Routing priority is a separate, deliberate policy (the owner's
+free-vs-API-cost-equivalent choice): cheapest-capable ranking prices
+this tier at a shadow price -- by default the Platform API price of the
+model's closest API sibling (``api_equivalent`` mode), so the tier
+ranks below genuinely-free capacity and the shared quota is preserved;
+``HARNESS_CODEX_SUBSCRIPTION_RANK=free`` ranks it at 0 when the owner
+wants the quota spent first. See ``subscription_shadow_price`` and the
+policy block in ``harness/config.py``. The shadow price is a ranking
+input only: it never changes spend accounting and never admits these
+ids to the free ladder.
+
 Protocol (OpenAI's Codex backend, Dec 2026):
 
 - ``POST https://chatgpt.com/backend-api/codex/responses`` -- the
@@ -145,12 +156,64 @@ def subscription_price(model):
     return (0.0, 0.0)
 
 
+def subscription_rank_mode():
+    """The routing-priority mode for the subscription tier.
+
+    Reads ``HARNESS_CODEX_SUBSCRIPTION_RANK`` at call time. The default
+    (and the resolution of any unrecognized value) is
+    ``api_equivalent``: an unknown switch position must never silently
+    rank the tier as free.
+    """
+    from .config import (CODEX_SUBSCRIPTION_RANK_DEFAULT,
+                         CODEX_SUBSCRIPTION_RANK_ENV,
+                         CODEX_SUBSCRIPTION_RANK_FREE)
+    raw = os.environ.get(CODEX_SUBSCRIPTION_RANK_ENV, "").strip().lower()
+    if raw == CODEX_SUBSCRIPTION_RANK_FREE:
+        return CODEX_SUBSCRIPTION_RANK_FREE
+    return CODEX_SUBSCRIPTION_RANK_DEFAULT
+
+
+def subscription_shadow_price(model):
+    """The RANKING-ONLY per-token price for a subscription id.
+
+    Cheapest-capable ordering consumes this; spend accounting never
+    does (it keeps subscription_price's (0.0, 0.0) /
+    cost_basis="subscription_quota"). In ``api_equivalent`` mode the
+    shadow is the Platform API price of the model's closest API sibling
+    (config.CODEX_SUBSCRIPTION_API_EQUIVALENTS), or the conservative
+    configured default for an unmapped model -- never 0, so the tier
+    ranks below genuinely-free ($0 committed) capacity and competes
+    fairly with paid API routes. In ``free`` mode the shadow is
+    (0.0, 0.0): the owner has chosen to spend the quota first.
+    """
+    from .config import (CODEX_SUBSCRIPTION_API_EQUIVALENTS,
+                         CODEX_SUBSCRIPTION_DEFAULT_SHADOW_PRICE,
+                         CODEX_SUBSCRIPTION_RANK_FREE)
+    wire = wire_model(model)
+    if subscription_rank_mode() == CODEX_SUBSCRIPTION_RANK_FREE:
+        return (0.0, 0.0)
+    equivalent = CODEX_SUBSCRIPTION_API_EQUIVALENTS.get(wire)
+    if equivalent is not None:
+        return (equivalent[1], equivalent[2])
+    return CODEX_SUBSCRIPTION_DEFAULT_SHADOW_PRICE
+
+
 # ---- token bundle ---------------------------------------------------------
 
 
 def bundle_paths():
     """Token bundle locations, Harness slot first, Codex CLI second."""
     return [CODEX_SUBSCRIPTION_SLOT_FILE, CODEX_CLI_AUTH_FILE]
+
+
+def bundle_present():
+    """Presence only: a bundle file exists at either location.
+
+    Pool assembly gates on this (the same presence-only rule the API-key
+    backends use); validity is enforced at dispatch by load_bundle,
+    which refuses a missing, corrupt, or expired bundle by name.
+    """
+    return any(os.path.exists(path) for path in bundle_paths())
 
 
 def _normalize_bundle(data, source_path):
