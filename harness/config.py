@@ -118,6 +118,34 @@ def is_cerebras_model_id(label):
 def is_direct_compat_id(label):
     """True when a model id names any generic OpenAI-compatible backend."""
     return is_groq_model_id(label) or is_cerebras_model_id(label)
+
+
+# Codex subscription lane: spends the operator's ChatGPT subscription
+# (Plus/Pro) through OpenAI's Codex backend instead of per-token API
+# billing. The Harness id is "codex-subscription/<wire>" where <wire> is
+# the Codex-native model id. This is NOT an OpenAI-compatible backend and
+# NOT a free tier: calls carry no per-token charge because they draw on
+# the subscription's Codex usage quota, so the ids never enter any free
+# pool, free preset, or $0 claim -- the backend lives in
+# harness/codex_subscription.py and its usage records carry
+# cost_basis="subscription_quota" to keep that distinction auditable.
+# The credential is an OAuth token bundle, not an API key: the Harness
+# slot below (written by scripts/codex_subscription_login.py) or the
+# Codex CLI's own auth file (written by `codex login`).
+CODEX_SUBSCRIPTION_PROVIDER = "codex_subscription"
+CODEX_SUBSCRIPTION_MODEL_PREFIX = "codex-subscription/"
+CODEX_SUBSCRIPTION_RESPONSES_URL = (
+    "https://chatgpt.com/backend-api/codex/responses")
+CODEX_SUBSCRIPTION_SLOT_FILE = os.path.join(
+    CONFIG_DIR, "codex-subscription.json")
+CODEX_CLI_AUTH_FILE = os.path.join(
+    os.path.expanduser("~"), ".codex", "auth.json")
+
+
+def is_codex_subscription_id(label):
+    """True when a model id names the Codex subscription backend."""
+    return isinstance(label, str) and label.startswith(
+        CODEX_SUBSCRIPTION_MODEL_PREFIX)
 # Daily usage rankings (model_permaslug + total_tokens per day). The
 # evidence source for pool-candidate refresh (see harness/rankings.py).
 OPENROUTER_RANKINGS_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
@@ -564,6 +592,24 @@ DEFAULT_CEREBRAS_POOL = [
     "cerebras/gpt-oss-120b",
     "cerebras/qwen-3-32b",
 ]
+
+# ---- Codex subscription lane ----
+# Every id is "codex-subscription/<wire>"; the wire list itself is owned
+# by harness/codex_subscription.py (DEFAULT_CODEX_WIRE_MODELS, overridable
+# via HARNESS_CODEX_SUBSCRIPTION_MODELS). Like the direct pools above,
+# these ids never enter shipped_model_ids: they are not OpenRouter ids.
+# A missing token bundle excludes the lane at dispatch (fail closed with
+# a sign-in message), never by falling back to a paid route.
+DEFAULT_CODEX_SUBSCRIPTION_POOL = [
+    "codex-subscription/gpt-5.1-codex",
+    "codex-subscription/gpt-5.1-codex-mini",
+    "codex-subscription/gpt-5-codex",
+    "codex-subscription/gpt-5.2",
+    "codex-subscription/gpt-5.3-codex",
+    "codex-subscription/gpt-5.4",
+    "codex-subscription/gpt-5.4-mini",
+]
+DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL = "codex-subscription/gpt-5.4"
 
 
 def shipped_model_ids():
@@ -1324,9 +1370,10 @@ def load_settings(overrides=None):
     # one-switch form of use_meta. An unknown preset fails closed rather
     # than silently loading the default pools under a name nothing honors.
     model_preset = str(get("model_preset", "") or "").strip().lower()
-    if model_preset not in ("", "muse"):
+    if model_preset not in ("", "muse", "codex"):
         raise HarnessError(
-            f"unknown model_preset '{model_preset}' (only 'muse' is defined)")
+            f"unknown model_preset '{model_preset}' "
+            "(only 'muse' and 'codex' are defined)")
     use_meta = _as_bool(get("use_meta", False)) or model_preset == "muse"
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
@@ -1361,6 +1408,19 @@ def load_settings(overrides=None):
         default_apply_pool = list(DEFAULT_META_APPLY_POOL)
         default_specialist_pool = list(DEFAULT_META_APPLY_POOL[:1])
         default_escalation_pool = list(DEFAULT_META_ESCALATION_POOL)
+    elif model_preset == "codex":
+        # The Codex subscription preset: every lane defaults to the
+        # subscription pool. No key is required at load time -- the token
+        # bundle is the gate, enforced at dispatch (fail closed with the
+        # sign-in message), exactly like the direct backends' keys. The
+        # preset names a billing source (the operator's subscription),
+        # not a price tier: these ids are never free-pool members.
+        default_panel = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        default_judge = DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL
+        default_judge_top = DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL
+        default_apply_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        default_specialist_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL[:1])
+        default_escalation_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
     elif use_fireworks:
         default_panel = list(DEFAULT_FIREWORKS_PANEL_POOL)
         default_judge = DEFAULT_FIREWORKS_JUDGE_MODEL

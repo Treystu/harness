@@ -17,6 +17,7 @@ import uuid
 
 from .config import (
     CEREBRAS_PROVIDER,
+    CODEX_SUBSCRIPTION_PROVIDER,
     CONFIG_DIR,
     FIREWORKS_CHAT_URL,
     FIREWORKS_PROVIDER,
@@ -24,6 +25,7 @@ from .config import (
     META_CHAT_URL,
     META_PROVIDER,
     OPENROUTER_CHAT_URL,
+    is_codex_subscription_id,
     is_direct_compat_id,
     is_fireworks_model_path,
     is_groq_model_id,
@@ -33,6 +35,7 @@ from .config import (
     resolve_groq_key,
     resolve_meta_key,
 )
+from .codex_subscription import complete as _codex_subscription_complete
 from .direct_compat import cost_estimate as direct_cost_estimate
 from .direct_compat import resolve_offer as resolve_direct_offer
 from .direct_compat import wire_model as direct_wire_model
@@ -543,6 +546,16 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
             raise HarnessError(missing_msg)
         return _chat_direct(transport, key, model, messages, max_tokens,
                             governor=governor)
+    if is_codex_subscription_id(model):
+        # Codex subscription lane: a namespaced subscription id names its
+        # own backend. The credential is the operator's OAuth token
+        # bundle (never the threaded OpenRouter key, which must not be
+        # posted to chatgpt.com); with no bundle installed the backend
+        # refuses with the sign-in message rather than falling back to
+        # any paid route.
+        return _chat_codex_subscription(
+            model, messages, max_tokens, governor=governor,
+            reasoning_effort=reasoning_effort)
     canonical_model = strip_variant_suffix(model)
     if governor:
         governor.check_byok(canonical_model)
@@ -1080,6 +1093,24 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
     return status, resp
 
 
+def _chat_codex_subscription(model, messages, max_tokens, governor=None,
+                             reasoning_effort="auto"):
+    """One Codex subscription completion.
+
+    The Codex backend is streaming-only (Responses API over SSE), so it
+    cannot ride the JSON ``transport`` the other lanes use;
+    ``harness.codex_subscription.complete`` owns the request, the token
+    bundle (load + proactive refresh), and the SSE assembly into the
+    chat-completions shape every caller already consumes. Usage comes
+    back with ``cost: 0.0`` and ``cost_basis="subscription_quota"`` --
+    the call drew the operator's subscription quota, so there is no
+    per-token charge to account and nothing to estimate.
+    """
+    return _codex_subscription_complete(
+        model, messages, max_tokens, reasoning_effort,
+        governor=governor)
+
+
 def _ensure_meta_accounted(offer, usage):
     """Estimate a missing Meta usage.cost from the committed Muse rates.
 
@@ -1221,6 +1252,12 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
             direct_key = cerebras_key
         return _chat_direct(transport, direct_key, route.wire_model,
                             messages, max_tokens, governor)
+    if route.provider == CODEX_SUBSCRIPTION_PROVIDER:
+        # The route's wire_model is the full namespaced id; the backend
+        # validates it against its committed list and strips the prefix.
+        return _chat_codex_subscription(
+            route.wire_model, messages, max_tokens, governor,
+            reasoning_effort=reasoning_effort)
     if route.provider == FIREWORKS_PROVIDER:
         if not fireworks_key:
             raise HarnessError(
