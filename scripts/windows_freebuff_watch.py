@@ -55,14 +55,77 @@ class TickEnvelopeExceeded(RuntimeError):
     """A tick that ran past its envelope: reported, never silently healthy."""
 
 
+#: The least envelope a unit is admitted with. Below this, even one phase cannot
+#: prove its session, so an admitted unit would be spent without a delivery.
+TICK_UNIT_FLOOR_SECONDS = float(
+    os.environ.get("HARNESS_DRIVER_TICK_UNIT_FLOOR", "120") or 120)
+
+#: The last named step marks of this tick: ``(step, elapsed)``, newest last.
+#: The envelope's error names the step *before* it and what that step spent, so
+#: the label can never again be the next comment's scan for a unit's execution.
+TICK_STEP_MARKS: list = []
+
+
+def tick_remaining():
+    """Seconds left in this tick's envelope; negative once it is spent."""
+    return TICK_ENVELOPE_SECONDS - (time.monotonic() - TICK_STARTED)
+
+
 def tick_envelope(step):
-    """Seconds into this tick, or a named refusal once the envelope is spent."""
+    """Seconds into this tick, or a named refusal once the envelope is spent.
+
+    Measured 2026-12-04 (#295 c.7412067857): the Vision canary tick failed as
+    ``step=claim-scan-7280850416 ran 1049s past the 1020s tick envelope``. The
+    scan step did not spend those seconds: the check sits at the top of the
+    claim loop, so everything the previous unit's execution spent was charged
+    to the next comment. The refusal now names the mark before it and that
+    mark's delta, which is the consumer the envelope actually caught.
+    """
     elapsed = time.monotonic() - TICK_STARTED
+    previous = TICK_STEP_MARKS[-1] if TICK_STEP_MARKS else None
+    spent = previous[1] if previous else 0.0
+    TICK_STEP_MARKS.append((str(step), round(elapsed, 1)))
+    del TICK_STEP_MARKS[:-32]
     if elapsed <= TICK_ENVELOPE_SECONDS:
         return elapsed
+    since = (f"; step {previous[0]!r} ended at {spent:.0f}s, so {elapsed - spent:.0f}s "
+             "was spent after it by the unit it admitted" if previous else "")
     raise TickEnvelopeExceeded(
         f"step={step} ran {elapsed:.0f}s past the {TICK_ENVELOPE_SECONDS:.0f}s tick "
-        "envelope; the tick is abandoned and the lock released")
+        f"envelope{since}; the tick is abandoned and the lock released")
+
+
+def tick_deferral(step, item, cost):
+    """The named deferral record for a unit the tick will not admit, or "".
+
+    One home for the admission decision: every path that runs a unit (claim,
+    launch, standing restart) asks here, so no path can start work the tick
+    cannot finish and later have that overrun read as a scan fault.
+    """
+    refusal = tick_admit(step, cost)
+    if not refusal:
+        return ""
+    checkpoint(f"deferred-{item}-tick-envelope.json",
+               {"dispatch": step, "item": item, "state": "deferred",
+                "detail": refusal,
+                "at": datetime.now(timezone.utc).isoformat()})
+    return refusal
+
+
+def tick_admit(step, cost):
+    """Empty when a unit may be admitted now, else the reason it must wait.
+
+    The envelope is a deadline, not a tripwire: a unit admitted with less than
+    its own declared phase budget left can only overrun it, and the overrun is
+    then reported against whichever step happens to check next. Admission is
+    therefore checked *before* a claim executes, never after.
+    """
+    left = tick_remaining()
+    need = max(TICK_UNIT_FLOOR_SECONDS, float(cost or 0))
+    if left < need:
+        return (f"tick-envelope: {left:.0f}s left, {need:.0f}s needed for {step}; "
+                "the unit waits for the next tick rather than overrunning this one")
+    return ""
 
 
 CUTOVER = 7093801996
@@ -3266,6 +3329,19 @@ def _claim_launch(parsed, known, state_dir):
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             pass
         return True
+    admission = tick_deferral(f"launch:{item}", item, mission.get("phase_timeout"))
+    if admission:
+        if isinstance(known, set):
+            known.add(f"deferred-{item}-tick-envelope.json")
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` deferred: {admission}. "
+            "No input was sent; the lane's launch waits for the next tick.")
+        try:
+            if lease is not None:
+                lease.release(item, state="expired")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
+        return True
     out = state_dir / item
     try:
         out.mkdir(parents=True, exist_ok=True)
@@ -3753,11 +3829,16 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         try:
             out.mkdir(parents=True, exist_ok=True)
             mission = standing_restart_mission(lane, "standing-7183684276", item)
-            digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
-            outcome = {}
-            made = execute(out, item, mission, digest, (), outcome=outcome)
-            status = outcome.get("state") or ("parked" if made else "verified running")
-            deferred = status.startswith("deferred")
+            refusal = tick_deferral(f"standing:{item}", item, mission.get("phase_timeout"))
+            if refusal:
+                status = f"deferred: {refusal}"
+                deferred = True
+            else:
+                digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
+                outcome = {}
+                made = execute(out, item, mission, digest, (), outcome=outcome)
+                status = outcome.get("state") or ("parked" if made else "verified running")
+                deferred = status.startswith("deferred")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": "standing-7183684276", "thread": lane, "state": str(error)})
             issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
@@ -3874,10 +3955,16 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         try:
             out.mkdir(parents=True, exist_ok=True)
             mission = standing_restart_mission(lane, "standing-liveness", item)
-            digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
-            outcome = {}
-            made = execute(out, item, mission, digest, (), outcome=outcome)
-            status = outcome.get("state") or ("parked" if made else "verified running")
+            refusal = tick_deferral(f"standing:{item}", item, mission.get("phase_timeout"))
+            if refusal:
+                # The tick cannot finish this restart: wait for the next one
+                # rather than starting work the envelope will abandon.
+                status = f"deferred: {refusal}"
+            else:
+                digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
+                outcome = {}
+                made = execute(out, item, mission, digest, (), outcome=outcome)
+                status = outcome.get("state") or ("parked" if made else "verified running")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json",
                        {"dispatch": "standing-liveness", "thread": lane, "state": str(error)})
@@ -3954,6 +4041,14 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
         # R8: a scan that stops advancing inside this loop is the wedge the log
         # showed as 23 silent skips; the envelope names it instead.
         tick_envelope(f"claim-scan-{comment.get('id')}")
+        if tick_remaining() <= TICK_UNIT_FLOOR_SECONDS:
+            # Claim-path performance (c.7412067857): the envelope is spent, so
+            # the scan stops cleanly here instead of raising on the next
+            # comment. Anything left is still unclaimed for the next tick - the
+            # queue advances, and the tick is not counted a failure.
+            heartbeat(known, "the tick envelope is spent; remaining duties wait "
+                      "for the next tick", current_evidence())
+            return "deferred"
         parsed = parse_dynamic_dispatch(comment, now=now)
         if not parsed:
             body = _comment_body(comment)
@@ -4324,6 +4419,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                     known.add(f"rearm-{item}.json")
                     known.discard(claim)
             else:
+                # Claim-path performance (c.7412067857): admission before the
+                # run, so a unit admitted with less than its own phase budget
+                # left cannot overrun the tick and have the next comment's scan
+                # blamed for it. A deferral keeps the duty claimable.
+                refusal = tick_deferral(f"claim:{item}", item, mission.get("phase_timeout"))
+                if refusal:
+                    store_outcome(lease, item, "deferred", cid=cid, thread=thread,
+                                  detail=refusal)
+                    record_duty_deferral(state_dir, item, cid, thread, refusal)
+                    if isinstance(known, set):
+                        known.add(f"deferred-{item}-tick-envelope.json")
+                    heartbeat(known, f"deferred #{cid}: {refusal}", current_evidence())
+                    return "deferred"
                 outcome = {}
                 execute_started_at = datetime.now(timezone.utc)
                 made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
