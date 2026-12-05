@@ -174,6 +174,20 @@ test("02 primary chat request uses the served UI and real CLI route", async ({ p
 });
 
 test("03 driver studio surface loads from the served UI", async ({ page }) => {
+  // This is a browser rendering/control-state smoke, not a request to arm the
+  // installed Windows watcher. Its readiness and lifecycle contracts are
+  // covered by the hermetic server/control tests.
+  let watchState = "stopped";
+  await page.route("**/api/driver/watch/status", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json",
+                    body: JSON.stringify({ state: watchState }) }));
+  await page.route("**/api/driver/watch/control", async (route) => {
+    const { action } = route.request().postDataJSON();
+    watchState = ({ start: "running", pause: "paused", resume: "running",
+                    stop: "stopped" })[action] || watchState;
+    return route.fulfill({ status: 200, contentType: "application/json",
+                           body: JSON.stringify({ state: watchState }) });
+  });
   await signInOwner(page);
   await page.locator('[data-pane="studio"]').click();
   await page.locator('.subtool-btn[data-pane="driver"]').click();

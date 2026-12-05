@@ -21,8 +21,9 @@ from .windows_freebuff_capture import FreeBuffWindow
 from . import claim_receipt
 from . import driver_state_store
 from .windows_focus import activate_exact
+from .lane_manifest import CONTINUATION
 from .windows_freebuff_dispatch import (
-    CONTINUATION, DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
+    DISK_THREAD, QUEUE_PLACEHOLDER, QUEUE_REGION, THREAD, Deferred, Dispatch,
     LaneTurnBoundary, delivery_proof, live_pin,
 )
 from .windows_notepad_window import WindowsWindowScreen
@@ -458,8 +459,7 @@ def run_phases(output, thread, audit, phases=PHASES, *, standing=False, timeout=
                    str(helper), "-Python", sys.executable, "-Thread", thread, "-Phase", phase,
                    "-Evidence", str(output / phase), *(["-Standing"] if standing else []),
                    *(["-TextFile", str(text_file)] if text_file else []),
-                   *(["-WaitSeconds", str(max(30.0, budget - 180.0))] if phase == "deliver" else []),
-                   *(["-QueueWhenBusy"] if phase == "deliver" else [])]
+                   *(["-WaitSeconds", str(max(30.0, budget - 180.0))] if phase == "deliver" else [])]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    env=child_env, cwd=str(Path(__file__).resolve().parent.parent),
                                    **_hidden_subprocess_kwargs())
@@ -732,7 +732,7 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
             try:
                 pid, title = prior
                 if (freebuff.pid(foreground) != pid or freebuff.api.title_of(foreground) != title
-                        or not activate_exact(foreground, freebuff.api.foreground)
+                        or not Dispatch.emit_local_input(activate_exact, foreground, freebuff.api.foreground)
                         or freebuff.api.foreground() != foreground):
                     raise RuntimeError("the exact original foreground could not be restored")
                 audit.append("verification", step_id="foreground-restored", hwnd=foreground, pid=pid)

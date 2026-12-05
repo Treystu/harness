@@ -435,13 +435,436 @@ def pid_alive(pid) -> bool:
     return True
 
 
+def process_absence(pid):
+    """True means exited, False means alive, None means OS proof unavailable."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return True if ctypes.get_last_error() == 87 else None
+        try:
+            code = wintypes.DWORD()
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return None
+            return code.value != 259
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+            fields = handle.read().rsplit(")", 1)[1].split()
+        return fields[0] == "Z"
+    except FileNotFoundError:
+        # An unsupported platform has no /proc either: do not call that exit.
+        return True if os.path.isdir("/proc/self") else None
+    except (OSError, IndexError):
+        return None
+
+
+def process_identity(pid) -> str:
+    """OS creation token for a process, or empty when it cannot be proved.
+
+    Unlike liveness, this token survives repeated reads but never PID reuse.
+    Unknown is deliberately distinct from proof that a recorded child exited.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+        kernel.GetProcessTimes.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ""
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return ""
+            created = times[0].dwLowDateTime | (times[0].dwHighDateTime << 32)
+            return f"windows:{created}" if created else ""
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+            fields = handle.read().rsplit(")", 1)[1].split()
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as handle:
+            boot = handle.read().strip()
+        # Field 22 is starttime; fields starts at field 3 (state).
+        return f"linux:{boot}:{int(fields[19])}" if boot else ""
+    except (OSError, ValueError, IndexError):
+        return ""
+
+
+def _process_parent_snapshot():
+    """One OS process-parent census; failures never masquerade as an empty tree."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                        ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+        kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        for name in ("Process32FirstW", "Process32NextW"):
+            function = getattr(kernel, name)
+            function.argtypes = (wintypes.HANDLE, ctypes.POINTER(Entry))
+            function.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+        if snapshot in (None, ctypes.c_void_p(-1).value):
+            raise OsalError("process snapshot unavailable")
+        rows = []
+        try:
+            entry = Entry()
+            entry.dwSize = ctypes.sizeof(entry)
+            if not kernel.Process32FirstW(snapshot, ctypes.byref(entry)):
+                raise OsalError("process snapshot unreadable")
+            while True:
+                rows.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID)))
+                if not kernel.Process32NextW(snapshot, ctypes.byref(entry)):
+                    if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                        raise OsalError("process snapshot incomplete")
+                    break
+        finally:
+            kernel.CloseHandle(snapshot)
+        return rows
+    try:
+        names = os.listdir("/proc")
+    except OSError as exc:
+        raise OsalError(f"process snapshot unavailable: {exc}") from exc
+    rows = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8") as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            rows.append((int(name), int(fields[1])))
+        except FileNotFoundError:
+            continue  # process exited during the census
+        except (OSError, ValueError, IndexError) as exc:
+            raise OsalError(f"process snapshot incomplete for {name}") from exc
+    return rows
+
+
+def process_tree(pid) -> list[dict]:
+    """Capture root and descendants before termination, retaining creation IDs.
+
+    Raises when the root identity or census is unavailable. Missing child tokens
+    remain empty in the result, requiring the caller to report uncertainty.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError) as exc:
+        raise OsalError("invalid process tree root") from exc
+    identity = process_identity(pid)
+    if not identity:
+        raise OsalError("process tree root identity unavailable")
+    parents = _process_parent_snapshot()
+    found = {pid: identity}
+    changed = True
+    while changed:
+        changed = False
+        for child, parent in parents:
+            if child in found or parent not in found:
+                continue
+            token = process_identity(child)
+            # A stale PPID can point at a reused parent. A process predating
+            # that parent's creation is not its child and must never be killed.
+            if token and found[parent]:
+                if int(token.rsplit(":", 1)[1]) < int(found[parent].rsplit(":", 1)[1]):
+                    continue
+            found[child] = token
+            changed = True
+    if process_identity(pid) != identity:
+        raise OsalError("process tree root changed during snapshot")
+    return [{"pid": child, "identity": token} for child, token in found.items()]
+
+
+def terminate_owned(pid, identity, timeout=3.0, members=None) -> bool:
+    """Terminate a creation-identified root while retaining its OS lifetime.
+
+    Windows validates every captured process before signaling retained handles.
+    This terminates a snapshot; it cannot contain newly spawned descendants.
+    Other platforms fail closed until an equivalent lifetime handle is used.
+    """
+    if not identity:
+        return False
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    if os.name != "nt":
+        # Linux pidfds retain the exact process even if its numeric PID is
+        # recycled. Keep the pre-existing POSIX root-stop behavior without a
+        # racy numeric-PID signal; descendant lifetime ownership is separate.
+        import signal
+        if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+            return False
+        descriptor = None
+        try:
+            descriptor = os.pidfd_open(pid)
+            if process_identity(pid) != identity:
+                return False
+            signal.pidfd_send_signal(descriptor, signal.SIGTERM)
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if process_absence(pid) is True or process_identity(pid) not in ("", identity):
+                    return True
+                time.sleep(0.05)
+            return process_absence(pid) is True
+        except (OSError, ValueError):
+            return False
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    kernel.TerminateProcess.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handles = []
+    try:
+        captured = [{"pid": pid, "identity": identity}]
+        captured.extend(member for member in members or () if member.get("pid") != pid)
+        for member in captured:
+            if member["pid"] == os.getpid():
+                return False
+            handle = kernel.OpenProcess(0x1000 | 0x100000 | 0x0001, False, member["pid"])
+            if not handle:
+                if member["pid"] != pid and process_absence(member["pid"]) is True:
+                    continue
+                return False
+            handles.append((member["pid"], handle))
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return False
+            created = times[0].dwLowDateTime | (times[0].dwHighDateTime << 32)
+            if member.get("identity") != f"windows:{created}":
+                return False
+        if len(handles) > 1:
+            try:
+                parents = dict(_process_parent_snapshot())
+            except OsalError:
+                return False
+            retained = {key for key, _ in handles}
+            for child, handle in handles[1:]:
+                if kernel.WaitForSingleObject(handle, 0) == 0:
+                    continue
+                ancestry = set()
+                while child in retained and child not in ancestry and child != pid:
+                    ancestry.add(child)
+                    child = parents.get(child)
+                if child != pid:
+                    return False
+        signaled = True
+        for _, handle in handles:
+            if kernel.WaitForSingleObject(handle, 0) != 0 and not kernel.TerminateProcess(handle, 125):
+                signaled = kernel.WaitForSingleObject(handle, 0) == 0 and signaled
+        deadline = time.monotonic() + timeout
+        return signaled and all(kernel.WaitForSingleObject(
+            handle, max(0, int((deadline - time.monotonic()) * 1000))) == 0 for _, handle in handles)
+    finally:
+        for _, handle in reversed(handles):
+            kernel.CloseHandle(handle)
+
+
+_WATCH_LIFETIMES = []  # Retained until OS process exit, never closed early.
+_WATCH_JOB_PREFIX = "Global\\HarnessDriverWatch-"
+
+
+def _watch_job_api():
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("per_process", ctypes.c_longlong), ("per_job", ctypes.c_longlong),
+                    ("flags", w.DWORD), ("min_working", ctypes.c_size_t),
+                    ("max_working", ctypes.c_size_t), ("active_limit", w.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD)]
+
+    class Io(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_ulonglong) for name in
+                    ("reads", "writes", "other", "read_bytes", "write_bytes", "other_bytes")]
+
+    class Limits(ctypes.Structure):
+        _fields_ = [("basic", Basic), ("io", Io), ("process_memory", ctypes.c_size_t),
+                    ("job_memory", ctypes.c_size_t), ("peak_process", ctypes.c_size_t),
+                    ("peak_job", ctypes.c_size_t)]
+
+    class Accounting(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_longlong) for name in ("user", "kernel", "period_user", "period_kernel")]
+        _fields_ += [(name, w.DWORD) for name in ("faults", "total", "active", "terminated")]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    signatures = {
+        "CreateJobObjectW": ((ctypes.c_void_p, w.LPCWSTR), w.HANDLE),
+        "OpenJobObjectW": ((w.DWORD, w.BOOL, w.LPCWSTR), w.HANDLE),
+        "SetInformationJobObject": ((w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD), w.BOOL),
+        "QueryInformationJobObject": ((w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p), w.BOOL),
+        "AssignProcessToJobObject": ((w.HANDLE, w.HANDLE), w.BOOL),
+        "IsProcessInJob": ((w.HANDLE, w.HANDLE, ctypes.POINTER(w.BOOL)), w.BOOL),
+        "TerminateJobObject": ((w.HANDLE, w.UINT), w.BOOL),
+        "OpenProcess": ((w.DWORD, w.BOOL, w.DWORD), w.HANDLE),
+        "GetCurrentProcess": ((), w.HANDLE),
+        "CloseHandle": ((w.HANDLE,), w.BOOL),
+    }
+    for name, (arguments, result) in signatures.items():
+        function = getattr(kernel, name)
+        function.argtypes, function.restype = arguments, result
+    return ctypes, w, kernel, Limits, Accounting
+
+
+def begin_watch_lifetime():
+    """Contain this Windows watch and all descendants in one private lifetime.
+
+    Assignment must precede driver input or child launch. The default token
+    DACL owns the named object; the random global name is an identifier, never
+    authority. Breakaway is not enabled. Failure permits no desktop work.
+    """
+    if os.name != "nt":
+        raise OsalError("watch lifetime containment is unavailable on this platform")
+    import uuid
+    ctypes, _w, kernel, Limits, _Accounting = _watch_job_api()
+    name = _WATCH_JOB_PREFIX + uuid.uuid4().hex
+    identity = process_identity(os.getpid())
+    if not identity:
+        raise OsalError("watch root creation identity unavailable")
+    handle = kernel.CreateJobObjectW(None, name)
+    if not handle:
+        raise OsalError(f"watch job creation failed: {ctypes.get_last_error()}")
+    assigned = False
+    try:
+        if ctypes.get_last_error() == 183:
+            raise OsalError("watch job name already exists")
+        limits = Limits()
+        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            raise OsalError(f"watch job limits unavailable: {ctypes.get_last_error()}")
+        if not kernel.AssignProcessToJobObject(handle, kernel.GetCurrentProcess()):
+            raise OsalError(f"watch job assignment unavailable: {ctypes.get_last_error()}")
+        assigned = True
+        # Once assigned, closing the handle would kill this process before it
+        # could persist status. The OS closes it on exit and kills survivors.
+        _WATCH_LIFETIMES.append(handle)
+        member = _w.BOOL()
+        if not kernel.IsProcessInJob(kernel.GetCurrentProcess(), handle, ctypes.byref(member)) or not member.value:
+            raise OsalError("watch job membership could not be verified")
+        return {"job_name": name, "pid": os.getpid(), "identity": identity}
+    finally:
+        if not assigned:
+            kernel.CloseHandle(handle)
+
+
+def watch_lifetime_status(record):
+    """Inspect the named lifetime without terminating it."""
+    return _watch_lifetime_outcome(record, terminate_job=False, timeout=0)
+
+
+def stop_watch_lifetime(record, timeout=5.0):
+    """End the one attested lifetime; return explicit zero-member proof."""
+    return _watch_lifetime_outcome(record, terminate_job=True, timeout=timeout)
+
+
+def _watch_lifetime_outcome(record, *, terminate_job, timeout):
+    if os.name != "nt":
+        return {"verified": False, "detail": "watch job containment unsupported"}
+    ctypes, w, kernel, _Limits, Accounting = _watch_job_api()
+    if not isinstance(record, dict):
+        return {"verified": False, "detail": "watch job record is unreadable"}
+    name, pid, identity = record.get("job_name"), record.get("pid"), record.get("identity")
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return {"verified": False, "detail": "watch root PID is invalid"}
+    token = name.removeprefix(_WATCH_JOB_PREFIX) if isinstance(name, str) else ""
+    if (pid <= 0 or (terminate_job and pid == os.getpid())
+            or len(token) != 32 or name != _WATCH_JOB_PREFIX + token
+            or any(character not in "0123456789abcdef" for character in token)
+            or not isinstance(identity, str) or not identity.startswith("windows:")
+            or not identity.removeprefix("windows:").isdigit()):
+        return {"verified": False, "detail": "watch job identity is incomplete"}
+    job = kernel.OpenJobObjectW(0x0004 | (0x0008 if terminate_job else 0), False, name)
+    if not job:
+        missing = ctypes.get_last_error() == 2
+        current_identity = process_identity(pid)
+        if missing and (process_absence(pid) is True or (current_identity and current_identity != identity)):
+            return {"verified": True, "active_processes": 0, "detail": "watch lifetime no longer exists"}
+        return {"verified": False, "detail": "watch lifetime cannot be opened or verified"}
+    root = None
+    try:
+        if terminate_job:
+            root = kernel.OpenProcess(0x1000, False, pid)
+            if not root or process_identity(pid) != identity:
+                return {"verified": False, "detail": "watch root creation identity is unverified"}
+            member = w.BOOL()
+            if not kernel.IsProcessInJob(root, job, ctypes.byref(member)) or not member.value:
+                return {"verified": False, "detail": "watch root is not a member of the named lifetime"}
+            if not kernel.TerminateJobObject(job, 125):
+                return {"verified": False, "detail": f"watch job termination failed: {ctypes.get_last_error()}"}
+        deadline = time.monotonic() + timeout
+        while True:
+            info = Accounting()
+            if not kernel.QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None):
+                return {"verified": False, "detail": "watch lifetime membership is unreadable"}
+            if info.active == 0:
+                return {"verified": True, "active_processes": 0, "detail": "watch lifetime has no active processes"}
+            if time.monotonic() >= deadline:
+                return {"verified": False, "active_processes": info.active, "detail": "watch lifetime still has active processes"}
+            time.sleep(0.05)
+    finally:
+        if root:
+            kernel.CloseHandle(root)
+        kernel.CloseHandle(job)
+
+
 def terminate(pid, timeout=3.0) -> bool:
     """Stop ``pid`` and its children; return True once it is gone.
 
-    Windows uses ``taskkill /T`` so a tick's children go with it; POSIX sends
-    SIGTERM and then polls :func:`pid_alive`, where a zombie already counts as
-    gone. Callers must confirm the pid is the recorded child (a reused pid is
-    not ours); this function never signals this process.
+    Windows terminates the root and captured descendants through validated
+    handles. POSIX sends SIGTERM and polls :func:`pid_alive`. Callers must
+    confirm the PID is the recorded child; this never signals this process.
     """
     try:
         pid = int(pid)
@@ -453,10 +876,10 @@ def terminate(pid, timeout=3.0) -> bool:
         return True
     if os.name == "nt":  # the OS boundary; this module owns the signal
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)],
-                           capture_output=True, timeout=15)
-        except (OSError, subprocess.SubprocessError):
+            members = process_tree(pid)
+        except OsalError:
             return False
+        return terminate_owned(pid, members[0]["identity"], timeout=timeout, members=members)
     else:
         import signal
         try:

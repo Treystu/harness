@@ -32,13 +32,24 @@ def shim(*, band=False, title=False, titles=None):
     dispatch = object.__new__(Dispatch)
     dispatch.audit = Mock()
     dispatch.label = "Lane 1"
-    dispatch.thread = "315608d2"
+    dispatch.thread = dispatch_module.THREAD
     dispatch.project = "Harness"
     dispatch.recovering = False
     dispatch.allow_navigation = True
     dispatch.selected_label_matches = Mock(return_value=band)
+    # Reload rebind now proves a pick from the app's live routes/selection
+    # before falling back to the session list. These doubles keep this unit
+    # test at the proof/ladder boundary without constructing a real window.
+    dispatch.routes = Mock(return_value=[])
+    dispatch.selected_exact_session = Mock(return_value=False)
+    dispatch.navigate_by_unique_prefix = Mock(return_value=False)
+    dispatch.navigate_by_panel_exact = Mock(return_value=False)
+    dispatch.identify_by_content = Mock(return_value=False)
+    dispatch.identify_by_route = Mock(return_value=False)
     if titles is not None:
-        dispatch.open_tab_matches = Mock(side_effect=list(titles))
+        answers = iter(titles)
+        dispatch.open_tab_matches = Mock(
+            side_effect=lambda *_args, **_kwargs: next(answers, False))
     else:
         dispatch.open_tab_matches = Mock(return_value=title)
     dispatch.click_exact_row = Mock()
@@ -94,7 +105,7 @@ class ReloadRebindTests(unittest.TestCase):
         dispatch.frame = Mock(return_value=Mock())
         dispatch.reloaded = Mock(return_value=True)
         dispatch.stable_window = Mock()
-        dispatch.navigate_by_session_list = Mock(return_value=False)
+        dispatch.navigate_by_session_list = Mock(return_value=True)
         dispatch.navigate_by_unique_prefix = Mock(return_value=False)
         dispatch.prepare_draft = Mock()
         dispatch.settle_view = Mock()
@@ -105,23 +116,28 @@ class ReloadRebindTests(unittest.TestCase):
         dispatch = self._reload_shim(titles=[False, True])
         self.assertTrue(dispatch.reestablish_if_reloaded("prepare"))
         dispatch.prepare_draft.assert_called_once()
-        self.assertIn("prepare-reload-open-after-pick", steps(dispatch))
+        self.assertIn("prepare-reopened", steps(dispatch))
         self.assertFalse(dispatch.recovering)
 
     def test_a_reload_with_no_lane_anywhere_still_refuses_by_name(self):
         dispatch = self._reload_shim(titles=[False, False])
         with self.assertRaises(RuntimeError) as raised:
             dispatch.reestablish_if_reloaded("prepare")
-        self.assertIn("could not be re-opened from the project session list",
+        self.assertIn("could not be re-bound from its own evidence",
                       str(raised.exception))
         dispatch.prepare_draft.assert_not_called()
 
     def test_a_proven_pick_reaches_the_draft_without_the_title_fallback(self):
-        dispatch = self._reload_shim(titles=[False, True])
+        dispatch = self._reload_shim(titles=[False, False])
         dispatch.navigate_by_session_list = Mock(return_value=True)
+        dispatch.routes = Mock(side_effect=[[], [dispatch_module.PINNED_UUIDS[dispatch_module.THREAD]]])
         self.assertTrue(dispatch.reestablish_if_reloaded("prepare"))
         dispatch.prepare_draft.assert_called_once()
-        self.assertEqual(dispatch.open_tab_matches.call_count, 1)
+        dispatch.navigate_by_session_list.assert_called_once()
+        self.assertTrue(any(
+            call.kwargs.get("step_id") == "prepare-rebind-session-list"
+            and call.kwargs.get("source") == "session-list"
+            for call in dispatch.audit.append.call_args_list))
 
 
 if __name__ == "__main__":

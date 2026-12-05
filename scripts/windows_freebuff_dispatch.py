@@ -5,6 +5,7 @@ import base64
 import ctypes
 import hashlib
 import io
+from typing import cast
 import json
 import os
 import re
@@ -25,7 +26,8 @@ from driver_core.jev_client import SYSTEM_ONE_URL
 from driver_core.observation import GUI, Target
 
 from .lane_manifest import (
-    CONTINUATION, LANE_BY_KEY,
+    CONTINUATION as CONTINUATION,
+    LANE_BY_KEY,
     burn_sessions as _burn_sessions, lane_markers as _lane_markers,
     pinned_uuids as _pinned_uuids, project_of as _project_of,
     session_titles as _session_titles, sessions as _sessions,
@@ -325,7 +327,6 @@ UI_PROBE_BUDGET_SECONDS = 20.0
 DELIVER_BOUNDARY_SECONDS = 300.0
 # A draft this channel typed names its duty; OCR of a scrolled multi-line draft
 # drops words, but the marker survives.
-OWN_DRAFT_MARKER = re.compile(r"DELIVERY[\s-]*PROOF|[0-9a-f]{4,12}-[0-9a-f]{6,12}", re.I)
 UI_PROBE_INTERVAL_SECONDS = 0.5
 UI_MIN_STABLE_READS = 2
 QUEUE_PLACEHOLDER = "Type a message — added to the queue"
@@ -1004,46 +1005,31 @@ def composer_card_rect(frame, *, card_right=None, fraction=CARD_ROW_FRACTION,
     # the transcript area - so a scan anchored on the frame's own bottom, or on
     # the calibrated right edge, cannot see the one card the app has drawn, and
     # every delivery on that layout refused as ``input-unlocated``.
-    def widest_run(y):
-        """The widest bounded card-white run on this row: (left, width)."""
-        try:
-            raw = rgb.crop((0, y, width, y + 1)).tobytes()
-        except (AttributeError, TypeError, ValueError):
-            return None
-        if not isinstance(raw, (bytes, bytearray)):
-            return None
-        best = (0, 0)
-        start = run = 0
-        for x in range(width):
-            index = x * 3
-            light = (raw[index] >= 238 and raw[index + 1] >= 238
-                     and raw[index + 2] >= 238)
-            if light:
-                if run == 0:
-                    start = x
-                run += 1
-                continue
-            if run > best[1]:
-                best = (start, run)
-            run = 0
-        if run > best[1]:
-            best = (start, run)
-        return best
+    try:
+        # A pixel counts only if each channel reaches the measured card range.
+        # Pillow builds the mask and the regex scans each row in native code.
+        limits = (254, 240, 238)
+        lookup = [255 if value >= limit else 0 for limit in limits for value in range(256)]
+        mask = rgb.point(lookup).convert("L").tobytes()
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(mask, bytes) or len(mask) != width * height:
+        return None
+    card_run = re.compile(rb"\xff{%d,}" % CARD_MIN_WIDTH)
 
-    def card_row(y):
-        run = widest_run(y)
-        if run is None:
-            return None, run
-        return run[1] >= CARD_MIN_WIDTH, run
+    def widest_run(y):
+        matches = card_run.finditer(mask[y * width:(y + 1) * width])
+        largest = max(matches, key=lambda hit: hit.end() - hit.start(), default=None)
+        if largest is None:
+            return None
+        return largest.start(), largest.end() - largest.start()
 
     blocks = []
     start_row = None
     runs = {}
     for y in range(height):
-        verdict, run = card_row(y)
-        if verdict is None:
-            return None
-        if verdict:
+        run = widest_run(y)
+        if run is not None:
             if start_row is None:
                 start_row = y
             runs[y] = run
@@ -1055,24 +1041,17 @@ def composer_card_rect(frame, *, card_right=None, fraction=CARD_ROW_FRACTION,
         blocks.append((start_row, height - 1))
     best = None
     for top, bottom in blocks:
-        if bottom - top + 1 < CARD_MIN_HEIGHT:
+        if top == 0 or bottom == height - 1 or bottom - top + 1 < CARD_MIN_HEIGHT:
             continue
-        mid = runs.get((top + bottom) // 2) or widest_run((top + bottom) // 2)
-        if mid is None or mid[1] < CARD_MIN_WIDTH:
-            continue
-        # A run that reaches the frame's own edge is not a card edge: a uniform
-        # fixture, or a card drawn full width, cannot be shown to have one.
-        if mid[0] + mid[1] >= width - 40:
-            continue
-        if best is None or (bottom - top) > (best[1] - best[0]):
-            best = (top, bottom, mid)
+        inset = (bottom - top) // 4
+        central = (runs[y] for y in range(top + inset, bottom - inset + 1))
+        bounded = (run for run in central if run[0] > 0 and run[0] + run[1] < width - 40)
+        sides = max(bounded, key=lambda run: run[1], default=None)
+        if sides is not None and (best is None or bottom - top > best[1] - best[0]):
+            best = (top, bottom, sides)
     if best is None:
         return None
     top, bottom, (run_left, run_width) = best
-    if top == 0:
-        # Card-white to the frame's own top: no page separates the card from the
-        # advertisement above it, so the edge was never measured.
-        return None
     return (max(0, run_left), top, min(width, run_left + run_width), bottom)
 
 
@@ -1151,9 +1130,10 @@ def card_interior_band(rect, size, *, card_right=None, furniture_top=None,
     # belongs to a layout where the card ends at 1265, and the live 2026-12-04
     # frame draws it at 1550, so clipping there would cut the input in half.
     edge = card_right if isinstance(card_right, int) else right
+    if furniture_top is None:
+        return None
     try:
-        furniture = (int(furniture_top) if furniture_top is not None
-                     else int(round(height * ratio)))
+        furniture = int(furniture_top)
     except (TypeError, ValueError):
         return None
     band_left = max(0, left + pad[0])
@@ -1275,8 +1255,12 @@ def warm_bounds(frame, region=None):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    return (int(area[0]) + left, int(area[1]) + top,
-            int(area[0]) + right + 1, int(area[1]) + bottom + 1), count
+    left = int(cast(int, left or 0))
+    top = int(cast(int, top or 0))
+    right = int(cast(int, right or 0))
+    bottom = int(cast(int, bottom or 0))
+    return (int(cast(int, area[0])) + left, int(cast(int, area[1])) + top,
+            int(cast(int, area[0])) + right + 1, int(cast(int, area[1])) + bottom + 1), count
 
 
 def dark_bounds(frame, box):
@@ -1300,8 +1284,12 @@ def dark_bounds(frame, box):
         bottom = y if bottom is None or y > bottom else bottom
     if not count or left is None:
         return None, 0
-    return (int(box[0]) + left, int(box[1]) + top,
-            int(box[0]) + right + 1, int(box[1]) + bottom + 1), count
+    left = int(cast(int, left or 0))
+    top = int(cast(int, top or 0))
+    right = int(cast(int, right or 0))
+    bottom = int(cast(int, bottom or 0))
+    return (int(cast(int, box[0])) + left, int(cast(int, box[1])) + top,
+            int(cast(int, box[0])) + right + 1, int(cast(int, box[1])) + bottom + 1), count
 
 
 def control_warm(frame):
@@ -2284,7 +2272,7 @@ class Dispatch:
         self.search_point = None
         self.search_size = None
         self.allow_navigation = False
-        self.phase = None
+        self.phase: object = None
         self.send_deadline = None
         self.send_composer = None
         self.audit = AuditLog(output / "driver.jsonl")
@@ -2385,7 +2373,7 @@ class Dispatch:
             # reclaim is a verified transient console.
             if self.standing and not self.transient_holder(current):
                 break
-            if not activate_exact(hwnd, self.window.api.foreground):
+            if not self.emit_local_input(activate_exact, hwnd, self.window.api.foreground):
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(0.6)
@@ -2430,7 +2418,7 @@ class Dispatch:
 
             if not desktop_idle():
                 self.hold_for_owner("focus", "before taking FreeBuff focus")
-        if not activate_exact(hwnd, self.window.api.foreground):
+        if not self.emit_local_input(activate_exact, hwnd, self.window.api.foreground):
             raise RuntimeError("Windows did not grant exact FreeBuff foreground")
         self.require_foreground()
 
@@ -2469,7 +2457,7 @@ class Dispatch:
         for message, keys in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):
             if self.require_foreground() != self.user.GetAncestor(hit, 2):
                 raise RuntimeError("the FreeBuff renderer changed before the click")
-            if not self.user.PostMessageW(hit, message, keys, packed):
+            if not self.post_renderer_input(hit, message, keys, packed):
                 raise RuntimeError(f"renderer rejected click message (Win32 {ctypes.get_last_error()})")
             time.sleep(0.05)
         if params["control"] == f"{self.label} composer":
@@ -2482,6 +2470,19 @@ class Dispatch:
             self.search_boot = boot_marker()
             self.search_point = tuple(params["point"])
             self.search_size = tuple(params["size"])
+
+    @staticmethod
+    def emit_local_input(emit, *args):
+        from .windows_freebuff_watch import control_path, guard_local_control
+
+        # The STOP writer takes this same lock. Only one bounded native input
+        # call runs under it; no network checks or input loops hold the lock.
+        with osal.audit_path_lock(str(control_path()), timeout=3):
+            guard_local_control()
+            return emit(*args)
+
+    def post_renderer_input(self, handle, message, wparam, lparam):
+        return self.emit_local_input(self.user.PostMessageW, handle, message, wparam, lparam)
 
     def renderer_alive(self, handle):
         """Is this handle still the renderer in the FreeBuff foreground window?"""
@@ -2551,39 +2552,37 @@ class Dispatch:
                 f"after one re-acquire ({error})") from error
 
     def type_text(self, action, params):
+        # Persist intent before input; only a matching post-action observation
+        # can establish ownership of a complete or partially typed draft.
         if params["text"] != self.text:
             raise RuntimeError("the text differs from the approved continuation")
+        self.verify_composer_session()
+        proof, reading = self.composer_write_proof(focused=True)
+        if str(getattr(self, "composer_renderer", "")) != proof.binding.get("renderer"):
+            raise RuntimeError("composer-write-renderer-changed-before-typing")
+        if reading != "":
+            raise RuntimeError("composer-write-refused: input changed before typing")
+        proof.start()
+        self._composer_posted = 0
+        try:
+            return self._type_text_impl(action, params)
+        finally:
+            time.sleep(0.3)  # posted characters need a render before read-back
+            self._observe_composer_write(self._composer_posted, proof.binding)
+
+    def _type_text_impl(self, action, params):
         hit = self.composer_renderer
-        if self.standing or self.text == DISK_POINTER or (self.scoped_input and self.thread == DISK_THREAD):
-            typed = 0
-
-            def type_on(handle):
-                nonlocal typed
-                while typed < len(self.text):
-                    if not self.renderer_alive(handle):
-                        raise RuntimeError("the verified composer renderer is no longer available")
-                    if not self.user.PostMessageW(handle, 0x0102, ord(self.text[typed]), 1):
-                        raise RuntimeError("the verified FreeBuff composer refused a character")
-                    typed += 1
-                return handle
-
-            # G3: a re-render between the click and the keystrokes re-binds the
-            # handle once and resumes at the first untyped character.
-            self.composer_renderer = self.with_renderer("composer", hit, type_on)
-        else:
-            # One call for the whole approved text: osal.type_text() is what
-            # turns a newline into a real Return press, and typing character by
-            # character would send U+000A as text no editor breaks on. The
-            # launch mission of record depends on exactly that.
-            keyboard = osal._WindowsInputApi()
-
-            def type_all(handle):
-                if not self.renderer_alive(handle):
-                    raise RuntimeError("the verified composer renderer is no longer available")
-                keyboard.type_text(self.text)
-                return handle
-
-            self.composer_renderer = self.with_renderer("composer", hit, type_all)
+        for index, character in enumerate(self.text, start=1):
+            if not self.renderer_alive(hit):
+                raise RuntimeError("the verified composer renderer is no longer available")
+            # WM_CHAR takes UTF-16 units. A newline here is content; the later
+            # submit action is the only place a Return key may be dispatched.
+            encoded = character.encode("utf-16-le")
+            for offset in range(0, len(encoded), 2):
+                unit = int.from_bytes(encoded[offset:offset + 2], "little")
+                if not self.post_renderer_input(hit, 0x0102, unit, 1):
+                    raise RuntimeError("the verified FreeBuff composer refused a character")
+            self._composer_posted = index
 
     def record_send_receipt(self, step):
         """Item-12: the send writes its own receipt; a standing send needs it.
@@ -2664,7 +2663,8 @@ class Dispatch:
             # composer reading empty again - the same two facts queue_submit
             # accepts, and the only ones available when the arrow is invisible.
             keyboard = osal._WindowsInputApi()
-            keyboard.type_text("\n")
+            self._consume_composer_write(focused=True)
+            self.emit_local_input(keyboard.type_text, "\n")
             submit_deadline = time.monotonic() + 8.0
             submit_probes = 1
             last = self.measure_surface(self.frame("arrow-free-submit-before"))
@@ -2680,9 +2680,13 @@ class Dispatch:
                     return None
             raise RuntimeError("the Return-key submit left the composer occupied; "
                                "no send was verified")
+        self._consume_composer_write()
         self.click(action, params)
 
     def query(self, action, params):
+        from .windows_freebuff_watch import guard_control_plane
+
+        guard_control_plane()
         if (params["thread"] != self.thread or params["text"] != self.session_name
                 or params["control"] != "Search chats field"):
             raise RuntimeError("search parameters differ from the approved session")
@@ -2693,7 +2697,7 @@ class Dispatch:
             while typed < len(self.session_name):
                 if not self.renderer_alive(renderer):
                     raise RuntimeError("the verified search renderer changed")
-                if not self.user.PostMessageW(renderer, 0x0102, ord(self.session_name[typed]), 1):
+                if not self.post_renderer_input(renderer, 0x0102, ord(self.session_name[typed]), 1):
                     raise RuntimeError("FreeBuff refused a search character")
                 typed += 1
             return renderer
@@ -2701,19 +2705,20 @@ class Dispatch:
         self.search_renderer = self.with_renderer("search", self.search_renderer, query_on)
 
     def act(self, step, action, params):
-        if self.standing:
-            from .windows_freebuff_watch import desktop_idle, guard_approval, note_driver_input
+        from .windows_freebuff_watch import desktop_idle, guard_approval, guard_control_plane, note_driver_input
 
+        if self.standing:
             guard_approval()
             if not desktop_idle():
                 self.hold_for_owner(step, "before input")
+        else:
+            guard_control_plane()
         grant = Consent(True, action.name, params, by=f"operator:freebuff-{self.thread}")
         result = self.driver.executor.execute(action.name, params, consent=grant, step_id=step)
         # Our own input must not read back as owner activity on the next guard.
         # Imported here, not under `standing`: a non-standing dispatch (the
         # clear/recovery path) crashed with UnboundLocalError on every act
         # (measured 11:34Z by the operator clear experiment).
-        from .windows_freebuff_watch import note_driver_input
         note_driver_input()
         if not result.ok:
             raise RuntimeError(f"{step}: {result.detail}")
@@ -2727,6 +2732,8 @@ class Dispatch:
                     Target("existing FreeBuff desktop", GUI), self.output / f"{step}.png"))
         except RuntimeError as error:
             raise RuntimeError(f"{step}: {error}") from error
+        if capture.payload is None:
+            raise RuntimeError(f"{step}: capture produced no payload")
         (self.output / f"{step}.png").write_bytes(capture.payload)
         self.audit.append("capture", step_id=step, **capture.summary(),
                           foreground=self.window.api.foreground() == self.window.handle,
@@ -2756,9 +2763,10 @@ class Dispatch:
         latency_ms = round((time.monotonic() - started) * 1000, 1)
         if not response.ok:
             raise RuntimeError(f"{step}: {response.outcome}: {response.detail}")
-        answers = response.payload["answers"]
-        usage = response.payload.get("usage")
-        self.audit.append("decision", step_id=step, goal=self.goal, model=response.payload.get("model"),
+        payload = response.payload or {}
+        answers = payload["answers"]
+        usage = payload.get("usage")
+        self.audit.append("decision", step_id=step, goal=self.goal, model=payload.get("model"),
                           answers=answers, usage=usage, latency_ms=latency_ms)
         return answers
 
@@ -2984,7 +2992,7 @@ class Dispatch:
         found by every path that matches or types a name, including the harness
         doubles that set only ``thread`` and ``label``.
         """
-        return SESSION_TITLES.get(getattr(self, "thread", None), self.label)
+        return SESSION_TITLES.get(str(getattr(self, "thread", "") or ""), self.label)
 
     @classmethod
     def row_matches(cls, text, label):
@@ -3072,12 +3080,11 @@ class Dispatch:
         reads as a heading is the section, never the session.
         """
         found, heading = [], None
+        has_exact_heading = any(cls.heading_name(row["text"]) == project for row in rows)
         for row in rows:
-            # A row is in the lane's project when its heading is that project or
-            # the app's own CLOUD/LOCAL variant of it (measured 2026-12-04: the
-            # SCMessenger heading reads "SCMessenger CLOUD", so a strict compare
-            # left every row under it unbound and the lane invisible).
-            if not cls._in_project(cls.project_of_row(rows, row), project):
+            row_project = cls.project_of_row(rows, row)
+            if row_project != project and (
+                    has_exact_heading or not cls._in_project(row_project, project)):
                 continue
             if not cls.row_matches(row["text"], label):
                 continue
@@ -3116,10 +3123,10 @@ class Dispatch:
         if not self.user.ScreenToClient(hit, ctypes.byref(client)):
             raise RuntimeError("could not bind the scroll point to the renderer")
         hover = (client.x & 0xFFFF) | ((client.y & 0xFFFF) << 16)
-        if not self.user.PostMessageW(hit, 0x0200, 0, hover):
+        if not self.post_renderer_input(hit, 0x0200, 0, hover):
             raise RuntimeError("the renderer rejected the hover")
         packed = (x & 0xFFFF) | ((y & 0xFFFF) << 16)
-        if not self.user.PostMessageW(hit, 0x020A, (params["delta"] & 0xFFFF) << 16, packed):
+        if not self.post_renderer_input(hit, 0x020A, (params["delta"] & 0xFFFF) << 16, packed):
             raise RuntimeError("the renderer rejected scrolling")
 
     def relocated_click(self, step, label):
@@ -3605,6 +3612,86 @@ class Dispatch:
         raise RuntimeError(f"{step}: the window did not reach a stable roster in {seconds}s "
                            f"(last census {len(rows)} rows)")
 
+    def _selection_proves_lane(self, wait=4):
+        """Read-only identity proof for the session that is selected now.
+
+        Evidence, strongest first: the app's own route naming the pinned
+        thread; the transcript pane's title matching this lane exactly; then the
+        settled exact selection under this lane's project when the accessibility
+        tree publishes no route (measured 2026-11-24: three structure reads
+        returned nothing after a clean selection). None is a model confidence,
+        and a route naming a different thread is not proof.
+        """
+        routes = self.routes()
+        if routes:
+            pinned = PINNED_UUIDS.get(self.thread) or lookup_local_session_uuid(self.thread)
+            wanted = str(pinned or self.thread).casefold()
+            return "route" if len(routes) == 1 and routes[0].casefold() == wanted else None
+        if self.open_tab_matches("rebind-open-tab"):
+            return "open-tab"
+        if self.selected_exact_session(wait=wait):
+            return "selection"
+        return None
+
+    def verify_composer_session(self):
+        """Prove the live lane without navigation or draft-derived identity."""
+        if not self._selection_proves_lane():
+            raise RuntimeError("composer-write-session-not-proved")
+        self.require_foreground()
+
+    def rebind_lane(self, step, wait=4):
+        """Re-bind this lane from its own evidence, not from one row click.
+
+        Measured 2026-12-03 19:1xZ: after the app reloaded, the clicked row did
+        not become this lane's selected session and ``prepare`` parked with
+        "could not be re-opened from the project session list". The name row is
+        only one route, and a click that does not prove the lane is not a
+        verdict. Each evidence route runs in cost order and a failed proof
+        moves to the next: unique prefix, the app's own search panel, the
+        session-list census, the lane's recorded content markers, then the
+        pinned thread UUID in the app's route. The first route whose result
+        PROVES the lane wins; several failing proofs are one named refusal.
+
+        Returns the evidence that bound the lane, or None.
+        """
+        proof = self._selection_proves_lane(wait=wait)
+        if proof:
+            self.audit.append("verification", step_id=f"{step}-rebind",
+                              source="already-selected", proof=proof)
+            return "already-selected"
+        ladder = (
+            ("unique-prefix", self.navigate_by_unique_prefix),
+            ("panel-exact", self.navigate_by_panel_exact),
+            ("session-list", self.navigate_by_session_list),
+            ("content-markers", self.identify_by_content),
+            ("pinned-route", self.identify_by_route),
+        )
+        attempted = []
+        for name, route in ladder:
+            attempted.append(name)
+            try:
+                clicked = route()
+            except RuntimeError as error:
+                self.audit.append("escalation", step_id=f"{step}-rebind-{name}",
+                                  reason=str(error))
+                continue
+            if not clicked:
+                self.audit.append("extraction", step_id=f"{step}-rebind-{name}",
+                                  picked=False)
+                continue
+            proof = self._selection_proves_lane(wait=wait)
+            if proof:
+                self.audit.append("verification", step_id=f"{step}-rebind-{name}",
+                                  source=name, proof=proof, attempted=attempted)
+                return name
+            # A click that does not select this lane is the measured failure,
+            # not the end: the reload can leave the name row pointing at a new
+            # chat, and content markers or the pinned route still name the lane.
+            self.audit.append("escalation", step_id=f"{step}-rebind-{name}",
+                              reason="the click did not become this lane's selected "
+                                     "session; trying the next evidence route")
+        return None
+
     def reestablish_if_reloaded(self, step):
         """Detect a reload, wait it out, re-open the lane and re-stage the draft.
 
@@ -3638,21 +3725,15 @@ class Dispatch:
         allowed = self.allow_navigation
         self.allow_navigation = True
         try:
-            opened = self.navigate_by_session_list() or self.navigate_by_unique_prefix()
+            evidence = self.rebind_lane(step)
         finally:
             self.allow_navigation = allowed
-        if not opened and self.open_tab_matches(f"{step}-reload-tab-after-pick"):
-            # The picker could not prove its click, but the app is showing this
-            # lane: re-establishing it is done. Refusing here is what parked
-            # every reload on a lane that was already open (measured 2026-12-03).
-            self.audit.append("verification", step_id=f"{step}-reload-open-after-pick",
-                              label=self.label,
-                              source="the open session title; the picker could not prove its click")
-            opened = True
-        if not opened:
-            raise RuntimeError(f"{step}: the app reloaded and {self.label!r} could not be re-opened "
-                               "from the project session list")
-        self.audit.append("verification", step_id=f"{step}-reopened", label=self.label)
+        if evidence is None:
+            raise RuntimeError(
+                f"{step}: the app reloaded and {self.label!r} could not be re-bound from its own "
+                "evidence (unique prefix, search panel, session list, lane markers, pinned route)")
+        self.audit.append("verification", step_id=f"{step}-reopened", label=self.label,
+                          evidence=evidence)
         self.settle_view(f"{step}-reopened-settle", seconds=25)
         self.recovering = True
         try:
@@ -4586,9 +4667,11 @@ class Dispatch:
                               reason="several visible rows match this lane; not guessing",
                               rows=[row["text"] for row in found][:6])
             return False
-        heading = next((row for row in rows
-                        if self._in_project(self.heading_name(row["text"]),
-                                            self.project)), None)
+        exact = [row for row in rows if self.heading_name(row["text"]) == self.project]
+        family = [row for row in rows if self._in_project(self.heading_name(row["text"]),
+                                                           self.project)]
+        headings = exact or family
+        heading = headings[0] if len(headings) == 1 else None
         if heading is None:
             return None
         # The lane's project is on screen but collapsed: open it once, re-census,
@@ -5165,9 +5248,16 @@ class Dispatch:
                 if any(label in self._norm(line.get("text")) for label in labels)]
         self.audit.append("extraction", step_id=step, band=list(band),
                           lines=len(lines), hits=[line["text"][:60] for line in hits][:4])
-        if len(hits) != 1:
+        if not hits:
             return None
-        return hits[0]
+        rect = composer_card_rect(frame)
+        if rect is None:
+            return None
+        left, top, right, bottom = rect
+        in_card = [hit for hit in hits if hit.get("box")
+                   and left <= hit["box"][0] < hit["box"][2] <= right
+                   and top <= hit["box"][1] < hit["box"][3] <= bottom]
+        return in_card[0] if len(in_card) == 1 else None
 
     def control_running(self, frame):
         """Whether the composer's control paints the running turn.
@@ -5475,6 +5565,8 @@ class Dispatch:
         reading["input_located"] = input_located
         reading["locate_error"] = locate_error
         reading["ocr_error"] = error
+        if not input_located or error:
+            reading["composer"] = "unreadable"
         return reading
 
     def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
@@ -5525,32 +5617,41 @@ class Dispatch:
                 # The repeat test compares the input's own band.
                 reading["row_sha256"] = hashlib.sha256(
                     frame.crop(tuple(reading["band"])).convert("RGB").tobytes()).hexdigest()
-            elif reading.get("input_located") is not False:
-                # A reading that claims a located input but carries no band (a
-                # test double) keeps the stored repaint probe. It is never read
-                # as composer text: the classification comes from the band.
-                reading["row_sha256"] = hashlib.sha256(
-                    frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
             probes += 1
             # Every decisive read is terminal: the control paints 1231 warm
             # pixels against the idle arrow's 219, and text in the composer is
             # text. There is nothing to wait for and nothing a retry improves,
             # so each refusal is named now. Only an absent control or a row
             # that will not repeat spends the budget.
-            if (reading["control"] == "running" or reading["composer"] == "lane-running") \
-                    and not await_boundary:
+            running = reading["control"] == "running" or reading["composer"] == "lane-running"
+            if running and not await_boundary:
                 raise self._surface_fault(
                     "lane-in-turn", reading, probes, budget,
                     "the lane is still in a turn: the composer's control paints the "
                     f"running state (warm={reading['warm']}) and the app prints a running "
                     "marker; a delivery cannot be verified from this surface",
                     refusal_class="IN_TURN")
+            if running and (not accept_queue or reading["composer"] != "empty"):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise self._surface_fault(
+                        "lane-in-turn", reading, probes, budget,
+                        "the lane was still in a turn when the delivery window expired",
+                        refusal_class="IN_TURN")
+                previous = None
+                time.sleep(min(poll, remaining, 30.0))
+                continue
             if reading.get("input_located") is False:
                 raise self._surface_fault(
                     "input-unlocated", reading, probes, budget,
                     "the composer's input element could not be located on this "
                     "frame, so the read was refused instead of sampling a stored "
                     "rectangle that includes the client's ad slot",
+                    refusal_class="MISREAD")
+            if reading.get("ocr_error"):
+                raise self._surface_fault(
+                    "input-ocr-failed", reading, probes, budget,
+                    "the located composer's text could not be read",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
                 if (reading.get("band_source") in ("control-row", "control-disc")
@@ -5577,36 +5678,29 @@ class Dispatch:
                         "the composer was not read and nothing was sent",
                         refusal_class="MISREAD")
                 if clear_foreign and not self._foreign_cleared:
-                    # Owner ruling c.7323245569 (2026-12-01T19:41:38Z) amended
-                    # F-COMPOSER-DRAFT-01: foreign or leftover composer text is
-                    # relayed verbatim with its SHA, then CLEARED, then the
-                    # steering prompt typed and sent - every time, with no
-                    # preserve-and-park state. Measured 2026-12-04: a delivery
-                    # on the SCMessenger duty found the owner's draft in the
-                    # composer and refused here, so the duty stayed owed for a
-                    # third day. The relay is the precondition of the clear, so
-                    # a relay that fails raises and nothing is erased.
+                    if self.adopt_own_draft():
+                        self._foreign_cleared = True
+                        previous = None
+                        continue
+                    self.verify_composer_session()
+                    proof, draft = self.composer_write_proof(frame)
+                    if not draft:
+                        raise RuntimeError("composer-foreign-exact-value-unavailable")
+                    draft_sha, comment_id = self.relay_draft_before_clear(draft)
+                    self.focus_composer_for_clear("composer-foreign-focus")
+                    self._foreign_clear_guard = (proof.binding, draft_sha)
+                    try:
+                        self.act("composer-foreign-clear", CLEAR,
+                                 {"control": f"{self.label} composer"})
+                    finally:
+                        self._foreign_clear_guard = None
                     self._foreign_cleared = True
-                    relayed = self.relay_composer_text(
-                        [reading.get("text") or ""], frame)
+                    previous = None
                     self.audit.append(
                         "verification", step_id="composer-foreign-cleared",
-                        relayed=str(relayed)[:120],
-                        reading=(reading.get("text") or "")[:120],
-                        band=reading.get("band"),
-                        band_source=reading.get("band_source"),
-                        band_attributed=reading.get("band_attributed"),
-                        source="owner ruling c.7323245569 amends "
-                               "F-COMPOSER-DRAFT-01: relay verbatim, clear, then type")
-                    # NOT clear_own_draft: that guard clears only this
-                    # dispatch's own text and returns False on an owner draft,
-                    # which is how the clear silently never ran. The focus
-                    # click lands on the band measured this frame, then the
-                    # clear posts its keys and verifies its own read-back.
-                    self.focus_composer_for_clear("composer-foreign-focus")
-                    self.clear_composer(
-                        "composer-foreign-clear",
-                        {"control": f"{getattr(self, 'label', 'lane')} composer"})
+                        sha256=draft_sha, comment_id=comment_id,
+                        band=reading.get("band"), band_source=reading.get("band_source"),
+                        source="same editor verified empty after exact draft relay")
                     continue
                 # The clear ran and the composer still holds text: that is a
                 # clear that could not empty the editor, named as its own
@@ -5730,14 +5824,6 @@ class Dispatch:
         surface it cannot verify ends in a terminal named fault, not a retry.
         """
         budget = min(float(wait_seconds), DELIVER_BOUNDARY_SECONDS)
-        # A previous attempt of this same duty can leave its typed prompt in the
-        # editor when it parks after drafting. That draft is ours, not a foreign
-        # one: adopt (clear) it, or every later attempt refuses FOREIGN_TEXT.
-        try:
-            self.adopt_own_draft()
-        except (RuntimeError, OSError) as error:
-            self.audit.append("escalation", step_id="own-draft-check-failed",
-                              reason=str(error)[:200])
         receipt = self.surface_preflight(budget=budget, poll=poll,
                                          await_boundary=True,
                                          accept_queue=queue_when_busy,
@@ -5772,116 +5858,82 @@ class Dispatch:
             raise
         finally:
             self.require_empty_surface = False
+            self.surface_receipt = None
             self.queue_ok = False
             self._arrow_free_submit = False
 
+    def composer_write_proof(self, frame=None, *, focused=False):
+        """Bind a write receipt to this duty, lane, payload and live renderer."""
+        from .composer_write_receipt import ComposerWriteReceipt, digest
+        from driver_core.process import process_identity
+
+        if not all(getattr(self, name, None) for name in ("window", "output", "thread", "text")):
+            raise RuntimeError("composer-write-binding-unavailable")
+        frame = frame if frame is not None else self.frame("own-draft-check")
+        band, _, attributed = self.locate_input_band(frame, step="own-draft-input")
+        if not attributed:
+            raise RuntimeError("composer-write-input-unattributed")
+        point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
+        hit, x, y = self.renderer_point({"point": point, "size": list(frame.size)})
+        identity = process_identity(self.window.pid(hit))
+        boot = boot_marker()
+        if not identity or not boot:
+            raise RuntimeError("composer-write-epoch-unavailable")
+        value = self.read_app_structure("-ComposerRenderer", str(hit),
+                                        "-ScreenX", str(x), "-ScreenY", str(y))
+        if (not isinstance(value, dict) or not isinstance(value.get("value"), str)
+                or not isinstance(value.get("editor"), str) or not value["editor"]):
+            raise RuntimeError("composer-write-exact-value-unavailable")
+        if focused and value.get("focused") is not True:
+            raise RuntimeError("composer-write-editor-not-focused")
+        current_hit, _, _ = self.renderer_point({"point": point, "size": list(frame.size)})
+        if current_hit != hit or process_identity(self.window.pid(hit)) != identity:
+            raise RuntimeError("composer-write-renderer-changed-during-readback")
+        duty = Path(self.output).parent.resolve()
+        binding = {"task": str(duty), "lane": str(self.thread),
+                   "payload": digest(self.text), "pin": live_pin(),
+                   "renderer": str(hit), "editor": value["editor"],
+                   "epoch": f"{boot}:{hit}:{identity}"}
+        # Watch rotates a finished attempt's whole evidence directory before
+        # retrying the same duty. Keep its recovery receipt beside that directory.
+        root = (duty.parent / "composer-state" / duty.name
+                if duty.name.startswith("dyn-") else duty / "composer-state")
+        proof = ComposerWriteReceipt(root, binding)
+        return proof, value["value"]
+
     def own_draft_visible(self, frame=None):
-        """Does the input hold a window of this dispatch's own approved text?"""
+        """Only an observed write receipt authorizes recovery, never a nonce."""
         try:
-            frame = frame if frame is not None else self.frame("own-draft-check")
-            band = self.input_text_region(frame, "own-draft-input")
-            raw = " ".join(self.read_lines("own-draft", frame, band))
-        except (RuntimeError, OSError):
+            proof, reading = self.composer_write_proof(frame)
+            return proof.owns(self.text, reading)
+        except (RuntimeError, OSError, ValueError):
             return False
-        # A draft of this channel names its duty: DELIVERY-PROOF or the nonce
-        # "<8 hex>-<8 or 12 hex>". Measured 11:02Z on 033f0843: a previous duty's
-        # leftover read "8f2c61-07c3d979Post exactly one 1: 12:41\", \"timer
-        # read ..." - word-dropped past any run test, yet unmistakably ours.
-        if OWN_DRAFT_MARKER.search(raw):
-            self.audit.append("verification", step_id="own-draft-marker",
-                              source=OWN_DRAFT_MARKER.pattern)
-            return True
-        reading = self._norm(raw)
-        if not reading:
-            return False
-        target = self._norm(getattr(self, "text", ""))
-        if len(reading) >= 30 and target:
-            if reading in target:
-                return True
-            if len(target) > len(reading) and \
-                    SequenceMatcher(None, target[-len(reading):], reading).ratio() >= 0.9:
-                return True
-            # The editor's own OCR drops words inside a long draft, so a whole
-            # window never matches exactly: measured 10:36Z on a5316adb, the visible
-            # line read "each quoting the \"Session session shows" for the approved
-            # "each quoting the \"Session remaining\" value your session ...". A
-            # shared run of 30 normalised characters is unique to this dispatch and
-            # is the same evidence at the fidelity the read actually has.
-            match = SequenceMatcher(None, target, reading).find_longest_match(
-                0, len(target), 0, len(reading))
-            if match.size >= 30:
-                self.audit.append("verification", step_id="own-draft-run", chars=match.size)
-                return True
-        prior = self._prior_duty_leftover(reading)
-        if prior:
-            self.audit.append("verification", step_id="own-draft-prior-duty", run=prior)
-            return True
-        return False
 
-    #: How many earlier duty folders are searched for the draft's source, and
-    #: the shortest exact window that counts as evidence. Measured on the live
-    #: leftover: the visible tail was 15 normalised characters, so a 16-char
-    #: floor would have refused the very case this exists for.
-    _PRIOR_DUTY_WINDOW = 40
-    _PRIOR_DUTY_MIN_CHARS = 12
-    #: The fuzzy standard, identical to the one the current dispatch's own
-    #: text is judged by in ``own_draft_visible``: a shared run of this many
-    #: normalised characters is unique to the channel's text. The evidence
-    #: standard does not move - only the corpus it is asked of grows.
-    _PRIOR_DUTY_MIN_RUN = 30
-
-    def _prior_duty_leftover(self, reading):
-        """The earlier duty whose own prompt this reading is a window of (R15).
-
-        Measured 13:47Z on 974af7de: duty -08's prompt stayed in the editor when
-        its send failed, and duty -09 refused it as FOREIGN_TEXT - identity was
-        only ever asked of the *current* dispatch's text, so a leftover from any
-        earlier duty was indistinguishable from owner prose and every later
-        delivery was refused. The runner writes each duty's approved prompt to
-        ``dyn-<comment>-<thread>/prompt.txt``, so the channel's own earlier bytes
-        are on disk: a window of them is channel text, and clearing it types
-        over nothing of the owner's.
-
-        Measured 14:51Z on a3069ca0 (DELIVERY-PROOF-11): the leftover in Lane
-        1's editor still refused as FOREIGN_TEXT, because the exact-substring
-        test this check originally ran is defeated by the read itself - OCR of
-        a scrolled draft garbles the window's ends, so the reading is a window
-        of the earlier prompt with its edges wrong, never an exact substring -
-        and because five folders is a smaller corpus than one busy hour of
-        duties and restarts writes, so the source duty had already rotated
-        out. The current dispatch's text is judged by a run test for exactly
-        this reason (``own_draft_visible``: a shared run of 30 normalised
-        characters, or a 0.9 tail ratio); the earlier duties are now judged by
-        the same standard over a wider corpus. Broaden the search, never
-        loosen the gate: an exact window still counts at 12 characters, a
-        fuzzy one only at the 30-character run the current-duty path already
-        requires, and a reading that meets neither is still foreign text.
-        """
-        output = getattr(self, "output", None)
-        if output is None or len(reading) < self._PRIOR_DUTY_MIN_CHARS:
-            return ""
-        run_dir = Path(output).parent
+    def _observe_composer_write(self, posted, binding):
         try:
-            runs = sorted((path for path in run_dir.parent.glob("dyn-*-*")
-                           if path.is_dir() and path != run_dir),
-                          key=lambda path: path.stat().st_mtime, reverse=True)
-        except OSError:
-            return ""
-        for run in runs[:self._PRIOR_DUTY_WINDOW]:
-            try:
-                target = self._norm((run / "prompt.txt").read_text(
-                    encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-            if not target:
-                continue
-            if reading in target:
-                return run.name
-            match = SequenceMatcher(None, target, reading).find_longest_match(
-                0, len(target), 0, len(reading))
-            if match.size >= self._PRIOR_DUTY_MIN_RUN:
-                return run.name
-        return ""
+            self.verify_composer_session()
+            proof, reading = self.composer_write_proof()
+            if proof.binding != binding:
+                raise RuntimeError("composer-write-binding-changed")
+            record = proof.observe(self.text, posted, reading)
+            if record.get("write_state") != "observed":
+                raise RuntimeError("composer-write-readback-mismatch")
+        except (RuntimeError, OSError, ValueError) as error:
+            self.audit.append("escalation", step_id="composer-write-unproved",
+                              reason=str(error)[:200])
+
+    def _consume_composer_write(self, *, focused=False):
+        # Called before submit input. A crash after that point cannot turn an
+        # uncertain send into permission to clear or send a second time.
+        try:
+            self.verify_composer_session()
+            proof, reading = self.composer_write_proof(focused=focused)
+            record = proof.current()
+            if not proof.owns(self.text, reading) or record.get("posted") != len(self.text):
+                raise RuntimeError("composer-submit-write-not-proved")
+            proof.record("submit-attempted")
+        except (RuntimeError, OSError, ValueError) as error:
+            raise RuntimeError(f"composer-submit-ownership-unavailable: {error}") from error
 
     @staticmethod
     def row_repeats(previous, reading):
@@ -5896,8 +5948,6 @@ class Dispatch:
         readings of the same band whose placeholder reads the same are the same
         row; the pixel hash stays the test whenever either read carries text.
         """
-        if previous.get("row_sha256") == reading.get("row_sha256"):
-            return True
         band = reading.get("band") or []
         other = previous.get("band") or []
         measured = all(len(item) == 4 and item[2] > item[0] and item[3] > item[1]
@@ -5911,10 +5961,14 @@ class Dispatch:
         # horizontally are the same row; a band that moved is not.
         overlap = (min(band[2], other[2]) > max(band[0], other[0])
                    and min(band[3], other[3]) > max(band[1], other[1]))
-        return (overlap
-                and previous.get("composer") == reading.get("composer") == "empty"
-                and bool(previous.get("input_located", True))
-                and bool(reading.get("input_located", True))
+        if (not overlap or previous.get("input_located") is False
+                or reading.get("input_located") is False or previous.get("ocr_error")
+                or reading.get("ocr_error")):
+            return False
+        row_hash = reading.get("row_sha256")
+        if row_hash and row_hash == previous.get("row_sha256"):
+            return True
+        return (previous.get("composer") == reading.get("composer") == "empty"
                 and previous.get("placeholder") == reading.get("placeholder"))
 
     def focus_composer_for_clear(self, step="composer-focus"):
@@ -5927,7 +5981,9 @@ class Dispatch:
         locator measured on this frame, never a calibrated strip.
         """
         frame = self.frame(step)
-        band = self.input_text_region(frame, f"{step}-band")
+        band, _, attributed = self.locate_input_band(frame, step=f"{step}-band")
+        if not attributed:
+            raise RuntimeError("composer-clear-input-unattributed")
         point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
         # The act keeps its own name for every caller: an existing test pins it
         # (focus-verified-composer), and the frame steps carry the caller's.
@@ -5951,12 +6007,26 @@ class Dispatch:
         """
         if not self.own_draft_visible():
             return False
+        self.verify_composer_session()
+        proof, reading = self.composer_write_proof()
+        if not proof.owns(self.text, reading):
+            raise RuntimeError("composer-write-changed-before-clear")
         self.audit.append("verification", step_id="own-draft-adopted",
-                          source="a window of the approved text in the input")
-        if not getattr(self, "composer_renderer", None):
-            self.focus_composer_for_clear("own-draft-focus")
-        self.clear_composer("own-draft-clear",
-                            {"control": f"{getattr(self, 'label', 'lane')} composer"})
+                          source="same-duty same-epoch observed write receipt")
+        frame = self.frame("own-draft-focus")
+        band, _, attributed = self.locate_input_band(frame, step="own-draft-focus-input")
+        if not attributed:
+            raise RuntimeError("composer-write-input-unattributed")
+        point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
+        self.act("focus-verified-composer", CLICK,
+                 {"control": f"{self.label} composer", "point": point, "size": list(frame.size)})
+        time.sleep(0.3)
+        self._owned_clear_guard = proof.binding
+        try:
+            self.act("own-draft-clear", CLEAR,
+                     {"control": f"{getattr(self, 'label', 'lane')} composer"})
+        finally:
+            self._owned_clear_guard = None
         return True
 
     def adopt_own_draft(self):
@@ -5983,7 +6053,11 @@ class Dispatch:
                 f"(composer={reading.get('composer')!r})",
                 refusal_class="MISREAD")
         keyboard = osal._WindowsInputApi()
-        keyboard.type_text("\n")
+        self._consume_composer_write(focused=True)
+        from .windows_freebuff_watch import guard_control_plane
+
+        guard_control_plane()
+        self.emit_local_input(keyboard.type_text, "\n")
         deadline = time.monotonic() + 8.0
         last = reading
         probes = 1
@@ -5998,17 +6072,13 @@ class Dispatch:
                                   at=datetime.now(timezone.utc).isoformat())
                 return {"state": "queued", "probes": probes,
                         "at": datetime.now(timezone.utc).isoformat()}
-        try:
-            self.clear_composer("queue-submit-clear",
-                                {"control": f"{getattr(self, 'label', 'lane')} composer"})
-        except (RuntimeError, OSError) as error:
-            self.audit.append("escalation", step_id=f"{step}-clear-failed",
-                              reason=str(error)[:200])
+        # Return may have submitted even when the read-back is inconclusive.
+        # Never clear or retry text after that uncertain external side effect.
         raise self._surface_fault(
             "queue-refused", last, probes, 8.0,
             "the app did not accept the queued send: the composer still held "
             f"text after Return (composer={last.get('composer')!r}, "
-            f"control={last.get('control')!r}); the draft was cleared",
+            f"control={last.get('control')!r}); input preserved; submit uncertain",
             refusal_class="IN_TURN")
 
     def lane_busy(self, frame, step="composer-prompt-band"):
@@ -6851,6 +6921,7 @@ class Dispatch:
                         and self.reestablish_if_reloaded("draft-verify")):
                     return self.frame("draft-verify-recovered")
                 raise RuntimeError(f"the draft was not read back as {self.text!r}")
+        primary_region = region
         if not pointer:
             # Ask about the draft's own lines, not the strip the overlays sit in:
             # measured 2026-12-03, the band located from the card's geometry
@@ -6884,19 +6955,15 @@ class Dispatch:
         # question is redundant - and it was also wrong: measured 2026-12-04 on
         # the SCMessenger duty, Jev answered 0.19 about a composer whose text
         # the OCR had just read verbatim (`acontinueinfull`), and a delivery
-        # with the message typed stopped there. The exact containment test is
+        # with the message typed stopped there. The exact comparison is
         # the same squash_text the carrying read uses; a partial read still
         # asks the model, and the model's 0.90 is untouched.
-        try:
-            exact_lines = self.read_line_boxes("read-staged-exact", frame, region, scale=3)
-        except (RuntimeError, OSError, AttributeError, TypeError, ValueError):
-            exact_lines = None
         wanted = squash_text(self.text)
-        joined = squash_text(" ".join(line.get("text") or "" for line in (exact_lines or ())))
-        if wanted and wanted in joined:
+        joined = squash_text(" ".join(line.get("text") or "" for line in (lines or ())))
+        if wanted and wanted == joined:
             self.audit.append("verification", step_id="verify-staged-text-primary",
                               source="an exact OCR read of the staged text",
-                              band=list(region), characters=len(wanted))
+                              band=list(primary_region), characters=len(wanted))
             return frame
         self.yes("verify-staged-text", frame,
                  f"Does the visible text read exactly '{self.text}'?",
@@ -6951,7 +7018,7 @@ class Dispatch:
         self.require_foreground()
         keyboard = osal._WindowsInputApi()
         for character in text:
-            keyboard.type_text(character)
+            self.emit_local_input(keyboard.type_text, character)
         self.audit.append("verification", step_id="project-name-typed", text=text)
 
     def create_project(self, name):
@@ -7004,6 +7071,26 @@ class Dispatch:
                           source="relay-before-preserve")
         return excerpt
 
+    def relay_draft_before_clear(self, draft):
+        """File the exact editor value and verify the queue stored it intact."""
+        from .windows_freebuff_watch import post_queue_comment
+
+        sha = hashlib.sha256(draft.encode("utf-8")).hexdigest()
+        body = (
+            f"FreeBuff composer backup for {self.thread}. The dispatch will clear "
+            "this draft only after verifying it still occupies the same composer.\n\n"
+            f"SHA-256 of the exact value: {sha}\n\n"
+            f"Exact editor value as a JSON string:\n\n    {json.dumps(draft)}"
+        )
+        try:
+            reply = post_queue_comment(body)
+        except (RuntimeError, OSError, ValueError):
+            raise RuntimeError("composer-foreign-relay-unconfirmed") from None
+        if (not isinstance(reply, dict) or not isinstance(reply.get("id"), int)
+                or reply["id"] <= 0 or reply.get("body") != body):
+            raise RuntimeError("composer-foreign-relay-unconfirmed")
+        return sha, reply["id"]
+
     def clear_composer(self, action, params):
         """Clear the composer and prove it empty before reporting it (G6).
 
@@ -7022,6 +7109,34 @@ class Dispatch:
         """
         if params.get("control") != f"{self.label} composer":
             raise RuntimeError("the clear request names another control")
+        owned_binding = getattr(self, "_owned_clear_guard", None)
+        relayed_draft = getattr(self, "_foreign_clear_guard", None)
+        if owned_binding or relayed_draft:
+            self.verify_composer_session()
+            proof, reading = self.composer_write_proof(focused=True)
+            binding = owned_binding or relayed_draft[0]
+            if proof.binding != binding:
+                raise RuntimeError("composer-write-changed-at-clear")
+            if owned_binding:
+                if not proof.owns(self.text, reading):
+                    raise RuntimeError("composer-write-changed-at-clear")
+            elif hashlib.sha256(reading.encode("utf-8")).hexdigest() != relayed_draft[1]:
+                raise RuntimeError("composer-foreign-changed-after-relay")
+            hit = getattr(self, "composer_renderer", None)
+            if str(hit) != proof.binding.get("renderer") or not self.renderer_alive(hit):
+                raise RuntimeError("composer-write-renderer-changed-at-clear")
+            if self.control_running(self.frame("composer-clear-boundary")) is True:
+                raise RuntimeError("composer-clear-lane-running")
+            if owned_binding:
+                proof.record("clear-attempted")
+            self._dismiss_with_keys(hit)
+            time.sleep(0.3)
+            fresh, remaining = self.composer_write_proof(focused=True)
+            if fresh.binding != binding or remaining:
+                raise RuntimeError("composer-write-clear-unconfirmed")
+            self.audit.append("verification", step_id="composer-cleared", verified=True,
+                              source="the same editor's exact empty value after one delete")
+            return
         if (not getattr(self, "composer_renderer", None)
                 or not self.renderer_alive(self.composer_renderer)):
             self.composer_renderer = self.reacquire_renderer("composer")
@@ -7038,6 +7153,7 @@ class Dispatch:
         # posted 'X' appeared and ten posted backspaces removed ten characters),
         # so the clear now posts _CLEAR_BACKSPACES per pass and re-reads after
         # each pass until the composer is empty, bounded by _CLEAR_PASSES.
+        pass_no = 0
         for pass_no in range(1, self._CLEAR_PASSES + 1):
             for attempt in range(1, self._CLEAR_BACKSPACES + 1):
                 if attempt % 16 == 1 and not self.renderer_alive(hit):
@@ -7052,9 +7168,9 @@ class Dispatch:
                 # WM_CHAR is delivered but does not delete (measured 2026-11-27,
                 # dyn-7228544294: 320 characters posted, the text read back intact).
                 # Post the key pair and the character, to the same verified renderer.
-                if not (self.user.PostMessageW(hit, 0x0100, 0x08, 1)
-                        and self.user.PostMessageW(hit, 0x0101, 0x08, 0xC0000001)
-                        and self.user.PostMessageW(hit, 0x0102, 0x08, 1)):
+                if not (self.post_renderer_input(hit, 0x0100, 0x08, 1)
+                        and self.post_renderer_input(hit, 0x0101, 0x08, 0xC0000001)
+                        and self.post_renderer_input(hit, 0x0102, 0x08, 1)):
                     raise RuntimeError("the verified FreeBuff composer refused the dismiss key")
                 posted += 1
                 if attempt % 16 == 0:
@@ -7102,9 +7218,11 @@ class Dispatch:
         sequence = (("down", 0x11), ("down", 0x41), ("up", 0x41), ("up", 0x11),
                     ("down", 0x2E), ("up", 0x2E))
         for edge, key in sequence:
+            if not self.renderer_alive(hwnd):
+                raise RuntimeError("the verified FreeBuff composer changed during select-all")
             message = 0x0100 if edge == "down" else 0x0101
             lparam = 0xC0000001 if edge == "up" else 1
-            if not self.user.PostMessageW(hwnd, message, key, lparam):
+            if not self.post_renderer_input(hwnd, message, key, lparam):
                 raise RuntimeError("the verified FreeBuff composer refused the select-all key")
 
     def guard_lane_released(self, frame, step="send-prompt-band"):
@@ -7133,6 +7251,36 @@ class Dispatch:
         if self.scoped_input:
             raise RuntimeError(f"the lane is still in a turn ({why}); no restart input")
         self.audit.append("verification", step_id="lane-mid-turn", reason=why)
+
+    def reanchor_composer(self, attempts=3, settle=0.5):
+        """Re-anchor a composer that changed after it was verified, then send.
+
+        The pre-send guard is right to refuse a send into a composer it has not
+        verified; what was wrong was ending the duty there. Measured
+        2026-12-03 (state/hold/dyn-7305558847-918dad1a.json: reason "parked:
+        deliver: BLOCKED: composer changed between verification and send",
+        attempts 7 against cap 5): a staged draft that re-rendered between the
+        read and the send spent the duty's whole cap without ever being sent.
+
+        The re-anchor is the same act the freshness window already performs -
+        read the composer again - with the one addition the guard needs: the
+        draft is re-verified on the fresh frame before the send is allowed. The
+        bound keeps a lane that keeps changing from being typed into: after
+        ``attempts`` reads the refusal stands, unchanged.
+        """
+        for attempt in range(1, attempts + 1):
+            time.sleep(settle)
+            fresh = self.frame(f"pre-send-reanchor-draft-{attempt}")
+            try:
+                verified = self.verify_draft(fresh)
+            except RuntimeError:
+                continue
+            self.audit.append(
+                "escalation", step_id=f"pre-send-reanchor-draft-{attempt}",
+                reason="the composer changed after verification; the staged draft "
+                       "re-verified on a fresh frame and the send re-anchored to it")
+            return verified
+        raise RuntimeError("composer changed between verification and send")
 
     def _record_deferred_send(self, frame, why):
         """Record a restart that found its lane mid-turn instead of parking.
@@ -7264,7 +7412,16 @@ class Dispatch:
             # in-app pane animating inside COMPOSER is not the composer changing.
             box = getattr(self, "composer_text_region", None) or COMPOSER
             if not composer_unchanged(frame.crop(box), fresh.crop(box)):
-                raise RuntimeError("composer changed between verification and send")
+                # A composer that re-rendered is re-anchored and re-verified, not
+                # abandoned: ending the duty here spent a whole cap on a staged,
+                # ours-only draft (measured 2026-12-03, see reanchor_composer).
+                frame = self.reanchor_composer()
+                box = getattr(self, "composer_text_region", None) or COMPOSER
+                region = (1439, 1040, 1487, 1105) if pointer else self.send_region(frame)
+                params["point"] = self.send_arrow_point(
+                    frame, region,
+                    arrow_free=bool(getattr(self, "_arrow_free_submit", False)))
+                params["size"] = list(frame.size)
             self.guard_lane_released(fresh, "pre-send-prompt-band")
         age = time.monotonic() - observed_at
         if age > 60:
@@ -7907,7 +8064,7 @@ def main():
                 raise RuntimeError(
                     "launch requires --text-file carrying the lane's registered standing prompt")
             carrier = next((line.strip() for line in dispatch.text.splitlines() if line.strip()), "")
-            record = launch_lane(
+            record: dict = launch_lane(
                 dispatch,
                 project=os.environ.get("HARNESS_LAUNCH_PROJECT", ""),
                 title=os.environ.get("HARNESS_LAUNCH_TITLE", ""),

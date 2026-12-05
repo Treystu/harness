@@ -14,6 +14,8 @@ record now carries its authority, and every start path asks this module first:
 """
 from __future__ import annotations
 
+from uuid import uuid4
+
 OWNER_PREFIX = "owner"
 STOP_AUTHORITY_FIELD = "stop_authority"
 
@@ -26,14 +28,24 @@ def stop_authority(control):
     """``'owner'``, ``'operator'`` or ``'unknown'`` for the recorded control."""
     if not isinstance(control, dict):
         return "unknown"
-    if control.get(STOP_AUTHORITY_FIELD) == OWNER_PREFIX:
-        return "owner"
+    explicit = control.get(STOP_AUTHORITY_FIELD)
+    if explicit in ("owner", "operator"):
+        return explicit
     by = _by(control)
     if by.startswith(OWNER_PREFIX):
         return "owner"
     if control.get("enabled") is False and control.get("stop_kind") == OWNER_PREFIX:
         return "owner"
     return "operator"
+
+
+def stop_generation(control):
+    """Identify the current hold, including records written before generations."""
+    if not isinstance(control, dict) or control.get("enabled") is True:
+        return None
+    return control.get("stop_generation") or (
+        stop_authority(control), control.get("updated_at"), control.get("updated_by"),
+        control.get("owner_stop_comment"))
 
 
 def start_refusal(control, *, owner_authorized=False):
@@ -54,7 +66,10 @@ def record_stop(control, *, by):
     control = dict(control or {})
     control["enabled"] = False
     control["paused"] = False
-    control[STOP_AUTHORITY_FIELD] = "owner" if str(by or "").lower().startswith(OWNER_PREFIX) else "operator"
+    control["stop_generation"] = uuid4().hex
+    control[STOP_AUTHORITY_FIELD] = (
+        "owner" if stop_authority(control) == "owner"
+        or str(by or "").lower().startswith(OWNER_PREFIX) else "operator")
     return control
 
 
@@ -66,9 +81,13 @@ def record_start(control, *, by, owner_authorized=False):
     standing flag that would outlive the stop it described.
     """
     control = dict(control or {})
+    generation = stop_generation(control)
     control["enabled"] = True
     control["paused"] = False
     control[STOP_AUTHORITY_FIELD] = "operator"
     if owner_authorized:
         control["owner_resumed_by"] = str(by or "owner")
+        control["owner_resumed_stop_generation"] = generation
+        if control.get("owner_stop_comment") is not None:
+            control["owner_resumed_stop_comment"] = control["owner_stop_comment"]
     return control
