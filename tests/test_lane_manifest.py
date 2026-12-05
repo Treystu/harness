@@ -349,6 +349,70 @@ class LaneOneRebindTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class RegistryFallbackRatificationTests(unittest.TestCase):
+    """A4: the registry fallback confirms the canon row and never designates.
+
+    Ratified in ``lane_manifest.registry_may_stand`` and filed on the tracker
+    (c.7424924328). Each case below is one fence: the fallback acts only when
+    the live route is unreadable, the lane is a row, the row is pinned, the
+    recorded value IS that pin, and the pin is not retired.
+    """
+
+    LANE = "30cf9748"
+    CANON = "30cf9748-cf02-4a43-8639-76d5d4d02d3e"
+
+    def test_it_stands_when_it_confirms_the_canonical_session(self):
+        may, reason = manifest.registry_may_stand(self.LANE, self.CANON)
+        self.assertTrue(may, reason)
+        self.assertIn("confirms", reason)
+
+    def test_an_empty_record_designates_nothing(self):
+        may, reason = manifest.registry_may_stand(self.LANE, "")
+        self.assertFalse(may)
+        self.assertIn("no session of record", reason)
+
+    def test_a_live_read_that_disagrees_holds_as_rotation(self):
+        may, reason = manifest.registry_may_stand(
+            self.LANE, self.CANON, live="30cf9748-9999-4999-8999-999999999999")
+        self.assertFalse(may)
+        self.assertIn("rotation", reason)
+
+    def test_an_unknown_lane_has_nothing_the_registry_may_designate(self):
+        may, reason = manifest.registry_may_stand("deadbeef", "deadbeef-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("not a row", reason)
+
+    def test_an_unpinned_lane_refuses_because_there_is_no_canon_to_confirm(self):
+        unpinned = next(lane for lane in manifest.LANES if not lane.uuid)
+        may, reason = manifest.registry_may_stand(
+            unpinned.thread, f"{unpinned.thread}-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("no pinned UUID", reason)
+
+    def test_a_recorded_value_that_is_not_the_pin_is_a_second_designation(self):
+        may, reason = manifest.registry_may_stand(
+            self.LANE, "30cf9748-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("not the canonical session", reason)
+
+    def test_a_retired_value_is_refused_by_name(self):
+        retired = next(iter(manifest.RETIRED_SESSIONS))
+        may, reason = manifest.registry_may_stand(retired[:8], retired)
+        self.assertFalse(may)
+        self.assertIn("retired", reason)
+
+    def test_the_dispatch_reads_the_rule_instead_of_its_own_comparison(self):
+        from unittest import mock
+        with mock.patch.object(dispatch, "recorded_session_uuid",
+                               return_value="30cf9748-0000-4000-8000-000000000000"):
+            uuid, reason = dispatch.registry_identity(self.LANE)
+        self.assertEqual(uuid, "")
+        self.assertIn("not the canonical session", reason)
+        with mock.patch.object(dispatch, "recorded_session_uuid", return_value=self.CANON):
+            uuid, reason = dispatch.registry_identity(self.LANE)
+        self.assertEqual(uuid, self.CANON)
+
+
 class UuidDeliveryResolutionTests(unittest.TestCase):
     """U2: deliveries resolve by session UUID, whatever the sidebar label says.
 

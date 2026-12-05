@@ -180,6 +180,52 @@ def retired_session(uuid):
     """
     return RETIRED_SESSIONS.get(str(uuid or "").strip().lower(), "")
 
+
+def registry_may_stand(thread, recorded, *, live=""):
+    """A4: may the registry's session of record stand as this lane's identity?
+
+    RATIFICATION (identity unification, c.7424924328). The session registry is a
+    CONFIRMATION channel, never a designation channel. It may act only when all
+    of these fences hold:
+
+    1. ``live`` is empty - the app's own route could not be read. A live read
+       that disagrees is rotation evidence, and rotation holds the duty.
+    2. ``thread`` names exactly one row of this table.
+    3. that row carries a pinned UUID. An unpinned lane has no canon for the
+       registry to confirm, so a recorded value could only be an invention.
+    4. ``recorded`` is exactly that pinned UUID. A differing entry is a second
+       designation: a rotation is a manifest act (the row moves), not drift in a
+       runtime file that no review reads.
+    5. ``recorded`` is not a retired session.
+
+    Returns ``(may_stand, reason)``. The reason is the audit field a refusal or
+    a fallback carries, so the decision is readable without the registry.
+    """
+    value = str(recorded or "").strip().lower()
+    route = str(live or "").strip().lower()
+    if not value:
+        return False, "registry-fallback: no session of record is filed for this lane"
+    if route and route != value:
+        return False, (f"registry-fallback: the live read names {route[:8]}, not the "
+                       f"recorded {value[:8]}; rotation holds the duty")
+    replacement = retired_session(value) or retired_session(thread)
+    if replacement:
+        return False, (f"registry-fallback: the recorded session {value[:8]} is retired "
+                       f"(replaced by {replacement[:8]})")
+    try:
+        row = lane_for_uuid(thread)
+    except LaneIdentityError:
+        return False, (f"registry-fallback: {thread!r} is not a row of the identity "
+                       "table, so no registry entry can designate it")
+    if not row.uuid:
+        return False, (f"registry-fallback: {row.key} carries no pinned UUID; there is "
+                       "nothing for the registry to confirm")
+    if value != row.uuid:
+        return False, (f"registry-fallback: the recorded {value[:8]} is not the canonical "
+                       f"session {row.uuid[:8]} for {row.key}; a rotation is a table act, "
+                       "not drift in a runtime file")
+    return True, f"registry-fallback: {value[:8]} confirms the canonical session of {row.key}"
+
 #: Registry files on ``main`` that carry no dispatch binding. They are listed
 #: rather than left implicit so that "not bound" is a decision a reviewer can
 #: read: a duty naming one of these resolves through filed session evidence, not
