@@ -2490,6 +2490,8 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         no_arrow_frame.crop = Mock(return_value=no_arrow_crop)
         d.settle_view = Mock(return_value=no_arrow_frame)
         d.frame = Mock(return_value=no_arrow_frame)
+        # A Mock frame cannot be measured, so the input locator (A14) is stubbed.
+        d.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
@@ -2519,6 +2521,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         arrow_frame = _ArrowFrame()
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
+        d2.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
                 d2.prepare_draft()

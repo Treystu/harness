@@ -1381,6 +1381,10 @@ class RevealLaneRowTests(unittest.TestCase):
         dispatch.audit = Mock()
         dispatch.scroll_sidebar_to_top = Mock(return_value=Mock(size=(1800, 1131)))
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        # The composer's band is a measured fact, not a stored rectangle (A14);
+        # a Mock frame cannot be measured, so the locator is stubbed here and
+        # covered on its own in tests/test_surface_preflight.py.
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.settled_roster = Mock(side_effect=[(Mock(), page) for page in pages])
         dispatch.scroll_by = Mock(return_value=True)
         return dispatch
@@ -1557,6 +1561,7 @@ class FreebuffSessionWalkAndDispatchFixTests(unittest.TestCase):
         dispatch.choose = Mock()
         dispatch.type_literal = Mock()
         dispatch.frame = Mock(return_value=frame)
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.stop_visible = Mock(return_value=True)
         dispatch.act = Mock()
         resume = Mock(return_value="resumed")
@@ -1846,6 +1851,7 @@ class ComposerMachineTextGateTests(unittest.TestCase):
         dispatch.relay_composer_text = Mock()
         dispatch.act = Mock()
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         dispatch.verify_draft = Mock()
         return dispatch
 
@@ -2261,7 +2267,9 @@ class TierPrecheckTests(unittest.TestCase):
         dispatch.read_line_boxes = Mock(return_value=[
             {"text": "Type a message - added to the queue", "box": (434, 942, 748, 962)},
             {"text": "Mission Skills", "box": (541, 1020, 692, 1030)}])
-        point, region = dispatch.locate_placeholder(Mock(size=(1800, 1131)))
+        with patch.object(dispatch_module, "composer_card_rect",
+                          return_value=(390, 925, 1250, 1070)):
+            point, region = dispatch.locate_placeholder(Mock(size=(1800, 1131)))
         self.assertEqual(point, [591, 952])
         self.assertEqual(region, (422, 928, 1168, 996))
 
@@ -2271,8 +2279,10 @@ class TierPrecheckTests(unittest.TestCase):
         dispatch.read_line_boxes = Mock(return_value=[
             {"text": "Type a message", "box": (434, 942, 748, 962)},
             {"text": "Ask Freebuff... Use / for commands, @ for files",
-             "box": (434, 300, 748, 320)}])
-        self.assertIsNone(dispatch.locate_placeholder(Mock(size=(1800, 1131))))
+             "box": (434, 975, 748, 995)}])
+        with patch.object(dispatch_module, "composer_card_rect",
+                          return_value=(390, 925, 1250, 1070)):
+            self.assertIsNone(dispatch.locate_placeholder(Mock(size=(1800, 1131))))
 
     def test_no_prompt_line_leaves_the_stored_route_in_charge(self):
         dispatch = object.__new__(Dispatch)
@@ -2544,6 +2554,7 @@ class ComposerClearReadbackTests(unittest.TestCase):
         dispatch.renderer_alive = Mock(return_value=True)
         dispatch.reacquire_renderer = Mock(return_value="h")
         dispatch.frame = Mock(return_value=Mock(size=(1800, 1131)))
+        dispatch.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         queue = [list(row) for row in readings]
         dispatch.read_lines = Mock(
             side_effect=lambda step, frame, region: queue.pop(0) if queue else [])
@@ -2834,6 +2845,95 @@ class Item12SendReceiptTests(unittest.TestCase):
                 record = dispatch.record_send_receipt("send")
             self.assertEqual(record["pin"], "")
             self.assertTrue((Path(tmp) / f"send-receipt-{self.THREAD}.json").is_file())
+
+
+class CloudHeadingLaneResolutionTests(unittest.TestCase):
+    """The live SCMessenger heading reads "SCMessenger CLOUD" (#295, 2026-12-04).
+
+    Measured on this machine's own frame, 21:31Z: the sidebar carried
+    ``SCMessenger CLOUD`` and ``6 archived chats`` with every lane row folded
+    away, and the manifest's project for ``0319b9f6`` is ``SCMessenger``. The
+    heading was not in PROJECT_HEADINGS, so ``project_of_row`` returned None for
+    every row beneath it: the census could not bind the lane at all, the picker
+    walked the archived tail, and delivery refused
+    ``reveal-lane: the lane row was not visible in the bounded reveal`` on a
+    lane that was on screen the whole time - folded into its section.
+    """
+
+    def setUp(self):
+        sleeper = patch.object(dispatch_module.time, "sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    @staticmethod
+    def _row(text, y, x=122):
+        return {"text": text, "x": x, "y": y, "x1": x + 220}
+
+    def test_the_measured_cloud_heading_is_a_heading(self):
+        self.assertEqual(Dispatch.heading_name("SCMessenger CLOUD"), "SCMessenger CLOUD")
+
+    def test_a_lane_row_under_the_cloud_heading_binds_to_the_project(self):
+        rows = [self._row("SCMessenger CLOUD", 635),
+                self._row("6 archived chats", 675, x=134),
+                self._row("Pa SCMessenger Audit Lane", 715, x=24)]
+        found, _ = Dispatch.session_candidates(rows, "SCMessenger Audit Lane",
+                                               "SCMessenger")
+        self.assertEqual([row["text"] for row in found],
+                         ["Pa SCMessenger Audit Lane"])
+
+    def test_the_other_projects_headings_do_not_steal_the_row(self):
+        """The CLOUD twin of a different project is not this lane's project."""
+        rows = [self._row("harness CLOUD", 318),
+                self._row("Pa SCMessenger Audit Lane", 715, x=24)]
+        found, _ = Dispatch.session_candidates(rows, "SCMessenger Audit Lane",
+                                              "SCMessenger")
+        self.assertEqual(found, [])
+
+    def test_a_folded_section_is_opened_and_then_bound(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0319b9f6"
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.project = "SCMessenger"
+        dispatch.audit = Mock()
+        dispatch.frame = Mock(return_value=Mock())
+        folded = [self._row("SCMessenger CLOUD", 635),
+                  self._row("6 archived chats", 675, x=134)]
+        opened = folded + [self._row("Pa SCMessenger Audit Lane", 715, x=24)]
+        dispatch.settled_roster = Mock(side_effect=[(Mock(), folded), (Mock(), opened)])
+        dispatch.click_exact_row = Mock()
+        dispatch._click_proven_lane_row = Mock(return_value=True)
+        self.assertTrue(dispatch._bind_visible_lane_row())
+        clicked = dispatch.click_exact_row.call_args
+        self.assertEqual(clicked.args[0], "session-list-open-own-project")
+        self.assertEqual(clicked.args[2]["text"], "SCMessenger CLOUD")
+        dispatch._click_proven_lane_row.assert_called_once()
+
+    def test_a_lane_absent_after_opening_refuses_by_name(self):
+        dispatch = object.__new__(Dispatch)
+        dispatch.thread = "0319b9f6"
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.project = "SCMessenger"
+        dispatch.audit = Mock()
+        dispatch.frame = Mock(return_value=Mock())
+        folded = [self._row("SCMessenger CLOUD", 635),
+                  self._row("6 archived chats", 675, x=134)]
+        dispatch.settled_roster = Mock(return_value=(Mock(), folded))
+        dispatch.click_exact_row = Mock()
+        dispatch._click_proven_lane_row = Mock(return_value=True)
+        self.assertFalse(dispatch._bind_visible_lane_row())
+        reasons = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
+        self.assertIn("session-list-own-project-empty", reasons)
+
+
+    def test_exact_project_heading_wins_over_a_cloud_sibling(self):
+        rows = [
+            {"text": "SCMessenger CLOUD", "y": 100},
+            {"text": "Target lane", "y": 120},
+            {"text": "SCMessenger", "y": 140},
+            {"text": "Target lane", "y": 160},
+        ]
+        candidates, _ = Dispatch.session_candidates(rows, "Target lane", "SCMessenger")
+        self.assertEqual(candidates, [rows[-1]])
 
 
 class RebindAfterReloadTests(unittest.TestCase):
