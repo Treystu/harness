@@ -254,6 +254,9 @@ def golden_records():
 # the decision records' ``probabilities``: #270 added ``launch_app`` to
 # the declared vocabulary, so the fixed run spreads the same mass over
 # 15 actions instead of 14 and the hashes that follow change with it.
+# #994 added ``gui_task`` the same way -- 16 actions instead of 15, mass
+# and hashes shifted again, record format untouched -- and CURRENT_CHAIN
+# was re-emitted for it under this same rule.
 # Keeping it separate leaves GOLDEN_CHAIN doing what its docstring says
 # -- a chain recorded before the record-kind vocabulary had an owner --
 # while byte stability is still checked against a pinned real output.
@@ -290,51 +293,52 @@ CURRENT_CHAIN = (
      "derr\"],\"answering\":2,\"asked\":2,\"contested_fields\":[],\"cost\":0.0,\"e"
      "xtraction_id\":\"step000000002\",\"outcome\":\"agreed\",\"schema\":\"driver-"
      "core-cli@1.0.0\",\"unanswered\":[]},\"guards\":{\"a_blocking_choice_is_r"
-     "equired\":0.2,\"state_is_stable\":0.95},\"hash\":\"8ab1ef99e8ed3559d3f67"
-     "f9cd3f5f2722238f316c72b410f6e34ada2eb771b65\",\"kind\":\"decision\",\"mo"
+     "equired\":0.2,\"state_is_stable\":0.95},\"hash\":\"46b71b224fa670c5b241f"
+     "cb9c6f0251342415bd5923cf27ea44b080991fc9cb7\",\"kind\":\"decision\",\"mo"
      "del\":\"fake-jev\",\"native\":true,\"previous\":\"e9ceec17fd3e853a7e465f37"
      "baec2c5812140ebd144da1c45854a06b9590de8c\",\"probabilities\":{\"call_r"
-     "ead_tool\":0.0642857142857143,\"click\":0.0642857142857143,\"delete_fi"
-     "le\":0.0642857142857143,\"focus\":0.0642857142857143,\"launch_app\":0.0"
-     "642857142857143,\"no_action\":0.0642857142857143,\"observe\":0.0642857"
-     "142857143,\"press_key\":0.0642857142857143,\"read_dom\":0.064285714285"
-     "7143,\"read_value\":0.0642857142857143,\"run_probe\":0.064285714285714"
-     "3,\"scroll\":0.0642857142857143,\"submit_irreversible\":0.064285714285"
-     "7143,\"type_text\":0.0642857142857143,\"write_file\":0.1},\"recommended"
-     "_action\":\"write_file\",\"seq\":3,\"status\":\"native\",\"step_id\":\"step000"
-     "000002\",\"usage_source\":\"actual\"}"
+     "ead_tool\":0.060000000000000005,\"click\":0.060000000000000005,\"delet"
+     "e_file\":0.060000000000000005,\"focus\":0.060000000000000005,\"gui_tas"
+     "k\":0.060000000000000005,\"launch_app\":0.060000000000000005,\"no_acti"
+     "on\":0.060000000000000005,\"observe\":0.060000000000000005,\"press_key"
+     "\":0.060000000000000005,\"read_dom\":0.060000000000000005,\"read_value"
+     "\":0.060000000000000005,\"run_probe\":0.060000000000000005,\"scroll\":0"
+     ".060000000000000005,\"submit_irreversible\":0.060000000000000005,\"ty"
+     "pe_text\":0.060000000000000005,\"write_file\":0.1},\"recommended_actio"
+     "n\":\"write_file\",\"seq\":3,\"status\":\"native\",\"step_id\":\"step000000002"
+     "\",\"usage_source\":\"actual\"}"
     ),
     (
      "{\"at\":\"2026-01-01T00:00:00.000000+00:00\",\"detail\":\"confidence 0.1 "
-     "is below the 0.7 threshold\",\"hash\":\"7a0024b7e8a785fba800923539acc8"
-     "26387ed2719ce11346abc8b8a676e59f6e\",\"kind\":\"escalation\",\"previous\""
-     ":\"8ab1ef99e8ed3559d3f67f9cd3f5f2722238f316c72b410f6e34ada2eb771b65"
+     "is below the 0.7 threshold\",\"hash\":\"16e64971549ece658d1e6558b04375"
+     "1f0d9c736f3ff87434da4f8a5429568da0\",\"kind\":\"escalation\",\"previous\""
+     ":\"46b71b224fa670c5b241fcb9c6f0251342415bd5923cf27ea44b080991fc9cb7"
      "\",\"reason\":\"confidence_below_threshold\",\"seq\":4,\"step_id\":\"step000"
      "000002\"}"
     ),
     (
      "{\"at\":\"2026-01-01T00:00:00.000000+00:00\",\"detail\":\"confidence 0.1 "
-     "is below the 0.7 threshold\",\"hash\":\"bfdc0750be67d14b369a8eb68dc8ad"
-     "cef6bf8d7dea3cbb6ef7470f842bd408bd\",\"kind\":\"refusal\",\"previous\":\"7"
-     "a0024b7e8a785fba800923539acc826387ed2719ce11346abc8b8a676e59f6e\",\""
+     "is below the 0.7 threshold\",\"hash\":\"aca370226710458aa6a42fef59a6ea"
+     "585c19c384c688731dfeaa6d8bda5cc26e\",\"kind\":\"refusal\",\"previous\":\"1"
+     "6e64971549ece658d1e6558b043751f0d9c736f3ff87434da4f8a5429568da0\",\""
      "reason\":\"confidence_below_threshold\",\"seq\":5,\"step_id\":\"step000000"
      "002\",\"stopped_at\":\"decision\"}"
     ),
     (
      "{\"at\":\"2026-01-01T00:00:00.000000+00:00\",\"detail\":\"\",\"fingerprint\""
-     ":\"45475af213f2b5ea\",\"hash\":\"8de90b725c7f0d8a3115bdcb0a0ee4cff5d780"
-     "a29e3be92c07305e7cd8fd9020\",\"kind\":\"capture\",\"ok\":true,\"previous\":"
-     "\"bfdc0750be67d14b369a8eb68dc8adcef6bf8d7dea3cbb6ef7470f842bd408bd\""
+     ":\"45475af213f2b5ea\",\"hash\":\"ede8e80b999b3f6946e44c6fdea26687b52744"
+     "f2bd55d05c0c28202829269a0b\",\"kind\":\"capture\",\"ok\":true,\"previous\":"
+     "\"aca370226710458aa6a42fef59a6ea585c19c384c688731dfeaa6d8bda5cc26e\""
      ",\"seq\":6,\"source\":\"cli\",\"step_id\":\"step000000003\",\"target\":\"observ"
      "ed\"}"
     ),
     (
      "{\"agreed_fields\":[\"exit_code\",\"stdout\",\"stderr\"],\"answering\":2,\"as"
      "ked\":2,\"at\":\"2026-01-01T00:00:00.000000+00:00\",\"contested_fields\":"
-     "[],\"cost\":0.0,\"extraction_id\":\"step000000003\",\"hash\":\"f92f62e84f03"
-     "c3035171945686ce1943101839e6aff5eec1a6f7c078595cb7e2\",\"kind\":\"extr"
-     "action\",\"outcome\":\"agreed\",\"previous\":\"8de90b725c7f0d8a3115bdcb0a0"
-     "ee4cff5d780a29e3be92c07305e7cd8fd9020\",\"schema\":\"driver-core-cli@1"
+     "[],\"cost\":0.0,\"extraction_id\":\"step000000003\",\"hash\":\"2bb5e09f5f29"
+     "42dc76b310a03e660f9b71b687ae46be078149f43f80bef79620\",\"kind\":\"extr"
+     "action\",\"outcome\":\"agreed\",\"previous\":\"ede8e80b999b3f6946e44c6fdea"
+     "26687b52744f2bd55d05c0c28202829269a0b\",\"schema\":\"driver-core-cli@1"
      ".0.0\",\"seq\":7,\"step_id\":\"step000000003\",\"unanswered\":[]}"
     ),
     (
@@ -343,27 +347,27 @@ CURRENT_CHAIN = (
      "tderr\"],\"answering\":2,\"asked\":2,\"contested_fields\":[],\"cost\":0.0,\""
      "extraction_id\":\"step000000003\",\"outcome\":\"agreed\",\"schema\":\"driver"
      "-core-cli@1.0.0\",\"unanswered\":[]},\"guards\":{\"a_blocking_choice_is_"
-     "required\":0.2,\"state_is_stable\":0.95},\"hash\":\"125dc017027f2c950d17"
-     "ecf5263b957955a38437e4f7617a9198f4a50594d35f\",\"kind\":\"decision\",\"m"
-     "odel\":\"fake-jev\",\"native\":true,\"previous\":\"f92f62e84f03c3035171945"
-     "686ce1943101839e6aff5eec1a6f7c078595cb7e2\",\"probabilities\":{\"call_"
-     "read_tool\":0.0007142857142857149,\"click\":0.0007142857142857149,\"de"
-     "lete_file\":0.0007142857142857149,\"focus\":0.0007142857142857149,\"la"
-     "unch_app\":0.0007142857142857149,\"no_action\":0.0007142857142857149,"
-     "\"observe\":0.99,\"press_key\":0.0007142857142857149,\"read_dom\":0.0007"
-     "142857142857149,\"read_value\":0.0007142857142857149,\"run_probe\":0.0"
-     "007142857142857149,\"scroll\":0.0007142857142857149,\"submit_irrevers"
-     "ible\":0.0007142857142857149,\"type_text\":0.0007142857142857149,\"wri"
-     "te_file\":0.0007142857142857149},\"recommended_action\":\"observe\",\"se"
-     "q\":8,\"status\":\"native\",\"step_id\":\"step000000003\",\"usage_source\":\"a"
-     "ctual\"}"
+     "required\":0.2,\"state_is_stable\":0.95},\"hash\":\"272c557060f4a1ce9dfc"
+     "63a33e43b4414a91ae9cdb3fdd3de7ae71793b932e73\",\"kind\":\"decision\",\"m"
+     "odel\":\"fake-jev\",\"native\":true,\"previous\":\"2bb5e09f5f2942dc76b310a"
+     "03e660f9b71b687ae46be078149f43f80bef79620\",\"probabilities\":{\"call_"
+     "read_tool\":0.0006666666666666673,\"click\":0.0006666666666666673,\"de"
+     "lete_file\":0.0006666666666666673,\"focus\":0.0006666666666666673,\"gu"
+     "i_task\":0.0006666666666666673,\"launch_app\":0.0006666666666666673,\""
+     "no_action\":0.0006666666666666673,\"observe\":0.99,\"press_key\":0.0006"
+     "666666666666673,\"read_dom\":0.0006666666666666673,\"read_value\":0.00"
+     "06666666666666673,\"run_probe\":0.0006666666666666673,\"scroll\":0.000"
+     "6666666666666673,\"submit_irreversible\":0.0006666666666666673,\"type"
+     "_text\":0.0006666666666666673,\"write_file\":0.0006666666666666673},\""
+     "recommended_action\":\"observe\",\"seq\":8,\"status\":\"native\",\"step_id\":"
+     "\"step000000003\",\"usage_source\":\"actual\"}"
     ),
     (
      "{\"action\":\"observe\",\"action_class\":\"read_only\",\"at\":\"2026-01-01T00"
      ":00:00.000000+00:00\",\"consent\":null,\"detail\":\"\",\"dry_run\":false,\"h"
-     "ash\":\"22ef3dcddb1c4f204a5d01961ce9570c02fd51bd4334fe1bab7de7afadf6"
-     "95b3\",\"kind\":\"action\",\"ok\":true,\"previous\":\"125dc017027f2c950d17ec"
-     "f5263b957955a38437e4f7617a9198f4a50594d35f\",\"seq\":9,\"step_id\":\"ste"
+     "ash\":\"687ead552f3b368ae98874f0511bb4773d9a2d2090e5f793978c5d264c3a"
+     "e77f\",\"kind\":\"action\",\"ok\":true,\"previous\":\"272c557060f4a1ce9dfc63"
+     "a33e43b4414a91ae9cdb3fdd3de7ae71793b932e73\",\"seq\":9,\"step_id\":\"ste"
      "p000000003\"}"
     ),
 )

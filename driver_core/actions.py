@@ -179,6 +179,17 @@ def _declare():
         Action("launch_app", MUTATING, "launch_app", ("app_name",),
                "Launch one application declared in the code-owned allowlist, "
                "named exactly as the allowlist names it.", "any"),
+        Action("gui_task", MUTATING, "gui_task",
+               ("app", "text", "save_as", "close_app"),
+               "Run one general GUI task end to end (#994): launch a "
+               "declared application, locate it before any input is sent, "
+               "type the caller's text, optionally save to a named file, "
+               "and close the application -- with a screenshot bound to "
+               "the discharge record at each checkpoint, and a named "
+               "verdict with zero input sent when the application cannot "
+               "be located. The steps are derived from the parameters by "
+               "driver_core.gui_dispatch; this action is their one name.",
+               "gui"),
         Action("write_file", MUTATING, "write_file", ("path", "content"),
                "Write a file through the backup-and-atomic-write policy.",
                "filesystem", normalisers={"path": "resolve_path"}),
@@ -264,7 +275,12 @@ class Vocabulary:
 #: target's consent binds to the exact window and rectangle instead of to a
 #: title alone. The legacy exact-title string resolves to itself, so nothing
 #: that worked stops working.
-DEFAULT_VOCABULARY = Vocabulary("driver-core-actions", "1.1.0", _declare())
+#:
+#: ``1.2.0``: ``gui_task`` joins the mutating actions (#994) -- the general
+#: GUI dispatch kind, declared here and implemented in
+#: :mod:`driver_core.gui_dispatch`. The count and identity pins in the
+#: test suite move with it in the same change, as they did for ``1.1.0``.
+DEFAULT_VOCABULARY = Vocabulary("driver-core-actions", "1.2.0", _declare())
 
 
 def check_batch(proposed, vocabulary):
