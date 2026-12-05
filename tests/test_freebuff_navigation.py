@@ -2837,6 +2837,42 @@ class Item12SendReceiptTests(unittest.TestCase):
             steps = [call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list]
             self.assertIn("send-send-receipt", steps)
 
+    def test_the_send_receipt_is_written_only_after_the_submit_runs(self):
+        """A5: the receipt proves the act, so it may never precede the act.
+
+        ``verify_send_receipt`` treats the receipt as the proof that the send
+        ran. An execute that refuses must therefore leave no receipt behind -
+        one written before the submit would prove a send that never happened,
+        and the duty would discharge as delivered on nothing.
+        """
+        order = []
+        for accepted in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                dispatch = self.standing_send(tmp)
+                dispatch.standing = False
+                dispatch.driver = Mock()
+                path = Path(tmp) / f"send-receipt-{self.THREAD}.json"
+
+                def execute(*_args, **kwargs):
+                    order.append(("execute", accepted, path.is_file()))
+                    return Mock(ok=accepted, detail="refused")
+
+                dispatch.driver.executor.execute.side_effect = execute
+                with patch("scripts.windows_freebuff_watch.guard_control_plane", Mock()), \
+                        patch("scripts.windows_freebuff_watch.note_driver_input", Mock()), \
+                        patch.object(dispatch_module, "live_pin", return_value=self.PIN):
+                    params = {"thread": self.THREAD, "text": dispatch.text}
+                    if accepted:
+                        dispatch.act("send", dispatch_module.SEND, params)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            dispatch.act("send", dispatch_module.SEND, params)
+                order.append(("after", accepted, path.is_file()))
+        # The submit ran before any receipt existed, and only a submit that
+        # succeeded left one.
+        self.assertEqual(order, [("execute", True, False), ("after", True, True),
+                                 ("execute", False, False), ("after", False, False)])
+
     def test_a_launch_send_still_records_its_receipt_without_gating(self):
         with tempfile.TemporaryDirectory() as tmp:
             dispatch = self.standing_send(tmp)

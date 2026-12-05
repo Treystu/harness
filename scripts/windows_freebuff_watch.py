@@ -2151,6 +2151,41 @@ def clear_duty_hold(state_dir, item):
 
 SENSOR_HOLD_PREFIX = "ui-unreadable:"
 
+#: One sensor hold is re-probed at most this often. Measured 2026-12-05: the
+#: release ran on every tick, so a hold whose reading had not changed launched a
+#: phase child - a desktop capture plus OCR - on every poll, and each probe's
+#: record was named to the second, so the second probe of a tick overwrote the
+#: first verdict. The same call also runs twice in one tick (the marker path and
+#: the store-only refusal path), which doubled that cost. A recorded verdict now
+#: stands for this window: the hold is still released from a fresh probe that
+#: actually reads, never from a stale one, and a transient read cannot flip the
+#: hold off only to re-arm it on the next tick.
+HOLD_PROBE_INTERVAL_SECONDS = 60.0
+
+
+def _last_hold_probe_at(state_dir, item):
+    """The newest recorded probe's instant for this item, or ``None``.
+
+    Parsed with the exact stamp shape ``_utc_stamp`` writes, because the oldest
+    supported interpreter is 3.9 and ``fromisoformat`` does not read a trailing
+    ``Z`` there. An unreadable record is not a probe: it yields ``None`` and the
+    next call probes normally.
+    """
+    newest = None
+    try:
+        paths = list(Path(state_dir).glob(f"hold-probe-{item}-*.json"))
+    except OSError:
+        return None
+    for path in paths:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            at = datetime.strptime(str(record.get("at") or ""),
+                                   "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (OSError, ValueError, TypeError):
+            continue
+        newest = at if newest is None or at > newest else newest
+    return newest
+
 
 def _record_hold_probe(state_dir, item, check, reading, detail):
     """Keep every probe's verdict on disk: a release without a recorded probe
@@ -2188,6 +2223,13 @@ def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
     if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
         return False
     check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    last = _last_hold_probe_at(state_dir, item)
+    if last is not None \
+            and (datetime.now(timezone.utc) - last).total_seconds() < HOLD_PROBE_INTERVAL_SECONDS:
+        # A probe already ran inside the stability window - including the other
+        # call site in this same tick - and its recorded verdict stands. Nothing
+        # is launched here, and nothing is released from the older reading.
+        return False
     out = Path(state_dir) / item
     # The phase child's evidence dir is <item>/<phase>; the probe writes its
     # verdict there (measured 22:20:40Z: reading <item>/surface.json found
@@ -4611,9 +4653,6 @@ def run_burn(receipts, known, cancelled=(), retired=()):
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
-            store_outcome(lease, item,
-                          "delivered" if status == "verified running" else "failed",
-                          cid=dispatch_id, thread=thread, detail=status)
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
@@ -4621,6 +4660,16 @@ def run_burn(receipts, known, cancelled=(), retired=()):
         except (OSError, RuntimeError) as error:
             status = "parked after claim"
             issue_comment(f"Vision watch #{dispatch_id} / `{thread}` {status}. {error}")
+        # Every outcome discharges the lease, including the two raise paths. An
+        # attempt that ran the driver and then raised is still an attempt: the
+        # earlier shape discharged only on the non-raising branch, so an
+        # interlock or a parked claim left the lease held until its TTL and
+        # never reached ``failed_attempt`` - the count that makes the designed
+        # cap real (A5). ``failed`` is the same class the other path gives a
+        # status that is neither a delivery nor a hold.
+        store_outcome(lease, item,
+                      "delivered" if status == "verified running" else "failed",
+                      cid=dispatch_id, thread=thread, detail=status)
         checkpoint(f"result-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": status})
         return
     heartbeat(known, "no unclaimed burn rows; parked rows stay isolated", current_evidence())
