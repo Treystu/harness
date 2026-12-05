@@ -4020,6 +4020,132 @@ class BindBeforeClaimableTests(unittest.TestCase):
         self.assertIn("9ecc3453", joined)
 
 
+class StandingRestartPinTests(unittest.TestCase):
+    """A16: a standing restart carries the pin of record at construction.
+
+    Measured live 2026-12-05T22:59:12Z in the runner journal
+    (``liveness-20261205-225849-0d7e2f37``): ``claim-pin-refused
+    claim-receipt-unstamped - the mission carries no claim pin (item 13); no
+    desktop action taken``. The standing path files no dispatch and takes no
+    claim receipt, so nothing stamped a pin and every stopped lane with a duty
+    owed parked on that fence, cycle after cycle.
+
+    The cure is one home, not a new one: the mission is stamped at construction
+    with ``claim_receipt.pin_of(runtime_root())`` - the same reader and the same
+    executing home A11's claim path stamps from. Fail-closed stays: an
+    unreadable home reaches the runner unverified and is refused by name.
+
+    The file-level ``setUpModule`` neutralises ``verify`` for the suites that
+    predate item 13, so each test here restores the real verifier: a pin test
+    read through a stub that always passes would prove nothing.
+    """
+
+    SHA = "a" * 40
+
+    def _pinned_home(self, folder):
+        from scripts import driver_runtime_home
+        home = Path(folder) / "runtime" / self.SHA[:12]
+        (home / "scripts").mkdir(parents=True)
+        (home / "scripts" / "windows_freebuff_watch.py").write_text(
+            "# pinned bytes\n", encoding="utf-8")
+        driver_runtime_home.write_pin(home, self.SHA, source="test")
+        return home
+
+    def _liveness(self, tmp, home, execute):
+        now = datetime(2026, 12, 5, 22, 59, tzinfo=timezone.utc)
+        lane = watch.THREAD
+        with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                patch.object(watch, "local_control_state",
+                             return_value={"enabled": True, "watched_lanes": (lane,)}), \
+                patch.object(watch, "pause_requested", return_value=False), \
+                patch.object(watch, "duty_lanes_pending", return_value={lane: 2}), \
+                patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                patch.object(watch, "clear_lane_holds", return_value=()), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "foreground_blocker", return_value=None), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint", Mock()), \
+                patch.object(watch, "issue_comment", lambda *a, **k: {}), \
+                patch.object(watch, "_monitor_enabled", return_value=False), \
+                patch.object(watch, "runtime_root", return_value=home), \
+                patch.object(watch, "execute", execute):
+            return watch.poll_lane_liveness_restarts((), now=now)
+
+    def test_a_stopped_lane_with_a_duty_owed_delivers_on_the_pin_of_record(self):
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            home = self._pinned_home(tmp)
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return True
+
+            with patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(self._liveness(tmp, home, _execute))
+                ok, reason, detail = claim_receipt.gate(captured.get("pin"), home=home)
+            self.assertTrue(ok, f"{reason}: {detail}")
+            self.assertEqual(captured["pin"]["head_sha"], self.SHA)
+            self.assertTrue(captured["pin"]["verified"])
+            self.assertEqual(captured["dispatch"], "standing-liveness")
+            self.assertTrue(captured["standing"])
+
+    def test_an_unreadable_home_reaches_the_runner_unverified_and_is_refused(self):
+        # Fail-closed is preserved: nothing is invented to make a restart pass.
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            absent = Path(tmp) / "runtime" / "no-home-here"
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return True
+
+            with patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(self._liveness(tmp, absent, _execute))
+                self.assertFalse(captured["pin"]["verified"])
+                ok, reason, _ = claim_receipt.gate(captured.get("pin"), home=absent)
+            self.assertFalse(ok)
+            self.assertIn(reason, {claim_receipt.PIN_UNKNOWN, claim_receipt.UNSTAMPED})
+
+    def test_the_burndown_restart_carries_the_same_single_pin(self):
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            home = self._pinned_home(tmp)
+            state_path = Path(tmp) / "monitor.json"
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return 0
+
+            now = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_MONITOR_STATE": str(state_path)}), \
+                    patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                    patch.object(watch, "pause_requested", return_value=None), \
+                    patch.object(watch, "_sync_issue_comments", return_value=[]), \
+                    patch.object(watch, "_standing_lane_still", return_value=True), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "desktop_idle", lambda: True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment", lambda *a, **k: {}), \
+                    patch.object(watch, "require_driver_runtime"), \
+                    patch.object(watch, "runtime_root", return_value=home), \
+                    patch.object(watch, "execute", _execute), \
+                    patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(watch.poll_standing_burndown_restarts(
+                    set(), control={"continuous_burndown": True,
+                                    "watched_lanes": (watch.THREAD,), "from_file": True},
+                    now=now))
+                ok, reason, detail = claim_receipt.gate(captured.get("pin"), home=home)
+            self.assertTrue(ok, f"{reason}: {detail}")
+            self.assertEqual(captured["dispatch"], "standing-7183684276")
+
+
 class ClaimBeforeDesktopIdleTests(unittest.TestCase):
     """F-DESKTOP-IDLE-01: a claim never waits for the owner's desktop.
 

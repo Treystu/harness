@@ -3660,6 +3660,35 @@ def _standing_lane_still(lane, comments=(), *, idle_minutes=30, cooldown_minutes
     return True
 
 
+def standing_restart_mission(lane, dispatch, item):
+    """A standing-restart mission, stamped at construction with the pin of record.
+
+    A16 (#295 c.7428667178, measured live 2026-12-05T22:59:12Z on
+    ``liveness-20261205-225849-0d7e2f37``): the standing path files no dispatch
+    and takes no claim receipt, so nothing stamped a pin and the runner parked
+    every restart of a stopped lane on ``claim-receipt-unstamped``. The restart
+    path is the fleet's self-healing leg, so that fence held it closed on every
+    lane, every cycle - correctly fail-closed, but with nothing to close on.
+
+    The stamp is the executing home's own verified pin: ``claim_receipt.pin_of``
+    over ``runtime_root()``. That is the same single home and the same reader
+    A11's claim path stamps from, and no second pin source is read or created.
+    Fail-closed is preserved: an unreadable or unverified home yields that
+    unverified record, which the runner refuses by name exactly as it refused an
+    absent stamp - nothing is invented to make a refusable restart pass.
+    """
+    return {
+        "thread": lane,
+        "dispatch": dispatch,
+        "standing": True,
+        "skip_pre_ack": True,
+        "phase_timeout": dynamic_phase_timeout(item),
+        # A16: claim path and standing path read one pin home, so a restart is
+        # admitted on the bytes it will execute rather than parked for silence.
+        "pin": claim_receipt.pin_of(runtime_root()),
+    }
+
+
 def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=None,
                                     idle_minutes=30, cooldown_minutes=20):
     """Standing Rule 7183684276: autonomous in-place restart when continuous burndown is still."""
@@ -3703,13 +3732,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         deferred = False
         try:
             out.mkdir(parents=True, exist_ok=True)
-            mission = {
-                "thread": lane,
-                "dispatch": "standing-7183684276",
-                "standing": True,
-                "skip_pre_ack": True,
-                "phase_timeout": dynamic_phase_timeout(item),
-            }
+            mission = standing_restart_mission(lane, "standing-7183684276", item)
             digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
             outcome = {}
             made = execute(out, item, mission, digest, (), outcome=outcome)
@@ -3830,9 +3853,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         out = state_dir / item
         try:
             out.mkdir(parents=True, exist_ok=True)
-            mission = {"thread": lane, "dispatch": "standing-liveness",
-                       "standing": True, "skip_pre_ack": True,
-                       "phase_timeout": dynamic_phase_timeout(item)}
+            mission = standing_restart_mission(lane, "standing-liveness", item)
             digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
             outcome = {}
             made = execute(out, item, mission, digest, (), outcome=outcome)
