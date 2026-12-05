@@ -579,10 +579,13 @@ def _dispatch_issue(control: dict) -> str:
         current = 0
     if current > 0:
         return str(current)
-    # No state file and no explicit id: there is no live queue to alert on, and
-    # an alert aimed at a retired queue is a comment nobody can post. The caller
-    # skips the alert and logs that it could not name a queue.
-    return str(control.get("dispatch_issue") or "")
+    # No state file: there is no live queue to alert on, and an alert aimed at
+    # a retired queue is a comment nobody can post. The caller skips the alert
+    # and logs that it could not name a queue. The install-time copy in
+    # control.json is NOT consulted (U1): a second designation can disagree
+    # with the one the runner posts on, which is the failure this record exists
+    # to prevent.
+    return ""
 
 
 def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures: int) -> bool:
@@ -994,31 +997,22 @@ exit $LASTEXITCODE
 """
 
 
-#: The queue file the driver writes (``scripts/freebuff_queue.py``); ctl reads
-#: that file instead of keeping a queue number of its own.
-QUEUE_STATE_PATH = Path.home() / ".harness" / "driver-watch" / "queue.json"
-#: The queue every dispatch predates any state file; only a missing file uses it.
-LEGACY_DISPATCH_ISSUE = 684
-
-
 def dispatch_issue(control: dict) -> str:
-    """The live dispatch queue: one file, read by the runner, the watch and ctl.
+    """The live dispatch queue: the one recorded designation, read by every caller.
 
     #684 became comment-capped (GitHub's 2,500 ceiling), so a hardcoded id here
     would keep pointing ctl's status and alerts at a queue that cannot accept a
-    comment. An explicit ``dispatch_issue`` in control.json still wins when no
-    state file exists yet.
+    comment. The record is the only home (U1): control.json's install-time copy
+    is not a second designation, and there is no literal fallback. ``control``
+    is accepted for the call sites that already hold it, and is never read for
+    the number.
     """
-    raw = os.environ.get("HARNESS_FREEBUFF_QUEUE_STATE", "").strip()
-    target = Path(raw) if raw else QUEUE_STATE_PATH
-    try:
-        current = int(json.loads(target.read_text(encoding="utf-8")).get("current"))
-    except (OSError, ValueError, TypeError, AttributeError):
-        current = 0
-    if current:
-        return str(current)
     from scripts import freebuff_queue
-    return str(control.get("dispatch_issue") or freebuff_queue.DEFAULT_QUEUE)
+    try:
+        return str(freebuff_queue.queue_id())
+    except freebuff_queue.QueueStateMissing as error:
+        # Absence is a refusal the operator can read, not a guessed queue.
+        raise HarnessError(str(error)) from error
 
 
 def watch_dir() -> Path:

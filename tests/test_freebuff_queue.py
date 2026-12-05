@@ -5,6 +5,11 @@ answered 403, the watch ticked in ``state: error`` and nothing could be claimed
 or filed. These tests pin the cure: one source for the id, a roll-over instead
 of an unrecoverable error, and reads that keep resolving work filed on the
 previous queue.
+
+U1 (identity unification) narrows the rule further: the recorded state file is
+the ONLY home of the successor designation. No module carries an issue number as
+its default, and an absent or unreadable record designates nothing - every acting
+caller refuses with ``QueueStateMissing`` instead of falling back to a literal.
 """
 import contextlib
 import io
@@ -51,13 +56,26 @@ class OneQueueIdTests(_StateDir, unittest.TestCase):
         self.assertEqual(watch.freebuff_queue.claim_endpoints()[0], queue.comments_endpoint(910))
         self.assertEqual(ctl.dispatch_issue({}), "910")
 
-    def test_the_default_is_the_queue_the_history_is_on(self):
-        self.assertEqual(queue.queue_id(), queue.DEFAULT_QUEUE)
-        self.assertEqual(ctl.dispatch_issue({}), str(queue.DEFAULT_QUEUE))
+    def test_an_absent_record_designates_nothing(self):
+        """U1: the fallback fails closed instead of naming a queue of its own."""
+        for read in (queue.queue_id, queue.queue_ids, queue.claim_ids,
+                     queue.claim_endpoints, queue.endpoints):
+            with self.subTest(read=getattr(read, "__name__", repr(read))):
+                with self.assertRaises(queue.QueueStateMissing):
+                    read()
+        self.assertIsNone(queue.load()["current"])
+        # ctl refuses by name too: control.json is not a second home.
+        with self.assertRaises(ctl.HarnessError):
+            ctl.dispatch_issue({"dispatch_issue": 684})
 
-    def test_a_plain_get_call_site_reads_the_same_id(self):
+    def test_a_comment_is_never_attributed_to_an_undesignated_queue(self):
+        self.assertFalse(queue.comment_belongs_to_queue(LEGACY_DISPATCH))
+
+    def test_the_runner_resolves_the_queue_per_call_not_at_import(self):
         self.record(911)
-        self.assertEqual(runner.ISSUE, queue.comments_endpoint(int(runner.ISSUE.split("/")[-2])))
+        self.assertFalse(hasattr(runner, "ISSUE"),
+                         "a frozen ISSUE constant is an install-time queue copy")
+        self.assertEqual(runner.queue_endpoints()[0], queue.comments_endpoint(911))
         self.assertTrue(callable(runner.post_queue_comment))
         self.assertTrue(callable(watch.issue_comment))
 
@@ -148,10 +166,12 @@ class OutstandingWorkTests(_StateDir, unittest.TestCase):
         self.assertTrue(queue.comment_belongs_to_queue(receipt))
         self.assertEqual(queue.queue_ids(), [909, 908, 684])
 
-    def test_the_original_queue_is_read_even_with_a_forgotten_state_file(self):
+    def test_history_is_only_what_the_record_names(self):
+        # No code path re-adds a legacy queue: a record that forgot one is a
+        # defect in the record, repaired through the record.
         queue.save({"current": 910, "history": [910]})
-        self.assertIn(684, queue.queue_ids())
-        self.assertTrue(queue.comment_belongs_to_queue(LEGACY_DISPATCH))
+        self.assertEqual(queue.queue_ids(), [910])
+        self.assertFalse(queue.comment_belongs_to_queue(LEGACY_DISPATCH))
 
     def test_the_runner_resolves_history_and_the_watch_claims_only_the_live_queue(self):
         """One file, two jobs: resolution may read history, a claim may not."""
@@ -215,9 +235,20 @@ class RetargetTests(_StateDir, unittest.TestCase):
 
 
 class StateFileTests(_StateDir, unittest.TestCase):
-    def test_an_unreadable_state_file_falls_back_to_the_original_queue(self):
+    def test_an_unreadable_state_file_fails_closed(self):
         self.path.write_text("{not json", encoding="utf-8")
-        self.assertEqual(queue.queue_id(), queue.DEFAULT_QUEUE)
+        self.assertIsNone(queue.load()["current"])
+        with self.assertRaises(queue.QueueStateMissing):
+            queue.queue_id()
+
+    def test_a_record_without_a_positive_current_fails_closed(self):
+        for payload in ({"current": ""}, {"current": 0}, {"current": None},
+                        {"history": [684]}):
+            with self.subTest(payload=payload):
+                self.path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertIsNone(queue.load()["current"])
+                with self.assertRaises(queue.QueueStateMissing):
+                    queue.queue_id()
 
     def test_the_saved_file_is_the_mapping_callers_read(self):
         queue.save({"current": 912, "history": [684], "reason": "test"})
@@ -245,6 +276,25 @@ class ClaimSourceTests(unittest.TestCase):
         self.assertEqual(queue.claim_endpoints(path), [queue.comments_endpoint(844)])
         self.assertIn(684, queue.queue_ids(path))
 
-    def test_a_missing_state_file_claims_from_the_legacy_queue_and_says_so(self):
+    def test_a_missing_state_file_claims_from_no_queue_at_all(self):
         path = Path(self._tmp.name) / "absent.json"
-        self.assertEqual(queue.claim_ids(path), [queue.DEFAULT_QUEUE])
+        with self.assertRaises(queue.QueueStateMissing):
+            queue.claim_ids(path)
+
+
+class SingleDesignationTests(unittest.TestCase):
+    """U1: no second designation survives anywhere in code or the emitted script."""
+
+    def test_no_module_carries_a_dispatch_bus_number_as_a_default(self):
+        import inspect
+        for module in (queue, ctl):
+            source = inspect.getsource(module)
+            with self.subTest(module=module.__name__):
+                self.assertNotIn("DEFAULT_QUEUE", source)
+                self.assertNotIn("LEGACY_DISPATCH_ISSUE", source)
+
+    def test_the_emitted_watch_script_reads_the_record_alone(self):
+        # The alert resolver is a generated copy of the same rule; a fallback to
+        # control.json's install-time id here is the second designation U1 bans.
+        self.assertNotIn('control.get("dispatch_issue")', ctl._RUN_WATCH_PY)
+        self.assertIn('driver-watch" / "queue.json"', ctl._RUN_WATCH_PY)
