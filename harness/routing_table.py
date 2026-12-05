@@ -586,10 +586,11 @@ def backend_for_model(model_id: str) -> str:
     is OpenRouter -- the same precedence ``resolve_route`` applies, exposed
     as data so the table can report its coverage.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER,
-                         is_cerebras_model_id, is_fireworks_model_path,
-                         is_groq_model_id, is_meta_model_id)
+    from .config import (CEREBRAS_PROVIDER, CODEX_SUBSCRIPTION_PROVIDER,
+                         FIREWORKS_PROVIDER, GROQ_PROVIDER, META_PROVIDER,
+                         is_cerebras_model_id, is_codex_subscription_id,
+                         is_fireworks_model_path, is_groq_model_id,
+                         is_meta_model_id)
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("a model id is required to resolve a backend")
     if is_meta_model_id(model_id):
@@ -598,6 +599,8 @@ def backend_for_model(model_id: str) -> str:
         return GROQ_PROVIDER
     if is_cerebras_model_id(model_id):
         return CEREBRAS_PROVIDER
+    if is_codex_subscription_id(model_id):
+        return CODEX_SUBSCRIPTION_PROVIDER
     if is_fireworks_model_path(model_id):
         return FIREWORKS_PROVIDER
     return OPENROUTER_BACKEND
@@ -609,13 +612,17 @@ def backend_registry() -> Dict[str, str]:
     One list, so adding a provider is a registry entry rather than another
     special case. The key text is a pointer for diagnostics, never a value.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER)
+    from .config import (CEREBRAS_PROVIDER, CODEX_SUBSCRIPTION_PROVIDER,
+                         FIREWORKS_PROVIDER, GROQ_PROVIDER, META_PROVIDER)
     return {
         META_PROVIDER: "META_API_KEY/MUSE_API_KEY (~/.config/harness/meta.env)",
         GROQ_PROVIDER: "GROQ_API_KEY (~/.config/harness/groq.env)",
         CEREBRAS_PROVIDER: "CEREBRAS_API_KEY (~/.config/harness/cerebras.env)",
         FIREWORKS_PROVIDER: "FIREWORKS_API_KEY (~/.config/harness/fireworks.env)",
+        CODEX_SUBSCRIPTION_PROVIDER: (
+            "ChatGPT subscription OAuth bundle "
+            "(~/.config/harness/codex-subscription.json or "
+            "~/.codex/auth.json)"),
         OPENROUTER_BACKEND: "OPENROUTER_API_KEY",
     }
 
@@ -640,9 +647,20 @@ def route_for_model(model_id: str, *, settings: Any = None,
     raised "fireworks is disabled" even in a deployment whose settings (and
     env) enabled the provider.
     """
-    from .config import (is_direct_compat_id, is_fireworks_model_path,
+    from .config import (CODEX_SUBSCRIPTION_PROVIDER, is_codex_subscription_id,
+                         is_direct_compat_id, is_fireworks_model_path,
                          is_meta_model_id)
     from .fireworks import resolve_route
+    if is_codex_subscription_id(model_id):
+        # A subscription id routes by identity, like the direct backends:
+        # there is no enable toggle, the token bundle is the gate and it
+        # is enforced at dispatch. An uncommitted wire id fails closed in
+        # the backend's wire_model lookup rather than falling back. The
+        # offer is None: the backend has no per-token price (its cost
+        # basis is the subscription quota), and consumers read the offer
+        # only after checking Route.provider.
+        from .fireworks import Route
+        return Route(CODEX_SUBSCRIPTION_PROVIDER, model_id, None)
     if is_direct_compat_id(model_id):
         # W0.5 (#510): a namespaced direct id routes by identity, exactly
         # like the Fireworks identity default below -- there is no enable
