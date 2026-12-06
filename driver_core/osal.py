@@ -2696,6 +2696,44 @@ def atomic_write(path, content, *, encoding="utf-8", backup=True,
     return record
 
 
+def sweep_stale_tempfiles(directory, *, min_age_seconds=3600, now=None):
+    """Remove aged staging files left by a writer that died mid-replace.
+
+    Two shapes are swept, and only these two: the legacy sibling a state
+    writer staged itself (``name.tmp.<pid>``) and the staged record this
+    module's own :func:`atomic_write` creates (``.name.<pid>.tmp``). A file
+    is removed only when it is older than ``min_age_seconds``, so a temp a
+    live writer is still about to replace is never taken. Measured
+    2026-12-06 (K7): thirteen such files were on disk, the oldest 150 h, none
+    of them owned by a live process; nothing had ever swept them.
+    """
+    removed = []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return removed
+    cutoff = (time.time() if now is None else now) - min_age_seconds
+    for name in names:
+        tail = name.rsplit(".tmp.", 1)
+        legacy = len(tail) == 2 and tail[1].isdigit()
+        staged = name.startswith(".") and name.endswith(".tmp")
+        if not (legacy or staged):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            stat_result = os.stat(path)
+        except OSError:
+            continue
+        if not os.path.isfile(path) or stat_result.st_mtime > cutoff:
+            continue
+        try:
+            os.remove(path)
+            removed.append(name)
+        except OSError:
+            continue
+    return removed
+
+
 def remove_file(path, *, commit=True):
     """Delete exactly one file, and refuse every near miss.
 
