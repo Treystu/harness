@@ -747,9 +747,10 @@ class LoginHelperTests(BundleTestCase):
         login = self._login_module()
         port = self._free_port()
         thread, outcome = self._serve_callback(login, port)
-        self._get_until_served(
+        reply = self._get_until_served(
             f"http://127.0.0.1:{port}/auth/callback"
             "?code=x&state=wrong-state")
+        reply.close()
         thread.join(20)
         self.assertIn("state mismatch", outcome.get("result", ""))
 
@@ -761,11 +762,13 @@ class LoginHelperTests(BundleTestCase):
         port = self._free_port()
         thread, outcome = self._serve_callback(login, port)
         stray = self._get_until_served(f"http://127.0.0.1:{port}/favicon.ico")
+        self.addCleanup(stray.close)
         self.assertEqual(stray.code, 404)
         self.assertTrue(thread.is_alive())
-        self._get_until_served(
+        reply = self._get_until_served(
             f"http://127.0.0.1:{port}/auth/callback"
             "?code=code-9&state=expected-state")
+        reply.close()
         thread.join(20)
         self.assertEqual(outcome.get("code"), "code-9")
 
