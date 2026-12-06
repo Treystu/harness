@@ -189,6 +189,26 @@ CODEX_SUBSCRIPTION_API_EQUIVALENTS = {
 #: equivalent: deliberately at or above every mapped equivalent, so an
 #: unmapped model never ranks as cheap on a guess. Ranking input only.
 CODEX_SUBSCRIPTION_DEFAULT_SHADOW_PRICE = (2.5e-6, 2.0e-5)
+
+#: The committed Codex-family wire models (Dec 2026) -- the ONE source
+#: of truth for the subscription lane's model list. The backend
+#: (harness/codex_subscription.py) imports this tuple as
+#: DEFAULT_CODEX_WIRE_MODELS for dispatch validation, and the
+#: namespaced preset pool below is derived from it, so the preset and
+#: the dispatch validator cannot drift apart. No pricing is attached
+#: to any of them: the cost basis is the subscription quota, never a
+#: per-token rate, invented or otherwise. The operator override
+#: (HARNESS_CODEX_SUBSCRIPTION_MODELS) is applied by the backend at
+#: dispatch time, never here.
+DEFAULT_CODEX_WIRE_MODELS = (
+    "gpt-5.1-codex",
+    "gpt-5.1-codex-mini",
+    "gpt-5-codex",
+    "gpt-5.2",
+    "gpt-5.3-codex",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+)
 # Daily usage rankings (model_permaslug + total_tokens per day). The
 # evidence source for pool-candidate refresh (see harness/rankings.py).
 OPENROUTER_RANKINGS_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
@@ -637,20 +657,15 @@ DEFAULT_CEREBRAS_POOL = [
 ]
 
 # ---- Codex subscription lane ----
-# Every id is "codex-subscription/<wire>"; the wire list itself is owned
-# by harness/codex_subscription.py (DEFAULT_CODEX_WIRE_MODELS, overridable
-# via HARNESS_CODEX_SUBSCRIPTION_MODELS). Like the direct pools above,
+# Every id is "codex-subscription/<wire>", derived from the one wire
+# list above (DEFAULT_CODEX_WIRE_MODELS) so this pool and the backend's
+# dispatch validator can never disagree. Like the direct pools above,
 # these ids never enter shipped_model_ids: they are not OpenRouter ids.
 # A missing token bundle excludes the lane at dispatch (fail closed with
 # a sign-in message), never by falling back to a paid route.
 DEFAULT_CODEX_SUBSCRIPTION_POOL = [
-    "codex-subscription/gpt-5.1-codex",
-    "codex-subscription/gpt-5.1-codex-mini",
-    "codex-subscription/gpt-5-codex",
-    "codex-subscription/gpt-5.2",
-    "codex-subscription/gpt-5.3-codex",
-    "codex-subscription/gpt-5.4",
-    "codex-subscription/gpt-5.4-mini",
+    CODEX_SUBSCRIPTION_MODEL_PREFIX + wire
+    for wire in DEFAULT_CODEX_WIRE_MODELS
 ]
 DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL = "codex-subscription/gpt-5.4"
 
@@ -697,8 +712,19 @@ def _direct_offer_rates():
     # codex_subscription.subscription_shadow_price). Spend accounting
     # never reads this table for them; the governor prices them locally
     # at (0.0, 0.0) with cost_basis="subscription_quota".
-    from .codex_subscription import subscription_shadow_price
+    from .codex_subscription import (available_wire_models,
+                                     subscription_shadow_price)
+    committed = {CODEX_SUBSCRIPTION_MODEL_PREFIX + wire
+                 for wire in available_wire_models()}
     for mid in DEFAULT_CODEX_SUBSCRIPTION_POOL:
+        if mid not in committed:
+            # The operator's HARNESS_CODEX_SUBSCRIPTION_MODELS override
+            # narrows the committed list: an excluded id has no rate
+            # and never gets pooled. (Pricing it would raise -- the
+            # shadow price fails closed on uncommitted ids -- and a
+            # settings load must not fail for an operator who runs a
+            # narrower list.)
+            continue
         rates[mid] = subscription_shadow_price(mid)
     try:
         from .endpoint_pricing import load_fireworks_endpoints
@@ -1101,7 +1127,8 @@ class Settings:
                   meta_enabled=False, use_meta=False, meta_key="",
                   meta_budget_usd=0.0, groq_key="", cerebras_key="",
                   local_pool=None, use_local_pool=False,
-                  max_orch_rounds=3, fireworks_budget_explicit=None):
+                  max_orch_rounds=3, fireworks_budget_explicit=None,
+                  model_preset=""):
         self.use_free = use_free
         self.openrouter_enabled = bool(openrouter_enabled)
         self.fireworks_enabled = bool(fireworks_enabled or use_fireworks)
@@ -1127,6 +1154,11 @@ class Settings:
         self.fireworks_key = str(fireworks_key or "")
         self.use_meta = self.meta_enabled
         self.meta_key = str(meta_key or "")
+        # The named preset this Settings was loaded under ("" when none):
+        # session/routing read it to give the preset's backend its own
+        # initialization path instead of inferring the preset from pool
+        # membership after the fact.
+        self.model_preset = str(model_preset or "")
         # Direct OpenAI-compatible backends (W0.5 #510): keys only gate pool
         # membership (see direct_backend_pool); there is no enable toggle.
         self.groq_key = str(groq_key or "")
@@ -1443,6 +1475,15 @@ def load_settings(overrides=None):
             f"unknown model_preset '{model_preset}' "
             "(only 'muse' and 'codex' are defined)")
     use_meta = _as_bool(get("use_meta", False)) or model_preset == "muse"
+    if model_preset == "codex" and _as_bool(get("use_meta", False)):
+        # Fail closed instead of silently loading the Meta pools: the
+        # two switches name different billing sources (the operator's
+        # ChatGPT subscription vs the Meta lane), and the use_meta
+        # branch below would win without a word.
+        raise HarnessError(
+            "model_preset 'codex' cannot be combined with use_meta: "
+            "the presets name different billing sources (the ChatGPT "
+            "subscription vs the Meta lane). Set one or the other.")
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
     # a missing key only excludes that backend's ids from the laptop-local
@@ -1600,6 +1641,7 @@ def load_settings(overrides=None):
         fireworks_key=fireworks_key or "",
         use_meta=use_meta,
         meta_key=meta_key or "",
+        model_preset=model_preset,
         groq_key=groq_key or "",
         cerebras_key=cerebras_key or "",
         local_pool=local_pool,

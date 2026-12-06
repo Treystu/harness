@@ -16,12 +16,14 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
 from harness import codex_subscription as cs
 from harness import config
-from harness.chat import chat, chat_routed, extract_content_and_cost
+from harness.chat import (chat, chat_routed, extract_content_and_cost,
+                          governed_completion)
 from harness.config import (
     CODEX_SUBSCRIPTION_PROVIDER,
     DEFAULT_CODEX_SUBSCRIPTION_POOL,
@@ -178,7 +180,10 @@ class RequestConstructionTests(BundleTestCase):
         self.assertEqual(payload["input"], [
             {"role": "user",
              "content": [{"type": "input_text", "text": "Say hello"}]}])
-        self.assertEqual(payload["max_output_tokens"], 256)
+        # max_output_tokens is on OpenAI's published omit-list for
+        # ChatGPT-plan Responses requests: sending it gets the call
+        # rejected, so the wire body must not carry it at any limit.
+        self.assertNotIn("max_output_tokens", payload)
         self.assertNotIn("reasoning", payload)
 
     def test_reasoning_effort_and_assistant_replay(self):
@@ -246,6 +251,27 @@ class SSEAssemblyTests(BundleTestCase):
             {"type": "response.output_text.delta", "delta": "partial"}]))
         with self.assertRaises(HarnessError):
             cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+
+    def test_top_level_error_event_message_surfaces(self):
+        # Top-level error events carry message/code on the event
+        # itself, not in a nested error object.
+        stream = RecordingStream(lines=_sse_lines([
+            {"type": "error", "message": "stream blew up",
+             "code": "server_error"}]))
+        with self.assertRaises(HarnessError) as ctx:
+            cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertIn("stream blew up", str(ctx.exception))
+
+    def test_completed_without_a_response_object_refuses(self):
+        # A response.completed event with no (or an empty) response
+        # object is not a completion: accepting it would book an
+        # empty success.
+        for event in ({"type": "response.completed"},
+                      {"type": "response.completed", "response": {}}):
+            stream = RecordingStream(lines=_sse_lines([event]))
+            with self.assertRaises(HarnessError) as ctx:
+                cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+            self.assertIn("no response object", str(ctx.exception))
 
     def test_http_error_status_returns_provider_body(self):
         stream = RecordingStream(
@@ -322,6 +348,33 @@ class RefreshTests(BundleTestCase):
             cs.complete(MODEL, MESSAGES, 64, open_stream=RecordingStream())
         self.assertIn("sign-in", str(ctx.exception))
 
+    def test_failed_save_leaves_the_live_bundle_untouched(self):
+        # save_bundle writes a temp file and renames it over the slot:
+        # a failure mid-write must leave the previous bundle -- the
+        # one holding the still-valid refresh token -- byte-identical,
+        # and must not litter the directory with the temp file.
+        access = self.write_bundle(self.slot)
+        bundle = cs.load_bundle()
+        bundle["refresh_token"] = "rt-rotated"
+        with mock.patch.object(cs.json, "dump",
+                               side_effect=ValueError("disk died")):
+            with self.assertRaises(ValueError):
+                cs.save_bundle(bundle)
+        with open(self.slot, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["tokens"]["access_token"], access)
+        self.assertEqual(saved["tokens"]["refresh_token"], "rt-1")
+        self.assertEqual(os.listdir(os.path.dirname(self.slot)),
+                         [os.path.basename(self.slot)])
+
+
+def _nested_access_token(exp, account_id="acct-nested"):
+    """A token in the shape OpenAI actually issues: the account id
+    nested inside the https://api.openai.com/auth claim object."""
+    return _jwt({"exp": exp, "https://api.openai.com/auth": {
+        "chatgpt_account_id": account_id,
+        "chatgpt_plan_type": "plus"}})
+
 
 class AccountIdTests(BundleTestCase):
 
@@ -331,6 +384,22 @@ class AccountIdTests(BundleTestCase):
         stream = RecordingStream()
         cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
         self.assertEqual(stream.calls[0][1]["ChatGPT-Account-Id"], "acct-jwt")
+
+    def test_account_id_decoded_from_nested_auth_claim(self):
+        access = _nested_access_token(time.time() + 86400)
+        self.write_bundle(self.slot, access=access, account_id="")
+        stream = RecordingStream()
+        cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(stream.calls[0][1]["ChatGPT-Account-Id"],
+                         "acct-nested")
+
+    def test_account_id_from_top_level_claim_key(self):
+        access = _jwt({"exp": time.time() + 86400,
+                       "chatgpt_account_id": "acct-top"})
+        self.write_bundle(self.slot, access=access, account_id="")
+        stream = RecordingStream()
+        cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(stream.calls[0][1]["ChatGPT-Account-Id"], "acct-top")
 
     def test_jwt_claims_round_trip(self):
         token = _jwt({"exp": 1900000000, ACCOUNT_CLAIM: "acct-x"})
@@ -411,6 +480,27 @@ class ChatIntegrationTests(BundleTestCase):
         with self.assertRaises(HarnessError):
             chat(ExplodingTransport(), "openrouter-key", MODEL, MESSAGES, 128)
 
+    def test_governed_completion_record_carries_the_cost_basis(self):
+        # The shared completion record is what reports are built on:
+        # the subscription_quota basis must survive into it, or a
+        # quota call is indistinguishable from a free one downstream.
+        class _Governor:
+            def check_byok(self, model):
+                pass
+
+            def preflight(self, prompt, calls):
+                return None
+
+            def assert_no_tools(self, payload, model):
+                pass
+
+        completion = governed_completion(
+            ExplodingTransport(), "openrouter-key", _Governor(), MODEL,
+            "Say hello", 128)
+        self.assertEqual(completion["content"], "Hello")
+        self.assertEqual(completion["cost"], 0.0)
+        self.assertEqual(completion["cost_basis"], "subscription_quota")
+
 
 class RegistrationTests(BundleTestCase):
 
@@ -436,6 +526,27 @@ class RegistrationTests(BundleTestCase):
         with self.assertRaises(HarnessError):
             governor.fetch_pricing(["codex-subscription/gpt-9-nope"])
 
+    def test_subscription_ids_are_not_free_to_the_governor(self):
+        # Pricing a subscription call costs 0.0 in spend terms, but the
+        # free predicate must not classify quota-backed calls as free:
+        # every free-only / BYOK path reads is_free.
+        governor = SpendGovernor(
+            ExplodingTransport(), "key",
+            byok_prefixes_path=os.path.join(self.dir, "byok.txt"))
+        self.assertFalse(governor.is_free(MODEL))
+        self.assertEqual(governor.fetch_pricing([MODEL]),
+                         {MODEL: (0.0, 0.0)})
+
+    def test_direct_offer_rates_skip_ids_the_override_excludes(self):
+        # An operator running a narrower committed list must still get
+        # a settings load: excluded default ids have no rate and are
+        # never pooled, instead of raising out of the rate table.
+        os.environ[cs.MODELS_ENV] = "gpt-5.4"
+        rates = config._direct_offer_rates()
+        self.assertEqual(rates[MODEL],
+                         cs.subscription_shadow_price(MODEL))
+        self.assertNotIn("codex-subscription/gpt-5.1-codex", rates)
+
     def test_codex_preset_loads_subscription_pools(self):
         with mock.patch.object(config, "CONFIG_DIR", self.dir):
             settings = config.load_settings(
@@ -445,11 +556,69 @@ class RegistrationTests(BundleTestCase):
                             for m in settings.apply_pool))
         self.assertEqual(settings.judge,
                          "codex-subscription/gpt-5.4")
+        self.assertEqual(settings.model_preset, "codex")
+
+    def test_codex_preset_conflicts_with_use_meta_fail_closed(self):
+        # The two switches name different billing sources; the Meta
+        # branch must not silently win over the codex preset.
+        with mock.patch.object(config, "CONFIG_DIR", self.dir):
+            with self.assertRaises(HarnessError) as ctx:
+                config.load_settings(overrides={
+                    "model_preset": "codex", "use_meta": True,
+                    "meta_key": "meta-key"})
+        self.assertIn("cannot be combined", str(ctx.exception))
 
     def test_unknown_preset_still_fails_closed(self):
         with mock.patch.object(config, "CONFIG_DIR", self.dir):
             with self.assertRaises(HarnessError):
                 config.load_settings(overrides={"model_preset": "bogus"})
+
+
+class PresetWiringTests(BundleTestCase):
+    """The codex preset must hold end to end: tier ladders and session
+    initialization included, not just the load_settings pools."""
+
+    def test_tier_ladders_are_subscription_only_under_the_preset(self):
+        import types
+        from harness.sliding_scale import (preset_model_ladder,
+                                           tier_model_ladder)
+        settings = types.SimpleNamespace(model_preset="codex")
+        for tier in (0, 1, 2):
+            ladder = preset_model_ladder(tier, settings=settings)
+            self.assertTrue(ladder)
+            self.assertTrue(all(is_codex_subscription_id(m)
+                                for m in ladder))
+            self.assertEqual(tier_model_ladder(tier, settings=settings),
+                             ladder)
+        self.assertEqual(preset_model_ladder(2, settings=settings)[0],
+                         "codex-subscription/gpt-5.4")
+
+    def test_no_preset_no_ladder_override(self):
+        import types
+        from harness.sliding_scale import preset_model_ladder
+        self.assertIsNone(preset_model_ladder(
+            0, settings=types.SimpleNamespace(model_preset="")))
+        self.assertIsNone(preset_model_ladder(0, settings=None))
+
+    def test_governor_for_codex_preset_needs_no_openrouter_key(self):
+        from harness import session
+        with mock.patch.object(config, "CONFIG_DIR", self.dir):
+            settings = config.load_settings(
+                overrides={"model_preset": "codex"})
+        with mock.patch.object(session, "resolve_api_key",
+                               return_value="") as resolve:
+            api_key, governor = session.governor_for(settings)
+        # The subscription branch returns before any OpenRouter key
+        # resolution or verification: a subscription-only operator
+        # with no OpenRouter key gets a session governor.
+        resolve.assert_not_called()
+        self.assertEqual(api_key, "")
+        self.assertEqual(governor.key_info["label"], "codex-subscription")
+        self.assertEqual(governor.max_cost, settings.max_cost)
+        # An explicit override is honored on the same branch.
+        _, governor2 = session.governor_for(settings,
+                                            max_cost_override=0.5)
+        self.assertEqual(governor2.max_cost, 0.5)
 
 
 class LoginHelperTests(BundleTestCase):
@@ -507,30 +676,300 @@ class LoginHelperTests(BundleTestCase):
         self.assertEqual(saved["tokens"]["refresh_token"], "rt-login")
         self.assertEqual(stat.S_IMODE(os.stat(self.slot).st_mode), 0o600)
 
-    def test_callback_state_mismatch_is_refused(self):
+    def test_exchange_code_accepts_the_nested_claim_shape(self):
+        # The login P1's repro: the token endpoint's id_token carries
+        # the account id nested in the auth claim (the shape OpenAI
+        # issues), and there is no preexisting account id anywhere --
+        # the exchange must still install the bundle.
         login = self._login_module()
+        id_token = _nested_access_token(time.time() + 3600)
+
+        def fake_post_form(url, form):
+            return 200, {"access_token": _jwt({"exp": time.time() + 3600}),
+                         "refresh_token": "rt-login",
+                         "id_token": id_token}
+
+        bundle = login.exchange_code("code-1", "verifier-1",
+                                     post_form_fn=fake_post_form)
+        self.assertEqual(cs.account_id_for(bundle), "acct-nested")
+
+    def test_exchange_code_requires_a_refresh_token(self):
+        # Without a refresh token the bundle dies with the access
+        # token; the sign-in must refuse it up front instead of
+        # promising automatic refresh it cannot deliver.
+        login = self._login_module()
+        id_token = _jwt({ACCOUNT_CLAIM: "acct-login"})
+
+        def fake_post_form(url, form):
+            return 200, {"access_token": _jwt({"exp": time.time() + 3600}),
+                         "id_token": id_token}
+
+        with self.assertRaises(HarnessError) as ctx:
+            login.exchange_code("code-1", "verifier-1",
+                                post_form_fn=fake_post_form)
+        self.assertIn("no refresh token", str(ctx.exception))
+
+    @staticmethod
+    def _free_port():
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        return port
+
+    def _serve_callback(self, login, port, state="expected-state"):
         outcome = {}
 
         def serve():
             try:
-                login.wait_for_callback("expected-state", timeout=15)
+                outcome["code"] = login.wait_for_callback(
+                    state, port=port, timeout=15)
                 outcome["result"] = "accepted"
             except HarnessError as exc:
                 outcome["result"] = str(exc)
 
         thread = threading.Thread(target=serve)
         thread.start()
-        deadline = time.time() + 10
+        return thread, outcome
+
+    def _get_until_served(self, url, deadline_s=10):
+        deadline = time.time() + deadline_s
         while time.time() < deadline:
             try:
-                urllib.request.urlopen(
-                    "http://127.0.0.1:1455/auth/callback"
-                    "?code=x&state=wrong-state", timeout=2)
-                break
+                return urllib.request.urlopen(url, timeout=2)
+            except urllib.error.HTTPError as exc:
+                return exc
             except Exception:
                 time.sleep(0.1)
+        raise AssertionError(f"listener never answered {url}")
+
+    def test_callback_state_mismatch_is_refused(self):
+        login = self._login_module()
+        port = self._free_port()
+        thread, outcome = self._serve_callback(login, port)
+        self._get_until_served(
+            f"http://127.0.0.1:{port}/auth/callback"
+            "?code=x&state=wrong-state")
         thread.join(20)
         self.assertIn("state mismatch", outcome.get("result", ""))
+
+    def test_callback_survives_a_stray_request(self):
+        # A browser asks for /favicon.ico before (or instead of) the
+        # callback: the listener must keep waiting, not report a
+        # timeout the moment any request arrives.
+        login = self._login_module()
+        port = self._free_port()
+        thread, outcome = self._serve_callback(login, port)
+        stray = self._get_until_served(f"http://127.0.0.1:{port}/favicon.ico")
+        self.assertEqual(stray.code, 404)
+        self.assertTrue(thread.is_alive())
+        self._get_until_served(
+            f"http://127.0.0.1:{port}/auth/callback"
+            "?code=code-9&state=expected-state")
+        thread.join(20)
+        self.assertEqual(outcome.get("code"), "code-9")
+
+
+class CoverageCompletionTests(BundleTestCase):
+    """The remaining backend branches, driven hermetically: the real
+    form poster and stream opener with urlopen faked, malformed bundle
+    shapes, and the SSE assembler's less-travelled lines."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_bundle(self.slot)
+
+    def test_env_override_accepts_namespaced_ids(self):
+        os.environ[cs.MODELS_ENV] = "codex-subscription/gpt-5.4, gpt-5.2"
+        self.assertEqual(cs.available_wire_models(),
+                         ["gpt-5.4", "gpt-5.2"])
+
+    def test_non_dict_bundle_file_is_no_bundle(self):
+        os.makedirs(os.path.dirname(self.slot), exist_ok=True)
+        with open(self.slot, "w", encoding="utf-8") as f:
+            json.dump(["not", "a", "bundle"], f)
+        self.assertIsNone(cs.load_bundle())
+        self.assertFalse(cs.is_available())
+
+    def test_bundle_without_an_access_token_is_no_bundle(self):
+        os.makedirs(os.path.dirname(self.slot), exist_ok=True)
+        with open(self.slot, "w", encoding="utf-8") as f:
+            json.dump({"tokens": {"refresh_token": "rt-1"}}, f)
+        self.assertIsNone(cs.load_bundle())
+
+    def test_corrupt_bundle_makes_is_available_false(self):
+        os.makedirs(os.path.dirname(self.slot), exist_ok=True)
+        with open(self.slot, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        self.assertFalse(cs.is_available())
+
+    def test_save_failure_with_unlink_failure_still_raises_the_write(self):
+        self.write_bundle(self.slot)
+        bundle = cs.load_bundle()
+        with mock.patch.object(cs.json, "dump",
+                               side_effect=ValueError("disk died")), \
+                mock.patch.object(cs.os, "unlink",
+                                  side_effect=OSError("stuck")):
+            with self.assertRaises(ValueError):
+                cs.save_bundle(bundle)
+
+    def test_jwt_claims_reject_malformed_tokens(self):
+        self.assertEqual(cs.jwt_claims("only.two"), {})
+        bad_payload = base64.urlsafe_b64encode(b"\xff\xfe not json") \
+            .decode("ascii").rstrip("=")
+        self.assertEqual(cs.jwt_claims(f"aaa.{bad_payload}.sig"), {})
+        list_payload = base64.urlsafe_b64encode(b"[1, 2]") \
+            .decode("ascii").rstrip("=")
+        self.assertEqual(cs.jwt_claims(f"aaa.{list_payload}.sig"), {})
+
+    def test_token_expiry_unreadable_shapes(self):
+        self.assertIsNone(cs.token_expiry(
+            {"access_token": _jwt({"sub": "x"})}))
+        self.assertIsNone(cs.token_expiry(
+            {"access_token": _jwt({"exp": True})}))
+        self.assertIsNone(cs.token_expiry({"access_token": ""}))
+        self.assertEqual(cs.token_expiry(
+            {"access_token": _jwt({"exp": 1900000000})}), 1900000000.0)
+
+    def test_post_form_success_and_http_error_shapes(self):
+        import io
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return b'{"access_token": "tok"}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch("urllib.request.urlopen",
+                        return_value=_Resp()) as opened:
+            status, data = cs.post_form(
+                "https://auth.example/token", {"grant_type": "x"})
+        self.assertEqual((status, data), (200, {"access_token": "tok"}))
+        request = opened.call_args[0][0]
+        self.assertEqual(request.headers["Content-type"],
+                         "application/x-www-form-urlencoded")
+
+        def _raise_json(request, timeout=None):
+            raise urllib.error.HTTPError(
+                "https://auth.example/token", 400, "bad", None,
+                io.BytesIO(b'{"error": "invalid_grant"}'))
+
+        with mock.patch("urllib.request.urlopen", _raise_json):
+            status, data = cs.post_form(
+                "https://auth.example/token", {"grant_type": "x"})
+        self.assertEqual((status, data), (400, {"error": "invalid_grant"}))
+
+        def _raise_text(request, timeout=None):
+            raise urllib.error.HTTPError(
+                "https://auth.example/token", 500, "oops", None,
+                io.BytesIO(b"raw failure"))
+
+        with mock.patch("urllib.request.urlopen", _raise_text):
+            status, data = cs.post_form(
+                "https://auth.example/token", {"grant_type": "x"})
+        self.assertEqual(status, 500)
+        self.assertEqual(data["error"]["message"], "raw failure")
+
+    def test_refresh_failure_surfaces(self):
+        self.write_bundle(self.slot, exp=time.time() + 60)
+
+        def fake_post_form(url, form):
+            return 401, {"error": "invalid_grant"}
+
+        with self.assertRaises(HarnessError) as ctx:
+            cs.complete(MODEL, MESSAGES, 64,
+                        open_stream=RecordingStream(),
+                        post_form_fn=fake_post_form)
+        self.assertIn("refresh failed", str(ctx.exception))
+
+    def test_message_text_and_non_dict_message_shapes(self):
+        payload = cs.build_payload(MODEL, [
+            "not-a-dict",
+            {"role": "user", "content": None},
+            {"role": "user", "content": 123},
+            {"role": "system", "content": ""},
+        ], 64)
+        self.assertEqual(payload["input"], [
+            {"role": "user",
+             "content": [{"type": "input_text", "text": ""}]},
+            {"role": "user",
+             "content": [{"type": "input_text", "text": "123"}]},
+        ])
+        self.assertEqual(payload["instructions"], "")
+
+    def test_sse_bytes_and_junk_lines_are_tolerated(self):
+        raw = [
+            b"event: ping",
+            b"data: [DONE]",
+            b"data: {not json",
+            b"data: " + json.dumps(
+                {"type": "response.output_text.delta",
+                 "delta": "Hi"}).encode("utf-8"),
+            b"data: " + json.dumps(_completed_event()).encode("utf-8"),
+        ]
+        stream = RecordingStream(lines=raw)
+        status, resp = cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(status, 200)
+        self.assertEqual(resp["choices"][0]["message"]["content"], "Hi")
+
+    def test_output_text_done_is_a_text_source(self):
+        stream = RecordingStream(lines=_sse_lines([
+            {"type": "response.output_text.done", "text": "Done text"},
+            _completed_event(),
+        ]))
+        status, resp = cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(resp["choices"][0]["message"]["content"],
+                         "Done text")
+
+    def test_default_stream_opener_success_and_http_error(self):
+        import io
+        self.write_bundle(self.slot)
+        body = "\n".join(_hello_lines()).encode("utf-8")
+
+        class _Resp:
+            status = 200
+
+            def read(self):
+                return body
+
+        with mock.patch("urllib.request.urlopen", return_value=_Resp()):
+            status, resp = cs.complete(MODEL, MESSAGES, 64)
+        self.assertEqual(status, 200)
+        self.assertEqual(resp["choices"][0]["message"]["content"], "Hello")
+
+        def _raise(request, timeout=None):
+            raise urllib.error.HTTPError(
+                "https://chatgpt.com/backend-api/codex/responses",
+                429, "slow", None,
+                io.BytesIO(b'{"error": {"message": "quota"}}'))
+
+        with mock.patch("urllib.request.urlopen", _raise):
+            status, resp = cs.complete(MODEL, MESSAGES, 64)
+        self.assertEqual(status, 429)
+        self.assertEqual(resp["error"]["message"], "quota")
+
+    def test_http_error_with_a_non_json_body(self):
+        stream = RecordingStream(status=500, lines=["plain failure text"])
+        status, resp = cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(status, 500)
+        self.assertEqual(resp["error"]["message"], "plain failure text")
+
+    def test_completed_output_skips_non_dict_items(self):
+        event = _completed_event()
+        event["response"]["output"] = [
+            "not-a-dict",
+            {"type": "message", "content": [
+                {"type": "output_text", "text": "Kept"}]},
+        ]
+        stream = RecordingStream(lines=_sse_lines([event]))
+        status, resp = cs.complete(MODEL, MESSAGES, 64, open_stream=stream)
+        self.assertEqual(resp["choices"][0]["message"]["content"], "Kept")
 
 
 class RoutingPriorityTests(unittest.TestCase):

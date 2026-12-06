@@ -945,6 +945,13 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
         "input_tokens": usage.get("prompt_tokens", usage.get("input_tokens")),
         "output_tokens": usage.get("completion_tokens", usage.get("output_tokens")),
         "cost_estimated": bool(usage.get("cost_estimated", False)),
+        # The usage's cost basis rides the record when the backend
+        # declared one (the Codex subscription backend marks every call
+        # cost_basis="subscription_quota"): a 0.0-cost record must stay
+        # distinguishable from a genuinely free call in every report
+        # built on this record, not just in the backend's raw response.
+        **({"cost_basis": usage["cost_basis"]}
+           if usage.get("cost_basis") else {}),
         **({"budget_overrun": budget_overrun} if budget_overrun else {}),
     }
 

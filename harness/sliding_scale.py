@@ -251,18 +251,36 @@ def resolve_tier_recommended_model(tier: int, use_free: bool = True, custom_fron
 
 
 def preset_model_ladder(tier: int, *, settings=None) -> Optional[List[str]]:
-    """The committed Muse ladder when the Meta preset is active, else ``None``.
+    """The committed preset ladder when a preset is active, else ``None``.
 
     ONE owner of the preset -> ladder mapping, so the decomposition and
     execution ladders stop being preset-blind (issue #447 Gap 2). Every id
-    returned here resolves to the Meta backend through
-    ``routing_table.route_for_model``; a preset run therefore cannot pick an
-    OpenRouter id by accident. ``None`` means "no preset, use the ordinary
-    ladder" -- an active preset that has no committed rung for this tier
-    still returns committed ids only, never a cross-provider fallback.
+    returned here resolves to the preset's own backend through
+    ``routing_table.route_for_model`` (the Meta backend for the Muse
+    preset, the Codex subscription backend for the codex preset); a preset
+    run therefore cannot pick an OpenRouter id by accident. ``None`` means
+    "no preset, use the ordinary ladder" -- an active preset that has no
+    committed rung for this tier still returns committed ids only, never a
+    cross-provider fallback.
     """
     from .config import (DEFAULT_META_APPLY_POOL, DEFAULT_META_ESCALATION_POOL,
                          DEFAULT_META_JUDGE_MODEL, DEFAULT_META_PANEL_POOL)
+    if settings is not None and \
+            getattr(settings, "model_preset", "") == "codex":
+        # The Codex subscription preset: every tier's ladder is the
+        # subscription pool (judge first past the distiller tier, as in
+        # the preset's own pool defaults). Without this branch the tier
+        # ladder fell through to OpenRouter ids -- paid models under a
+        # subscription-only preset whenever use_free was off.
+        from .config import (DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL,
+                             DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        if tier in (TIER_0_SCOUT, TIER_1_DISTILLER):
+            return list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        ladder = [DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL]
+        for model_id in DEFAULT_CODEX_SUBSCRIPTION_POOL:
+            if model_id not in ladder:
+                ladder.append(model_id)
+        return ladder
     active = bool(settings is not None and (
         getattr(settings, "meta_enabled", False)
         or getattr(settings, "use_meta", False)))

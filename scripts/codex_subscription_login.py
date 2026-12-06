@@ -25,7 +25,7 @@ import http.server
 import os
 import secrets
 import sys
-import threading
+import time
 import urllib.parse
 import webbrowser
 
@@ -43,6 +43,7 @@ from harness.codex_subscription import (  # noqa: E402
     post_form,
     save_bundle,
 )
+from harness.config import CODEX_SUBSCRIPTION_SLOT_FILE  # noqa: E402
 from harness.errors import HarnessError  # noqa: E402
 
 CALLBACK_HOST = "127.0.0.1"
@@ -89,6 +90,11 @@ def exchange_code(code, code_verifier, *, post_form_fn=None):
             f"Codex sign-in token exchange failed (HTTP {status}): "
             f"{data.get('error') if isinstance(data, dict) else data}")
     bundle = bundle_from_token_response(data)
+    if not bundle.get("refresh_token"):
+        raise HarnessError(
+            "Codex sign-in returned no refresh token; without one the "
+            "bundle dies with the access token and cannot refresh "
+            "automatically. No bundle was saved.")
     if not account_id_for(bundle):
         raise HarnessError(
             "Codex sign-in returned no account id; the subscription "
@@ -127,11 +133,20 @@ def wait_for_callback(expected_state, *, host=CALLBACK_HOST,
             pass
 
     server = http.server.HTTPServer((host, port), Handler)
-    server.timeout = timeout
-    thread = threading.Thread(target=server.handle_request, daemon=True)
-    thread.start()
-    thread.join(timeout)
-    server.server_close()
+    try:
+        # Keep serving until the callback itself arrives or the
+        # deadline passes: a stray request (a browser's /favicon.ico
+        # probe, a port scanner) is answered 404 by the handler and
+        # must not end the wait and report a false timeout.
+        deadline = time.monotonic() + timeout
+        while not result:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            server.timeout = remaining
+            server.handle_request()
+    finally:
+        server.server_close()
     if not result:
         raise HarnessError(
             f"Codex sign-in timed out after {timeout}s waiting for the "
@@ -167,7 +182,7 @@ def main(argv=None):
     bundle = exchange_code(code, verifier)
     save_bundle(bundle)
     print("Signed in. Token bundle saved to the Harness slot "
-          "(~/.config/harness/codex-subscription.json, mode 0600); "
+          f"({CODEX_SUBSCRIPTION_SLOT_FILE}, mode 0600); "
           "account id confirmed present. Harness's codex-subscription "
           "backend is now armed; tokens refresh automatically.")
     return 0

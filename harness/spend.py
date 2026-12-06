@@ -597,6 +597,14 @@ class SpendGovernor:
 
     def is_free(self, model_id):
         """True if the model's per-token pricing is zero (no spend to leak)."""
+        if is_codex_subscription_id(model_id):
+            # A subscription id prices at (0.0, 0.0) as a marginal-cost
+            # statement, but the call draws the operator's finite
+            # subscription quota: quota-backed is not free, and every
+            # free-only / BYOK path consulting this predicate must
+            # classify the tier accordingly. (Its spend still books
+            # 0.0 -- see the pricing partition in fetch_pricing.)
+            return False
         pp, cp = self.fetch_pricing([model_id])[model_id]
         return pp == 0.0 and cp == 0.0
 

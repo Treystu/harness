@@ -2,7 +2,9 @@
 
 A model reaches this backend only when it is named by its Harness
 namespace id (``codex-subscription/<wire>``) and that wire id is in the
-committed model list below. Every other model stays on its existing
+committed model list (``DEFAULT_CODEX_WIRE_MODELS``, owned by
+``harness/config.py`` alongside the tier's other committed constants
+and imported below). Every other model stays on its existing
 provider. An id carrying the ``codex-subscription/`` prefix but no
 committed wire id fails closed: the prefix claims the lane, and an
 unlisted model must never be routed on a guess.
@@ -53,6 +55,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -63,6 +66,7 @@ from .config import (
     CODEX_SUBSCRIPTION_MODEL_PREFIX,
     CODEX_SUBSCRIPTION_RESPONSES_URL,
     CODEX_SUBSCRIPTION_SLOT_FILE,
+    DEFAULT_CODEX_WIRE_MODELS,
 )
 from .errors import HarnessError
 
@@ -77,18 +81,11 @@ OAUTH_SCOPES = "openid profile email offline_access"
 #: ids or full namespaced ids). Read at dispatch time, never at import.
 MODELS_ENV = "HARNESS_CODEX_SUBSCRIPTION_MODELS"
 
-#: The committed Codex-family wire models (Dec 2026). No pricing is
-#: attached to any of them: the cost basis is the subscription quota,
-#: never a per-token rate, invented or otherwise.
-DEFAULT_CODEX_WIRE_MODELS = (
-    "gpt-5.1-codex",
-    "gpt-5.1-codex-mini",
-    "gpt-5-codex",
-    "gpt-5.2",
-    "gpt-5.3-codex",
-    "gpt-5.4",
-    "gpt-5.4-mini",
-)
+#: The committed Codex-family wire models live in harness/config.py
+#: (DEFAULT_CODEX_WIRE_MODELS, imported above) -- one source of truth
+#: shared with the namespaced preset pool, which is derived from it.
+#: No pricing is attached to any of them: the cost basis is the
+#: subscription quota, never a per-token rate, invented or otherwise.
 
 #: Refresh the access token when it expires within this window.
 REFRESH_WINDOW_SECONDS = 300
@@ -101,6 +98,11 @@ SIGN_IN_MESSAGE = (
     "~/.config/harness/codex-subscription.json or ~/.codex/auth.json. "
     "The codex-subscription backend never falls back to a paid route.")
 
+#: The account id rides the token's auth claim. OpenAI issues it
+#: NESTED -- {"https://api.openai.com/auth": {"chatgpt_account_id":
+#: ...}} -- so the nested object is the primary read; the flattened
+#: dotted key is a fallback for tokens that carry it in that shape.
+_ACCOUNT_ID_AUTH_CLAIM = "https://api.openai.com/auth"
 _ACCOUNT_ID_CLAIM = "https://api.openai.com/auth.chatgpt_account_id"
 
 _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -210,8 +212,11 @@ def bundle_present():
     """Presence only: a bundle file exists at either location.
 
     Pool assembly gates on this (the same presence-only rule the API-key
-    backends use); validity is enforced at dispatch by load_bundle,
-    which refuses a missing, corrupt, or expired bundle by name.
+    backends use). Presence says nothing about validity: load_bundle
+    returns None when no file holds a bundle and raises on a corrupt
+    one, and ensure_bundle is the dispatch gate -- it refreshes a
+    near-expiry bundle and raises the sign-in message when no usable
+    bundle (or no account id) can be established.
     """
     return any(os.path.exists(path) for path in bundle_paths())
 
@@ -273,10 +278,27 @@ def save_bundle(bundle, path=None):
     directory = os.path.dirname(path)
     if directory:
         os.makedirs(directory, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-    os.chmod(path, 0o600)
+    # Write a 0600 temp file in the same directory and rename it over
+    # the target. Truncating the live file in place could leave a
+    # partial bundle behind on a crash or a concurrent write -- and
+    # the rotated refresh token it holds is the operator's only way
+    # back in -- and would keep any pre-existing looser mode until a
+    # later chmod. The rename is atomic and the mode is set before the
+    # file ever appears at the target path.
+    fd, tmp_path = tempfile.mkstemp(dir=directory or ".",
+                                    prefix=".codex-subscription-",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def jwt_claims(token):
@@ -298,15 +320,26 @@ def jwt_claims(token):
     return claims if isinstance(claims, dict) else {}
 
 
+def _account_id_from_claims(claims):
+    """The account id out of one token's claims, in either issued shape."""
+    auth = claims.get(_ACCOUNT_ID_AUTH_CLAIM)
+    if isinstance(auth, dict):
+        account_id = auth.get("chatgpt_account_id")
+        if account_id:
+            return str(account_id)
+    account_id = claims.get(_ACCOUNT_ID_CLAIM) \
+        or claims.get("chatgpt_account_id")
+    return str(account_id) if account_id else ""
+
+
 def account_id_for(bundle):
     """The ChatGPT account id: bundle field, else the JWT claim."""
     if bundle.get("account_id"):
         return bundle["account_id"]
     for token in (bundle.get("access_token"), bundle.get("id_token")):
-        claims = jwt_claims(token or "")
-        account_id = claims.get(_ACCOUNT_ID_CLAIM)
+        account_id = _account_id_from_claims(jwt_claims(token or ""))
         if account_id:
-            return str(account_id)
+            return account_id
     return ""
 
 
@@ -429,7 +462,11 @@ def build_payload(model, messages, max_tokens, reasoning_effort="auto"):
     ``input_text`` items; assistant messages become ``output_text``
     items (the Responses replay shape). ``stream`` is always true and
     ``store`` always false -- both are protocol requirements of the
-    Codex backend, not options.
+    Codex backend, not options. ``max_tokens`` is accepted for parity
+    with the other backends' signatures but is NEVER sent:
+    ``max_output_tokens`` is on OpenAI's published list of fields to
+    omit for ChatGPT-plan Responses requests, and sending it gets
+    authenticated calls rejected.
     """
     instructions = []
     items = []
@@ -454,8 +491,6 @@ def build_payload(model, messages, max_tokens, reasoning_effort="auto"):
         "stream": True,
         "store": False,
     }
-    if max_tokens:
-        payload["max_output_tokens"] = int(max_tokens)
     effort = str(reasoning_effort or "").strip().lower()
     if effort in _EFFORTS:
         payload["reasoning"] = {"effort": effort}
@@ -528,7 +563,13 @@ def assemble_response(events, model):
         elif kind == "response.output_text.done":
             done_text = str(event.get("text") or "")
         elif kind == "response.completed":
-            completed = event.get("response") or {}
+            response_obj = event.get("response")
+            if not isinstance(response_obj, dict) or not response_obj:
+                raise HarnessError(
+                    "Codex backend sent a response.completed event "
+                    "with no response object; refusing to treat it "
+                    "as a completion.")
+            completed = response_obj
         elif kind in ("error", "response.failed"):
             error = event.get("error")
             if not isinstance(error, dict):
@@ -537,7 +578,11 @@ def assemble_response(events, model):
                          if isinstance(response_obj, dict) else None)
             if not isinstance(error, dict):
                 error = {}
+            # Top-level error events carry message/code on the event
+            # itself; read them before giving up on the provider's
+            # own words.
             message = (error.get("message") or error.get("code")
+                       or event.get("message") or event.get("code")
                        or "unknown Codex backend error")
             raise HarnessError(f"Codex backend error: {message}")
     if completed is None:

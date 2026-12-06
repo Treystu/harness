@@ -58,7 +58,11 @@ def governor_for(settings, max_cost_override=None):
     The direct-provider modes (use_meta, use_fireworks) resolve their own
     key and skip OpenRouter key verification: there is no OpenRouter key
     in those runs to verify, and the local per-provider budget is the
-    spend control."""
+    spend control. The Codex subscription preset (model_preset="codex")
+    is the third such mode: its credential is the OAuth token bundle the
+    backend loads at dispatch, so there is no key to resolve or verify
+    at session start either -- the governor still owns the spend
+    ceiling, and the bundle gate stays at dispatch where it belongs."""
     if _flag(settings, "use_meta"):
         meta_key = getattr(settings, "meta_key", "") or resolve_meta_key()
         if not meta_key:
@@ -101,6 +105,27 @@ def governor_for(settings, max_cost_override=None):
                                 settings, "meta_budget_usd"))
         gov.key_info = {"label": "fireworks", "limit": max_cost, "remaining": max_cost}
         return fw_key, gov
+    if getattr(settings, "model_preset", "") == "codex":
+        # Subscription-only setup: no OpenRouter key exists to resolve
+        # or verify, and demanding one would fail the operator before
+        # any subscription dispatch. The bundle is enforced by the
+        # backend at dispatch (fail closed with the sign-in message);
+        # subscription calls price locally in the governor and never
+        # reach the OpenRouter catalog.
+        if max_cost_override is None:
+            max_cost = settings.max_cost
+        else:
+            max_cost = finite_number(max_cost_override, "max_cost", 0.0,
+                                     HARD_MAX_COST)
+        gov = SpendGovernor(HttpTransport(), "",
+                            settings.expect_key_label, max_cost,
+                            fireworks_budget_usd=_budget(
+                                settings, "fireworks_budget_usd"),
+                            meta_budget_usd=_budget(
+                                settings, "meta_budget_usd"))
+        gov.key_info = {"label": "codex-subscription",
+                        "limit": max_cost, "remaining": max_cost}
+        return "", gov
     api_key = resolve_api_key()
     if not api_key:
         raise HarnessError(
