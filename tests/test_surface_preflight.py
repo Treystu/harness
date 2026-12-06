@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageOps
 
 from scripts import windows_freebuff_dispatch as dispatch
+from scripts import windows_freebuff_dispatch as dispatch_module
 
 PANE_TEXT = (
     "Mission pass 1 O Stop mission ning 48:31 Plan Mission Skills Build "
@@ -137,7 +138,8 @@ class PreflightRefusalTests(unittest.TestCase):
         instance.output = Path(folder)
         instance.frame = lambda step: frame_with_warm(1231)
         queue = list(readings)
-        instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
+        instance.measure_surface = lambda frame: {"band": dispatch.SURFACE_COMPOSER_ROW,
+                                                  **(queue.pop(0) if queue else readings[-1])}
         instance.prepare_draft = Mock(side_effect=AssertionError("prepared on a bad surface"))
         instance.send_draft = Mock(side_effect=AssertionError("sent on a bad surface"))
         # No leftover draft on these surfaces: the own-draft probe reads an
@@ -450,6 +452,11 @@ class PreflightRefusalTests(unittest.TestCase):
             frames = itertools.cycle([first, second])
             instance = self._instance(folder, [self._arrow("row")])
             instance.frame = lambda step: next(frames)
+            proofs = itertools.cycle([
+                {"band": dispatch.SURFACE_COMPOSER_ROW, **self._arrow("first row")},
+                {"band": (400, 800, 800, 850), **self._arrow("second row")},
+            ])
+            instance.measure_surface = lambda frame: dict(next(proofs))
             with self.assertRaises(dispatch.UIUnreadable) as caught:
                 instance.surface_preflight(budget=0.01, poll=0)
             self.assertEqual(caught.exception.check, "surface-unstable")
@@ -498,6 +505,7 @@ def ad_frame():
     draw = ImageDraw.Draw(image)
     draw.rectangle([AD_ROW[0], AD_ROW[1], AD_ROW[2], AD_ROW[3]],
                    outline=(214, 214, 214))
+    draw.rounded_rectangle((628, 940, 1250, 1105), radius=16, fill=(255, 255, 255))
     return image
 
 
@@ -591,7 +599,13 @@ class AdSurfaceIsolationTests(unittest.TestCase):
             self.assertEqual(caught.exception.refusal_class, "MISREAD")
             reading = instance.measure_surface(ad_frame())
             self.assertFalse(reading["input_located"])
-            self.assertLessEqual(reading["band"][2], dispatch.COMPOSER_CARD_RIGHT)
+            # A14: no stored rectangle is substituted. There is no band to
+            # report, no text read through the ad slot's rows and no digest
+            # taken from them; the cause travels instead.
+            self.assertIsNone(reading["band"])
+            self.assertEqual(reading["text"], "")
+            self.assertEqual(reading["sha256"], "")
+            self.assertIn("no stored rectangle was sampled", reading["locate_error"])
 
 
 class RefusalTaxonomyTests(unittest.TestCase):
@@ -722,7 +736,8 @@ class ArrowFreeSubmitTests(unittest.TestCase):
         instance.output = Path(folder)
         instance.frame = lambda step: frame_with_warm(0)
         queue = list(readings)
-        instance.measure_surface = lambda frame: dict(queue.pop(0) if queue else readings[-1])
+        instance.measure_surface = lambda frame: {"band": dispatch.SURFACE_COMPOSER_ROW,
+                                                  **(queue.pop(0) if queue else readings[-1])}
         instance.input_text_region = lambda frame, step="composer-input": (630, 900, 1265, 1010)
         instance.read_lines = Mock(return_value=[])
         return instance
@@ -990,6 +1005,202 @@ class LiveComposerAnchorTests(unittest.TestCase):
         self.assertEqual(caught.exception.check, "input-unlocated")
         self.assertEqual(caught.exception.refusal_class, "MISREAD")
 
+    def _empty_instance(self, frame):
+        """An empty composer: no draft, so no OCR line and no warm disc."""
+        instance = object.__new__(dispatch.Dispatch)
+        instance.audit = Mock()
+        instance.output = Path(tempfile.mkdtemp())
+        instance.label = "Lane 2"
+        instance.frame = lambda step: frame
+        instance.locate_chip = Mock(return_value=None)
+        instance.read_line_boxes = Mock(return_value=[])
+        instance.read_lines = Mock(return_value=[])
+        return instance
+
+    def test_an_empty_composer_is_located_by_its_cards_own_interior(self):
+        """A14: the surface a delivery is aimed at had no anchor at all.
+
+        An empty composer paints no control disc, and on a window that is not
+        the calibrated size its placeholder line and the model chip's caret are
+        exactly what OCR misses - so all three old anchors failed and every
+        delivery on the live probe reads refused as ``input-unlocated`` (#844,
+        composer='empty', band_source='unlocated'). The composer card's own
+        drawn interior is measured on the frame instead, and it is the one
+        anchor that is drawn in every state.
+        """
+        frame = live_frame(disc=False)
+        ad = (700, 880, 1180, 940)
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle(list(ad), outline=(214, 214, 214))
+        draw.rectangle((665, 1005, 755, 1015), fill=(60, 60, 60))
+        instance = self._empty_instance(frame)
+        band, source, attributed = instance.locate_input_band(frame)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        # Inside the card this frame drew, above its furniture row, and never
+        # touching the Sponsored card above it.
+        self.assertGreaterEqual(band[1], LIVE_CARD[1])
+        self.assertLess(band[1], band[3])
+        self.assertLess(band[3], round(LIVE_SIZE[1] * dispatch.CARD_FURNITURE_RATIO))
+        self.assertLessEqual(band[2], LIVE_CARD[2])
+        self.assertFalse(dispatch.boxes_overlap(band, ad))
+        reading = instance.measure_surface(frame)
+        self.assertTrue(reading["input_located"])
+        self.assertEqual(reading["composer"], "empty")
+        self.assertEqual(reading["band_source"], "card-interior")
+        self.assertEqual(reading["locate_error"], "")
+
+    def test_the_card_interior_holds_on_the_calibrated_layout(self):
+        """The layout the stored rectangles were measured on, with the ad drawn.
+
+        1800x1131: the card at 640-1251 with its own top at 937, and the
+        Sponsored card on the page above it. The band must be inside the card
+        and outside the ad, which is the property the stored rectangle could
+        not hold on a layout it was not measured on.
+        """
+        image = Image.new("RGB", (1800, 1131), (250, 236, 231))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((700, 870, 1180, 900), outline=(214, 214, 214))
+        draw.rectangle((640, 937, 1251, 1110), fill=(255, 255, 255))
+        draw.rectangle((660, 1004, 760, 1014), fill=(60, 60, 60))
+        instance = self._empty_instance(image)
+        band, source, attributed = instance.locate_input_band(image)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        self.assertGreaterEqual(band[1], 937)
+        self.assertGreater(band[1], AD_ROW[3])
+        self.assertLessEqual(band[2], 1251)
+        self.assertLess(band[3], round(1131 * dispatch.CARD_FURNITURE_RATIO))
+        self.assertFalse(dispatch.boxes_overlap(band, (700, 870, 1180, 900)))
+
+    def test_the_mid_window_composer_layout_is_located(self):
+        """Measured 2026-12-04 on the live 1808x1136 window.
+
+        The chat was new, so the composer sat at y 585-729 - mid-window - while
+        every anchor was calibrated to the bottom of the window (the prompt
+        search started at 0.74 of the height, the card scan at the frame's
+        bottom). The live probe read ``band_source: unlocated`` with the
+        placeholder plainly drawn on screen. The card scan now covers the whole
+        frame and the furniture row is measured from the card's own ink.
+        """
+        image = Image.new("RGB", (1808, 1136), (253, 234, 226))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((650, 585, 1550, 729), fill=(255, 247, 244))
+        draw.rectangle((668, 700, 720, 716), fill=(210, 96, 74))
+        draw.rectangle((730, 702, 900, 714), fill=(60, 60, 60))
+        instance = self._empty_instance(image)
+        band, source, attributed = instance.locate_input_band(image)
+        self.assertEqual(source, "card-interior")
+        self.assertTrue(attributed)
+        self.assertGreaterEqual(band[1], 585)
+        self.assertLess(band[3], 700)  # above the app's own furniture row
+        self.assertGreater(band[3] - band[1], 20)
+        self.assertLessEqual(band[2], 1550)
+
+    def test_dark_interior_glyph_does_not_clip_a_left_side_draft(self):
+        frame = live_frame(disc=False)
+        draw = ImageDraw.Draw(frame)
+        draw.line((700, 1032, 800, 1032), fill=(28, 28, 28))
+        draw.rectangle((660, 976, 695, 987), fill=(36, 36, 36))
+        draw.rectangle((665, 1040, 755, 1050), fill=(60, 60, 60))
+        instance = self._empty_instance(frame)
+        draft = {"text": "Draft starts on the left", "box": (660, 976, 695, 987)}
+        instance.read_line_boxes.side_effect = (
+            lambda step, image, band, scale: [draft] if band[0] <= 660 else [])
+        reading = instance.measure_surface(frame)
+        self.assertLessEqual(reading["band"][0], draft["box"][0])
+        self.assertEqual(reading["composer"], "occupied")
+
+    def test_a_transcript_placeholder_cannot_anchor_the_input(self):
+        frame = live_frame(disc=False)
+        instance = self._empty_instance(frame)
+        instance.read_line_boxes.return_value = [
+            {"text": "Type a message", "box": (650, 600, 800, 625)},
+        ]
+        self.assertIsNone(instance.prompt_hit(frame))
+
+    def test_frame_bottom_is_not_a_measured_card_edge(self):
+        frame = Image.new("RGB", (1808, 1136), (242, 240, 239))
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((650, 920, 1545, 1135), fill=(255, 255, 255))
+        self.assertIsNone(dispatch.composer_card_rect(frame))
+
+    def test_card_without_furniture_cannot_prove_an_input_band(self):
+        frame = Image.new("RGB", (1808, 1136), (242, 240, 239))
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((650, 585, 1545, 729), fill=(255, 247, 244))
+        rect = dispatch.composer_card_rect(frame)
+        self.assertIsNotNone(rect)
+        self.assertIsNone(dispatch.card_interior_band(rect, frame.size))
+
+    def test_the_refusal_names_each_anchor_that_failed(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.locate_input_band(frame)
+        message = str(caught.exception)
+        for anchor in ("prompt-line", "control-row", "control-disc",
+                       "card-interior"):
+            self.assertIn(anchor, message)
+        self.assertIn("no stored rectangle was sampled", message)
+
+    def test_a_card_that_reaches_the_frames_top_is_not_an_anchor(self):
+        # Card-white to the frame's own top means no page separates the card
+        # from the advertisement above it, so the rectangle cannot be shown to
+        # exclude the ad slot and is refused rather than assumed.
+        frame = Image.new("RGB", LIVE_SIZE, (255, 255, 255))
+        self.assertIsNone(dispatch.composer_card_rect(frame))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.locate_input_band(frame)
+        self.assertEqual(caught.exception.check, "input-unlocated")
+        self.assertIn("card-interior", str(caught.exception))
+
+    def test_an_unlocated_input_is_never_sampled_through_a_stored_rectangle(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        reading = instance.measure_surface(frame)
+        self.assertFalse(reading["input_located"])
+        self.assertIsNone(reading["band"])
+        self.assertEqual(reading["text"], "")
+        self.assertEqual(reading["composer"], "unreadable")
+        self.assertEqual(reading["sha256"], "")
+        self.assertIn("prompt-line", reading["locate_error"])
+        instance.read_line_boxes.assert_called_once_with(
+            "composer-input-locate-prompt", frame, instance.frame_composer_band(frame),
+            scale=3)
+
+    def test_ocr_failure_never_counts_as_an_empty_composer(self):
+        frame = live_frame(disc=False)
+        instance = self._empty_instance(frame)
+        instance.locate_input_band = Mock(return_value=(LIVE_CARD, "card-interior", True))
+        instance.read_line_boxes.side_effect = RuntimeError("OCR unavailable")
+        reading = instance.measure_surface(frame)
+        self.assertEqual(reading["composer"], "unreadable")
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.surface_preflight(budget=0.5, poll=0)
+        self.assertEqual(caught.exception.check, "input-ocr-failed")
+
+    def test_the_input_region_refuses_instead_of_returning_a_stored_rectangle(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        with self.assertRaises(dispatch.UIUnreadable):
+            instance.input_text_region(frame)
+
+    def test_the_preflight_files_the_unlocated_cause(self):
+        frame = Image.new("RGB", LIVE_SIZE, (250, 236, 231))
+        instance = self._empty_instance(frame)
+        instance.prepare_draft = Mock()
+        instance.send_draft = Mock()
+        with self.assertRaises(dispatch.UIUnreadable) as caught:
+            instance.surface_preflight(budget=0.01, poll=0)
+        self.assertEqual(caught.exception.check, "input-unlocated")
+        record = json.loads(
+            (instance.output / "failure.json").read_text(encoding="utf-8"))
+        self.assertIn("card-interior", record["observed"]["locate_error"])
+        instance.prepare_draft.assert_not_called()
+        instance.send_draft.assert_not_called()
+
     def test_the_send_target_is_the_disc_not_the_microphone(self):
         frame = live_frame()
         instance = self._instance(frame)
@@ -1001,6 +1212,373 @@ class LiveComposerAnchorTests(unittest.TestCase):
         self.assertLessEqual(point[0], LIVE_DISC[2])
         self.assertGreaterEqual(point[1], LIVE_DISC[1])
         self.assertLessEqual(point[1], LIVE_DISC[3])
+
+
+class ForeignDraftClearedOnStandingDeliveryTests(unittest.TestCase):
+    """Owner ruling c.7323245569 (2026-12-01T19:41:38Z) amends F-COMPOSER-DRAFT-01.
+
+    Foreign or leftover composer text is relayed verbatim with its SHA, then
+    cleared, then the steering prompt typed and sent. Measured 2026-12-04: a
+    standing delivery on the SCMessenger duty (`0319b9f6`) found the owner's
+    draft in the composer and refused `composer-not-empty` at the surface, so
+    the duty stayed owed; the ruling is what makes the lane proceed.
+    """
+
+    def _dispatch(self, readings, clear_effect=None):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.standing = True
+        dispatch.audit = Mock()
+        dispatch.thread = "0319b9f6"
+        dispatch.frame = Mock(return_value=Image.new("RGB", (1808, 1136)))
+        dispatch.measure_surface = Mock(side_effect=readings)
+        dispatch.verify_composer_session = Mock()
+        dispatch.adopt_own_draft = Mock(return_value=False)
+        dispatch.control_running = Mock(return_value=False)
+        dispatch.composer_write_proof = Mock(return_value=(
+            Mock(binding={"renderer": "42"}), "Owner's exact draft"))
+        dispatch.relay_draft_before_clear = Mock(return_value=("a" * 64, 123))
+        dispatch.focus_composer_for_clear = Mock(return_value=[630, 932, 1539, 1012])
+        dispatch.act = Mock(side_effect=clear_effect)
+        dispatch._surface_record = Mock()
+        dispatch._surface_fault = lambda *a, **k: RuntimeError(a[0])
+        return dispatch
+
+    @staticmethod
+    def _reading(composer, text="", source="prompt-line", attributed=True):
+        return {"composer": composer, "control": "arrow", "warm": 0,
+                "band": [649, 601, 1265, 648], "band_source": source,
+                "band_attributed": attributed, "input_located": True,
+                "text": text, "row_sha256": "a" * 64, "placeholder": "",
+                "pane": [], "ad": [], "size": [1808, 1136]}
+
+    def test_the_owner_draft_is_relayed_then_cleared_then_the_surface_accepted(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        empty = self._reading("empty")
+        dispatch = self._dispatch([occupied, empty, empty])
+        receipt = dispatch.surface_preflight(budget=0.5, poll=0.0,
+                                            clear_foreign=True)
+        self.assertEqual(receipt["state"], "surface-verified")
+        dispatch.relay_draft_before_clear.assert_called_once_with("Owner's exact draft")
+        self.assertIsNone(dispatch._foreign_clear_guard)
+        dispatch.act.assert_called_once()
+        # The focus click is what makes the clear's keys land, and it is taken
+        # from the band measured on this frame, never a calibrated strip.
+        dispatch.focus_composer_for_clear.assert_called_once()
+        cleared = [call.kwargs for call in dispatch.audit.append.call_args_list
+                   if call.kwargs.get("step_id") == "composer-foreign-cleared"]
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(cleared[0]["band"], [649, 601, 1265, 648])
+        self.assertEqual(cleared[0]["band_source"], "prompt-line")
+
+    def test_a_draft_that_survives_the_clear_is_still_refused(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        dispatch = self._dispatch([occupied, occupied, occupied])
+        with self.assertRaises(RuntimeError) as caught:
+            dispatch.surface_preflight(budget=0.5, poll=0.0, clear_foreign=True)
+        # Named as a clear that could not empty the editor, not as a second
+        # composer-not-empty: measured 2026-12-04, the live run relayed and
+        # cleared (seq 17-18) and the composer still held the draft at seq 36.
+        self.assertIn("composer-clear-refused", str(caught.exception))
+        dispatch.act.assert_called_once()
+
+    def test_a_non_standing_dispatch_never_clears_a_draft(self):
+        occupied = self._reading("occupied", "Continue the burndown with two more")
+        dispatch = self._dispatch([occupied, occupied])
+        dispatch.standing = False
+        with self.assertRaises(RuntimeError) as caught:
+            dispatch.surface_preflight(budget=0.5, poll=0.0)
+        self.assertIn("composer-not-empty", str(caught.exception))
+        dispatch.act.assert_not_called()
+        dispatch.relay_draft_before_clear.assert_not_called()
+
+
+    def test_relay_failure_prevents_focus_clear_and_clear_verification(self):
+        occupied = self._reading("occupied", "Draft preview")
+        dispatch = self._dispatch([occupied])
+        dispatch.relay_draft_before_clear.side_effect = RuntimeError(
+            "composer-foreign-relay-unconfirmed")
+        with self.assertRaisesRegex(RuntimeError, "composer-foreign-relay-unconfirmed"):
+            dispatch.surface_preflight(budget=0.5, poll=0.0, clear_foreign=True)
+        dispatch.focus_composer_for_clear.assert_not_called()
+        dispatch.act.assert_not_called()
+        self.assertNotIn("composer-foreign-cleared", [
+            call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list])
+
+    def test_failed_clear_is_not_logged_as_success(self):
+        occupied = self._reading("occupied", "Draft preview")
+        dispatch = self._dispatch([occupied], RuntimeError("changed after relay"))
+        with self.assertRaisesRegex(RuntimeError, "changed after relay"):
+            dispatch.surface_preflight(budget=0.5, poll=0.0, clear_foreign=True)
+        self.assertIsNone(dispatch._foreign_clear_guard)
+        self.assertNotIn("composer-foreign-cleared", [
+            call.kwargs.get("step_id") for call in dispatch.audit.append.call_args_list])
+
+    def test_relay_stores_full_exact_editor_value(self):
+        import hashlib
+        import json
+
+        draft = " \n" + ("sample " * 90) + " \u2603\t"
+        expected_sha = hashlib.sha256(draft.encode("utf-8")).hexdigest()
+        dispatch = self._dispatch([])
+        with patch("scripts.windows_freebuff_watch.post_queue_comment",
+                   side_effect=lambda body: {"id": 123, "body": body}) as post:
+            sha, comment_id = dispatch_module.Dispatch.relay_draft_before_clear(dispatch, draft)
+        body = post.call_args.args[0]
+        self.assertEqual(json.loads(body.rsplit("\n    ", 1)[1]), draft)
+        self.assertEqual((sha, comment_id), (expected_sha, 123))
+        self.assertIn(expected_sha, body)
+
+    def test_relay_refuses_a_truncated_backend_echo(self):
+        dispatch = self._dispatch([])
+        with patch("scripts.windows_freebuff_watch.post_queue_comment",
+                   return_value={"id": 123, "body": "truncated"}):
+            with self.assertRaisesRegex(RuntimeError, "composer-foreign-relay-unconfirmed"):
+                dispatch_module.Dispatch.relay_draft_before_clear(dispatch, "Exact editor value")
+
+
+    def test_a_value_changed_after_relay_cannot_be_deleted(self):
+        import hashlib
+
+        instance = self._dispatch([])
+        binding = {"renderer": "42"}
+        instance._foreign_clear_guard = (
+            binding, hashlib.sha256(b"relayed value").hexdigest())
+        instance.composer_write_proof = Mock(return_value=(Mock(binding=binding), "new value"))
+        instance._dismiss_with_keys = Mock()
+        with self.assertRaisesRegex(RuntimeError, "composer-foreign-changed-after-relay"):
+            instance.clear_composer("composer-foreign-clear", {"control": f"{instance.label} composer"})
+        instance._dismiss_with_keys.assert_not_called()
+
+    def test_a_relayed_value_still_requires_empty_readback_after_delete(self):
+        import hashlib
+
+        instance = self._dispatch([])
+        binding = {"renderer": "42"}
+        draft = "relayed value"
+        instance._foreign_clear_guard = (
+            binding, hashlib.sha256(draft.encode()).hexdigest())
+        instance.composer_write_proof = Mock(return_value=(Mock(binding=binding), draft))
+        instance.composer_renderer = 42
+        instance.renderer_alive = Mock(return_value=True)
+        instance._dismiss_with_keys = Mock()
+        with patch.object(dispatch_module.time, "sleep"), self.assertRaisesRegex(
+                RuntimeError, "composer-write-clear-unconfirmed"):
+            instance.clear_composer("composer-foreign-clear", {"control": f"{instance.label} composer"})
+        instance._dismiss_with_keys.assert_called_once_with(42)
+        self.assertNotIn("composer-cleared", [
+            call.kwargs.get("step_id") for call in instance.audit.append.call_args_list])
+
+
+    def test_foreign_and_own_drafts_remain_untouched_until_a_turn_boundary(self):
+        occupied = self._reading("occupied", "Draft preview")
+        busy = {**occupied, "control": "running"}
+        empty = self._reading("empty")
+        instance = self._dispatch([busy, occupied, empty, empty])
+        read = instance.measure_surface
+
+        def traced_read(frame):
+            if read.call_count == 1:
+                instance.adopt_own_draft.assert_not_called()
+                instance.relay_draft_before_clear.assert_not_called()
+                instance.act.assert_not_called()
+            return read(frame)
+
+        instance.measure_surface = traced_read
+        receipt = instance.surface_preflight(budget=0.5, poll=0, await_boundary=True,
+                                             clear_foreign=True)
+        self.assertEqual(receipt["state"], "surface-verified")
+        instance.adopt_own_draft.assert_called_once()
+        instance.relay_draft_before_clear.assert_called_once()
+        instance.act.assert_called_once()
+
+    def test_a_turn_starting_after_relay_prevents_delete(self):
+        import hashlib
+
+        instance = self._dispatch([])
+        binding = {"renderer": "42"}
+        draft = "relayed value"
+        instance._foreign_clear_guard = (
+            binding, hashlib.sha256(draft.encode()).hexdigest())
+        instance.composer_write_proof = Mock(return_value=(Mock(binding=binding), draft))
+        instance.composer_renderer = 42
+        instance.renderer_alive = Mock(return_value=True)
+        instance.control_running = Mock(return_value=True)
+        instance._dismiss_with_keys = Mock()
+        with self.assertRaisesRegex(RuntimeError, "composer-clear-lane-running"):
+            instance.clear_composer("composer-foreign-clear", {"control": f"{instance.label} composer"})
+        instance._dismiss_with_keys.assert_not_called()
+
+
+class ComposerRowRepeatTests(unittest.TestCase):
+    """An empty row that a blinking caret repaints is still the same row.
+
+    Measured 2026-12-04: after the SCMessenger duty's draft was cleared, the
+    empty composer failed the byte-for-byte repeat and the delivery refused
+    surface-unstable; the caret inside the band is what changed the pixels.
+    """
+
+    @staticmethod
+    def _reading(composer="empty", sha="a" * 64, band=(630, 932, 1539, 1012),
+                 placeholder="Ask Freebuff... Use / for commands, @ for files"):
+        return {"composer": composer, "row_sha256": sha, "band": list(band),
+                "placeholder": placeholder}
+
+    def test_a_caret_repaint_of_the_same_empty_row_repeats(self):
+        first = self._reading(sha="a" * 64)
+        second = self._reading(sha="b" * 64)
+        self.assertTrue(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_an_occupied_row_is_still_judged_on_its_pixels(self):
+        first = self._reading(composer="occupied", sha="a" * 64)
+        second = self._reading(composer="occupied", sha="b" * 64)
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_two_anchors_of_one_row_are_one_row(self):
+        # control-disc, then the card's own interior: different rectangles,
+        # same editor - measured after a live clear.
+        disc = self._reading(sha="a" * 64, band=(630, 900, 1539, 1000))
+        interior = self._reading(sha="b" * 64, band=(630, 958, 1539, 1012))
+        self.assertTrue(dispatch.Dispatch.row_repeats(disc, interior))
+
+    def test_a_row_that_moved_is_not_the_same_row(self):
+        first = self._reading(sha="a" * 64)
+        second = self._reading(sha="b" * 64, band=(630, 700, 1539, 780))
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+    def test_a_reading_without_a_band_is_never_accepted_as_a_repeat(self):
+        first = self._reading(sha="a" * 64, band=(0, 0, 0, 0))
+        second = self._reading(sha="b" * 64, band=(0, 0, 0, 0))
+        self.assertFalse(dispatch.Dispatch.row_repeats(first, second))
+
+
+    def test_identical_hashes_do_not_prove_an_unmeasured_band(self):
+        previous = self._reading()
+        for band in ((630, 932, 630, 1012), (1, 1, 5, 5), ()):
+            with self.subTest(band=band):
+                self.assertFalse(dispatch.Dispatch.row_repeats(
+                    previous, self._reading(band=band)))
+
+
+class EmptyEditorPointTests(unittest.TestCase):
+    """The typing point comes from the band the locator measured.
+
+    Measured 2026-12-04 on the SCMessenger duty: the surface had verified the
+    composer empty on its anchored band, then prepare asked a model about a Tab
+    badge on the calibrated strip (642, 937, 1195, 1048) and refused at 0.14 and
+    0.15 against 0.90. The badge is not drawn in that state and the editor need
+    not be inside that strip.
+    """
+
+    BAND = (630, 958, 1539, 1012)
+
+    def _dispatch(self, receipt):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.label = "SCMessenger Audit Lane"
+        dispatch.audit = Mock()
+        dispatch.yes = Mock()
+        dispatch.surface_receipt = receipt
+        return dispatch
+
+    def test_the_delivery_surfaces_own_proof_is_the_answer(self):
+        dispatch = self._dispatch({"state": "surface-verified",
+                                   "reading": {"band": list(self.BAND)}})
+        point = dispatch.empty_editor_point(Mock(), self.BAND)
+        dispatch.yes.assert_not_called()
+        self.assertEqual(point, [1084, 985])
+        row = [call.kwargs for call in dispatch.audit.append.call_args_list
+               if call.kwargs.get("step_id") == "composer-empty-primary"][-1]
+        self.assertEqual(row["band"], list(self.BAND))
+        self.assertEqual(row["source"], "the delivery surface's own anchored reads")
+
+    def test_without_a_receipt_the_model_is_asked_on_the_measured_band(self):
+        dispatch = self._dispatch(None)
+        dispatch.empty_editor_point(Mock(), self.BAND)
+        dispatch.yes.assert_called_once()
+        region = dispatch.yes.call_args.kwargs["region"]
+        self.assertEqual(region, self.BAND)
+        self.assertNotEqual(region, (642, 937, 1195, 1048))
+
+    def test_the_click_is_the_centre_of_that_band(self):
+        dispatch = self._dispatch({"state": "surface-verified-arrow-free"})
+        point = dispatch.empty_editor_point(Mock(), (640, 900, 1200, 1000))
+        self.assertEqual(point, [920, 950])
+
+
+class StagedTextPrimaryReadTests(unittest.TestCase):
+    """An exact OCR read of the staged text is proof, not a prompt for a guess.
+
+    Measured 2026-12-04 on the SCMessenger duty: the draft was typed and read
+    back verbatim (`acontinueinfull`), then Jev answered 0.19 to "does the
+    visible text read exactly ..." and the delivery stopped with the message in
+    the composer. The 0.90 threshold is untouched; a partial read still asks.
+    """
+
+    BAND = (630, 958, 1539, 1012)
+    TEXT = "continue in full"
+
+    def _dispatch(self, lines):
+        dispatch = object.__new__(dispatch_module.Dispatch)
+        dispatch.text = self.TEXT
+        dispatch.thread = "0319b9f6"
+        dispatch.phase = "deliver"
+        dispatch.composer_text_region = self.BAND
+        dispatch.audit = Mock()
+        dispatch.yes = Mock()
+        dispatch.saw_text = Mock(return_value=True)
+        dispatch.read_line_boxes = Mock(return_value=lines)
+        return dispatch
+
+    def test_an_exact_read_back_is_the_proof(self):
+        dispatch = self._dispatch([{"text": "continue in full"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_not_called()
+        row = [call.kwargs for call in dispatch.audit.append.call_args_list
+               if call.kwargs.get("step_id") == "verify-staged-text-primary"][-1]
+        self.assertEqual(row["band"], list(self.BAND))
+
+    def test_the_read_is_tolerant_of_how_the_editor_wraps_it(self):
+        dispatch = self._dispatch([{"text": "continue in"}, {"text": "full"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_not_called()
+
+    def test_a_partial_read_still_asks_the_model(self):
+        dispatch = self._dispatch([{"text": "continue in fu"}])
+        dispatch._read_staged_text(Mock())
+        dispatch.yes.assert_called_once()
+        self.assertEqual(dispatch.yes.call_args.args[0], "verify-staged-text")
+
+
+    def test_staged_exactness_reads_full_band_before_model_crop(self):
+        instance = self._dispatch([
+            {"text": "continue in full", "box": (650, 970, 750, 985)},
+            {"text": "unrelated words", "box": (650, 989, 760, 1001)},
+        ])
+        instance._read_staged_text(Image.new("RGB", (1808, 1136)))
+        instance.yes.assert_called_once()
+        self.assertEqual(instance.read_line_boxes.call_args.args[2], self.BAND)
+
+    def test_surface_proof_is_reset_after_failed_or_completed_delivery(self):
+        for abort in (False, True):
+            with self.subTest(abort=abort):
+                instance = self._dispatch([])
+                instance.adopt_own_draft = Mock()
+                instance.surface_preflight = Mock(return_value={"state": "surface-verified"})
+                instance.prepare_draft = Mock()
+                instance.send_draft = Mock()
+                if abort:
+                    instance.send_draft.side_effect = RuntimeError("send failed")
+                    instance.clear_own_draft = Mock()
+                    with self.assertRaisesRegex(RuntimeError, "send failed"):
+                        instance.deliver_when_free()
+                else:
+                    instance.deliver_when_free()
+                self.assertIsNone(instance.surface_receipt)
+
+    def test_extra_words_do_not_pass_as_an_exact_primary_read(self):
+        instance = self._dispatch([{"text": "continue in full and send more"}])
+        instance._read_staged_text(Mock())
+        instance.yes.assert_called_once()
 
 
 if __name__ == "__main__":

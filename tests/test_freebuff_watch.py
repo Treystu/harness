@@ -2163,6 +2163,71 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             self.assertIn(", claimed ", verdict)
             self.assertIn(", completed ", verdict)
 
+    def test_a_raising_burn_attempt_still_discharges_and_counts(self):
+        """A5: an attempt that ran the driver and raised is still an attempt.
+
+        Measured 2026-12-05: the burn path called ``store_outcome`` only on the
+        branch that returned normally, so an interlock or a parked claim left
+        the lease held until its TTL and never reached ``failed_attempt`` - the
+        counter that makes the designed cap real. The discharge now happens for
+        every outcome, including the two raise paths.
+        """
+        comments = [
+            {
+                "id": 7158410813,
+                "user": {"id": watch.OWNER_ID},
+                "created_at": recent_stamp(20),
+                "body": "## RESTART DISPATCH \u2014 BigEnergyCo\nRunner action requested: Resume -> Start on the staged carrier.",
+            },
+            {
+                "id": 7159142905,
+                "user": {"id": watch.OWNER_ID},
+                "created_at": recent_stamp(5),
+                "body": 'OVERSIGHT RESTART DISPATCH \u2014 Lane 1\nAction for the runner alone: "continue in full"',
+            },
+        ]
+        # A live window (inside the queue's three hours) so the burn loop - not
+        # the end-of-window drain - is the path under test.
+        receipts = {watch.BURN_QUEUE: {"created_at": datetime.now(timezone.utc).isoformat(),
+                                      "body": "queue"}}
+        known = set()
+        lease = Mock(name="lease")
+        discharged = []
+        claims = []
+
+        def claim(item, dispatch_id, thread):
+            claims.append(item)
+            return True, "", False, lease
+
+        def raising_execute(out, item, mission, digest, bystanders, outcome=None):
+            raise RuntimeError("the driver could not be reached")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, *(watch.SESSIONS[t][0] for t in ("0d7e2f37", watch.THREAD)))
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                    patch.object(watch, "api", return_value=comments), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "require_driver_runtime", Mock()), \
+                    patch.object(watch, "desktop_idle", lambda: True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "advance_cursor", Mock()), \
+                    patch.object(watch, "store_claim", side_effect=claim), \
+                    patch.object(watch, "store_outcome",
+                                 side_effect=lambda *args, **kwargs: discharged.append((args, kwargs))), \
+                    runtime_present(), \
+                    patch.object(watch, "execute", side_effect=raising_execute):
+                watch.run_burn(receipts, known)
+        self.assertTrue(claims, "the burn loop claimed a duty")
+        self.assertEqual(len(discharged), 1, "the raised attempt must discharge")
+        args, kwargs = discharged[0]
+        self.assertIs(args[0], lease, "the claim's own lease is discharged")
+        self.assertIn(args[1], claims, "the discharged item is the claimed duty")
+        self.assertEqual(args[2], "failed")
+        self.assertIn("parked after claim", kwargs.get("detail", ""))
+
     def test_claimable_excludes_claimed_and_alerts_stale_pickup_over_300s(self):
         now = datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc)
         comments = [
@@ -2490,6 +2555,8 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         no_arrow_frame.crop = Mock(return_value=no_arrow_crop)
         d.settle_view = Mock(return_value=no_arrow_frame)
         d.frame = Mock(return_value=no_arrow_frame)
+        # A Mock frame cannot be measured, so the input locator (A14) is stubbed.
+        d.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
@@ -2519,6 +2586,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         arrow_frame = _ArrowFrame()
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
+        d2.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
                 d2.prepare_draft()
@@ -4020,6 +4088,244 @@ class BindBeforeClaimableTests(unittest.TestCase):
         self.assertIn("9ecc3453", joined)
 
 
+class StandingRestartPinTests(unittest.TestCase):
+    """A16: a standing restart carries the pin of record at construction.
+
+    Measured live 2026-12-05T22:59:12Z in the runner journal
+    (``liveness-20261205-225849-0d7e2f37``): ``claim-pin-refused
+    claim-receipt-unstamped - the mission carries no claim pin (item 13); no
+    desktop action taken``. The standing path files no dispatch and takes no
+    claim receipt, so nothing stamped a pin and every stopped lane with a duty
+    owed parked on that fence, cycle after cycle.
+
+    The cure is one home, not a new one: the mission is stamped at construction
+    with ``claim_receipt.pin_of(runtime_root())`` - the same reader and the same
+    executing home A11's claim path stamps from. Fail-closed stays: an
+    unreadable home reaches the runner unverified and is refused by name.
+
+    The file-level ``setUpModule`` neutralises ``verify`` for the suites that
+    predate item 13, so each test here restores the real verifier: a pin test
+    read through a stub that always passes would prove nothing.
+    """
+
+    SHA = "a" * 40
+
+    def _pinned_home(self, folder):
+        from scripts import driver_runtime_home
+        home = Path(folder) / "runtime" / self.SHA[:12]
+        (home / "scripts").mkdir(parents=True)
+        (home / "scripts" / "windows_freebuff_watch.py").write_text(
+            "# pinned bytes\n", encoding="utf-8")
+        driver_runtime_home.write_pin(home, self.SHA, source="test")
+        return home
+
+    def _liveness(self, tmp, home, execute):
+        now = datetime(2026, 12, 5, 22, 59, tzinfo=timezone.utc)
+        lane = watch.THREAD
+        with patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
+                patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                patch.object(watch, "local_control_state",
+                             return_value={"enabled": True, "watched_lanes": (lane,)}), \
+                patch.object(watch, "pause_requested", return_value=False), \
+                patch.object(watch, "duty_lanes_pending", return_value={lane: 2}), \
+                patch.object(watch, "lane_liveness", return_value={"state": "idle"}), \
+                patch.object(watch, "clear_lane_holds", return_value=()), \
+                patch.object(watch, "require_driver_runtime"), \
+                patch.object(watch, "desktop_idle", return_value=True), \
+                patch.object(watch, "foreground_blocker", return_value=None), \
+                patch.object(watch, "guard_approval"), \
+                patch.object(watch, "checkpoint", Mock()), \
+                patch.object(watch, "issue_comment", lambda *a, **k: {}), \
+                patch.object(watch, "_monitor_enabled", return_value=False), \
+                patch.object(watch, "runtime_root", return_value=home), \
+                patch.object(watch, "execute", execute):
+            return watch.poll_lane_liveness_restarts((), now=now)
+
+    def test_a_stopped_lane_with_a_duty_owed_delivers_on_the_pin_of_record(self):
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            home = self._pinned_home(tmp)
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return True
+
+            with patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(self._liveness(tmp, home, _execute))
+                ok, reason, detail = claim_receipt.gate(captured.get("pin"), home=home)
+            self.assertTrue(ok, f"{reason}: {detail}")
+            self.assertEqual(captured["pin"]["head_sha"], self.SHA)
+            self.assertTrue(captured["pin"]["verified"])
+            self.assertEqual(captured["dispatch"], "standing-liveness")
+            self.assertTrue(captured["standing"])
+
+    def test_an_unreadable_home_reaches_the_runner_unverified_and_is_refused(self):
+        # Fail-closed is preserved: nothing is invented to make a restart pass.
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            absent = Path(tmp) / "runtime" / "no-home-here"
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return True
+
+            with patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(self._liveness(tmp, absent, _execute))
+                self.assertFalse(captured["pin"]["verified"])
+                ok, reason, _ = claim_receipt.gate(captured.get("pin"), home=absent)
+            self.assertFalse(ok)
+            self.assertIn(reason, {claim_receipt.PIN_UNKNOWN, claim_receipt.UNSTAMPED})
+
+    def test_every_mission_literal_the_watch_constructs_carries_a_pin(self):
+        """#961: the obligation is on every admitted path, not the one cured.
+
+        The runner refuses a mission with no stamp before any input, so a path
+        that builds its own mission literal and forgets the pin is a path that
+        parks every time it is admitted. Measured 2026-12-05: the standing
+        restart path had this defect (A16); the legacy burn and restoration
+        paths built the same unstamped literal and were found in the same read.
+
+        The census covers every construction shape, not only a dict literal
+        (the #1001 cross-audit, invariant finding): a ``dict(...)`` call, a
+        spread over a prepared mapping, an assignment of a prepared mapping,
+        and a pin stamped by subscript after construction are all missions
+        this watch constructs. A shape the census cannot resolve is an
+        offender -- an invariant that cannot see a construction cannot vouch
+        for it.
+        """
+        import ast
+        tree = ast.parse(Path(watch.__file__).read_text(encoding="utf-8"))
+
+        def dict_keys(node):
+            """The literal key names a Dict/dict(...) node carries, or None
+            when the node is neither shape. Spreads contribute no names."""
+            if isinstance(node, ast.Dict):
+                return [key.value for key in node.keys
+                        if isinstance(key, ast.Constant)]
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "dict"):
+                return [kw.arg for kw in node.keywords if kw.arg]
+            return None
+
+        def spreads(node):
+            if isinstance(node, ast.Dict):
+                return [value for key, value in zip(node.keys, node.values)
+                        if key is None]
+            return []
+
+        # Functions defined in this file whose returns build missions:
+        # a `mission = standing_restart_mission(...)` construction is
+        # censused at the constructor's own returns, which is where its
+        # pin obligation lives.
+        constructors = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                returns = [child.value for child in ast.walk(node)
+                           if isinstance(child, ast.Return) and child.value is not None]
+                if returns:
+                    constructors[node.name] = returns
+
+        offenders = []
+
+        def own_nodes(scope):
+            """The scope's own nodes, without descending into nested scopes."""
+            stack = list(ast.iter_child_nodes(scope))
+            while stack:
+                node = stack.pop()
+                yield node
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                    ast.ClassDef, ast.Lambda)):
+                    continue
+                stack.extend(ast.iter_child_nodes(node))
+
+        def census_scope(scope):
+            assigned = {}
+            for node in own_nodes(scope):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            assigned.setdefault(target.id, []).append(
+                                (node.lineno, node.value))
+            stamped = set()
+            for node in own_nodes(scope):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if (isinstance(target, ast.Subscript)
+                                and isinstance(target.value, ast.Name)
+                                and target.value.id == "mission"
+                                and isinstance(target.slice, ast.Constant)
+                                and target.slice.value == "pin"):
+                            stamped.add("mission")
+
+            def carries_pin(value, seen=frozenset()):
+                keys = dict_keys(value)
+                if keys is not None:
+                    if "pin" in keys:
+                        return True
+                    return any(carries_pin(spread, seen)
+                               for spread in spreads(value))
+                if isinstance(value, ast.Name) and value.id not in seen:
+                    return any(carries_pin(v, seen | {value.id})
+                               for _line, v in assigned.get(value.id, []))
+                if (isinstance(value, ast.Call)
+                        and isinstance(value.func, ast.Name)
+                        and value.func.id in constructors
+                        and value.func.id not in seen):
+                    return all(carries_pin(ret, seen | {value.func.id})
+                               for ret in constructors[value.func.id])
+                return False
+
+            for lineno, value in assigned.get("mission", []):
+                if not carries_pin(value) and "mission" not in stamped:
+                    offenders.append(lineno)
+
+        census_scope(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                census_scope(node)
+        self.assertEqual(offenders, [],
+                         f"mission constructions without a pin at lines "
+                         f"{offenders}")
+
+    def test_the_burndown_restart_carries_the_same_single_pin(self):
+        from scripts import claim_receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            home = self._pinned_home(tmp)
+            state_path = Path(tmp) / "monitor.json"
+            captured = {}
+
+            def _execute(out, item, mission, digest, bystanders, outcome=None):
+                captured.update(mission)
+                return 0
+
+            now = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_MONITOR_STATE": str(state_path)}), \
+                    patch.object(watch.claim_receipt, "verify", _REAL_VERIFY), \
+                    patch.object(watch, "pause_requested", return_value=None), \
+                    patch.object(watch, "_sync_issue_comments", return_value=[]), \
+                    patch.object(watch, "_standing_lane_still", return_value=True), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "desktop_idle", lambda: True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment", lambda *a, **k: {}), \
+                    patch.object(watch, "require_driver_runtime"), \
+                    patch.object(watch, "runtime_root", return_value=home), \
+                    patch.object(watch, "execute", _execute), \
+                    patch.object(watch.claim_receipt, "verify", _REAL_VERIFY):
+                self.assertTrue(watch.poll_standing_burndown_restarts(
+                    set(), control={"continuous_burndown": True,
+                                    "watched_lanes": (watch.THREAD,), "from_file": True},
+                    now=now))
+                ok, reason, detail = claim_receipt.gate(captured.get("pin"), home=home)
+            self.assertTrue(ok, f"{reason}: {detail}")
+            self.assertEqual(captured["dispatch"], "standing-7183684276")
+
+
 class ClaimBeforeDesktopIdleTests(unittest.TestCase):
     """F-DESKTOP-IDLE-01: a claim never waits for the owner's desktop.
 
@@ -4147,6 +4453,48 @@ class SensorHoldReleaseTests(unittest.TestCase):
         probe.assert_not_called()
         clear.assert_not_called()
         self.assertIsNone(recorded)
+
+    def test_one_probe_per_stability_window_and_no_lost_record(self):
+        """A9: a standing hold is not re-probed on every call.
+
+        Measured 2026-12-05: the release ran on every tick - and twice inside
+        one tick, from the marker path and the store-only refusal path - so a
+        hold whose reading had not changed launched a capture-plus-OCR phase
+        child each time. The probe records are named to the second, so the
+        second probe overwrote the first verdict. One recorded probe now stands
+        for the window, and the hold is still only released from a fresh read.
+        """
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        fingerprint = "ui-unreadable:control-row-unattributed"
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+
+            def _probe(out, thread, audit, phases, **kwargs):
+                target = Path(out) / "probe-surface"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "surface.json").write_text(json.dumps(
+                    {"reads": False, "band_source": "control-row"}), encoding="utf-8")
+                return True
+
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+                hold = {"fingerprint": fingerprint}
+                first = watch.release_sensor_hold_if_reads(state_dir, item, "315608d2", hold)
+                second = watch.release_sensor_hold_if_reads(state_dir, item, "315608d2", hold)
+            records = list(state_dir.glob(f"hold-probe-{item}-*.json"))
+        self.assertFalse(first)
+        self.assertFalse(second)
+        self.assertEqual(probe.call_count, 1, "one probe per stability window")
+        self.assertEqual(len(records), 1, "no verdict is overwritten")
+        clear.assert_not_called()
 
     def test_a_store_only_sensor_hold_is_named_and_probed(self):
         from scripts import windows_freebuff_watch as watch

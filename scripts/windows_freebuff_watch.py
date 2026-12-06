@@ -18,6 +18,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from driver_core import session_registry
 from driver_core.audit import AuditLog
 from driver_core.activation import control_path
 
@@ -37,7 +38,8 @@ from .windows_freebuff_dispatch import (
     boot_marker, lookup_local_session_uuid,
 )
 from .windows_freebuff_runner import (
-    BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
+    BRANCH, DEFAULT_PHASE_TIMEOUT, LEDGER, OWNER_ID, PHASES,
+    PHASE_TIMEOUTS, UncertainDriverExit,
     api as _DEFAULT_RUNNER_API,
     approved, execute, post_queue_comment, run_phases,
 )
@@ -47,7 +49,27 @@ api = _DEFAULT_RUNNER_API
 # Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with no
 # state written and ``consecutive_failures`` still 0, so a dead driver looked
 # healthy. A step that runs past this envelope is a named failure, never health.
-TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1200") or 1200)
+def _env_seconds(name, default):
+    """An operator's seconds setting, parsed at import without an outage.
+
+    A non-numeric value used to raise during module import, so the watch
+    could not start at all -- fail-closed turned into an outage, and the
+    value was frozen before any fixture could set it (the #1001
+    cross-audit, import-fragility finding). A malformed value now falls
+    back to the default and names itself once on stderr.
+    """
+    raw = os.environ.get(name, "") or ""
+    if not raw:
+        return float(default)
+    try:
+        return float(raw)
+    except ValueError:
+        print(f"watch: {name}={raw!r} is not a number; "
+              f"using the default {default}s", file=sys.stderr)
+        return float(default)
+
+
+TICK_ENVELOPE_SECONDS = _env_seconds("HARNESS_DRIVER_TICK_ENVELOPE", 1200)
 TICK_STARTED = time.monotonic()
 
 
@@ -55,14 +77,101 @@ class TickEnvelopeExceeded(RuntimeError):
     """A tick that ran past its envelope: reported, never silently healthy."""
 
 
+#: The least envelope a unit is admitted with. Below this, even one phase cannot
+#: prove its session, so an admitted unit would be spent without a delivery.
+TICK_UNIT_FLOOR_SECONDS = _env_seconds("HARNESS_DRIVER_TICK_UNIT_FLOOR", 120)
+
+#: The last named step marks of this tick: ``(step, elapsed)``, newest last.
+#: The envelope's error names the step *before* it and what that step spent, so
+#: the label can never again be the next comment's scan for a unit's execution.
+TICK_STEP_MARKS: list = []
+
+
+def tick_remaining():
+    """Seconds left in this tick's envelope; negative once it is spent."""
+    return TICK_ENVELOPE_SECONDS - (time.monotonic() - TICK_STARTED)
+
+
 def tick_envelope(step):
-    """Seconds into this tick, or a named refusal once the envelope is spent."""
+    """Seconds into this tick, or a named refusal once the envelope is spent.
+
+    Measured 2026-12-04 (#295 c.7412067857): the Vision canary tick failed as
+    ``step=claim-scan-7280850416 ran 1049s past the 1020s tick envelope``. The
+    scan step did not spend those seconds: the check sits at the top of the
+    claim loop, so everything the previous unit's execution spent was charged
+    to the next comment. The refusal now names the mark before it and that
+    mark's delta, which is the consumer the envelope actually caught.
+    """
     elapsed = time.monotonic() - TICK_STARTED
+    previous = TICK_STEP_MARKS[-1] if TICK_STEP_MARKS else None
+    spent = previous[1] if previous else 0.0
+    TICK_STEP_MARKS.append((str(step), round(elapsed, 1)))
+    del TICK_STEP_MARKS[:-32]
     if elapsed <= TICK_ENVELOPE_SECONDS:
         return elapsed
+    since = (f"; step {previous[0]!r} ended at {spent:.0f}s, so {elapsed - spent:.0f}s "
+             "was spent after it by the unit it admitted" if previous else "")
     raise TickEnvelopeExceeded(
         f"step={step} ran {elapsed:.0f}s past the {TICK_ENVELOPE_SECONDS:.0f}s tick "
-        "envelope; the tick is abandoned and the lock released")
+        f"envelope{since}; the tick is abandoned and the lock released")
+
+
+def tick_deferral(step, item, cost):
+    """The named deferral record for a unit the tick will not admit, or "".
+
+    One home for the admission decision: every path that runs a unit (claim,
+    launch, standing restart) asks here, so no path can start work the tick
+    cannot finish and later have that overrun read as a scan fault.
+    """
+    refusal = tick_admit(step, cost)
+    if not refusal:
+        return ""
+    checkpoint(f"deferred-{item}-tick-envelope.json",
+               {"dispatch": step, "item": item, "state": "deferred",
+                "detail": refusal,
+                "at": datetime.now(timezone.utc).isoformat()})
+    return refusal
+
+
+def unit_cost(mission):
+    """The seconds a unit will actually spend: every phase it runs.
+
+    Admission used to ask for one phase's budget (the #1001 cross-audit,
+    admission finding): the phase timeout bounds ONE phase, while
+    ``execute`` runs every phase the mission names plus its captures,
+    so a unit could be admitted with a fraction of its own total left
+    and the overrun was reported against the next step. The total is
+    computed from the phases the unit will actually run, priced at the
+    runner's own per-phase budgets (``PHASE_TIMEOUTS``), and never
+    less than the mission's declared per-phase bound -- a single phase
+    may legitimately spend its whole cap. The bound is NOT multiplied
+    across phases: it is a cap for one pathological phase, and pricing
+    it as every phase's cost (480 x 5 = 2400 against a 1200 envelope)
+    would make every multi-phase unit structurally inadmissible and
+    park the fleet on a worst case the observed-cost calibration in
+    ``run_burn`` already refutes. A mission naming no phases runs the
+    runner's default set.
+    """
+    phases = mission.get("phases") or PHASES
+    priced = sum(float(PHASE_TIMEOUTS.get(phase, DEFAULT_PHASE_TIMEOUT))
+                 for phase in phases)
+    return max(priced, float(mission.get("phase_timeout") or 0))
+
+
+def tick_admit(step, cost):
+    """Empty when a unit may be admitted now, else the reason it must wait.
+
+    The envelope is a deadline, not a tripwire: a unit admitted with less than
+    its own declared unit budget left can only overrun it, and the overrun is
+    then reported against whichever step happens to check next. Admission is
+    therefore checked *before* a claim executes, never after.
+    """
+    left = tick_remaining()
+    need = max(TICK_UNIT_FLOOR_SECONDS, float(cost or 0))
+    if left < need:
+        return (f"tick-envelope: {left:.0f}s left, {need:.0f}s needed for {step}; "
+                "the unit waits for the next tick rather than overrunning this one")
+    return ""
 
 
 CUTOVER = 7093801996
@@ -222,14 +331,46 @@ _ORIG_HTTP_CONDITIONAL = _http_get_conditional
 def issue_comment(message):
     """Post to the live queue, rolling over when that queue is comment-capped.
 
-    R6 (#295 c.7266405738): the census counted 3-4 comments per cycle across
-    #295/#844 for the same state, so an identical filing inside the hour is
-    that same state and is counted locally instead of posted.
+    GAP 2 (#995, census on #844: 57 exact-duplicate groups, 229 of 723
+    comments post-2026-12-03): the R6 suppression below is a one-hour
+    window over a capped local ledger, so the same filing re-emitted an
+    hour later, or after its record scrolled out of the ledger tail, or
+    from a restarted watch -- and landed as an exact duplicate. The
+    emission path now runs on the claim ledger instead (ruling
+    c.7450326897): insert-if-absent on the filing's semantic event key
+    (:func:`claim_filing`). A filing whose key already holds a terminal
+    (emitted) record with the same body returns that record and emits
+    NOTHING -- at any age; the same key with a changed body files once,
+    as an explicit supersede of the recorded comment; a filing still
+    inside its claim lease is likewise returned, so two overlapping
+    cycles cannot both post; an abandoned claim is recovered by
+    search-back, never by blind re-post. And when a different live owner
+    holds the emitter role, this process files nothing at all.
     """
-    if filed_recently(message):
+    if _emitter_blocked():
+        return {"suppressed": True, "reason": "not-emitter",
+                "record": _latest_role()}
+    disposition, latest = filing_disposition(message)
+    if disposition == "suppressed":
         record_suppressed_filing(message)
-        return {"suppressed": True}
+        return {"suppressed": True, "record": latest}
+    if disposition == "supersede":
+        prior_id = latest.get("comment_id")
+        _append_claim(message, "claimed", supersedes=prior_id)
+        response = post_queue_comment(
+            message + f"\n\nsupersedes: {prior_id}")
+        mark_filing_emitted(message,
+                            comment_id=(response or {}).get("id"),
+                            supersedes=prior_id)
+        record_filing(message)
+        _clear_comments_etag()
+        return response
+    record = claim_filing(message)
+    if record is not None:
+        record_suppressed_filing(message)
+        return {"suppressed": True, "record": record}
     response = post_queue_comment(message)
+    mark_filing_emitted(message, comment_id=(response or {}).get("id"))
     record_filing(message)
     _clear_comments_etag()
     return response
@@ -326,6 +467,265 @@ def record_suppressed_filing(message, *, now=None):
                 "at": _utc_stamp(now or datetime.now(timezone.utc))}) + chr(10))
     except OSError:
         pass
+
+
+#: How long a claimed-but-never-emitted filing holds its claim before a
+#: later cycle treats it as abandoned and recovers it (the poster died
+#: between claim and post).
+CLAIM_LEASE_SECONDS = 600
+
+#: The machine line a filing body carries its semantic event key in:
+#: ``harness-event: <dispatch_id>|<event_kind>``. The key -- not the body
+#: bytes -- is the emission's identity (GAP 2 amendment, ruling
+#: c.7450326897): the same event re-rendered with different bytes is the
+#: same filing, and search-back finds a landed post by this line.
+EVENT_KEY_PREFIX = "harness-event:"
+
+
+def event_key(message):
+    """The filing's semantic event key, or None when the body carries none."""
+    for line in str(message).splitlines():
+        stripped = line.strip()
+        if stripped.startswith(EVENT_KEY_PREFIX):
+            key = stripped[len(EVENT_KEY_PREFIX):].strip()
+            if key:
+                return key
+    return None
+
+
+def event_verdict(message):
+    """The verdict segment of the event line (``key`` is id|kind|verdict).
+
+    The ledger key is dispatch_id|event_kind; the verdict is a field of
+    the filing, not part of its identity -- the same event re-rendered
+    with a fresh timestamp is the same filing, while the same event with
+    a changed verdict is a correction (a supersede).
+    """
+    key = event_key(message)
+    if key and key.count("|") >= 2:
+        return key.split("|", 2)[2].strip() or None
+    return None
+
+
+def _filing_key(message):
+    """The claim key: the semantic event key's id|kind, else the body stamp."""
+    key = event_key(message)
+    if key:
+        parts = key.split("|")
+        return "|".join(parts[:2]) if len(parts) >= 2 else key
+    return _filing_stamp(message)
+
+
+def _filing_token(message):
+    """What 'the same filing' means for one key: verdict, else body stamp."""
+    return event_verdict(message) or _filing_stamp(message)
+
+
+def _claim_ledger_path():
+    return _filing_root() / "claims.jsonl"
+
+
+def _claim_records():
+    """Every claim-ledger record, oldest first (the ledger is append-only)."""
+    try:
+        lines = _claim_ledger_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    records = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and (record.get("key") or record.get("role")):
+            records.append(record)
+    return records
+
+
+def _append_record(record):
+    path = _claim_ledger_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + chr(10))
+    except OSError:
+        pass
+    return record
+
+
+def _append_claim(message, state, *, now=None, comment_id=None,
+                  supersedes=None):
+    record = {"key": _filing_key(message),
+              "body_sha": _filing_stamp(message),
+              "token": _filing_token(message),
+              "at": _utc_stamp(now or datetime.now(timezone.utc)),
+              "state": state}
+    if comment_id is not None:
+        record["comment_id"] = comment_id
+    if supersedes is not None:
+        record["supersedes"] = supersedes
+    return _append_record(record)
+
+
+def _latest_claim(key):
+    latest = None
+    for record in _claim_records():
+        if record.get("key") == key:
+            latest = record
+    return latest
+
+
+def _record_age(record, moment):
+    try:
+        at = datetime.fromisoformat(str(record.get("at")).replace("Z", "+00:00"))
+        return (moment - at).total_seconds()
+    except ValueError:
+        return 0
+
+
+_event_searcher = None
+
+
+def set_event_searcher(searcher):
+    """Wire the search-back used to recover a landed-but-unmarked post.
+
+    ``searcher(key, since_iso)`` returns the comment id of an already-filed
+    comment carrying the key's machine line, or None. The watch's wiring
+    binds the queue-backed default (:func:`_default_event_searcher`); tests
+    inject their own.
+    """
+    global _event_searcher
+    _event_searcher = searcher
+
+
+def _default_event_searcher(key, since_iso):
+    """Search the queue's recent comments for the key's machine line."""
+    try:
+        from scripts.windows_freebuff_runner import recent_queue_comments
+        comments = recent_queue_comments(since_iso)
+    except Exception:
+        return None
+    needle = f"{EVENT_KEY_PREFIX} {key}"
+    for comment in comments or []:
+        if needle in str((comment or {}).get("body") or ""):
+            return (comment or {}).get("id")
+    return None
+
+
+def claim_filing(message, *, now=None, searcher=None):
+    """Insert-if-absent on the claim ledger: the emission's one gate.
+
+    Returns the filing's existing record when its key already holds one
+    that binds, and the caller emits NOTHING:
+
+    * a terminal (``emitted``) record whose body stamp matches -- at any
+      age (a changed body under the same key is NOT this gate's call: it
+      is a supersede, ruled by :func:`filing_disposition`);
+    * a ``claimed`` record still inside its lease.
+
+    An abandoned claim (claimed, never emitted, older than the lease) is
+    recovered by SEARCH-BACK, never by re-posting blind: the searcher
+    looks for the key's machine line among the queue's filed comments,
+    and a hit completes the row as emitted with the found comment id and
+    is returned. Only when the search finds nothing -- or the filing
+    carries no event key to search for -- is the claim re-taken (None
+    returned) and the caller posts. The ledger is never rewritten and
+    never capped: the latest record per key governs, so a terminal record
+    cannot scroll out of a tail window the way the R6 ledger's could.
+    """
+    moment = now or datetime.now(timezone.utc)
+    key = _filing_key(message)
+    latest = _latest_claim(key)
+    if latest is not None:
+        if latest.get("state") == "emitted":
+            if latest.get("token") == _filing_token(message):
+                return latest
+            return None  # changed verdict: disposition rules it a supersede
+        if _record_age(latest, moment) < CLAIM_LEASE_SECONDS:
+            return latest
+        # Abandoned claim: recover by search-back before any re-post.
+        if event_key(message):
+            find = searcher or _event_searcher or _default_event_searcher
+            try:
+                found = find(key, str(latest.get("at") or ""))
+            except Exception:
+                found = None
+            if found is not None:
+                return _append_claim(message, "emitted", now=now,
+                                     comment_id=found)
+    _append_claim(message, "claimed", now=now)
+    return None
+
+
+def mark_filing_emitted(message, *, now=None, comment_id=None,
+                        supersedes=None):
+    """Mark a posted filing's claim terminal: it never emits again."""
+    return _append_claim(message, "emitted", now=now,
+                         comment_id=comment_id, supersedes=supersedes)
+
+
+def filing_disposition(message, *, now=None):
+    """How this filing stands: 'new', 'suppressed', or 'supersede'.
+
+    A filing whose key holds a terminal record with the SAME token (the
+    event's verdict, or the exact body for unkeyed filings) is
+    'suppressed'. The same key with a CHANGED token is a correction: it
+    files once, as an explicit supersede of the recorded comment, and the
+    new emission becomes the key's terminal record (history preserved --
+    the ledger is append-only). Anything else is 'new' and runs the
+    claim gate. Returns (disposition, latest_record_or_None).
+    """
+    latest = _latest_claim(_filing_key(message))
+    if latest is not None and latest.get("state") == "emitted":
+        if latest.get("token") == _filing_token(message):
+            return "suppressed", latest
+        return "supersede", latest
+    return "new", latest
+
+
+#: How long an emitter role row binds before another emitter may take it.
+EMITTER_ROLE_LEASE_SECONDS = 900
+
+#: This process's emitter identity, set by the wiring at startup. When
+#: unset, the single-emitter check is unenforced (the mechanism ships;
+#: the laptop wiring arms it).
+EMITTER_OWNER = None
+
+
+def _latest_role():
+    latest = None
+    for record in _claim_records():
+        if record.get("role") == "emitter":
+            latest = record
+    return latest
+
+
+def claim_emitter_role(owner, *, now=None):
+    """Take or refresh the emitter role row; False when another holds it.
+
+    Single-emitter, reduced form (ruling c.7450326897): the role is a row
+    in the same claim ledger. A different owner whose row is still inside
+    its lease refuses the claim; an expired row, or the owner's own row,
+    is refreshed by appending a new one.
+    """
+    moment = now or datetime.now(timezone.utc)
+    latest = _latest_role()
+    if (latest is not None and latest.get("owner") != owner
+            and _record_age(latest, moment) < EMITTER_ROLE_LEASE_SECONDS):
+        return False
+    _append_record({"role": "emitter", "owner": owner,
+                    "at": _utc_stamp(moment)})
+    return True
+
+
+def _emitter_blocked(*, now=None):
+    """True when a different live owner holds the emitter role."""
+    if not EMITTER_OWNER:
+        return False
+    moment = now or datetime.now(timezone.utc)
+    latest = _latest_role()
+    return bool(latest is not None and latest.get("owner") != EMITTER_OWNER
+                and _record_age(latest, moment) < EMITTER_ROLE_LEASE_SECONDS)
 
 
 def owner(comment):
@@ -631,6 +1031,7 @@ def local_control_state():
             "paused": False,
             "cancelled_lanes": (),
             "retired_dispatches": (),
+            "retirement_transcripts": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -645,6 +1046,7 @@ def local_control_state():
             "paused": True,
             "cancelled_lanes": (),
             "retired_dispatches": (),
+            "retirement_transcripts": (),
             "continuous_burndown": False,
             "watched_lanes": (THREAD,),
             "antigravity_calibrated": False,
@@ -658,6 +1060,9 @@ def local_control_state():
     retired = data.get("retired_dispatches") or ()
     if not isinstance(retired, (list, tuple)):
         retired = ()
+    transcripts = data.get("retirement_transcripts") or ()
+    if not isinstance(transcripts, (list, tuple)):
+        transcripts = ()
     watched = data.get("watched_lanes") or (THREAD,)
     if not isinstance(watched, (list, tuple)):
         watched = (THREAD,)
@@ -667,6 +1072,14 @@ def local_control_state():
         "cancelled_lanes": tuple(str(lane) for lane in lanes),
         "retired_dispatches": tuple(str(name).strip() for name in retired
                                     if str(name).strip()),
+        # A8: the provenance the transcription writer wrote in the same act. The
+        # skip reads the list above; this names the ruling behind it for filings.
+        # The #1001 cross-audit called this field dead (at 9da2c25f); at this
+        # head the ctl->watch mirror test consumes it as the record's proof,
+        # so it stays -- the ctl's record is the transcripts' one home and
+        # this state is its read surface, not a second home.
+        "retirement_transcripts": tuple(item for item in transcripts
+                                        if isinstance(item, dict)),
         "continuous_burndown": bool(data.get("continuous_burndown", True)),
         "watched_lanes": tuple(str(lane) for lane in watched),
         "antigravity_calibrated": bool(data.get("antigravity_calibrated", False)),
@@ -2151,6 +2564,41 @@ def clear_duty_hold(state_dir, item):
 
 SENSOR_HOLD_PREFIX = "ui-unreadable:"
 
+#: One sensor hold is re-probed at most this often. Measured 2026-12-05: the
+#: release ran on every tick, so a hold whose reading had not changed launched a
+#: phase child - a desktop capture plus OCR - on every poll, and each probe's
+#: record was named to the second, so the second probe of a tick overwrote the
+#: first verdict. The same call also runs twice in one tick (the marker path and
+#: the store-only refusal path), which doubled that cost. A recorded verdict now
+#: stands for this window: the hold is still released from a fresh probe that
+#: actually reads, never from a stale one, and a transient read cannot flip the
+#: hold off only to re-arm it on the next tick.
+HOLD_PROBE_INTERVAL_SECONDS = 60.0
+
+
+def _last_hold_probe_at(state_dir, item):
+    """The newest recorded probe's instant for this item, or ``None``.
+
+    Parsed with the exact stamp shape ``_utc_stamp`` writes, because the oldest
+    supported interpreter is 3.9 and ``fromisoformat`` does not read a trailing
+    ``Z`` there. An unreadable record is not a probe: it yields ``None`` and the
+    next call probes normally.
+    """
+    newest = None
+    try:
+        paths = list(Path(state_dir).glob(f"hold-probe-{item}-*.json"))
+    except OSError:
+        return None
+    for path in paths:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            at = datetime.strptime(str(record.get("at") or ""),
+                                   "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (OSError, ValueError, TypeError):
+            continue
+        newest = at if newest is None or at > newest else newest
+    return newest
+
 
 def _record_hold_probe(state_dir, item, check, reading, detail):
     """Keep every probe's verdict on disk: a release without a recorded probe
@@ -2188,6 +2636,13 @@ def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
     if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
         return False
     check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    last = _last_hold_probe_at(state_dir, item)
+    if last is not None \
+            and (datetime.now(timezone.utc) - last).total_seconds() < HOLD_PROBE_INTERVAL_SECONDS:
+        # A probe already ran inside the stability window - including the other
+        # call site in this same tick - and its recorded verdict stands. Nothing
+        # is launched here, and nothing is released from the older reading.
+        return False
     out = Path(state_dir) / item
     # The phase child's evidence dir is <item>/<phase>; the probe writes its
     # verdict there (measured 22:20:40Z: reading <item>/surface.json found
@@ -2527,20 +2982,12 @@ def clear_lane_holds(state_dir, lane):
 def session_registry_path():
     """Where this host records each lane's current session of record.
 
-    With a pinned runtime home this is that home's parent. Without one the
-    watch runs from a checkout, where ``runtime_root().parent`` is the
-    repository's parent directory and the registry silently read as empty
-    (measured 2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``
-    while the installed registry held three lanes). The installed watch home is
-    stable from every process, and the environment override still wins.
+    Delegated to ``driver_core.session_registry`` (K6b, gate c.7463072615): the
+    runtime copy is authoritative, and the watch must not fall back to the
+    watch-root mirror from ``DEFAULT_CONTROL_PATH`` when no home is pinned - that
+    fallback is what made an unpinned process read a lossy, stale registry.
     """
-    override = os.environ.get("HARNESS_SESSION_REGISTRY")
-    if override:
-        return Path(override)
-    pinned = os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT", "").strip()
-    if pinned:
-        return Path(pinned).parent / "session-registry.json"
-    return DEFAULT_CONTROL_PATH.parent / "session-registry.json"
+    return session_registry.registry_path()
 
 
 def session_of_record(lane):
@@ -2917,6 +3364,13 @@ def claim_settled(known, item):
         # A retry is armed only for a proven no-input attempt: the receipt
         # exists, the delivery does not.
         return False
+    if f"deferred-{item}-tick-envelope.json" in names:
+        # A tick-envelope deferral is a wait, not a discharge: the item
+        # stays claimable for the next tick. The marker's only job is to
+        # make that decision explicit here -- before this branch it was
+        # written into `known` by two paths and read by none (the #1001
+        # cross-audit, inert-guard finding).
+        return False
     if f"claim-{item}.json" in names:
         return True
     return False
@@ -3093,8 +3547,8 @@ def launch_duty_revoked(comments, dispatch_id, *, filed_at="", duty_id=None):
     return False
 
 
-def dispatch_retired(parsed, retired):
-    """Is this dispatch named in the operator's retired list?
+def retired_name(parsed, retired):
+    """The control-file record that retires this dispatch, or "".
 
     A retirement is filed on the ledger (#295); the claim path reads the dispatch
     issue (#844). Measured 2026-12-03: #7270028906 was retired as superseded at
@@ -3102,16 +3556,27 @@ def dispatch_retired(parsed, retired):
     hour - its live lease then held R4 against the pin carrying the cure, so the
     cure could not be pinned at all. The control surface names the retirement
     where the claim path reads it: by dispatch id or by comment id.
+
+    The matched record is returned, not just a verdict, because the skip is
+    evidence: a filing that says "the operator retired this" without naming the
+    record it read cannot show which retirement it honored (A8).
     """
-    names = {str(name).strip().casefold() for name in retired or () if str(name).strip()}
+    names = {str(name).strip().casefold(): str(name).strip()
+             for name in retired or () if str(name).strip()}
     if not names:
-        return False
+        return ""
     for key in (parsed.get("dispatch_id"), parsed.get("comment_id")):
         if key is None:
             continue
-        if str(key).strip().casefold() in names:
-            return True
-    return False
+        matched = names.get(str(key).strip().casefold())
+        if matched:
+            return matched
+    return ""
+
+
+def dispatch_retired(parsed, retired):
+    """Is this dispatch named in the operator's retired list?"""
+    return bool(retired_name(parsed, retired))
 
 
 def launch_duty(comment, now=None):
@@ -3240,6 +3705,19 @@ def _claim_launch(parsed, known, state_dir):
             f"Vision watch #{cid} / launch `{project}` parked: "
             f"lease-not-live-at-run-start - the claim lapsed before the run "
             f"started. No input was sent.")
+        try:
+            if lease is not None:
+                lease.release(item, state="expired")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            pass
+        return True
+    admission = tick_deferral(f"launch:{item}", item, unit_cost(mission))
+    if admission:
+        if isinstance(known, set):
+            known.add(f"deferred-{item}-tick-envelope.json")
+        issue_comment(
+            f"Vision watch #{cid} / launch `{project}` deferred: {admission}. "
+            "No input was sent; the lane's launch waits for the next tick.")
         try:
             if lease is not None:
                 lease.release(item, state="expired")
@@ -3660,6 +4138,49 @@ def _standing_lane_still(lane, comments=(), *, idle_minutes=30, cooldown_minutes
     return True
 
 
+def pin_of_record():
+    """The executing home's verified pin: the one stamp every mission carries.
+
+    Item 13 / A11 / A16 / #961: the runner gates every execution on the
+    mission's stamp against its own home, so every path that hands ``execute``
+    a mission must stamp it here. One reader (``claim_receipt.pin_of``) and one
+    home (``runtime_root``) - a second pin source is exactly the defect A11
+    cured on the claim path and #961 names as an obligation on every admitted
+    path. An unreadable home yields an unverified record, never a fabricated
+    stamp, so fail-closed is preserved at the runner.
+    """
+    return claim_receipt.pin_of(runtime_root())
+
+
+def standing_restart_mission(lane, dispatch, item):
+    """A standing-restart mission, stamped at construction with the pin of record.
+
+    A16 (#295 c.7428667178, measured live 2026-12-05T22:59:12Z on
+    ``liveness-20261205-225849-0d7e2f37``): the standing path files no dispatch
+    and takes no claim receipt, so nothing stamped a pin and the runner parked
+    every restart of a stopped lane on ``claim-receipt-unstamped``. The restart
+    path is the fleet's self-healing leg, so that fence held it closed on every
+    lane, every cycle - correctly fail-closed, but with nothing to close on.
+
+    The stamp is the executing home's own verified pin: ``claim_receipt.pin_of``
+    over ``runtime_root()``. That is the same single home and the same reader
+    A11's claim path stamps from, and no second pin source is read or created.
+    Fail-closed is preserved: an unreadable or unverified home yields that
+    unverified record, which the runner refuses by name exactly as it refused an
+    absent stamp - nothing is invented to make a refusable restart pass.
+    """
+    return {
+        "thread": lane,
+        "dispatch": dispatch,
+        "standing": True,
+        "skip_pre_ack": True,
+        "phase_timeout": dynamic_phase_timeout(item),
+        # A16: claim path and standing path read one pin home, so a restart is
+        # admitted on the bytes it will execute rather than parked for silence.
+        "pin": pin_of_record(),
+    }
+
+
 def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=None,
                                     idle_minutes=30, cooldown_minutes=20):
     """Standing Rule 7183684276: autonomous in-place restart when continuous burndown is still."""
@@ -3703,18 +4224,17 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         deferred = False
         try:
             out.mkdir(parents=True, exist_ok=True)
-            mission = {
-                "thread": lane,
-                "dispatch": "standing-7183684276",
-                "standing": True,
-                "skip_pre_ack": True,
-                "phase_timeout": dynamic_phase_timeout(item),
-            }
-            digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
-            outcome = {}
-            made = execute(out, item, mission, digest, (), outcome=outcome)
-            status = outcome.get("state") or ("parked" if made else "verified running")
-            deferred = status.startswith("deferred")
+            mission = standing_restart_mission(lane, "standing-7183684276", item)
+            refusal = tick_deferral(f"standing:{item}", item, unit_cost(mission))
+            if refusal:
+                status = f"deferred: {refusal}"
+                deferred = True
+            else:
+                digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
+                outcome = {}
+                made = execute(out, item, mission, digest, (), outcome=outcome)
+                status = outcome.get("state") or ("parked" if made else "verified running")
+                deferred = status.startswith("deferred")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": "standing-7183684276", "thread": lane, "state": str(error)})
             issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
@@ -3830,13 +4350,17 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         out = state_dir / item
         try:
             out.mkdir(parents=True, exist_ok=True)
-            mission = {"thread": lane, "dispatch": "standing-liveness",
-                       "standing": True, "skip_pre_ack": True,
-                       "phase_timeout": dynamic_phase_timeout(item)}
-            digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
-            outcome = {}
-            made = execute(out, item, mission, digest, (), outcome=outcome)
-            status = outcome.get("state") or ("parked" if made else "verified running")
+            mission = standing_restart_mission(lane, "standing-liveness", item)
+            refusal = tick_deferral(f"standing:{item}", item, unit_cost(mission))
+            if refusal:
+                # The tick cannot finish this restart: wait for the next one
+                # rather than starting work the envelope will abandon.
+                status = f"deferred: {refusal}"
+            else:
+                digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
+                outcome = {}
+                made = execute(out, item, mission, digest, (), outcome=outcome)
+                status = outcome.get("state") or ("parked" if made else "verified running")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json",
                        {"dispatch": "standing-liveness", "thread": lane, "state": str(error)})
@@ -3913,6 +4437,14 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
         # R8: a scan that stops advancing inside this loop is the wedge the log
         # showed as 23 silent skips; the envelope names it instead.
         tick_envelope(f"claim-scan-{comment.get('id')}")
+        if tick_remaining() <= TICK_UNIT_FLOOR_SECONDS:
+            # Claim-path performance (c.7412067857): the envelope is spent, so
+            # the scan stops cleanly here instead of raising on the next
+            # comment. Anything left is still unclaimed for the next tick - the
+            # queue advances, and the tick is not counted a failure.
+            heartbeat(known, "the tick envelope is spent; remaining duties wait "
+                      "for the next tick", current_evidence())
+            return "deferred"
         parsed = parse_dynamic_dispatch(comment, now=now)
         if not parsed:
             body = _comment_body(comment)
@@ -3941,12 +4473,17 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
             # still treated Lane 1 restarts as claimable.
             skipped_verdict(known, parsed, "the operator cancelled this lane at the control surface")
             continue
-        if parsed["kind"] == "launch-duty" and dispatch_retired(parsed, retired):
+        retired_record = retired_name(parsed, retired)
+        if parsed["kind"] == "launch-duty" and retired_record:
             # A retirement is a state change wherever it is filed: it ends the
             # hold as well as the duty, in this same cycle, so a retired dispatch
-            # cannot keep a lease against the pin.
+            # cannot keep a lease against the pin. A8: the filing names the
+            # control-file record the skip read.
             clear_duty_hold(state_dir, f"dyn-{cid}-{parsed['thread']}")
-            skipped_verdict(known, parsed, "the operator retired this dispatch at the control surface")
+            skipped_verdict(
+                known, parsed,
+                "the operator retired this dispatch at the control surface "
+                f"(record `{retired_record}`)")
             continue
         if parsed["kind"] == "launch-duty" and launch_duty_revoked(
                 comments, parsed.get("dispatch_id") or "",
@@ -4278,6 +4815,19 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                     known.add(f"rearm-{item}.json")
                     known.discard(claim)
             else:
+                # Claim-path performance (c.7412067857): admission before the
+                # run, so a unit admitted with less than its own phase budget
+                # left cannot overrun the tick and have the next comment's scan
+                # blamed for it. A deferral keeps the duty claimable.
+                refusal = tick_deferral(f"claim:{item}", item, unit_cost(mission))
+                if refusal:
+                    store_outcome(lease, item, "deferred", cid=cid, thread=thread,
+                                  detail=refusal)
+                    record_duty_deferral(state_dir, item, cid, thread, refusal)
+                    if isinstance(known, set):
+                        known.add(f"deferred-{item}-tick-envelope.json")
+                    heartbeat(known, f"deferred #{cid}: {refusal}", current_evidence())
+                    return "deferred"
                 outcome = {}
                 execute_started_at = datetime.now(timezone.utc)
                 made = execute(out, item, mission, parsed["digest"], (), outcome=outcome)
@@ -4606,14 +5156,31 @@ def run_burn(receipts, known, cancelled=(), retired=()):
         out = state_dir / item
         try:
             out.mkdir(parents=True)
-            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True}
+            # #961: an admitted burn mission carries the same pin as every other
+            # path, or the runner refuses it as unstamped before any input.
+            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True,
+                       "pin": pin_of_record()}
             if dispatch_id == CENSUS:
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
+            refusal = tick_deferral(f"burn:{item}", item, unit_cost(mission))
+            if refusal:
+                # The envelope gate asks here too (the #1001 cross-audit,
+                # envelope finding): this path ran a unit without asking,
+                # so a unit could start work the tick could not finish. A
+                # deferral discharges the lease as deferred -- the outcome
+                # the claim path records for the same refusal -- and sends
+                # no input.
+                store_outcome(lease, item, "deferred", cid=dispatch_id,
+                              thread=thread, detail=refusal)
+                if isinstance(known, set):
+                    known.add(f"deferred-{item}-tick-envelope.json")
+                issue_comment(
+                    f"Vision watch #{dispatch_id} / `{thread}` deferred: "
+                    f"{refusal}. No input was sent; the burn unit waits "
+                    "for the next tick.")
+                return
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
-            store_outcome(lease, item,
-                          "delivered" if status == "verified running" else "failed",
-                          cid=dispatch_id, thread=thread, detail=status)
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
@@ -4621,6 +5188,16 @@ def run_burn(receipts, known, cancelled=(), retired=()):
         except (OSError, RuntimeError) as error:
             status = "parked after claim"
             issue_comment(f"Vision watch #{dispatch_id} / `{thread}` {status}. {error}")
+        # Every outcome discharges the lease, including the two raise paths. An
+        # attempt that ran the driver and then raised is still an attempt: the
+        # earlier shape discharged only on the non-raising branch, so an
+        # interlock or a parked claim left the lease held until its TTL and
+        # never reached ``failed_attempt`` - the count that makes the designed
+        # cap real (A5). ``failed`` is the same class the other path gives a
+        # status that is neither a delivery nor a hold.
+        store_outcome(lease, item,
+                      "delivered" if status == "verified running" else "failed",
+                      cid=dispatch_id, thread=thread, detail=status)
         checkpoint(f"result-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": status})
         return
     heartbeat(known, "no unclaimed burn rows; parked rows stay isolated", current_evidence())
@@ -4896,12 +5473,28 @@ def run_restoration(receipts, known):
         if not desktop_idle():
             heartbeat(known, "waiting for owner desktop idle before restoration", current_evidence())
             return True
+        # The envelope gate asks here too, BEFORE the claim is spent (the
+        # #1001 cross-audit, envelope finding): this path claimed and ran
+        # a unit without asking, so a unit could start work the tick
+        # could not finish. Priced on the default phase set at the item's
+        # per-phase bound -- conservative, since the mission's own phase
+        # assignment happens below; a deferral is a wait, never a wrong
+        # admission.
+        refusal = tick_deferral(
+            f"restore:{item}", item,
+            unit_cost({"phases": (), "phase_timeout": dynamic_phase_timeout(item)}))
+        if refusal:
+            heartbeat(known, f"restoration deferred: {refusal}", current_evidence())
+            return True
         digest = hashlib.sha256(receipts[dispatch_id]["body"].encode()).hexdigest()
         checkpoint(f"claim-{item}.json", {"dispatch": dispatch_id, "thread": thread, "sha256": digest})
         output = state_dir / item
         try:
             output.mkdir(parents=True)
-            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True}
+            # #961: the restoration path is admitted exactly like every other,
+            # so it carries the same pin of record.
+            mission = {"thread": thread, "dispatch": dispatch_id, "standing": True,
+                       "pin": pin_of_record()}
             mission["phase_timeout"] = dynamic_phase_timeout(item)
             if item.endswith(("-last-work-identity-cure", "-ocr-glyph-prefix-cure",
                               "-vision-transcript-crop-cure", "-mission-draft-identity-cure")):

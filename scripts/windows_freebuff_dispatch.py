@@ -16,7 +16,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from driver_core import osal, transport
+from driver_core import osal, session_registry, transport
 from driver_core.actions import MUTATING, Action, Vocabulary
 from driver_core.audit import AuditLog
 from driver_core.config import Settings
@@ -141,17 +141,12 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
 def session_registry_path():
     """Where this host records each lane's current session of record.
 
-    The watch resolves the same file from its pinned runtime home; a dispatch
-    runs from the driver checkout, where ``runtime_root().parent`` is the
-    repository's parent directory - the registry then read as absent (measured
-    2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``). The
-    installed home is stable from both, and the environment override is kept so
-    a test or a second install can address its own registry.
+    Delegated to ``driver_core.session_registry`` so the dispatch and the watch
+    resolve one file (K6b, gate c.7463072615). The dispatch used to resolve the
+    watch-root copy unconditionally while a pinned watch wrote the runtime copy,
+    which split five lanes into three plus two nulled dispatch pointers.
     """
-    override = os.environ.get("HARNESS_SESSION_REGISTRY", "").strip()
-    if override:
-        return Path(override)
-    return Path.home() / ".harness" / "driver-watch" / "session-registry.json"
+    return session_registry.registry_path()
 
 
 def recorded_session_uuid(lane):
@@ -236,6 +231,7 @@ SESSIONS = _sessions()
 # is not in the same frame is refused rather than guessed.
 PROJECT_OF = _project_of()
 PROJECT_HEADINGS = ("GitHub", "harness CLOUD", "Harness", "SCMessenger",
+                    "SCMessenger CLOUD",
                     "DriverUnificationVerification",
                     "Kalshi-Trader", "BigEnergyCo CLOUD", "BigEnergyCo",
                     "Agensi Skills Local", "agensi-skills", "civicscope(cloud)")
@@ -940,6 +936,210 @@ def composer_card_edge(frame):
     return measured if measured is not None else COMPOSER_CARD_RIGHT
 
 
+#: The shortest card interior, in rows, that is treated as a composer card.
+#: The live card is 139 px tall (963-1102); a run of white shorter than this is
+#: a toolbar, a toast or a pane, not the composer, and is not an anchor.
+CARD_MIN_HEIGHT = 40
+#: The shortest white run that can be the card's own width, in pixels.
+CARD_MIN_WIDTH = 200
+#: Rows at or below this luma carry the app's own furniture (labels, chips,
+#: controls). Measured 2026-12-04 on the live 1808x1136 frame: the card's
+#: placeholder is drawn light, while the "Build Plan Mission Skills" row and
+#: the model chip are dark - which is what separates the input's text row from
+#: the furniture beneath it.
+CARD_FURNITURE_INK = 120
+#: Ink blocks closer together than this many rows are one furniture row: the
+#: toolbar labels and the control row sit 34 rows apart on the calibrated
+#: layout, and the input's text row does not.
+CARD_FURNITURE_GAP = 45
+#: The top of the composer's own furniture row - the toolbar labels and the
+#: control row - as a fraction of the frame's height. Measured at 0.902-0.911
+#: on the 1800x1131 captures ("Mission Skills" at 1020-1030, chip at 1064-1078)
+#: and 0.905 on the 1920x1140 window. 0.89 keeps the input band above that row:
+#: a band that ran down to the chip read the toolbar's own "Skills" as composer
+#: text (measured 2026-11-30).
+CARD_FURNITURE_RATIO = 0.89
+#: Padding for a card-interior band: it keeps the card's own 1 px border out of
+#: the crop at every edge, and stops the read before the furniture row.
+CARD_INTERIOR_PAD = (10, 6, 10, 6)
+
+
+def composer_card_rect(frame, *, card_right=None, fraction=CARD_ROW_FRACTION,
+                      scan=CARD_TOP_SCAN_ROWS):
+    """The composer card's own interior rectangle, measured on this frame.
+
+    The composer is a bordered card whose interior is near-white while the page
+    behind it - and the client's Sponsored card drawn on that page directly
+    above - is tinted. This walks that distinction in pixels, so the input has
+    an anchor on a frame where no text anchor exists: an empty composer paints
+    no warm control disc, and its placeholder line and model chip are exactly
+    what OCR misses when the window is not the calibrated size. Every anchor
+    the read owned before this one was text or warm furniture, so the surface
+    the driver is most often told to deliver into - an empty composer - was the
+    one surface with no anchor at all (A14: ``input-unlocated`` on the live
+    probe reads, #844).
+
+    A rectangle is returned only when both ends were measured on this frame:
+    rows of card-white that run to the top of the scan are not a card the read
+    can prove sits below the ad slot, so the answer is ``None`` and the caller
+    refuses by name. That is the whole point of measuring here - a band inside
+    a measured card cannot include the ad slot, while a stored rectangle can.
+    """
+    try:
+        width, height = frame.size
+        rgb = frame.convert("RGB")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(width, int) or not isinstance(height, int):
+        return None
+    if width < 1 or height < 1:
+        return None
+
+    # The card is searched across the whole frame. Measured 2026-12-04 on the
+    # live 1808x1136 window: the composer sits at y 585-729 - mid-window, above
+    # the transcript area - so a scan anchored on the frame's own bottom, or on
+    # the calibrated right edge, cannot see the one card the app has drawn, and
+    # every delivery on that layout refused as ``input-unlocated``.
+    try:
+        # A pixel counts only if each channel reaches the measured card range.
+        # Pillow builds the mask and the regex scans each row in native code.
+        limits = (254, 240, 238)
+        lookup = [255 if value >= limit else 0 for limit in limits for value in range(256)]
+        mask = rgb.point(lookup).convert("L").tobytes()
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not isinstance(mask, bytes) or len(mask) != width * height:
+        return None
+    card_run = re.compile(rb"\xff{%d,}" % CARD_MIN_WIDTH)
+
+    def widest_run(y):
+        matches = card_run.finditer(mask[y * width:(y + 1) * width])
+        largest = max(matches, key=lambda hit: hit.end() - hit.start(), default=None)
+        if largest is None:
+            return None
+        return largest.start(), largest.end() - largest.start()
+
+    blocks = []
+    start_row = None
+    runs = {}
+    for y in range(height):
+        run = widest_run(y)
+        if run is not None:
+            if start_row is None:
+                start_row = y
+            runs[y] = run
+            continue
+        if start_row is not None:
+            blocks.append((start_row, y - 1))
+            start_row = None
+    if start_row is not None:
+        blocks.append((start_row, height - 1))
+    best = None
+    for top, bottom in blocks:
+        if top == 0 or bottom == height - 1 or bottom - top + 1 < CARD_MIN_HEIGHT:
+            continue
+        inset = (bottom - top) // 4
+        central = (runs[y] for y in range(top + inset, bottom - inset + 1))
+        bounded = (run for run in central if run[0] > 0 and run[0] + run[1] < width - 40)
+        sides = max(bounded, key=lambda run: run[1], default=None)
+        if sides is not None and (best is None or bottom - top > best[1] - best[0]):
+            best = (top, bottom, sides)
+    if best is None:
+        return None
+    top, bottom, (run_left, run_width) = best
+    return (max(0, run_left), top, min(width, run_left + run_width), bottom)
+
+
+def card_ink_rows(frame, rect, *, ink=CARD_FURNITURE_INK):
+    """The card's own rows that carry dark furniture, top to bottom.
+
+    Measured 2026-12-04 on the live frame: the card's placeholder is drawn
+    light, and the "Build Plan Mission Skills" row and the model chip are dark.
+    That is the difference between the input's own text row and the furniture
+    under it, and it is measured on the frame rather than assumed from a
+    fraction of the card's height.
+    """
+    left, top, right, bottom = rect
+    try:
+        crop = frame.crop(rect).convert("L")
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if crop.size != (right - left, bottom - top):
+        return None
+    width = crop.size[0]
+    margin = max(4, width // 12)
+    rows = []
+    pixels = crop.load()
+    for y in range(crop.size[1]):
+        dark = 0
+        for x in range(margin, max(margin + 1, width - margin)):
+            if pixels[x, y] <= ink:
+                dark += 1
+        if dark >= 3:
+            rows.append(top + y)
+    return rows
+
+
+def card_furniture_top(frame, rect, *, gap=CARD_FURNITURE_GAP):
+    """The top of the card's own furniture, measured inside the card.
+
+    The band must stop above the toolbar and the control row, or their labels
+    read as a draft (measured 2026-11-30: "Skills" filed an empty composer as
+    occupied). Blocks closer together than ``gap`` rows are one furniture row -
+    the toolbar and the control row sit 34 rows apart on the calibrated layout -
+    while the input's text row is separated from them by more than that.
+    """
+    rows = card_ink_rows(frame, rect)
+    if not rows:
+        return None
+    blocks = []
+    start = previous = rows[0]
+    for y in rows[1:]:
+        if y - previous > 8:
+            blocks.append((start, previous))
+            start = y
+        previous = y
+    blocks.append((start, previous))
+    top = blocks[-1][0]
+    for block in reversed(blocks[:-1]):
+        if top - block[1] <= gap:
+            top = block[0]
+            continue
+        break
+    return top
+
+
+def card_interior_band(rect, size, *, card_right=None, furniture_top=None,
+                       ratio=CARD_FURNITURE_RATIO, pad=CARD_INTERIOR_PAD):
+    """The input's own band inside the composer card's measured interior.
+
+    The text area is the top of the card: it starts below the card's border and
+    stops above the furniture row, so the toolbar's labels are never read as a
+    draft. ``rect`` is a rectangle this frame measured (``composer_card_rect``),
+    never a stored constant - a band derived from one layout is exactly what
+    sampled the Sponsored card (R1, #295 c.7265897201).
+    """
+    left, top, right, bottom = rect
+    width, height = size
+    # The card's own measured right edge is the clip: the calibrated constant
+    # belongs to a layout where the card ends at 1265, and the live 2026-12-04
+    # frame draws it at 1550, so clipping there would cut the input in half.
+    edge = card_right if isinstance(card_right, int) else right
+    if furniture_top is None:
+        return None
+    try:
+        furniture = int(furniture_top)
+    except (TypeError, ValueError):
+        return None
+    band_left = max(0, left + pad[0])
+    band_top = max(0, top + pad[1])
+    band_right = min(width, edge, right - pad[2])
+    band_bottom = min(bottom, furniture) - pad[3]
+    if band_right - band_left < 40 or band_bottom - band_top < 8:
+        return None
+    return (band_left, band_top, band_right, band_bottom)
+
+
 def ocr_scale(width, scale=2, max_width=OCR_MAX_WIDTH):
     """The upscale that fits the OCR engine's own limit.
 
@@ -1382,6 +1582,11 @@ def restart_composer_action(route, standing):
     if route == "staged":
         return "send-as-is"
     if route == "foreign":
+        # The prepare path keeps the preserve contract (its tests and the
+        # restart verdict are pinned to it). The amended ruling
+        # c.7323245569 - relay, clear, then send - is applied on the standing
+        # delivery surface, where a draft used to end the whole duty
+        # (``surface_preflight(clear_foreign=True)``).
         return "preserve"
     return "refuse"
 
@@ -2870,8 +3075,11 @@ class Dispatch:
         reads as a heading is the section, never the session.
         """
         found, heading = [], None
+        has_exact_heading = any(cls.heading_name(row["text"]) == project for row in rows)
         for row in rows:
-            if cls.project_of_row(rows, row) != project:
+            row_project = cls.project_of_row(rows, row)
+            if row_project != project and (
+                    has_exact_heading or not cls._in_project(row_project, project)):
                 continue
             if not cls.row_matches(row["text"], label):
                 continue
@@ -3156,7 +3364,7 @@ class Dispatch:
         exacts = [candidate for candidate in rows
                   if (self.exact_session_title(candidate["text"], self.session_name)
                       or self.clipped_row(candidate["text"], self.session_name))
-                  and self.project_of_row(rows, candidate) == self.project]
+                  and self._in_project(self.project_of_row(rows, candidate), self.project)]
         # Keep the census that decided this proof: a parked deliver phase
         # leaves no audit file, so the receipt's detail is the only channel
         # (measured 2026-12-02 10:56:14Z, dispatch 7270029324, which parked
@@ -3927,6 +4135,11 @@ class Dispatch:
         return found
 
     @staticmethod
+    def _in_project(heading, project):
+        """Is this row's heading this lane's project, or its CLOUD/LOCAL twin?"""
+        return heading == project or Dispatch._same_project_family(heading, project)
+
+    @staticmethod
     def _same_project_family(heading, project):
         """The app keeps a CLOUD and a LOCAL of one project under two headings.
 
@@ -4449,8 +4662,11 @@ class Dispatch:
                               reason="several visible rows match this lane; not guessing",
                               rows=[row["text"] for row in found][:6])
             return False
-        heading = next((row for row in rows
-                        if self.heading_name(row["text"]) == self.project), None)
+        exact = [row for row in rows if self.heading_name(row["text"]) == self.project]
+        family = [row for row in rows if self._in_project(self.heading_name(row["text"]),
+                                                           self.project)]
+        headings = exact or family
+        heading = headings[0] if len(headings) == 1 else None
         if heading is None:
             return None
         # The lane's project is on screen but collapsed: open it once, re-census,
@@ -4993,7 +5209,13 @@ class Dispatch:
             edge = message_column_right(frame)
         except (AttributeError, TypeError, ValueError):
             edge = right
-        return (left, top, min(right, edge), bottom)
+        # The search runs from the top of the message column, not from the
+        # calibrated 0.74 of its height. Measured 2026-12-04 on the live
+        # 1808x1136 frame: the composer sits at y 585-729 with its placeholder
+        # plainly drawn, while the calibrated band started at 841 and read the
+        # sidebar's own rows - so the placeholder was never seen and the read
+        # fell all the way through to ``input-unlocated``.
+        return (left, 0, min(right, edge), bottom)
 
     def prompt_hit(self, frame, step="composer-prompt-band"):
         """The composer's own prompt line, or None unless it is exactly one hit.
@@ -5021,9 +5243,16 @@ class Dispatch:
                 if any(label in self._norm(line.get("text")) for label in labels)]
         self.audit.append("extraction", step_id=step, band=list(band),
                           lines=len(lines), hits=[line["text"][:60] for line in hits][:4])
-        if len(hits) != 1:
+        if not hits:
             return None
-        return hits[0]
+        rect = composer_card_rect(frame)
+        if rect is None:
+            return None
+        left, top, right, bottom = rect
+        in_card = [hit for hit in hits if hit.get("box")
+                   and left <= hit["box"][0] < hit["box"][2] <= right
+                   and top <= hit["box"][1] < hit["box"][3] <= bottom]
+        return in_card[0] if len(in_card) == 1 else None
 
     def control_running(self, frame):
         """Whether the composer's control paints the running turn.
@@ -5085,6 +5314,13 @@ class Dispatch:
         except OSError:
             pass
 
+    def _input_located(self, band, source, attributed, card_top):
+        """Record and return one located input band."""
+        self.audit.append("verification", step_id="composer-input-located",
+                          band=list(band), source=source,
+                          attributed=attributed, card_top=card_top)
+        return band, source, attributed
+
     def _surface_fault(self, check, reading, probes, budget, detail,
                        refusal_class=""):
         record = {"fault": "UI_UNREADABLE", "check": check,
@@ -5103,84 +5339,109 @@ class Dispatch:
                             refusal_class=refusal_class)
 
     def locate_input_band(self, frame, step="composer-input-locate"):
-        """Locate the composer's input element and return its own band (R1).
+        """Locate the composer's input element and return its own band (R1/A14).
 
         Semantic first: the composer's rendered prompt line is the app saying
         where its input is, and the band derived from it stops at the card's
         edge and never reaches above the line. A draft hides the prompt, so the
-        fallback anchor is the composer's own control row - also drawn by the
-        app, also below the Sponsored card. When neither anchor can be read the
-        read is refused by name: the stored rectangle is never a substitute,
-        because a rectangle read off one layout is exactly what sampled the ad
-        (measured 2026-11-29/30; #295 c.7265897201).
+        next anchor is the composer's own control row - also drawn by the app,
+        also below the Sponsored card. Then the control's own disc, which is
+        drawn only while the composer holds text. Last is the composer card's
+        own drawn interior (``composer_card_rect``): the one thing the app draws
+        in every state, including an empty composer, which paints no disc and
+        whose placeholder line and chip caret OCR is measured to miss (A14).
+
+        When no anchor can be read the read is refused by name, and the refusal
+        lists each anchor with the reason it failed: the stored rectangle is
+        never a substitute, because a rectangle read off one layout - including
+        the client's Sponsored card that sits directly above the composer - is
+        exactly what sampled the ad (measured 2026-11-29/30; #295 c.7265897201).
 
         Returns ``(band, source, attributed)``; raises
         ``UIUnreadable('input-unlocated')``. ``attributed`` says whether the band
         provably is the input's own text area. A prompt-line band is, because the
-        app drew its prompt inside it. A control-row band is only when the card's
-        own top edge was measured on this frame, so the band starts inside the
-        card instead of in the transcript above it - the difference between a
-        real draft being named and being refused as unattributable prose.
+        app drew its prompt inside it. A card-interior band is, because it lies
+        inside a card measured on this frame and therefore cannot reach the ad
+        slot. A control-row or control-disc band is only when the card's own top
+        edge was measured on this frame, so the band starts inside the card
+        instead of in the transcript above it - the difference between a real
+        draft being named and being refused as unattributable prose.
         """
         edge = composer_card_edge(frame)
-        card_top = None
+        causes = []
         hit = self.prompt_hit(frame, step=f"{step}-prompt")
         if hit is not None:
             band = input_band_from_anchor(hit["box"], frame.size, card_right=edge)
-            source, attributed = "prompt-line", True
+            return self._input_located(band, "prompt-line", True, None)
+        causes.append("prompt-line: the composer's prompt line was not readable "
+                      "on this frame")
+        chip = self.locate_chip(frame)
+        if chip is not None:
+            anchor, source = chip[1], "control-row"
         else:
-            chip = self.locate_chip(frame)
-            if chip is not None:
-                anchor, source = chip[1], "control-row"
-            else:
-                # Measured 2026-12-02: the model chip's caret is not returned by
-                # OCR when its label is long, so ``chip_control`` sees only the
-                # scope selector and refuses a control row that is fully drawn.
-                # The control's own disc is the same row, drawn by the app and
-                # inside the card, and its box is what the band is anchored on.
-                # The disc is read without the card edge, because on a frame
-                # where a neighbouring pane's white card wins the edge rows the
-                # edge is unmeasurable and ``composer_control_box`` -- which
-                # requires it -- refuses a disc the app has plainly drawn. That
-                # left the composer with no anchor whenever a draft hid its
-                # prompt line (measured 2026-12-03, dyn-7266893401-315608d2:
-                # ``ui-unreadable: input-unlocated``). The disc is warm, solid,
-                # control-sized and carries the send glyph, so it is an anchor
-                # on its own; the calibrated region it is found in ends inside
-                # the card on every measured layout.
-                disc = composer_control_box(frame) or composer_control_candidate(frame)
-                if disc is None:
-                    raise UIUnreadable(
-                        "input-unlocated",
-                        "the composer's input element could not be located: neither "
-                        "its prompt line nor its control row was readable on this "
-                        "frame, so the input was not read and no stored rectangle "
-                        "was used",
-                        refusal_class="MISREAD")
-                anchor, source = disc, "control-disc"
-            card_top = composer_card_top(frame, anchor[1], card_right=edge)
-            band = input_row_band(anchor, frame.size, card_right=edge,
-                                  card_top=card_top)
-            attributed = card_top is not None
-        self.audit.append("verification", step_id="composer-input-located",
-                          band=list(band), source=source,
-                          attributed=attributed, card_top=card_top)
-        return band, source, attributed
+            causes.append("control-row: the model chip's chevron pair was not "
+                          "returned by OCR")
+            # Measured 2026-12-02: the model chip's caret is not returned by
+            # OCR when its label is long, so ``chip_control`` sees only the
+            # scope selector and refuses a control row that is fully drawn.
+            # The control's own disc is the same row, drawn by the app and
+            # inside the card, and its box is what the band is anchored on.
+            # The disc is read without the card edge, because on a frame
+            # where a neighbouring pane's white card wins the edge rows the
+            # edge is unmeasurable and ``composer_control_box`` -- which
+            # requires it -- refuses a disc the app has plainly drawn. That
+            # left the composer with no anchor whenever a draft hid its
+            # prompt line (measured 2026-12-03, dyn-7266893401-315608d2:
+            # ``ui-unreadable: input-unlocated``). The disc is warm, solid,
+            # control-sized and carries the send glyph, so it is an anchor
+            # on its own; the calibrated region it is found in ends inside
+            # the card on every measured layout.
+            disc = composer_control_box(frame) or composer_control_candidate(frame)
+            if disc is not None:
+                card_top = composer_card_top(frame, disc[1], card_right=edge)
+                band = input_row_band(disc, frame.size, card_right=edge,
+                                      card_top=card_top)
+                return self._input_located(band, "control-disc",
+                                           card_top is not None, card_top)
+            causes.append("control-disc: no warm control box was drawn in the "
+                          "control region (an empty composer paints none)")
+            rect = composer_card_rect(frame, card_right=edge)
+            band = None
+            furniture = None
+            if rect is not None:
+                furniture = card_furniture_top(frame, rect)
+                band = card_interior_band(rect, frame.size, card_right=rect[2],
+                                          furniture_top=furniture)
+            if band is not None:
+                self.audit.append("verification", step_id="composer-card-measured",
+                                  rect=list(rect), furniture_top=furniture)
+                return self._input_located(band, "card-interior", True, rect[1])
+            causes.append("card-interior: the composer card's own interior was "
+                          "not measurable on this frame, so no band inside it "
+                          "could be proven to exclude the ad slot")
+            raise UIUnreadable(
+                "input-unlocated",
+                "the composer's input element could not be located on this frame "
+                "(" + "; ".join(causes) + "); the input was not read and no "
+                "stored rectangle was sampled",
+                refusal_class="MISREAD")
+
+        card_top = composer_card_top(frame, anchor[1], card_right=edge)
+        band = input_row_band(anchor, frame.size, card_right=edge,
+                              card_top=card_top)
+        return self._input_located(band, source, card_top is not None, card_top)
 
     def input_text_region(self, frame, step="composer-input"):
-        """The input's band on this frame, card-clipped when it cannot be located.
+        """The input's band on this frame, or a refusal that names its cause.
 
-        The fallback can never cross the card's right edge, so an unlocated
-        layout still cannot sample the pane or the ad slot; the escalation is
-        recorded so the miss is named rather than silent.
+        There is no stored-rectangle fallback. The old one clipped the stored
+        rectangle to the card's right edge only, so it still spanned the rows
+        the client's Sponsored card is drawn on - and it was the last thing a
+        delivery had to stand on, which is how every refused read became an
+        ``input-unlocated`` refusal instead of a located input (A14). A caller
+        that cannot get a band gets the named refusal and acts on nothing.
         """
-        try:
-            region, source, _attributed = self.locate_input_band(
-                frame, step=step)
-        except UIUnreadable as error:
-            region, source = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame)), "unlocated"
-            self.audit.append("escalation", step_id=f"{step}-unlocated",
-                              reason=str(error)[:200])
+        region, source, _attributed = self.locate_input_band(frame, step=step)
         self.composer_text_region = region
         self.audit.append("verification", step_id=f"{step}-band",
                           band=list(region), source=source)
@@ -5244,26 +5505,38 @@ class Dispatch:
         # c.7265897201). The band is now derived from the input's own anchor.
         locate_error = ""
         attributed = False
+        band = None
+        band_source = "unlocated"
+        text = ""
+        digest = ""
+        error = ""
         try:
             band, band_source, attributed = self.locate_input_band(frame)
             input_located = True
-        except UIUnreadable as error:
-            band, band_source = clip_to_card(SURFACE_COMPOSER_ROW,
-                                            composer_card_edge(frame)), "unlocated"
+        except UIUnreadable as error_at:
+            # No stored rectangle is sampled here. The old fallback cropped a
+            # rectangle that spans the rows the client's Sponsored card is
+            # drawn on, so an unlocated read still produced a digest, an OCR
+            # pass and a classification from the ad slot's pixels (A14). An
+            # unlocated surface is now a surface with no band, no text and the
+            # cause named; the preflight refuses it by that name.
             input_located = False
-            locate_error = str(error)[:200]
+            # The whole cause travels: the refusal names every anchor that was
+            # tried and why it failed, which is the diagnosis the next duty
+            # reads (A14).
+            locate_error = str(error_at)[:700]
             self.audit.append("escalation", step_id="surface-input-unlocated",
                               reason=locate_error)
-        crop = frame.crop(band).convert("RGB")
-        digest = hashlib.sha256(crop.tobytes()).hexdigest()
-        try:
-            lines = self.read_line_boxes("deliver-surface-band", frame, band, scale=3)
-            text = " ".join(line.get("text") or "" for line in lines)
-            error = ""
-        except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
-            text, error = "", str(exc)[:200]
-            self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
-        if band_source == "control-row" and not composer_text_is_empty(text):
+        if input_located:
+            crop = frame.crop(band).convert("RGB")
+            digest = hashlib.sha256(crop.tobytes()).hexdigest()
+            try:
+                lines = self.read_line_boxes("deliver-surface-band", frame, band, scale=3)
+                text = " ".join(line.get("text") or "" for line in lines)
+            except (RuntimeError, OSError, AttributeError, TypeError, ValueError) as exc:
+                text, error = "", str(exc)[:200]
+                self.audit.append("escalation", step_id="surface-ocr-failed", reason=error)
+        if input_located and band_source == "control-row" and not composer_text_is_empty(text):
             # The control-row band is a fixed strip derived from the chip's box,
             # so on a layout where the chip sits high it lands on the
             # transcript's tail instead of the input's line - and the delivery
@@ -5281,17 +5554,19 @@ class Dispatch:
         running = self.control_running(frame)
         control = "absent" if running is None else ("running" if running else "arrow")
         reading = surface_reading(frame, text, digest=digest, control=control)
-        reading["band"] = list(band)
+        reading["band"] = list(band) if band else None
         reading["band_source"] = band_source
         reading["band_attributed"] = bool(attributed)
         reading["input_located"] = input_located
         reading["locate_error"] = locate_error
         reading["ocr_error"] = error
+        if not input_located or error:
+            reading["composer"] = "unreadable"
         return reading
 
     def surface_preflight(self, budget=UI_PROBE_BUDGET_SECONDS,
                           poll=UI_PROBE_INTERVAL_SECONDS, await_boundary=False,
-                          accept_queue=False):
+                          accept_queue=False, clear_foreign=False):
         """A verified-empty composer, a readable send arrow, bounded in time.
 
         Accepts only when the composer's own row is empty inside the card's
@@ -5326,31 +5601,52 @@ class Dispatch:
         probes = 0
         previous = None
         reading = None
+        # One relay-and-clear per preflight: the amended doctrine clears the
+        # draft this reads, so a second foreign reading after a clear that
+        # reported success is a real refusal, not a reason to clear again.
+        self._foreign_cleared = False
         while True:
             frame = self.frame("deliver-surface")
             reading = self.measure_surface(frame)
-            reading["row_sha256"] = hashlib.sha256(
-                frame.crop(SURFACE_COMPOSER_ROW).convert("RGB").tobytes()).hexdigest()
+            if reading.get("band"):
+                # The repeat test compares the input's own band.
+                reading["row_sha256"] = hashlib.sha256(
+                    frame.crop(tuple(reading["band"])).convert("RGB").tobytes()).hexdigest()
             probes += 1
             # Every decisive read is terminal: the control paints 1231 warm
             # pixels against the idle arrow's 219, and text in the composer is
             # text. There is nothing to wait for and nothing a retry improves,
             # so each refusal is named now. Only an absent control or a row
             # that will not repeat spends the budget.
-            if (reading["control"] == "running" or reading["composer"] == "lane-running") \
-                    and not await_boundary:
+            running = reading["control"] == "running" or reading["composer"] == "lane-running"
+            if running and not await_boundary:
                 raise self._surface_fault(
                     "lane-in-turn", reading, probes, budget,
                     "the lane is still in a turn: the composer's control paints the "
                     f"running state (warm={reading['warm']}) and the app prints a running "
                     "marker; a delivery cannot be verified from this surface",
                     refusal_class="IN_TURN")
+            if running and (not accept_queue or reading["composer"] != "empty"):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise self._surface_fault(
+                        "lane-in-turn", reading, probes, budget,
+                        "the lane was still in a turn when the delivery window expired",
+                        refusal_class="IN_TURN")
+                previous = None
+                time.sleep(min(poll, remaining, 30.0))
+                continue
             if reading.get("input_located") is False:
                 raise self._surface_fault(
                     "input-unlocated", reading, probes, budget,
                     "the composer's input element could not be located on this "
                     "frame, so the read was refused instead of sampling a stored "
                     "rectangle that includes the client's ad slot",
+                    refusal_class="MISREAD")
+            if reading.get("ocr_error"):
+                raise self._surface_fault(
+                    "input-ocr-failed", reading, probes, budget,
+                    "the located composer's text could not be read",
                     refusal_class="MISREAD")
             if reading["composer"] == "occupied":
                 if (reading.get("band_source") in ("control-row", "control-disc")
@@ -5376,6 +5672,42 @@ class Dispatch:
                         "on the composer's line and is treated as a draft - "
                         "the composer was not read and nothing was sent",
                         refusal_class="MISREAD")
+                if clear_foreign and not self._foreign_cleared:
+                    if self.adopt_own_draft():
+                        self._foreign_cleared = True
+                        previous = None
+                        continue
+                    self.verify_composer_session()
+                    proof, draft = self.composer_write_proof(frame)
+                    if not draft:
+                        raise RuntimeError("composer-foreign-exact-value-unavailable")
+                    draft_sha, comment_id = self.relay_draft_before_clear(draft)
+                    self.focus_composer_for_clear("composer-foreign-focus")
+                    self._foreign_clear_guard = (proof.binding, draft_sha)
+                    try:
+                        self.act("composer-foreign-clear", CLEAR,
+                                 {"control": f"{self.label} composer"})
+                    finally:
+                        self._foreign_clear_guard = None
+                    self._foreign_cleared = True
+                    previous = None
+                    self.audit.append(
+                        "verification", step_id="composer-foreign-cleared",
+                        sha256=draft_sha, comment_id=comment_id,
+                        band=reading.get("band"), band_source=reading.get("band_source"),
+                        source="same editor verified empty after exact draft relay")
+                    continue
+                # The clear ran and the composer still holds text: that is a
+                # clear that could not empty the editor, named as its own
+                # failure with the reading that survived it - never a silent
+                # second composer-not-empty, which reads as if nothing was done.
+                if self._foreign_cleared:
+                    raise self._surface_fault(
+                        "composer-clear-refused", reading, probes, budget,
+                        "the relay and the clear ran, and the composer still "
+                        f"holds text ({reading.get('text', '')[:120]!r}) - "
+                        "nothing was typed over it and nothing was sent",
+                        refusal_class="FOREIGN_TEXT")
                 raise self._surface_fault(
                     "composer-not-empty", reading, probes, budget,
                     "the composer holds text before delivery "
@@ -5404,7 +5736,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "running"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 receipt = {"state": "surface-verified-queue", "probes": probes,
                            "budget_seconds": budget, "reading": reading,
                            "at": datetime.now(timezone.utc).isoformat()}
@@ -5418,7 +5750,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "absent"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 # item 12 step 3b (#295): the send control is not readable on
                 # this renderer - measured 2026-12-01 with warm=0 on two duties
                 # at once - and a control that cannot be seen cannot be required
@@ -5443,7 +5775,7 @@ class Dispatch:
                     and reading["composer"] == "empty"
                     and previous["control"] == "arrow"
                     and previous["composer"] == "empty"
-                    and previous["row_sha256"] == reading["row_sha256"]):
+                    and self.row_repeats(previous, reading)):
                 receipt = {"state": "surface-verified", "probes": probes,
                            "budget_seconds": budget, "reading": reading,
                            "at": datetime.now(timezone.utc).isoformat()}
@@ -5487,18 +5819,20 @@ class Dispatch:
         surface it cannot verify ends in a terminal named fault, not a retry.
         """
         budget = min(float(wait_seconds), DELIVER_BOUNDARY_SECONDS)
-        # A previous attempt of this same duty can leave its typed prompt in the
-        # editor when it parks after drafting. That draft is ours, not a foreign
-        # one: adopt (clear) it, or every later attempt refuses FOREIGN_TEXT.
-        try:
-            self.adopt_own_draft()
-        except (RuntimeError, OSError) as error:
-            self.audit.append("escalation", step_id="own-draft-check-failed",
-                              reason=str(error)[:200])
         receipt = self.surface_preflight(budget=budget, poll=poll,
                                          await_boundary=True,
-                                         accept_queue=queue_when_busy)
+                                         accept_queue=queue_when_busy,
+                                         # Owner ruling c.7323245569 amends
+                                         # F-COMPOSER-DRAFT-01 "every time": a
+                                         # delivery relays leftover text, clears
+                                         # it, and sends - the draft is never what
+                                         # ends the pass, standing or not.
+                                         clear_foreign=True)
         self.require_empty_surface = True
+        # The receipt is this run's own proof that the editor is empty on the
+        # band the locator measured; prepare reads it instead of asking a model
+        # about a badge on a strip that need not contain the composer.
+        self.surface_receipt = receipt
         self.queue_ok = (receipt or {}).get("state") == "surface-verified-queue"
         try:
             self.prepare_draft()
@@ -5519,6 +5853,7 @@ class Dispatch:
             raise
         finally:
             self.require_empty_surface = False
+            self.surface_receipt = None
             self.queue_ok = False
             self._arrow_free_submit = False
 
@@ -5595,8 +5930,76 @@ class Dispatch:
         except (RuntimeError, OSError, ValueError) as error:
             raise RuntimeError(f"composer-submit-ownership-unavailable: {error}") from error
 
+    @staticmethod
+    def row_repeats(previous, reading):
+        """Do two readings describe the same composer row?
+
+        The row is hashed from its pixels, so a caret blinking inside an
+        otherwise empty band changes the hash between two reads of the same
+        row. Measured 2026-12-04: the SCMessenger duty's draft was cleared (the
+        clear's own read-backs and its select-all pass), the empty row then
+        failed to repeat byte-for-byte, and the delivery refused
+        ``surface-unstable`` on a composer that was in fact empty. Two empty
+        readings of the same band whose placeholder reads the same are the same
+        row; the pixel hash stays the test whenever either read carries text.
+        """
+        band = reading.get("band") or []
+        other = previous.get("band") or []
+        measured = all(len(item) == 4 and item[2] > item[0] and item[3] > item[1]
+                       for item in (band, other))
+        if not measured:
+            return False
+        # The locator can anchor the same editor on different rungs of its own
+        # ladder between two reads (control-disc, then the card's interior, as
+        # measured 2026-12-04 after a clear), so the rectangles differ while the
+        # row is identical. Two measured bands that overlap vertically and
+        # horizontally are the same row; a band that moved is not.
+        overlap = (min(band[2], other[2]) > max(band[0], other[0])
+                   and min(band[3], other[3]) > max(band[1], other[1]))
+        if (not overlap or previous.get("input_located") is False
+                or reading.get("input_located") is False or previous.get("ocr_error")
+                or reading.get("ocr_error")):
+            return False
+        row_hash = reading.get("row_sha256")
+        if row_hash and row_hash == previous.get("row_sha256"):
+            return True
+        return (previous.get("composer") == reading.get("composer") == "empty"
+                and previous.get("placeholder") == reading.get("placeholder"))
+
+    def focus_composer_for_clear(self, step="composer-focus"):
+        """Click the composer's own measured band so the clear's keys land.
+
+        The verified clear needs the composer's own handle, which the focus
+        click records; measured 10:50Z on 5dcce2b7: the clear refused with "no
+        verified point was recorded for the composer renderer" because no focus
+        had happened yet this attempt. The point is the centre of the band the
+        locator measured on this frame, never a calibrated strip.
+        """
+        frame = self.frame(step)
+        band, _, attributed = self.locate_input_band(frame, step=f"{step}-band")
+        if not attributed:
+            raise RuntimeError("composer-clear-input-unattributed")
+        point = [round((band[0] + band[2]) / 2), round((band[1] + band[3]) / 2)]
+        # The act keeps its own name for every caller: an existing test pins it
+        # (focus-verified-composer), and the frame steps carry the caller's.
+        self.act("focus-verified-composer", CLICK,
+                 {"control": f"{getattr(self, 'label', 'lane')} composer",
+                  "point": point, "size": list(frame.size)})
+        time.sleep(0.3)
+        return band
+
     def clear_own_draft(self):
-        """Clear a draft this dispatch typed, after verifying it is ours."""
+        """Clear a draft this dispatch typed, after verifying it is ours.
+
+        Measured 2026-12-04: the predecessor of this call in the foreign-draft
+        branch returned False here without clearing anything, because
+        ``own_draft_visible`` asks whether the text is a window of THIS
+        dispatch's prompt - and an owner draft is not. The clear therefore never
+        ran, wrote no ``composer-cleared`` row, and the surface refused the
+        same draft again on the next probe. Foreign text is cleared by the
+        amended doctrine through ``clear_composer`` directly, after the focus
+        click - never through this guard.
+        """
         if not self.own_draft_visible():
             return False
         self.verify_composer_session()
@@ -6513,6 +6916,7 @@ class Dispatch:
                         and self.reestablish_if_reloaded("draft-verify")):
                     return self.frame("draft-verify-recovered")
                 raise RuntimeError(f"the draft was not read back as {self.text!r}")
+        primary_region = region
         if not pointer:
             # Ask about the draft's own lines, not the strip the overlays sit in:
             # measured 2026-12-03, the band located from the card's geometry
@@ -6535,9 +6939,29 @@ class Dispatch:
                                   lines=len(lines or ()),
                                   source="the staged text's own OCR lines")
                 region = tight
+        if pointer:
+            self.yes("verify-staged-text", frame,
+                     "Is this user-entered text a D-007 mission pointer?",
+                     region=region)
+            return frame
+        # A primary read outranks a second opinion. The staged text was already
+        # read back off this frame before this point (a read that did not match
+        # raises by name), so when the OCR lines carry the whole staged text the
+        # question is redundant - and it was also wrong: measured 2026-12-04 on
+        # the SCMessenger duty, Jev answered 0.19 about a composer whose text
+        # the OCR had just read verbatim (`acontinueinfull`), and a delivery
+        # with the message typed stopped there. The exact comparison is
+        # the same squash_text the carrying read uses; a partial read still
+        # asks the model, and the model's 0.90 is untouched.
+        wanted = squash_text(self.text)
+        joined = squash_text(" ".join(line.get("text") or "" for line in (lines or ())))
+        if wanted and wanted == joined:
+            self.audit.append("verification", step_id="verify-staged-text-primary",
+                              source="an exact OCR read of the staged text",
+                              band=list(primary_region), characters=len(wanted))
+            return frame
         self.yes("verify-staged-text", frame,
-                 ("Is this user-entered text a D-007 mission pointer?" if pointer else
-                  f"Does the visible text read exactly '{self.text}'?"),
+                 f"Does the visible text read exactly '{self.text}'?",
                  region=region)
         return frame
 
@@ -6642,6 +7066,26 @@ class Dispatch:
                           source="relay-before-preserve")
         return excerpt
 
+    def relay_draft_before_clear(self, draft):
+        """File the exact editor value and verify the queue stored it intact."""
+        from .windows_freebuff_watch import post_queue_comment
+
+        sha = hashlib.sha256(draft.encode("utf-8")).hexdigest()
+        body = (
+            f"FreeBuff composer backup for {self.thread}. The dispatch will clear "
+            "this draft only after verifying it still occupies the same composer.\n\n"
+            f"SHA-256 of the exact value: {sha}\n\n"
+            f"Exact editor value as a JSON string:\n\n    {json.dumps(draft)}"
+        )
+        try:
+            reply = post_queue_comment(body)
+        except (RuntimeError, OSError, ValueError):
+            raise RuntimeError("composer-foreign-relay-unconfirmed") from None
+        if (not isinstance(reply, dict) or not isinstance(reply.get("id"), int)
+                or reply["id"] <= 0 or reply.get("body") != body):
+            raise RuntimeError("composer-foreign-relay-unconfirmed")
+        return sha, reply["id"]
+
     def clear_composer(self, action, params):
         """Clear the composer and prove it empty before reporting it (G6).
 
@@ -6661,19 +7105,29 @@ class Dispatch:
         if params.get("control") != f"{self.label} composer":
             raise RuntimeError("the clear request names another control")
         owned_binding = getattr(self, "_owned_clear_guard", None)
-        if owned_binding:
+        relayed_draft = getattr(self, "_foreign_clear_guard", None)
+        if owned_binding or relayed_draft:
             self.verify_composer_session()
             proof, reading = self.composer_write_proof(focused=True)
-            if proof.binding != owned_binding or not proof.owns(self.text, reading):
+            binding = owned_binding or relayed_draft[0]
+            if proof.binding != binding:
                 raise RuntimeError("composer-write-changed-at-clear")
+            if owned_binding:
+                if not proof.owns(self.text, reading):
+                    raise RuntimeError("composer-write-changed-at-clear")
+            elif hashlib.sha256(reading.encode("utf-8")).hexdigest() != relayed_draft[1]:
+                raise RuntimeError("composer-foreign-changed-after-relay")
             hit = getattr(self, "composer_renderer", None)
             if str(hit) != proof.binding.get("renderer") or not self.renderer_alive(hit):
                 raise RuntimeError("composer-write-renderer-changed-at-clear")
-            proof.record("clear-attempted")
+            if self.control_running(self.frame("composer-clear-boundary")) is True:
+                raise RuntimeError("composer-clear-lane-running")
+            if owned_binding:
+                proof.record("clear-attempted")
             self._dismiss_with_keys(hit)
             time.sleep(0.3)
             fresh, remaining = self.composer_write_proof(focused=True)
-            if fresh.binding != owned_binding or remaining:
+            if fresh.binding != binding or remaining:
                 raise RuntimeError("composer-write-clear-unconfirmed")
             self.audit.append("verification", step_id="composer-cleared", verified=True,
                               source="the same editor's exact empty value after one delete")
@@ -7133,6 +7587,41 @@ class Dispatch:
             return "staged"
         return "foreign"
 
+    def empty_editor_point(self, frame, input_region):
+        """Where to click to type, from evidence this run already earned.
+
+        Measured 2026-12-04 (the SCMessenger duty, `0319b9f6`): the delivery
+        surface had verified this composer empty - two anchored reads of the
+        input's own band, the send control an arrow - and prepare then asked a
+        model whether a *Tab badge* was drawn on the calibrated strip
+        ``(642, 937, 1195, 1048)``. The editor is not inside that strip on this
+        layout, the badge is not drawn in this state, and the model answered
+        0.14, then 0.15 on a second run, against the 0.90 the gate requires. The
+        duty was refused on a cosmetic guess about a rectangle that need not
+        contain the composer at all.
+
+        A primary read outranks a model question here, exactly as it already
+        does for a confirmed placeholder and for a queue surface - both cured
+        after the same shape parked ready lanes at 0.45 and 0.1. When the
+        delivery surface has proved the editor empty on the band the locator
+        measured, that proof is the answer and the click goes to the band's own
+        centre. With no such proof the model is still consulted, but on the
+        measured band, never on a dock-wide strip.
+        """
+        receipt = getattr(self, "surface_receipt", None)
+        if receipt:
+            self.audit.append(
+                "verification", step_id="composer-empty-primary",
+                source="the delivery surface's own anchored reads",
+                state=receipt.get("state"), band=list(input_region))
+        else:
+            self.yes("verify-empty-editor", frame,
+                     "Does this crop show the composer's input line with its gray "
+                     "placeholder and no typed text?",
+                     region=input_region)
+        left, top, right, bottom = input_region
+        return [round((left + right) / 2), round((top + bottom) / 2)]
+
     def prepare_draft(self):
         self.foreign_preserved = ""
         if not getattr(self, "recovering", False):
@@ -7161,10 +7650,11 @@ class Dispatch:
         point = None
         placeholder = "Ask Freebuff... Use / for commands, @ for files"
         located = self.locate_placeholder(frame)
-        # R1: the input's own band, anchored on the app's prompt line when it is
-        # readable and on its control row when a draft hides it. The stored
-        # rectangle is only ever the card-clipped fallback, never the read.
-        input_region = clip_to_card(COMPOSER_TEXT, composer_card_edge(frame))
+        # R1/A14: the input's own band, anchored on the app's prompt line when it
+        # is readable, its control row or disc when a draft hides it, and its
+        # card's own drawn interior on an empty composer. There is no stored
+        # rectangle: an unlocated read refuses by name instead (A14).
+        input_region = None
         if located is not None:
             point, self.composer_text_region = located
             input_region = self.composer_text_region
@@ -7303,12 +7793,7 @@ class Dispatch:
                     left, top, right, bottom = input_region
                     point = [round((left + right) / 2), round((top + bottom) / 2)]
             else:
-                self.yes("verify-empty-editor", frame,
-                         "Is there a small button or badge labeled Tab below the gray text?",
-                         region=(642, 937, 1195, 1048))
-                point = self.locate_exact_text("locate-tab-hint", frame, "Tab", (646, 1007, 707, 1051))
-                point = list(point)
-                point[1] -= 68
+                point = self.empty_editor_point(frame, input_region)
         else:
             raise RuntimeError(f"composer-route: stopped on {route!r} without typing")
         self.act("focus-verified-composer", CLICK,
