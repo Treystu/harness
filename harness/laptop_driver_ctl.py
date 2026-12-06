@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 import sys
 import time
-import uuid
 
 from . import osal
 from .errors import HarnessError
@@ -74,8 +73,6 @@ import subprocess
 import sys
 import traceback
 import uuid
-
-from driver_core import osal as driver_osal
 
 #: The control record this tick reads. ``driver_core/activation.py`` owns the
 #: one resolution order - the watch dir's ``control.json``, then an explicit
@@ -139,9 +136,27 @@ def _utc_now() -> str:
 
 
 def _atomic_write_json(path: Path, payload: dict, *, durable: bool = False) -> None:
-    """Write one JSON state record through the shared atomic writer (K7)."""
+    """Write one JSON state record through the shared atomic writer (K7).
+
+    This launcher runs before the checkout that carries ``driver_core`` is on
+    ``sys.path`` (the control record names it), so the shared writer is used
+    once it is importable and a local atomic replace otherwise. Without the
+    fallback the bootstrapper died at import with ModuleNotFoundError on the
+    driver-root-not-found path and wrote no status at all.
+    """
+    text = json.dumps(payload, indent=2) + "\\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    driver_osal.atomic_write(str(path), json.dumps(payload, indent=2) + "\\n", backup=False)
+    try:
+        from driver_core import osal as driver_osal
+    except ImportError:
+        tmp = path.with_name(path.name + ".tmp." + str(os.getpid()))
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        return
+    driver_osal.atomic_write(str(path), text, backup=False)
 
 
 def _read_status() -> dict:
@@ -333,7 +348,23 @@ def _sweep_state_litter() -> list[str]:
     that litter, and this removes what earlier writers left. Only files older
     than an hour are taken, so a live tick's own staging is never touched.
     """
-    removed = driver_osal.sweep_stale_tempfiles(str(WATCH_DIR), min_age_seconds=3600)
+    try:
+        from driver_core import osal as driver_osal
+    except ImportError:
+        # Bootstrap (the record names the checkout that carries driver_core):
+        # sweep the same aged staging files without the shared writer.
+        cutoff = datetime.now().timestamp() - 3600
+        removed = []
+        for candidate in WATCH_DIR.glob("*.tmp.*"):
+            try:
+                if candidate.stat().st_mtime < cutoff:
+                    candidate.unlink()
+                    removed.append(candidate.name)
+            except OSError:
+                continue
+        removed.sort()
+    else:
+        removed = driver_osal.sweep_stale_tempfiles(str(WATCH_DIR), min_age_seconds=3600)
     if removed:
         _append_log(f"[{_utc_now()}] swept stale temp files: {', '.join(removed)}")
     return removed
