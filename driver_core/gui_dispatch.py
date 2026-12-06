@@ -512,13 +512,18 @@ class OsalGuiHand:
         process whose (pid, identity) is the bound target's -- because
         each alone binds the wrong window: the title is shared by any
         application's save dialog, the class by every dialog the target
-        opens, and the process owns the document window as well.
+        opens, and the process owns the document window as well. When
+        several candidates match on all three (duplicate dialogs of the
+        one process), the bound one is the one holding the foreground,
+        discriminated by its full window identity; a foreground read
+        that cannot discriminate refuses the bind rather than guess.
         """
         windows = osal.visible_windows()
         if windows is None:
             return None, ("the platform cannot enumerate windows, so "
                           "the save dialog cannot be located by "
                           "evidence")
+        candidates = []
         for window in windows:
             if (str(window.get("title") or "").strip().casefold()
                     not in SAVE_DIALOG_TITLES):
@@ -528,29 +533,71 @@ class OsalGuiHand:
             if (window.get("pid"), window.get("identity")) != (
                     target.get("pid"), target.get("identity")):
                 continue
-            return window, ""
+            candidates.append(window)
+        if len(candidates) == 1:
+            return candidates[0], ""
+        if len(candidates) > 1:
+            # Duplicate dialogs of the one process (a prior save left
+            # open, a second document's dialog) share every evidence
+            # above; the one that is bound is the one holding the
+            # foreground, told apart by its full window identity,
+            # rectangle included. If the foreground read cannot
+            # discriminate, the bind refuses rather than guess.
+            foreground = osal.foreground_window()
+            if foreground is not None:
+                joined = [window for window in candidates
+                          if self._window_is(window, foreground)]
+                if len(joined) == 1:
+                    return joined[0], ""
+            return None, (f"{len(candidates)} visible windows match "
+                          f"the target {target.get('image')!r}'s save "
+                          f"dialog on title, class, and process, and "
+                          f"the foreground window's identity does not "
+                          f"discriminate between them, so no one of "
+                          f"them can be bound by evidence")
         return None, (f"no visible window is the target "
                       f"{target.get('image')!r}'s save dialog (declared "
                       f"titles {sorted(SAVE_DIALOG_TITLES)}, classes "
                       f"{sorted(SAVE_DIALOG_WINDOW_CLASSES)}, owner the "
                       f"bound target)")
 
+    @staticmethod
+    def _window_is(window, other):
+        """True when two window records are one window, by full identity.
+
+        Title, class, and the owning process's (pid, identity) -- plus,
+        when both records carry one, the screen rectangle: two dialogs
+        of one process can share everything else, and where they sit
+        is the evidence that tells them apart. A rectangle missing on
+        one side does not discriminate, and does not refuse either;
+        the callers that must discriminate count the matches and fail
+        closed when the count is not one.
+        """
+        if (str(window.get("title") or "").strip().casefold()
+                != str(other.get("title") or "").strip().casefold()):
+            return False
+        if window.get("window_class") != other.get("window_class"):
+            return False
+        if (window.get("pid"), window.get("identity")) != (
+                other.get("pid"), other.get("identity")):
+            return False
+        rect, other_rect = window.get("rect"), other.get("rect")
+        if rect is not None and other_rect is not None and rect != other_rect:
+            return False
+        return True
+
     def _foreground_is_dialog(self, dialog):
         """True when the foreground window is ``dialog``, re-evidenced.
 
-        The comparison is the located dialog's own triple-plus-window:
-        title, class, and the owning process's (pid, identity) must all
-        match the foreground window's fresh read.
+        The comparison is the located dialog's own full window
+        identity (:meth:`_window_is`): title, class, the owning
+        process's (pid, identity), and the rectangle when both reads
+        carry one must all match the foreground window's fresh read.
         """
         current = osal.foreground_window()
         if current is None:
             return False
-        return (
-            str(current.get("title") or "").strip().casefold()
-            == str(dialog.get("title") or "").strip().casefold()
-            and current.get("window_class") == dialog.get("window_class")
-            and (current.get("pid"), current.get("identity"))
-            == (dialog.get("pid"), dialog.get("identity")))
+        return self._window_is(dialog, current)
 
     def type_save_filename(self, path):
         """``(ok, detail)``: type the save filename into the bound dialog.
@@ -635,17 +682,26 @@ class OsalGuiHand:
         bound target's -- because each alone clicks the wrong thing:
         the title is shared by every Save button on the screen, the
         class by every button, and the owner join is what makes the
-        control *this dialog's*.
+        control *this dialog's*. The enumeration itself is joined to
+        the bound dialog's full window identity, so a duplicate
+        same-title dialog cannot void it. The title comparison is
+        accelerator-insensitive: a Win32 control's title carries its
+        keyboard accelerator as an ampersand marker (the live Save
+        button's title is "&Save"), and the marker is punctuation in
+        the evidence, not part of the control's name -- markers are
+        stripped before the casefold comparison against the declared
+        vocabulary.
         """
         target = self._target
-        controls = osal.child_controls(dialog["title"])
+        controls = osal.child_controls(dialog)
         if controls is None:
             return None, (f"the save dialog {dialog['title']!r}'s "
                           f"controls could not be enumerated by "
                           f"evidence, so its Save control cannot be "
                           f"located")
         for control in controls:
-            if (str(control.get("title") or "").strip().casefold()
+            if (str(control.get("title") or "").replace("&", "")
+                    .strip().casefold()
                     not in SAVE_CONTROL_TITLES):
                 continue
             if control.get("window_class") not in SAVE_CONTROL_WINDOW_CLASSES:

@@ -530,6 +530,145 @@ class OsalCommitTests(unittest.TestCase):
         self.assertTrue(ok, detail)
         self.assertEqual(self.sent, [("key", "enter", None)])
 
+    def test_an_accelerator_marked_save_button_is_clicked(self):
+        # The live dialog's Save button is titled "&Save": the
+        # ampersand is the accelerator marker, not part of the name.
+        self._bind_dialog()
+        outcome, detail = self._commit(
+            [dict(SAVE_BUTTON, title="&Save")])
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "click")
+
+    def test_a_longer_accelerator_title_is_not_the_save_control(self):
+        self._bind_dialog()
+        outcome, detail = self._commit(
+            [dict(SAVE_BUTTON, title="&Save As")])
+        self.assertIsNone(outcome)
+        self.assertEqual(self.sent, [])
+
+    def test_child_controls_is_asked_for_the_bound_dialog_record(self):
+        self._bind_dialog()
+        asked = []
+
+        def capture(window):
+            asked.append(window)
+            return [dict(SAVE_BUTTON)]
+
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  side_effect=capture), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            outcome, detail = self.hand.commit_save_dialog()
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(asked), 1)
+        self.assertIsInstance(asked[0], dict)
+        self.assertEqual(asked[0]["title"], "Save As")
+
+    def test_a_duplicate_dialog_does_not_void_the_bound_one(self):
+        # Two "Save As" dialogs of the one process, told apart only by
+        # where they sit; the foreground one is the bound one, and its
+        # controls are what the commit enumerates.
+        dialog_a = dict(DIALOG, rect=[100, 100, 700, 500])
+        dialog_b = dict(DIALOG, rect=[320, 300, 700, 500])
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dialog_b]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_b)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.save_dialog_check()
+        self.assertTrue(ok, detail)
+        self.assertEqual(self.hand._save_dialog["rect"], dialog_b["rect"])
+        asked = []
+
+        def capture(window):
+            asked.append(window)
+            return [dict(SAVE_BUTTON)]
+
+        self.sent.clear()
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dialog_b]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_b)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  side_effect=capture), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            outcome, detail = self.hand.commit_save_dialog()
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0]["rect"], dialog_b["rect"])
+
+    def test_indistinguishable_duplicate_dialogs_fail_the_bind_closed(self):
+        dialog_a = dict(DIALOG, rect=[100, 100, 700, 500])
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dict(dialog_a)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_a)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.save_dialog_check()
+        self.assertFalse(ok)
+        self.assertIn("does not discriminate", detail)
+        self.assertEqual(self.sent, [])  # no focus, no input of any kind
+
+
+class OsalSelectParentTests(unittest.TestCase):
+    """osal._select_parent: the bound window's identity join, pure."""
+
+    BOUND = {"title": "Save As", "window_class": "#32770", "pid": 42,
+             "identity": "notepad.exe|42", "rect": [100, 100, 700, 500]}
+
+    def test_the_bound_twin_is_selected_by_its_rectangle(self):
+        twin = dict(self.BOUND, rect=[320, 300, 700, 500])
+        selected = gd.osal._select_parent(
+            [(11, dict(self.BOUND)), (12, twin)], dict(self.BOUND))
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected[0], 11)
+
+    def test_identical_twins_cannot_be_discriminated(self):
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, dict(self.BOUND)), (12, dict(self.BOUND))],
+            dict(self.BOUND)))
+
+    def test_a_bound_record_without_a_rectangle_matches_nothing(self):
+        bound = {key: value for key, value in self.BOUND.items()
+                 if key != "rect"}
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, dict(self.BOUND))], bound))
+
+    def test_another_processs_window_is_not_the_parent(self):
+        foreign = dict(self.BOUND, pid=7, identity="cmd.exe|7")
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, foreign)], dict(self.BOUND)))
+
+    def test_no_candidates_is_no_parent(self):
+        self.assertIsNone(gd.osal._select_parent([], dict(self.BOUND)))
+
 
 if __name__ == "__main__":
     unittest.main()
