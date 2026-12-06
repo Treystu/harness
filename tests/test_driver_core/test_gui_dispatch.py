@@ -53,7 +53,7 @@ class FakeHand:
 
     def __init__(self, root, *, located=True, launch_detail=None,
                  screenshot_fail_at=None, type_ok=True, save_ok=True,
-                 close_ok=True, survives_close=False):
+                 close_ok=True, survives_close=False, focus_results=None):
         self.root = root
         self.calls = []
         self.located = located
@@ -63,8 +63,16 @@ class FakeHand:
         self.save_ok = save_ok
         self.close_ok = close_ok
         self.survives_close = survives_close
+        self.focus_results = (list(focus_results)
+                              if focus_results is not None else None)
         self._closed = False
         self._frames = 0
+
+    def focus_check(self):
+        self.calls.append(("focus_check",))
+        if self.focus_results:
+            return self.focus_results.pop(0)
+        return True, ""
 
     @property
     def input_calls(self):
@@ -99,9 +107,29 @@ class FakeHand:
         self.calls.append(("type_text", text))
         return self.type_ok, "" if self.type_ok else "no input backend"
 
-    def save_as(self, path):
+    def open_save_dialog(self):
+        self.calls.append(("open_save_dialog",))
+        return self.save_ok, "" if self.save_ok else "dialog refused"
+
+    def save_dialog_check(self):
+        self.calls.append(("save_dialog_check",))
+        return True, ""
+
+    def type_save_filename(self, path):
         self.calls.append(("save_as", path))
         return self.save_ok, "" if self.save_ok else "dialog refused"
+
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        return True, ""
+
+    def commit_save_enter(self):
+        self.calls.append(("save_commit_enter",))
+        return True, ""
+
+    def verify_saved(self, path, expected_text=None):
+        self.calls.append(("verify_saved", path))
+        return True, ""
 
     def close_app(self):
         self.calls.append(("close_app",))
@@ -197,8 +225,15 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(record["verdict"], gd.VERDICT_COMPLETED)
         self.assertEqual(record["schema"], gd.DISCHARGE_SCHEMA)
         self.assertEqual(record["kind"], "gui_task")
+        # The focus cure records its evidence check before each input
+        # step, so the step list carries a "focus" entry ahead of the
+        # type, save and close steps it guards; the save-as cure splits
+        # the save into its open, dialog-binding, gesture and on-disk
+        # verification steps.
         self.assertEqual([s["step"] for s in record["steps"]],
-                         ["launch", "locate", "type", "save", "close"])
+                         ["launch", "locate", "focus", "type", "focus",
+                          "save_open", "save_dialog", "save", "save_commit",
+                          "save_verify", "focus", "close"])
         self.assertTrue(all(s["ok"] for s in record["steps"]))
         self.assertEqual([s["checkpoint"] for s in record["screenshots"]],
                          list(gd.CHECKPOINTS))
@@ -208,7 +243,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(shot["fingerprint"], digest)
             self.assertEqual(shot["captured_at"], NOW)
         self.assertEqual([i["kind"] for i in record["input"]],
-                         ["type", "save_as", "close"])
+                         ["type", "save_as", "save_commit", "close"])
         self.assertEqual(record["started_at"], NOW)
         self.assertEqual(record["finished_at"], NOW)
 
@@ -322,7 +357,7 @@ class OsalHandTests(unittest.TestCase):
         self.assertIsNone(fields)
         self.assertEqual(detail, "no foreground window")
 
-    def test_the_save_gesture_sends_its_three_primitives_in_order(self):
+    def test_open_save_dialog_sends_only_ctrl_s(self):
         sent = []
 
         def fake_send(kind, value=None, **kwargs):
@@ -330,12 +365,27 @@ class OsalHandTests(unittest.TestCase):
             return True, ""
 
         with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
-            ok, detail = self.hand.save_as("run-123.txt")
+            ok, detail = self.hand.open_save_dialog()
         self.assertTrue(ok)
-        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt"),
-                                ("key", "enter")])
+        self.assertEqual(sent, [("key", "ctrl+s")])
 
-    def test_the_save_gesture_stops_at_the_first_refusal(self):
+    def test_the_filename_is_typed_per_character_without_confirmation(self):
+        # The save-as cure: the filename one character at a time (the
+        # WinUI per-character discipline). Typing only -- the commit is
+        # the separate commit_save_dialog act, because run #4 proved
+        # Enter-as-commit can report ok and persist nothing.
+        sent = []
+
+        def fake_send(kind, value=None, **kwargs):
+            sent.append((kind, value))
+            return True, ""
+
+        with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
+            ok, detail = self.hand.type_save_filename("run-123.txt")
+        self.assertTrue(ok)
+        self.assertEqual(sent, [("type", ch) for ch in "run-123.txt"])
+
+    def test_the_filename_typing_stops_at_the_first_refusal(self):
         sent = []
 
         def fake_send(kind, value=None, **kwargs):
@@ -343,14 +393,19 @@ class OsalHandTests(unittest.TestCase):
             return (False, "no backend") if kind == "type" else (True, "")
 
         with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
-            ok, detail = self.hand.save_as("run-123.txt")
+            ok, detail = self.hand.type_save_filename("run-123.txt")
         self.assertFalse(ok)
         self.assertIn("'type'", detail)
-        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt")])
+        self.assertEqual(sent, [("type", "r")])
 
     def test_type_and_close_go_through_the_one_input_boundary(self):
-        with mock.patch.object(gd.osal, "send_input",
-                               return_value=(True, "")) as send:
+        # The close path now evidences the foreground process around its
+        # gesture; with no evidence available it is the gesture alone,
+        # which is the case this test pins.
+        with mock.patch.object(gd.osal, "foreground_window_process",
+                               return_value=None), \
+                mock.patch.object(gd.osal, "send_input",
+                                  return_value=(True, "")) as send:
             self.assertEqual(self.hand.type_text("abc"), (True, ""))
             self.assertEqual(self.hand.close_app(), (True, ""))
         self.assertEqual(send.call_args_list,

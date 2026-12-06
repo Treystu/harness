@@ -164,6 +164,8 @@ class ComposerWriteReceiptTests(unittest.TestCase):
         dispatch._owned_clear_guard = self.binding
         dispatch.composer_write_proof = Mock(side_effect=[(self.proof, partial), (self.proof, partial)])
         dispatch.renderer_alive = Mock(return_value=True)
+        dispatch.control_running = Mock(return_value=False)
+        dispatch.frame = Mock()
         dispatch._dismiss_with_keys = Mock()
         dispatch.reacquire_renderer = Mock()
         with self.assertRaisesRegex(RuntimeError, "clear-unconfirmed"):

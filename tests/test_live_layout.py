@@ -245,6 +245,13 @@ class EndToEndCurrentLayoutTests(unittest.TestCase):
     def _preflight_instance(self, folder, frame):
         reading = dispatch.surface_reading(frame, "")
         reading["row_sha256"] = "row"
+        # The repeat gate holds the row to the band the locator measured: a
+        # reading that can reach it always carries a positive band and
+        # input_located True, because an unlocated read is refused by name
+        # before the gate. A stub without either is a reading shape production
+        # never produces, and the gate refuses it as "did not repeat".
+        reading["band"] = [630, 900, 1595, 1010]
+        reading["input_located"] = True
         instance = object.__new__(dispatch.Dispatch)
         instance.audit = Mock()
         instance.output = Path(folder)
