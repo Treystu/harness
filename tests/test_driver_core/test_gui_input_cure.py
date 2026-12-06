@@ -584,6 +584,9 @@ class WinUiHand:
     def launch(self, app):
         return {"app": app, "pid": 4242}, ""
 
+    def focus_check(self):
+        return True, ""
+
     def locate(self, app):
         if self._gone:
             return None, "no foreground window"
