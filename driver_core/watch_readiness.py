@@ -169,7 +169,7 @@ def read_task_inventory():
     if osal.platform_name() != "windows":
         return None
     result = osal.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _INVENTORY],
-                      timeout=5, max_bytes=2_097_152)
+                      timeout=30, max_bytes=2_097_152)
     if not result.ok or result.truncated:
         return None
     try:
