@@ -1,4 +1,4 @@
-CHECK-IN STEER — Harness Audit Lane (Harness). Canon 250861b0
+CHECK-IN STEER — Harness Audit Lane (Harness). Canon 60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0
 governs: Lucas Gate first, then Jev, receipt recorded before
 execution; a PASS executes without asking. Your queue is the
 audit loop on the harness repo: LOOP-8 is complete; continue

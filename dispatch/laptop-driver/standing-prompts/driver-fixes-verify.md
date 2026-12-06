@@ -1,5 +1,5 @@
 CHECK-IN STEER — Harness Driver Fixes And Verification (Harness).
-Canon 250861b0 governs: Lucas Gate first, then Jev, receipt before
+Canon 60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0 governs: Lucas Gate first, then Jev, receipt before
 execution. Your role (binding c.7231432234): independently verify
 Lane 1's DRIVER FIX PLAN landings against each item's stated proof
 — cold-run the real path, count by two methods where a count is

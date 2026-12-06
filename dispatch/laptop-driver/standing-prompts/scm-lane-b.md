@@ -1,5 +1,5 @@
 CHECK-IN STEER — SCMessenger Lane B — Issue Burndown. Canon
-250861b0 governs: Lucas Gate first, then Jev, receipt recorded
+60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0 governs: Lucas Gate first, then Jev, receipt recorded
 before execution; a PASS executes without asking. FIRST, before
 any build or test work: check the host volume's free space. If
 the disk is still blocked, file ONE notice on the SCMessenger

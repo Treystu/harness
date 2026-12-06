@@ -29,10 +29,9 @@ from .windows_freebuff_dispatch import (
 from .windows_notepad_window import WindowsWindowScreen
 from . import freebuff_queue
 
-#: The live dispatch queue endpoint. Resolved through the one queue module, so
-#: a rolled-over queue is picked up by the next process instead of a literal
-#: being edited here (#684 reached GitHub's 2,500-comment ceiling on 2026-11-28).
-ISSUE = freebuff_queue.comments_endpoint(freebuff_queue.queue_id())
+# The queue endpoint is resolved per call through ``freebuff_queue``, never at
+# import: a module-level constant froze an install-time id, and an import that
+# read the record would turn an absent designation into an import failure.
 LEDGER = "repos/Treystu/slow-lane-ledger"
 BRANCH = "laptop-vision-20261122"
 OWNER_ID = 6300031
