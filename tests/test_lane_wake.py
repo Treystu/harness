@@ -181,5 +181,31 @@ class WakeOnceTests(unittest.TestCase):
         self.assertEqual(saved["dispositions"]["7300000012"]["state"], lane_wake.WOKEN)
 
 
+class MainBusRefusalTests(unittest.TestCase):
+    def test_a_missing_queue_record_refuses_by_name_and_sends_no_wake(self):
+        # The #1001 cross-audit, lane_wake.py:338 finding (its own
+        # thread): after U1, queue_id() raises the typed refusal when
+        # no bus is designated, and this path was untested -- main()
+        # was never called by the suite. The exception class is
+        # installed here because it lands with PR #1000; the refusal
+        # contract is what this branch must already honor.
+        from unittest import mock
+        from scripts import freebuff_queue
+
+        class QueueStateMissing(RuntimeError):
+            pass
+
+        with mock.patch.object(freebuff_queue, "QueueStateMissing",
+                               QueueStateMissing, create=True), \
+                mock.patch.object(
+                    freebuff_queue, "queue_id",
+                    side_effect=QueueStateMissing("no queue record")), \
+                mock.patch("sys.stderr") as stderr:
+            outcome = lane_wake.main(["--once"])
+        self.assertEqual(outcome, 2)
+        written = "".join(str(call) for call in stderr.write.call_args_list)
+        self.assertIn("queue-state-absent", written)
+
+
 if __name__ == "__main__":
     unittest.main()
