@@ -119,6 +119,14 @@ class FakeHand:
         self.calls.append(("save_as", path))
         return self.save_ok, "" if self.save_ok else "dialog refused"
 
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        return True, ""
+
+    def commit_save_enter(self):
+        self.calls.append(("save_commit_enter",))
+        return True, ""
+
     def verify_saved(self, path, expected_text=None):
         self.calls.append(("verify_saved", path))
         return True, ""
@@ -224,7 +232,7 @@ class RunnerTests(unittest.TestCase):
         # verification steps.
         self.assertEqual([s["step"] for s in record["steps"]],
                          ["launch", "locate", "focus", "type", "focus",
-                          "save_open", "save_dialog", "save",
+                          "save_open", "save_dialog", "save", "save_commit",
                           "save_verify", "focus", "close"])
         self.assertTrue(all(s["ok"] for s in record["steps"]))
         self.assertEqual([s["checkpoint"] for s in record["screenshots"]],
@@ -235,7 +243,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(shot["fingerprint"], digest)
             self.assertEqual(shot["captured_at"], NOW)
         self.assertEqual([i["kind"] for i in record["input"]],
-                         ["type", "save_as", "close"])
+                         ["type", "save_as", "save_commit", "close"])
         self.assertEqual(record["started_at"], NOW)
         self.assertEqual(record["finished_at"], NOW)
 
@@ -361,9 +369,11 @@ class OsalHandTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(sent, [("key", "ctrl+s")])
 
-    def test_the_filename_is_typed_per_character_and_confirmed(self):
+    def test_the_filename_is_typed_per_character_without_confirmation(self):
         # The save-as cure: the filename one character at a time (the
-        # WinUI per-character discipline), then Enter.
+        # WinUI per-character discipline). Typing only -- the commit is
+        # the separate commit_save_dialog act, because run #4 proved
+        # Enter-as-commit can report ok and persist nothing.
         sent = []
 
         def fake_send(kind, value=None, **kwargs):
@@ -373,8 +383,7 @@ class OsalHandTests(unittest.TestCase):
         with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
             ok, detail = self.hand.type_save_filename("run-123.txt")
         self.assertTrue(ok)
-        self.assertEqual(sent, [("type", ch) for ch in "run-123.txt"]
-                         + [("key", "enter")])
+        self.assertEqual(sent, [("type", ch) for ch in "run-123.txt"])
 
     def test_the_filename_typing_stops_at_the_first_refusal(self):
         sent = []

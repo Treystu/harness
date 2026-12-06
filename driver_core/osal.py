@@ -1267,6 +1267,86 @@ def visible_windows():
     return records
 
 
+def child_controls(window_title):
+    """The child controls of one visible top-level window, or ``None``.
+
+    Each record names the control's own facts (``title``,
+    ``window_class``) and its rectangle in the parent window's client
+    coordinates, physical pixels (``rect``: ``[x, y, width, height]``),
+    joined to the parent window's identity record (``owner_title``,
+    ``owner_window_class``, and the owning process's evidence triple),
+    because a control is identified by the window that owns it: a
+    "Save" button is a common title, and only the join to the bound
+    dialog makes it *that dialog's* Save button.
+
+    The parent is the one visible top-level window whose title is
+    exactly ``window_title``; zero or several matches are ``None`` --
+    an ambiguous parent is unprovable, never a guess. Windows-only
+    today, like the reads it extends; ``None`` everywhere else and
+    whenever the window cannot be evidenced. An empty list is a
+    different fact than ``None``: the window was evidenced and has no
+    child controls the enumeration can see.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.ClientToScreen.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+    user32.ClientToScreen.restype = wintypes.BOOL
+    parents = []
+    enum_proc_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            record = _windows_window_record(user32, hwnd)
+            if record is not None and record["title"] == window_title:
+                parents.append((hwnd, record))
+        return True
+
+    user32.EnumWindows(enum_proc_type(visit), 0)
+    if len(parents) != 1:
+        return None
+    parent_hwnd, parent = parents[0]
+    origin = wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(parent_hwnd, ctypes.byref(origin)):
+        return None
+    controls = []
+
+    def visit_child(hwnd, _lparam):
+        length = user32.GetWindowTextLengthW(hwnd)
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        if length:
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+        class_buffer = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, class_buffer, 256)
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return True
+        controls.append({
+            "title": buffer.value,
+            "window_class": class_buffer.value,
+            "rect": [int(rect.left - origin.x), int(rect.top - origin.y),
+                     int(rect.right - rect.left),
+                     int(rect.bottom - rect.top)],
+            "owner_title": parent["title"],
+            "owner_window_class": parent["window_class"],
+            "pid": parent["pid"], "image": parent["image"],
+            "image_path": parent["image_path"],
+            "command_line": parent["command_line"],
+            "identity": parent["identity"]})
+        return True
+
+    user32.EnumChildWindows(parent_hwnd, enum_proc_type(visit_child), 0)
+    return controls
+
+
 # ---- screen capture -----------------------------------------------------
 # Declared per platform rather than detected, so "I could not capture" is
 # always a named answer and never an empty file that looks like a blank

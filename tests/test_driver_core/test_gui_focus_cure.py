@@ -110,6 +110,14 @@ class FakeFocusHand:
         self.calls.append(("save_as", path))
         return True, ""
 
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        return True, ""
+
+    def commit_save_enter(self):
+        self.calls.append(("save_commit_enter",))
+        return True, ""
+
     def verify_saved(self, path, expected_text=None):
         self.calls.append(("verify_saved", path))
         return True, ""
@@ -142,7 +150,7 @@ class RunnerFocusTests(unittest.TestCase):
         self.assertEqual(names[names.index("save_as") - 1],
                          "save_dialog_check")
         self.assertEqual([entry["kind"] for entry in record["input"]],
-                         ["type", "save_as", "close"])
+                         ["type", "save_as", "save_commit", "close"])
         focus_steps = [s for s in record["steps"] if s["step"] == "focus"]
         self.assertEqual(len(focus_steps), 3)
         self.assertTrue(all(s["ok"] for s in focus_steps))
