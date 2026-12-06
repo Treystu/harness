@@ -1380,3 +1380,49 @@ class ControlRecordOneResolverTests(unittest.TestCase):
                     transcript = (record.get("retirement_transcripts") or [{}])[-1]
                     if transcript:
                         self.assertEqual(transcript.get("at"), record["updated_at"])
+
+
+class RetireDispatchCliTests(unittest.TestCase):
+    """The --retire-dispatch CLI seam executes what the function tests prove.
+
+    D12 (changed lines suite-executed) named run_cli's retire block as
+    changed-but-unexecuted: retire_dispatch was proven as a function and
+    never through the entry point an operator actually runs. Both output
+    modes are driven here, against the same env-pinned watch dir the
+    control suites use.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-watch-ctl-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(Path(self.tmp) / "driver-watch"),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "logs" / "driver-watch.log"),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def test_retire_dispatch_through_the_cli_plain_and_json(self):
+        import io
+        from contextlib import redirect_stdout
+
+        plain = io.StringIO()
+        with redirect_stdout(plain):
+            outcome = laptop_driver_ctl.run_cli(
+                ["--retire-dispatch", "7266893401", "--ruling", "c.1",
+                 "--reason", "superseded"])
+        self.assertEqual(outcome, 0)
+        self.assertIn("retired 7266893401", plain.getvalue())
+
+        as_json = io.StringIO()
+        with redirect_stdout(as_json):
+            outcome = laptop_driver_ctl.run_cli(
+                ["--retire-dispatch", "7266893402", "--ruling", "c.2",
+                 "--reason", "superseded", "--json"])
+        self.assertEqual(outcome, 0)
+        record = json.loads(as_json.getvalue())
+        self.assertEqual(record["dispatch"], "7266893402")
+        control = laptop_driver_ctl._read_control()
+        self.assertIn("7266893401", control["retired_dispatches"])
+        self.assertIn("7266893402", control["retired_dispatches"])
