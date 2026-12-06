@@ -61,7 +61,7 @@ class ManifestRoundTripTests(unittest.TestCase):
         # a derivation and not a redefinition.
         self.assertEqual(len(dispatch.SESSIONS), 13)
         self.assertEqual(len(dispatch.PROJECT_OF), 13)
-        self.assertEqual(len(dispatch.PINNED_UUIDS), 8)
+        self.assertEqual(len(dispatch.PINNED_UUIDS), 10)
         self.assertEqual(len(dispatch.BURN_SESSIONS), 7)
         self.assertEqual(dispatch.SESSION_TITLES,
                          {"9ecc3453": "Carrier Census Verification Mission"})
@@ -226,8 +226,14 @@ class TypedRefusalTests(unittest.TestCase):
 
     def test_the_body_paths_refuse_an_ambiguous_banner(self):
         # The banner/``Lane:`` path must not bind the earliest alias either.
+        # U2: the alias is a canonical dispatch token, and the full UUID is now
+        # an equally exact handle; neither is a painted row title.
         self.assertEqual(watch._lane_thread_from_dispatch("Lane: scmessenger audit"),
                          "0319b9f6")
+        self.assertEqual(
+            watch._lane_thread_from_dispatch(
+                "Lane: 0319b9f6-d5da-4327-9632-296f7ab42adf"),
+            "0319b9f6")
         self.assertIsNone(watch._lane_thread_from_dispatch(
             "Lane: lane 1 and lane 2"))
 
@@ -341,6 +347,163 @@ class LaneOneRebindTests(unittest.TestCase):
             offenders += [f"{path.relative_to(root).as_posix()}: {hit}"
                           for pattern in retired for hit in pattern.findall(text)]
         self.assertEqual(offenders, [])
+
+
+class RegistryFallbackRatificationTests(unittest.TestCase):
+    """A4: the registry fallback confirms the canon row and never designates.
+
+    Ratified in ``lane_manifest.registry_may_stand`` and filed on the tracker
+    (c.7424924328). Each case below is one fence: the fallback acts only when
+    the live route is unreadable, the lane is a row, the row is pinned, the
+    recorded value IS that pin, and the pin is not retired.
+    """
+
+    LANE = "30cf9748"
+    CANON = "30cf9748-cf02-4a43-8639-76d5d4d02d3e"
+
+    def test_it_stands_when_it_confirms_the_canonical_session(self):
+        may, reason = manifest.registry_may_stand(self.LANE, self.CANON)
+        self.assertTrue(may, reason)
+        self.assertIn("confirms", reason)
+
+    def test_an_empty_record_designates_nothing(self):
+        may, reason = manifest.registry_may_stand(self.LANE, "")
+        self.assertFalse(may)
+        self.assertIn("no session of record", reason)
+
+    def test_a_live_read_that_disagrees_holds_as_rotation(self):
+        may, reason = manifest.registry_may_stand(
+            self.LANE, self.CANON, live="30cf9748-9999-4999-8999-999999999999")
+        self.assertFalse(may)
+        self.assertIn("rotation", reason)
+
+    def test_an_unknown_lane_has_nothing_the_registry_may_designate(self):
+        may, reason = manifest.registry_may_stand("deadbeef", "deadbeef-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("not a row", reason)
+
+    def test_an_unpinned_lane_refuses_because_there_is_no_canon_to_confirm(self):
+        unpinned = next(lane for lane in manifest.LANES if not lane.uuid)
+        may, reason = manifest.registry_may_stand(
+            unpinned.thread, f"{unpinned.thread}-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("no pinned UUID", reason)
+
+    def test_a_recorded_value_that_is_not_the_pin_is_a_second_designation(self):
+        may, reason = manifest.registry_may_stand(
+            self.LANE, "30cf9748-0000-4000-8000-000000000000")
+        self.assertFalse(may)
+        self.assertIn("not the canonical session", reason)
+
+    def test_a_retired_value_is_refused_by_name(self):
+        retired = next(iter(manifest.RETIRED_SESSIONS))
+        may, reason = manifest.registry_may_stand(retired[:8], retired)
+        self.assertFalse(may)
+        self.assertIn("retired", reason)
+
+    def test_the_dispatch_reads_the_rule_instead_of_its_own_comparison(self):
+        from unittest import mock
+        with mock.patch.object(dispatch, "recorded_session_uuid",
+                               return_value="30cf9748-0000-4000-8000-000000000000"):
+            uuid, reason = dispatch.registry_identity(self.LANE)
+        self.assertEqual(uuid, "")
+        self.assertIn("not the canonical session", reason)
+        with mock.patch.object(dispatch, "recorded_session_uuid", return_value=self.CANON):
+            uuid, reason = dispatch.registry_identity(self.LANE)
+        self.assertEqual(uuid, self.CANON)
+
+
+class UuidDeliveryResolutionTests(unittest.TestCase):
+    """U2: deliveries resolve by session UUID, whatever the sidebar label says.
+
+    The owner has retitled a session before (2ae32937 became the Driver Manager
+    work), and a delivery whose identity moved with the painted row would be
+    re-addressed by whoever renamed it. The cure under test is that resolution
+    reads the manifest's UUID/thread/stem only: display names, aliases and app
+    titles are navigation, so renaming or blanking them changes nothing.
+    """
+
+    #: The six canon UUIDs named in the identity-unification ruling (c.7424924328).
+    CANON = {
+        "30cf9748-cf02-4a43-8639-76d5d4d02d3e": "lane-1",
+        "2ae32937-c991-4c33-87d4-68b8c956ba98": "scm-lane-a",
+        "0d7e2f37-066e-47ad-bdb8-052b10ba65c1": "bigenergyco",
+        "742ec55d-e098-4dcc-952b-36f1a8573013": "workspace-audit",
+        "918dad1a-1ff0-4059-b827-c9e4da76748d": "harness-audit",
+        "680847c3-a620-41a4-8b91-da15bada8171": "driver-manager-unification",
+    }
+
+    def test_every_canon_uuid_resolves_to_its_row(self):
+        for uuid, key in self.CANON.items():
+            with self.subTest(uuid=uuid):
+                row = manifest.lane_for_uuid(uuid)
+                self.assertEqual(row.key, key)
+                self.assertEqual(row.uuid, uuid)
+                self.assertTrue(row.uuid.startswith(row.thread))
+                self.assertIs(manifest.LANE_BY_THREAD[row.thread], row)
+
+    def test_a_uuid_is_also_its_thread_and_a_canonical_handle(self):
+        for uuid in self.CANON:
+            row = manifest.lane_for_uuid(uuid)
+            with self.subTest(uuid=uuid):
+                self.assertIs(manifest.lane_for_uuid(row.thread), row)
+                self.assertIs(manifest.lane_for_handle(uuid), row)
+                self.assertIs(manifest.lane_for_handle(row.thread), row)
+
+    def test_a_retired_or_prefixed_uuid_refuses(self):
+        retired = next(iter(manifest.RETIRED_SESSIONS))
+        with self.assertRaises(manifest.LaneIdentityError) as caught:
+            manifest.lane_for_uuid(retired)
+        self.assertEqual(caught.exception.reason, "unknown-lane")
+        with self.assertRaises(manifest.LaneIdentityError) as caught:
+            manifest.lane_for_uuid("30cf97")
+        self.assertEqual(caught.exception.reason, "unknown-lane")
+
+    def _renamed_rows(self):
+        import dataclasses
+        return tuple(dataclasses.replace(lane, label="renamed row", app_title="",
+                                         alias="") for lane in manifest.LANES)
+
+    def test_resolution_by_uuid_survives_renamed_or_absent_sidebar_labels(self):
+        from unittest import mock
+        rows = self._renamed_rows()
+        by_uuid = {lane.uuid: lane for lane in rows if lane.uuid}
+        by_thread = {lane.thread: lane for lane in rows}
+        with mock.patch.object(manifest, "LANES", rows), \
+                mock.patch.object(manifest, "LANE_BY_UUID", by_uuid), \
+                mock.patch.object(manifest, "LANE_BY_THREAD", by_thread):
+            for uuid, key in self.CANON.items():
+                with self.subTest(uuid=uuid):
+                    self.assertEqual(manifest.lane_for_uuid(uuid).key, key)
+                    self.assertEqual(
+                        manifest.lane_for_handle(f"deliver to {uuid}").key, key)
+                    self.assertEqual(
+                        watch._lane_thread_from_dispatch(f"Lane: {uuid}"),
+                        manifest.lane_for_uuid(uuid).thread)
+
+    def test_a_delivery_addressed_only_by_its_painted_title_is_refused(self):
+        # The app painted Lane 2's row as "Carrier Census Verifica-" and later
+        # gave it this title; neither is a handle. A duty naming only the title
+        # parks instead of binding to whichever row the title resembles.
+        self.assertIsNone(watch._lane_thread_from_dispatch(
+            "Lane: Carrier Census Verification Mission"))
+        line = "INSTRUCTION: deliver to Carrier Census Verification Mission"
+        self.assertIsNone(watch._launch_duty_lane(line, re.search("INSTRUCTION:", line)))
+
+    def test_a_registry_stem_still_addresses_its_lane(self):
+        # The stem is the registration that makes a lane continuable; it is a
+        # canonical handle, not a display name.
+        self.assertEqual(manifest.lane_for_handle("lane-1").thread, "30cf9748")
+        self.assertEqual(manifest.lane_for_handle("lane-1.md").thread, "30cf9748")
+        self.assertEqual(manifest.registry_stem_for(
+            "0d7e2f37-066e-47ad-bdb8-052b10ba65c1"), "")
+        self.assertEqual(manifest.registry_stem_for(
+            "30cf9748-cf02-4a43-8639-76d5d4d02d3e"), "lane-1")
+
+    def test_every_uuid_the_mission_names_is_pinned_in_the_one_table(self):
+        pinned = set(manifest.pinned_uuids().values())
+        self.assertTrue(set(self.CANON) <= pinned,
+                        f"unpinned: {sorted(set(self.CANON) - pinned)}")
 
 
 if __name__ == "__main__":

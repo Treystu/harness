@@ -1263,16 +1263,19 @@ class RegistryPinTests(unittest.TestCase):
         expected = {
             # Every registered prompt is pinned: the ten rows of the #960 table
             # cannot drift without this test failing.
+            # Gate Three canon batch (2026-12-05): every active registry file's
+            # canon line advanced to 60ac8437..., so each digest moved with it.
+            # lane-1.md already carried the adopted sha and is byte-identical.
             "lane-1.md": "0e37f30b5584401093f4befe12b65dbb180f951a1af0f5451e67df990d97888f",
-            "scm-lane-a.md": "846e33749a6042f54f31df320a18b82392f0bcd600b3b4c31630369c192e427b",
-            "scm-lane-b.md": "b97634bebcffe03c3e9b4c261e32a746628b9540373759ea517c0fd954ac13b8",
-            "lane-2.md": "3cb098a920cfb468a7dfe6e885be108d5f50b2e01c1de7f5b116d290831db00b",
-            "harness-audit.md": "7d08d9624479c9ea095f81cd75ccbd5cb9215cc892f8bf408d5d86060a064242",
-            "audit-workspace.md": "fabcc8f5cda45851a5c3f0d26893d1c2e9c3ed83429c900ce5ed6509e4e5dffb",
-            "bigenergyco.md": "595714d8c4daa543d48933d614f526e32d941676943da08e8c9c88c9c77290e8",
-            "bigenergyco-full-burndown.md": "3a4e471d7ac8ca76f26de5d77bd2cc2a05e71669bfd00ce14967eb3efaaf6eb6",
-            "driver-fixes-verify.md": "cc69bf0ef9d7f4e2360a12017581e392fc4544907c68ed7db373ceb258411b63",
-            "driver-manager-unification.md": "bbf66ba1f7716c66fef93be80b72f3ede82163e781d939795ff9f5ec19e8cbb8",
+            "scm-lane-a.md": "b026efa1fe3d3cfb23009c9f6ddf2bbe9973dacdbbddb585ee8dc37d39e0c24a",
+            "scm-lane-b.md": "1d6e20a2d5c2c6438a43813182d23ec60a9fe62f96e1c29485e8f752a169b16b",
+            "lane-2.md": "1e1becd4a9580e34bd18fcd6af5393b6670b6ace1046df6dcae9906f5dbbd2cf",
+            "harness-audit.md": "2256ad5f40bc24040970d63115d29f8038cfde4bf32a72daf69f0d5e7b3aa63f",
+            "audit-workspace.md": "35e26f959d0352575f3ae9fde2eaba1a3330b918f5bc72d499a042bd2e53e33b",
+            "bigenergyco.md": "cda7df8e5a501b508b204b540b32230b73925a9184ba9417fb00d7a0eb747bc7",
+            "bigenergyco-full-burndown.md": "071db563a1dac383d7582d52cd27fcfd1b11cd02e58e9a8fc73900537364abde",
+            "driver-fixes-verify.md": "83a84b07c1c7190a32c73d7d68a028ba9035d1410f94c7cdacc2607b47137b40",
+            "driver-manager-unification.md": "8e9f7a0431d41f7a44698f16c5aca2823912161bb70334d4021c492a7c7f0a3d",
         }
         for name in ("lane-2.md", "scm-lane-b.md", "harness-audit.md",
                      "audit-workspace.md", "bigenergyco.md", "driver-fixes-verify.md",
