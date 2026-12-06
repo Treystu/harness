@@ -40,6 +40,7 @@ from pathlib import Path
 import re
 import sys
 
+from . import lane_manifest
 from .lane_manifest import LANES
 from .windows_freebuff_runner import OWNER_ID
 
@@ -56,6 +57,9 @@ _DISPATCH_LIKE = re.compile(
 #: Recorded once per comment: the sidecar dispositions every comment it reads.
 WOKEN = "woken"
 DEFERRED = "deferred"
+#: A deferral whose blocker can clear on its own (the lane's earlier wake is
+#: still unread): the ruling is re-examined on later polls, never lost.
+DEFERRED_UNREAD = "deferred-unread"
 SKIPPED = "skipped"
 
 
@@ -121,31 +125,47 @@ def _word(phrase):
     return re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", re.I)
 
 
-def lane_reference(body):
-    """The one lane a ruling names, or None.
+#: A full session UUID in a ruling: an identity handle, matched whole.
+_FULL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
-    Precedence is identity over prose: the session thread id first (an exact
-    8-char token), then the manifest's label and alias phrases, longest first so
-    ``Driver Manager Unification Commission`` is never read as
-    ``Driver Manager Unification``. A lane mentioned in passing prose is still a
-    directed ruling - the owner's own filings name the lane this way - but the
-    match must be a whole word: ``Lane 1`` is not ``Lane 12``.
+
+def lane_reference(body):
+    """The one lane a ruling names, or None; a refusal when it names two.
+
+    Identity only (the #1001 cross-audit, findings 1-2): a lane resolves
+    from a full UUID, the pinned thread token, a registry stem, or a
+    dispatch alias -- never from label text, which is navigation: the
+    owner has retitled a session before (2ae32937 -> Driver Manager
+    work), and a ruling carrying the old title must wake no lane rather
+    than the wrong one. Every handle hit is collected before deciding:
+    the manifest's containment rule (a name wholly inside a longer name
+    is part of that lane's own name, not a second lane) is applied by
+    ``lanes_named`` itself, and when more than one distinct lane remains
+    the reference raises ``ambiguous-lane`` instead of waking whichever
+    row the table happens to sort first.
     """
     text = str(body or "")
     if not text.strip():
         return None
+    hits = {}
+    for match in _FULL_UUID.finditer(text):
+        for lane in LANES:
+            if lane.uuid and lane.uuid.lower() == match.group(0).lower():
+                hits[lane.key] = lane
     for lane in LANES:
         if lane.thread and _word(lane.thread).search(text):
-            return lane
-    phrases = []
-    for lane in LANES:
-        for phrase in (lane.label, lane.alias):
-            if phrase:
-                phrases.append((len(phrase), phrase, lane))
-    for _length, phrase, lane in sorted(phrases, key=lambda row: -row[0]):
-        if _word(phrase).search(text):
-            return lane
-    return None
+            hits[lane.key] = lane
+    for lane in lane_manifest.lanes_named(text):
+        hits[lane.key] = lane
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise lane_manifest.LaneIdentityError(
+            "ambiguous-lane",
+            "the ruling names more than one lane: "
+            + ", ".join(sorted(hits)))
+    return next(iter(hits.values()))
 
 
 def readback_token(thread, comment_id):
@@ -236,10 +256,19 @@ def run_once(comments, *, lane_probe, wake, ledger, issue, now=None,
                "missed": []}
     summary["read_back"] = confirm_read_backs(ordered, ledger, now=now)
     seen = int(ledger.get("seen_through") or 0)
-    for comment in ordered:
+    # A ruling deferred only because its lane's earlier wake was still
+    # unread is re-examined on every later poll (the #1001 cross-audit,
+    # DEFERRED finding): its blocker clears by itself when that wake is
+    # read back or recorded missed, and a disposition must never be the
+    # reason a ruling is lost. The not-stopped deferral stays terminal
+    # by design -- the lane was awake and owned its turn.
+    retry = {int(cid) for cid, disp in ledger["dispositions"].items()
+             if isinstance(disp, dict)
+             and disp.get("state") == DEFERRED_UNREAD}
+    work = [item for item in ordered
+            if int(item["id"]) > seen or int(item["id"]) in retry]
+    for comment in work:
         cid = int(comment["id"])
-        if cid <= seen:
-            continue
         body = str(comment.get("body") or "")
         if not _owner(comment):
             reason = "not the owner"
@@ -265,7 +294,17 @@ def run_once(comments, *, lane_probe, wake, ledger, issue, now=None,
             summary["skipped"].append({"comment": cid, "reason": reason})
             seen = cid
             continue
-        lane = lane_reference(body)
+        try:
+            lane = lane_reference(body)
+        except lane_manifest.LaneIdentityError as error:
+            # A ruling naming two lanes wakes neither: refused by name
+            # and recorded, never resolved by table order.
+            reason = f"{error.reason}: {error.detail}"
+            ledger["dispositions"][str(cid)] = {"state": SKIPPED,
+                                                "reason": reason}
+            summary["skipped"].append({"comment": cid, "reason": reason})
+            seen = cid
+            continue
         if lane is None:
             reason = "names no lane"
             ledger["dispositions"][str(cid)] = {"state": SKIPPED, "reason": reason}
@@ -273,9 +312,14 @@ def run_once(comments, *, lane_probe, wake, ledger, issue, now=None,
             seen = cid
             continue
         if _pending(ledger["wakes"], lane):
+            # Recoverable: the blocker is the earlier wake's unread
+            # state, which time resolves. Recorded DEFERRED_UNREAD so
+            # the next poll re-examines this ruling (see the retry set
+            # above) instead of advancing past it for good.
             reason = "a wake for this lane is still unread"
             ledger["dispositions"][str(cid)] = {
-                "state": DEFERRED, "lane": lane.thread, "reason": reason}
+                "state": DEFERRED_UNREAD, "lane": lane.thread,
+                "reason": reason}
             summary["deferred"].append({"comment": cid, "lane": lane.thread,
                                        "reason": reason})
             seen = cid
@@ -335,7 +379,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     from . import windows_freebuff_watch as watch
 
-    issue = args.issue or int(watch.freebuff_queue.queue_id())
+    if args.issue is None:
+        # After U1 (PR #1000) the queue carries no default issue number:
+        # with no readable record queue_id() raises QueueStateMissing,
+        # and the sidecar must refuse by name -- never traceback, and
+        # never wake against a guessed bus (the #1001 cross-audit,
+        # lane_wake finding 3). The getattr guard keeps this correct on
+        # a tree where the exception does not exist yet.
+        missing = getattr(watch.freebuff_queue, "QueueStateMissing", None)
+        try:
+            issue = int(watch.freebuff_queue.queue_id())
+        except Exception as error:
+            if missing is not None and isinstance(error, missing):
+                print(f"queue-state-absent: {error}; no wake is sent",
+                      file=sys.stderr)
+                return 2
+            raise
+    else:
+        issue = args.issue
     ledger_file = ledger_path()
     ledger = load_ledger(ledger_file)
 

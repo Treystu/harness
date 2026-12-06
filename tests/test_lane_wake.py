@@ -39,10 +39,31 @@ class LaneReferenceTests(unittest.TestCase):
         # own word: "Lane 1x" is not Lane 1.
         self.assertIsNone(lane_wake.lane_reference("Lane 1x is not a lane"))
 
-    def test_the_longest_phrase_wins(self):
-        lane = lane_wake.lane_reference(
-            "Driver Manager Unification Commission gets this ruling")
-        self.assertEqual(lane.key, "driver-manager-unification")
+    def test_a_label_alone_names_no_lane(self):
+        # Identity only (the #1001 cross-audit, findings 1-2): the
+        # commission lane's label is its longest phrase, and the old
+        # longest-phrase rule resolved it. A label is navigation, never
+        # identity -- the owner has retitled a session before -- so the
+        # label alone now names no lane; the lane resolves by its
+        # handles (thread, uuid, stem, alias) below.
+        self.assertIsNone(lane_wake.lane_reference(
+            "Driver Manager Unification Commission gets this ruling"))
+        self.assertEqual(
+            lane_wake.lane_reference("`680847c3` gets this ruling").key,
+            "driver-manager-unification")
+        self.assertEqual(
+            lane_wake.lane_reference(
+                "driver-manager-unification.md carries this ruling").key,
+            "driver-manager-unification")
+
+    def test_a_ruling_naming_two_lanes_is_refused_by_name(self):
+        # The exception class is taken from the module lane_wake itself
+        # imported: suites that load the manifest under a second path
+        # would otherwise hand assertRaises a different class object
+        # than the one the raise uses.
+        with self.assertRaises(lane_wake.lane_manifest.LaneIdentityError) as caught:
+            lane_wake.lane_reference("Lane 1 and BigEnergyCo both proceed")
+        self.assertEqual(caught.exception.reason, "ambiguous-lane")
 
     def test_prose_naming_no_manifest_lane_is_not_directed(self):
         self.assertIsNone(lane_wake.lane_reference("The gate seat read the rail"))
@@ -127,6 +148,24 @@ class WakeOnceTests(unittest.TestCase):
         self.assertEqual(summary["missed"][0]["lane"], LANE)
         # A missed wake is never re-sent: the ledger keeps the record.
         self.assertEqual(len(self.woken), 1)
+
+    def test_a_deferred_ruling_is_reexamined_once_the_first_wake_is_read(self):
+        # The #1001 cross-audit, DEFERRED finding: a ruling deferred
+        # behind an unread wake was dispositioned once and never
+        # re-read, so it was lost even after the first wake closed.
+        self._run([ruling(7300000013, f"`{LANE}` first ruling")])
+        self._run([ruling(7300000014, f"`{LANE}` second ruling")])
+        self.assertEqual(len(self.woken), 1)
+        summary = self._run([
+            ruling(7300000014, f"`{LANE}` second ruling"),
+            ruling(7300000015,
+                   f"Vision wake ack\n{lane_wake.readback_token(LANE, 7300000013)}"),
+        ])
+        self.assertEqual(len(self.woken), 2)
+        self.assertEqual(summary["woken"][0]["comment"], 7300000014)
+        ledger = lane_wake.load_ledger(self.ledger_file)
+        self.assertEqual(ledger["dispositions"]["7300000014"]["state"],
+                         lane_wake.WOKEN)
 
     def test_an_unreadable_ledger_refuses_before_any_wake(self):
         self.ledger_file.write_text("{not json", encoding="utf-8")

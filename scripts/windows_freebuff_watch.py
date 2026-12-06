@@ -37,7 +37,8 @@ from .windows_freebuff_dispatch import (
     boot_marker, lookup_local_session_uuid,
 )
 from .windows_freebuff_runner import (
-    BRANCH, LEDGER, OWNER_ID, UncertainDriverExit,
+    BRANCH, DEFAULT_PHASE_TIMEOUT, LEDGER, OWNER_ID, PHASES,
+    PHASE_TIMEOUTS, UncertainDriverExit,
     api as _DEFAULT_RUNNER_API,
     approved, execute, post_queue_comment, run_phases,
 )
@@ -47,7 +48,27 @@ api = _DEFAULT_RUNNER_API
 # Measured 2026-11-30: the 02:42:28Z tick held watch.lock for 53 minutes with no
 # state written and ``consecutive_failures`` still 0, so a dead driver looked
 # healthy. A step that runs past this envelope is a named failure, never health.
-TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1200") or 1200)
+def _env_seconds(name, default):
+    """An operator's seconds setting, parsed at import without an outage.
+
+    A non-numeric value used to raise during module import, so the watch
+    could not start at all -- fail-closed turned into an outage, and the
+    value was frozen before any fixture could set it (the #1001
+    cross-audit, import-fragility finding). A malformed value now falls
+    back to the default and names itself once on stderr.
+    """
+    raw = os.environ.get(name, "") or ""
+    if not raw:
+        return float(default)
+    try:
+        return float(raw)
+    except ValueError:
+        print(f"watch: {name}={raw!r} is not a number; "
+              f"using the default {default}s", file=sys.stderr)
+        return float(default)
+
+
+TICK_ENVELOPE_SECONDS = _env_seconds("HARNESS_DRIVER_TICK_ENVELOPE", 1200)
 TICK_STARTED = time.monotonic()
 
 
@@ -57,8 +78,7 @@ class TickEnvelopeExceeded(RuntimeError):
 
 #: The least envelope a unit is admitted with. Below this, even one phase cannot
 #: prove its session, so an admitted unit would be spent without a delivery.
-TICK_UNIT_FLOOR_SECONDS = float(
-    os.environ.get("HARNESS_DRIVER_TICK_UNIT_FLOOR", "120") or 120)
+TICK_UNIT_FLOOR_SECONDS = _env_seconds("HARNESS_DRIVER_TICK_UNIT_FLOOR", 120)
 
 #: The last named step marks of this tick: ``(step, elapsed)``, newest last.
 #: The envelope's error names the step *before* it and what that step spent, so
@@ -112,11 +132,36 @@ def tick_deferral(step, item, cost):
     return refusal
 
 
+def unit_cost(mission):
+    """The seconds a unit will actually spend: every phase it runs.
+
+    Admission used to ask for one phase's budget (the #1001 cross-audit,
+    admission finding): the phase timeout bounds ONE phase, while
+    ``execute`` runs every phase the mission names plus its captures,
+    so a unit could be admitted with a fraction of its own total left
+    and the overrun was reported against the next step. The total is
+    computed from the phases the unit will actually run, priced at the
+    runner's own per-phase budgets (``PHASE_TIMEOUTS``), and never
+    less than the mission's declared per-phase bound -- a single phase
+    may legitimately spend its whole cap. The bound is NOT multiplied
+    across phases: it is a cap for one pathological phase, and pricing
+    it as every phase's cost (480 x 5 = 2400 against a 1200 envelope)
+    would make every multi-phase unit structurally inadmissible and
+    park the fleet on a worst case the observed-cost calibration in
+    ``run_burn`` already refutes. A mission naming no phases runs the
+    runner's default set.
+    """
+    phases = mission.get("phases") or PHASES
+    priced = sum(float(PHASE_TIMEOUTS.get(phase, DEFAULT_PHASE_TIMEOUT))
+                 for phase in phases)
+    return max(priced, float(mission.get("phase_timeout") or 0))
+
+
 def tick_admit(step, cost):
     """Empty when a unit may be admitted now, else the reason it must wait.
 
     The envelope is a deadline, not a tripwire: a unit admitted with less than
-    its own declared phase budget left can only overrun it, and the overrun is
+    its own declared unit budget left can only overrun it, and the overrun is
     then reported against whichever step happens to check next. Admission is
     therefore checked *before* a claim executes, never after.
     """
@@ -1028,6 +1073,10 @@ def local_control_state():
                                     if str(name).strip()),
         # A8: the provenance the transcription writer wrote in the same act. The
         # skip reads the list above; this names the ruling behind it for filings.
+        # The #1001 cross-audit called this field dead (at 9da2c25f); at this
+        # head the ctl->watch mirror test consumes it as the record's proof,
+        # so it stays -- the ctl's record is the transcripts' one home and
+        # this state is its read surface, not a second home.
         "retirement_transcripts": tuple(item for item in transcripts
                                         if isinstance(item, dict)),
         "continuous_burndown": bool(data.get("continuous_burndown", True)),
@@ -3322,6 +3371,13 @@ def claim_settled(known, item):
         # A retry is armed only for a proven no-input attempt: the receipt
         # exists, the delivery does not.
         return False
+    if f"deferred-{item}-tick-envelope.json" in names:
+        # A tick-envelope deferral is a wait, not a discharge: the item
+        # stays claimable for the next tick. The marker's only job is to
+        # make that decision explicit here -- before this branch it was
+        # written into `known` by two paths and read by none (the #1001
+        # cross-audit, inert-guard finding).
+        return False
     if f"claim-{item}.json" in names:
         return True
     return False
@@ -3662,7 +3718,7 @@ def _claim_launch(parsed, known, state_dir):
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             pass
         return True
-    admission = tick_deferral(f"launch:{item}", item, mission.get("phase_timeout"))
+    admission = tick_deferral(f"launch:{item}", item, unit_cost(mission))
     if admission:
         if isinstance(known, set):
             known.add(f"deferred-{item}-tick-envelope.json")
@@ -4176,7 +4232,7 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
         try:
             out.mkdir(parents=True, exist_ok=True)
             mission = standing_restart_mission(lane, "standing-7183684276", item)
-            refusal = tick_deferral(f"standing:{item}", item, mission.get("phase_timeout"))
+            refusal = tick_deferral(f"standing:{item}", item, unit_cost(mission))
             if refusal:
                 status = f"deferred: {refusal}"
                 deferred = True
@@ -4302,7 +4358,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
         try:
             out.mkdir(parents=True, exist_ok=True)
             mission = standing_restart_mission(lane, "standing-liveness", item)
-            refusal = tick_deferral(f"standing:{item}", item, mission.get("phase_timeout"))
+            refusal = tick_deferral(f"standing:{item}", item, unit_cost(mission))
             if refusal:
                 # The tick cannot finish this restart: wait for the next one
                 # rather than starting work the envelope will abandon.
@@ -4770,7 +4826,7 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                 # run, so a unit admitted with less than its own phase budget
                 # left cannot overrun the tick and have the next comment's scan
                 # blamed for it. A deferral keeps the duty claimable.
-                refusal = tick_deferral(f"claim:{item}", item, mission.get("phase_timeout"))
+                refusal = tick_deferral(f"claim:{item}", item, unit_cost(mission))
                 if refusal:
                     store_outcome(lease, item, "deferred", cid=cid, thread=thread,
                                   detail=refusal)
@@ -5114,6 +5170,23 @@ def run_burn(receipts, known, cancelled=(), retired=()):
             if dispatch_id == CENSUS:
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
+            refusal = tick_deferral(f"burn:{item}", item, unit_cost(mission))
+            if refusal:
+                # The envelope gate asks here too (the #1001 cross-audit,
+                # envelope finding): this path ran a unit without asking,
+                # so a unit could start work the tick could not finish. A
+                # deferral discharges the lease as deferred -- the outcome
+                # the claim path records for the same refusal -- and sends
+                # no input.
+                store_outcome(lease, item, "deferred", cid=dispatch_id,
+                              thread=thread, detail=refusal)
+                if isinstance(known, set):
+                    known.add(f"deferred-{item}-tick-envelope.json")
+                issue_comment(
+                    f"Vision watch #{dispatch_id} / `{thread}` deferred: "
+                    f"{refusal}. No input was sent; the burn unit waits "
+                    "for the next tick.")
+                return
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
@@ -5406,6 +5479,19 @@ def run_restoration(receipts, known):
         require_driver_runtime()
         if not desktop_idle():
             heartbeat(known, "waiting for owner desktop idle before restoration", current_evidence())
+            return True
+        # The envelope gate asks here too, BEFORE the claim is spent (the
+        # #1001 cross-audit, envelope finding): this path claimed and ran
+        # a unit without asking, so a unit could start work the tick
+        # could not finish. Priced on the default phase set at the item's
+        # per-phase bound -- conservative, since the mission's own phase
+        # assignment happens below; a deferral is a wait, never a wrong
+        # admission.
+        refusal = tick_deferral(
+            f"restore:{item}", item,
+            unit_cost({"phases": (), "phase_timeout": dynamic_phase_timeout(item)}))
+        if refusal:
+            heartbeat(known, f"restoration deferred: {refusal}", current_evidence())
             return True
         digest = hashlib.sha256(receipts[dispatch_id]["body"].encode()).hexdigest()
         checkpoint(f"claim-{item}.json", {"dispatch": dispatch_id, "thread": thread, "sha256": digest})

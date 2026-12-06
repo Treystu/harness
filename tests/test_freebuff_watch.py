@@ -4186,21 +4186,109 @@ class StandingRestartPinTests(unittest.TestCase):
         parks every time it is admitted. Measured 2026-12-05: the standing
         restart path had this defect (A16); the legacy burn and restoration
         paths built the same unstamped literal and were found in the same read.
+
+        The census covers every construction shape, not only a dict literal
+        (the #1001 cross-audit, invariant finding): a ``dict(...)`` call, a
+        spread over a prepared mapping, an assignment of a prepared mapping,
+        and a pin stamped by subscript after construction are all missions
+        this watch constructs. A shape the census cannot resolve is an
+        offender -- an invariant that cannot see a construction cannot vouch
+        for it.
         """
         import ast
         tree = ast.parse(Path(watch.__file__).read_text(encoding="utf-8"))
-        offenders = []
+
+        def dict_keys(node):
+            """The literal key names a Dict/dict(...) node carries, or None
+            when the node is neither shape. Spreads contribute no names."""
+            if isinstance(node, ast.Dict):
+                return [key.value for key in node.keys
+                        if isinstance(key, ast.Constant)]
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "dict"):
+                return [kw.arg for kw in node.keywords if kw.arg]
+            return None
+
+        def spreads(node):
+            if isinstance(node, ast.Dict):
+                return [value for key, value in zip(node.keys, node.values)
+                        if key is None]
+            return []
+
+        # Functions defined in this file whose returns build missions:
+        # a `mission = standing_restart_mission(...)` construction is
+        # censused at the constructor's own returns, which is where its
+        # pin obligation lives.
+        constructors = {}
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
-                continue
-            if not any(isinstance(target, ast.Name) and target.id == "mission"
-                       for target in node.targets):
-                continue
-            keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
-            if "pin" not in keys:
-                offenders.append(node.lineno)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                returns = [child.value for child in ast.walk(node)
+                           if isinstance(child, ast.Return) and child.value is not None]
+                if returns:
+                    constructors[node.name] = returns
+
+        offenders = []
+
+        def own_nodes(scope):
+            """The scope's own nodes, without descending into nested scopes."""
+            stack = list(ast.iter_child_nodes(scope))
+            while stack:
+                node = stack.pop()
+                yield node
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                    ast.ClassDef, ast.Lambda)):
+                    continue
+                stack.extend(ast.iter_child_nodes(node))
+
+        def census_scope(scope):
+            assigned = {}
+            for node in own_nodes(scope):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            assigned.setdefault(target.id, []).append(
+                                (node.lineno, node.value))
+            stamped = set()
+            for node in own_nodes(scope):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if (isinstance(target, ast.Subscript)
+                                and isinstance(target.value, ast.Name)
+                                and target.value.id == "mission"
+                                and isinstance(target.slice, ast.Constant)
+                                and target.slice.value == "pin"):
+                            stamped.add("mission")
+
+            def carries_pin(value, seen=frozenset()):
+                keys = dict_keys(value)
+                if keys is not None:
+                    if "pin" in keys:
+                        return True
+                    return any(carries_pin(spread, seen)
+                               for spread in spreads(value))
+                if isinstance(value, ast.Name) and value.id not in seen:
+                    return any(carries_pin(v, seen | {value.id})
+                               for _line, v in assigned.get(value.id, []))
+                if (isinstance(value, ast.Call)
+                        and isinstance(value.func, ast.Name)
+                        and value.func.id in constructors
+                        and value.func.id not in seen):
+                    return all(carries_pin(ret, seen | {value.func.id})
+                               for ret in constructors[value.func.id])
+                return False
+
+            for lineno, value in assigned.get("mission", []):
+                if not carries_pin(value) and "mission" not in stamped:
+                    offenders.append(lineno)
+
+        census_scope(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                census_scope(node)
         self.assertEqual(offenders, [],
-                         f"mission literals without a pin at lines {offenders}")
+                         f"mission constructions without a pin at lines "
+                         f"{offenders}")
 
     def test_the_burndown_restart_carries_the_same_single_pin(self):
         from scripts import claim_receipt
