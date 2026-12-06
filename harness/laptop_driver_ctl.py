@@ -72,8 +72,30 @@ import subprocess
 import sys
 import traceback
 
-WATCH_DIR = Path(os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip() or (Path.home() / ".harness" / "driver-watch"))
-CONTROL_PATH = WATCH_DIR / "control.json"
+#: The control record this tick reads. ``driver_core/activation.py`` owns the
+#: one resolution order - the watch dir's ``control.json``, then an explicit
+#: ``HARNESS_DRIVER_CONTROL_FILE``, then the home default - and this launcher
+#: runs before that package is importable (the record names the checkout that
+#: carries it), so the order is stated here once and a fixture holds the two to
+#: the same answer for the same environment. Measured 2026-12-05 (gate ruling
+#: c.7448297577 §2, F1/F2): this file recomputed its watch dir with no
+#: ``CONTROL_FILE`` branch while the CLI wrote through the resolver, so under an
+#: override the CLI and the scheduled tick read different records.
+def _resolved_control_path() -> Path:
+    watch = os.environ.get("HARNESS_DRIVER_WATCH_DIR", "").strip()
+    if watch:
+        return Path(watch) / "control.json"
+    raw = os.environ.get("HARNESS_DRIVER_CONTROL_FILE", "").strip()
+    if raw:
+        return Path(raw)
+    return Path.home() / ".harness" / "driver-watch" / "control.json"
+
+
+CONTROL_PATH = _resolved_control_path()
+#: The state files live beside the record this tick reads, so a CLI pointed at
+#: an alternate record finds the status, lock and heartbeat the tick writes
+#: there instead of in a home directory it never read.
+WATCH_DIR = CONTROL_PATH.parent
 STATUS_PATH = WATCH_DIR / "status.json"
 LOCK_PATH = WATCH_DIR / "watch.lock"
 #: The holder's own heartbeat, written OUTSIDE the lock. Measured 2026-11-30:
@@ -146,6 +168,8 @@ def _append_log(message: str) -> None:
 
 
 def _read_control() -> dict:
+    # The one record, resolved once above: there is no second path here, so the
+    # record the CLI wrote and the record this tick reads cannot differ.
     data = json.loads(CONTROL_PATH.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
         raise ValueError("invalid watch control record")
@@ -1060,6 +1084,22 @@ def _atomic_write_json(path: Path, data: dict, *, durable: bool = False) -> None
     tmp.replace(path)
 
 
+def _write_control_record(ctl: dict, *, by: str) -> dict:
+    """Write the control record with its stamp taken at the write.
+
+    Measured 2026-12-05 (gate ruling c.7448297577 §2, THE STAMP): the live
+    record said ``updated_at 23:55:00Z`` while the write that produced it was
+    ``23:44:44Z``, so the record claimed a moment 10m16s after its own mtime and
+    could not be read as chronology. ``updated_at`` is a fact about the write,
+    so it is read from the system clock here, in the one writer, at the moment
+    of writing - never carried in from a caller's earlier read or computation.
+    """
+    ctl["updated_at"] = _utc_now()
+    ctl["updated_by"] = str(by or "harness-ctl")
+    _atomic_write_json(control_path(), ctl, durable=True)
+    return ctl
+
+
 def _read_json(path: Path, default: dict) -> dict:
     if not path.is_file():
         return dict(default)
@@ -1442,11 +1482,71 @@ def record_owner_stop_request(comment_id: int, reason: str) -> dict:
             return {"owner_stop_active": False}
         if ctl.get("owner_stop_comment") != int(comment_id) or ctl.get("enabled", False):
             ctl = control_authority.record_stop(ctl, by=source)
-            ctl.update(updated_by=source, updated_at=_utc_now(),
-                       owner_stop_comment=int(comment_id), owner_stop_reason=str(reason))
-            _atomic_write_json(control_path(), ctl, durable=True)
+            ctl.update(owner_stop_comment=int(comment_id), owner_stop_reason=str(reason))
+            _write_control_record(ctl, by=source)
         _set_task_state("stop")
         return dict(driver_watch_status(), owner_stop_active=True)
+
+
+RETIRED_DISPATCHES_KEY = "retired_dispatches"
+RETIREMENT_TRANSCRIPTS_KEY = "retirement_transcripts"
+
+
+def _retirement_name(dispatch_id) -> str:
+    """The name a retirement is written under, or a refusal.
+
+    The skip reads names casefolded and stripped, so the writer stores the id
+    the way a dispatch presents it (a comment id or a DISPATCH ID) rather than
+    guessing a canonical form. An empty name is refused here, not written: a
+    retirement that names nothing cannot be honored by any reader.
+    """
+    name = str(dispatch_id or "").strip().strip("`")
+    if not name:
+        raise HarnessError("a retirement must name the dispatch it retires")
+    return name
+
+
+def retire_dispatch(dispatch_id, *, ruling: str = "", reason: str = "",
+                    by: str = "harness-ctl") -> dict:
+    """Transcribe a ruled retirement into the dispatch control file, in one act.
+
+    A8 (#295 c.7424578801, canary defect (i)): a retirement, once ruled, was
+    never transcribed by any code path. A census found no writer at all, so the
+    watcher's ``dispatch_retired`` skip could only honor what the file already
+    carried - and it did not carry #7266893401, retired by ruling, quiet only
+    because its claim had settled and the attempt cap refused it.
+
+    The write is the act: the ID and the ruling that retired it land in one
+    atomic write, under the same cross-process lock every control verb takes, so
+    a tick never sees a retirement without its provenance. A repeat retirement
+    of the same name is the same record, not a second act. The scope fence is
+    deliberate: this writes the record the skip already reads, and does not
+    widen the skip's kind scope (a separate registered residual).
+    """
+    name = _retirement_name(dispatch_id)
+    with driver_osal.audit_path_lock(str(control_path()), timeout=30):
+        # The transcript's ``at`` is the write's own moment, so it is read after
+        # the lock is held rather than before the wait (a stamp taken ahead of
+        # the write is the defect the STAMP item names).
+        at = _utc_now()
+        ctl = _read_control_record({})
+        retired = [str(item).strip() for item in (ctl.get(RETIRED_DISPATCHES_KEY) or ())
+                   if str(item).strip()]
+        if name not in retired:
+            retired.append(name)
+        ctl[RETIRED_DISPATCHES_KEY] = retired
+        transcripts = ctl.get(RETIREMENT_TRANSCRIPTS_KEY)
+        if not isinstance(transcripts, list):
+            transcripts = []
+        record = {"dispatch": name, "ruling": str(ruling or "").strip(),
+                  "reason": str(reason or "").strip(), "by": str(by or ""), "at": at}
+        transcripts = [item for item in transcripts
+                       if isinstance(item, dict)
+                       and str(item.get("dispatch") or "") != name]
+        transcripts.append(record)
+        ctl[RETIREMENT_TRANSCRIPTS_KEY] = transcripts
+        _write_control_record(ctl, by=by)
+    return {"dispatch": name, "retired_dispatches": retired, "transcript": record}
 
 
 def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
@@ -1497,9 +1597,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         ctl["paused"] = True
     elif verb == "stop":
         ctl = control_authority.record_stop(ctl, by=by)
-    ctl["updated_at"] = _utc_now()
-    ctl["updated_by"] = by
-    _atomic_write_json(control_path(), ctl, durable=True)
+    _write_control_record(ctl, by=by)
     if verb != "stop":
         _set_task_state(verb)
         result = driver_watch_status()
@@ -1610,22 +1708,18 @@ def _install_laptop_watch_locked(
         "repo": "Treystu/harness",
         "dispatch_issue": int(dispatch_issue({})),
         "interval_minutes": 2,
-        "updated_at": _utc_now(),
-        "updated_by": "install",
     })
     if control_authority.stop_authority(ctl) == "owner":
         ctl["stop_authority"] = "owner"
     if driver_root:
         ctl["driver_root"] = driver_root
-        ctl["updated_at"] = _utc_now()
-        ctl["updated_by"] = "install"
     # A control.json written before the queue rolled over keeps its old
     # dispatch_issue forever, because the defaults above only seed a new file.
     # Measured 2026-11-28: the live queue was #844 while control.json still said
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
     ctl["dispatch_issue"] = int(dispatch_issue(ctl))
-    _atomic_write_json(control_path(), ctl, durable=True)
+    _write_control_record(ctl, by="install")
     task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
         "watch_dir": str(wdir),
@@ -1646,8 +1740,23 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--owner", action="store_true",
                         help="Owner authorization to start past an owner STOP")
+    parser.add_argument("--retire-dispatch", metavar="DISPATCH", default="",
+                        help="Transcribe a ruled retirement into the control file")
+    parser.add_argument("--ruling", default="",
+                        help="The ruling (comment id or url) that retired the dispatch")
+    parser.add_argument("--reason", default="", help="Why the dispatch is retired")
     opts = parser.parse_args(argv)
     try:
+        if opts.retire_dispatch:
+            result = retire_dispatch(opts.retire_dispatch, ruling=opts.ruling,
+                                     reason=opts.reason,
+                                     by="owner-cli" if opts.owner else "cli")
+            if opts.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"retired {result['dispatch']}; "
+                      f"retired_dispatches={result['retired_dispatches']}")
+            return 0
         if opts.action == "install":
             result = install_laptop_watch(driver_root=opts.driver_root)
         else:

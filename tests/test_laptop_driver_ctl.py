@@ -1,5 +1,6 @@
 """Hermetic tests for laptop driver watch operator control (CLI, server API, installer)."""
 
+import contextlib
 from datetime import datetime, timedelta, timezone
 import http.client
 import io
@@ -7,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1212,3 +1214,169 @@ class PinnedShimProofTests(unittest.TestCase):
             'sh.Run "pythonw.exe" "/tmp/x/driver-watch/run-watch.py"', shim))
         self.assertFalse(driver_scheduler.launcher_calls_shim(
             r'sh.Run "pythonw.exe" "C:\other\run-watch.py"', shim))
+
+
+class ControlRecordOneResolverTests(unittest.TestCase):
+    """Gate ruling c.7448297577 2: one resolver, a tick that honours it, one stamp.
+
+    Measured 2026-12-05 (Stage 1, c.7448231041): the CLI read ``WATCH_DIR/
+    control.json`` (D3) while it wrote and locked through
+    ``driver_core.activation.control_path()`` (D2), and the installed launcher
+    recomputed its watch dir with no ``CONTROL_FILE`` branch. With an override
+    set, one process could read one record and write another, and the scheduled
+    tick could read a record the CLI never wrote. The live record's
+    ``updated_at`` also led its own mtime by 10m16s, so it could not be read as
+    chronology.
+    """
+
+    REPO = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-control-resolution-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.override = Path(self.tmp) / "override" / "control.json"
+        self.log_path = Path(self.tmp) / "logs" / "driver-watch.log"
+        # The record is what the resolver names; the rest of the CLI's state
+        # stays in a temp dir so this class never reads the live watch's files.
+        watch_patch = patch.object(laptop_driver_ctl, "watch_dir", return_value=self.watch_dir)
+        watch_patch.start()
+        self.addCleanup(watch_patch.stop)
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    @contextlib.contextmanager
+    def _resolver_env(self, **values):
+        """Set the resolver's two variables from a known-clean pair."""
+        keys = ("HARNESS_DRIVER_WATCH_DIR", "HARNESS_DRIVER_CONTROL_FILE")
+        saved = {key: os.environ.pop(key, None) for key in keys}
+        try:
+            os.environ.update(values)
+            yield
+        finally:
+            for key, value in saved.items():
+                os.environ.pop(key, None)
+                if value is not None:
+                    os.environ[key] = value
+
+    def _launcher(self):
+        namespace = {"__name__": "run_watch_resolver_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def test_the_cli_and_the_tick_read_and_write_the_same_record(self):
+        """F1: with the override set, one record is both written and read."""
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(json.dumps({
+            "enabled": False, "paused": False, "updated_by": "watch-dir-record",
+        }), encoding="utf-8")
+        with self._resolver_env(HARNESS_DRIVER_CONTROL_FILE=str(self.override)), \
+                patch.object(watch_readiness, "require_watch_readiness", return_value={}):
+            written = laptop_driver_ctl.driver_watch_control("start", driver_root=self.tmp)
+            self.assertTrue(written["enabled"])
+            self.assertEqual(Path(written["control_file"]), self.override)
+            self.assertTrue(self.override.is_file())
+            namespace = self._launcher()
+            self.assertEqual(namespace["CONTROL_PATH"], laptop_driver_ctl.control_path())
+            self.assertEqual(namespace["WATCH_DIR"], self.override.parent)
+            record = namespace["_read_control"]()
+        self.assertTrue(record["enabled"])
+        self.assertEqual(record["driver_root"], self.tmp)
+        self.assertNotEqual(record.get("updated_by"), "watch-dir-record")
+
+    def test_the_regenerated_tick_reads_the_override_record(self):
+        """F2: the launcher the pin installs resolves the record the CLI wrote.
+
+        The shim is regenerated from the pin's own template (the adoption path
+        R10 installs) and run as its own process with only the override set. The
+        home default is a temp directory, so a launcher that falls back to it
+        records its refusal there instead of in the operator's watch dir.
+        """
+        from scripts import driver_scheduler
+
+        generated = Path(self.tmp) / "generated"
+        shim, _launcher, detail = driver_scheduler.shim_templates(
+            str(self.REPO), generated, generated / "control.json")
+        self.assertEqual(detail, "")
+        self.assertEqual(shim, laptop_driver_ctl._RUN_WATCH_PY)
+        generated.mkdir(parents=True, exist_ok=True)
+        runner = generated / "run-watch.py"
+        runner.write_text(shim, encoding="utf-8")
+
+        self.override.parent.mkdir(parents=True, exist_ok=True)
+        missing_root = Path(self.tmp) / "no-such-driver-root"
+        self.override.write_text(json.dumps({
+            "enabled": True, "paused": False, "driver_root": str(missing_root),
+            "updated_by": "override-record",
+        }), encoding="utf-8")
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        (self.watch_dir / "control.json").write_text(json.dumps({
+            "enabled": False, "paused": False, "updated_by": "watch-dir-record",
+        }), encoding="utf-8")
+
+        home = Path(self.tmp) / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env = {key: value for key, value in os.environ.items()
+               if key not in {"HARNESS_DRIVER_WATCH_DIR", "HARNESS_DRIVER_CONTROL_FILE"}}
+        env.update({
+            "HARNESS_DRIVER_CONTROL_FILE": str(self.override),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+        })
+        result = subprocess.run([sys.executable, str(runner)], env=env,
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+        status = json.loads((self.override.parent / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["exit_code"], 2)
+        self.assertIn("driver_root not found", status["last_error"])
+        # A launcher with no override branch exits 5 here and leaves its
+        # CONTROL_FILE_ABSENT record under this home instead.
+        self.assertFalse((home / ".harness").exists())
+
+    def test_every_control_writer_stamps_updated_at_at_the_write(self):
+        """THE STAMP: the record's clock reading is the write's, not an earlier one.
+
+        The seed carries a stamp in the future, as the live record carried one
+        10m16s ahead of its own mtime; every writer must replace it with a
+        reading taken as the write happens.
+        """
+        self.watch_dir.mkdir(parents=True, exist_ok=True)
+        record_path = self.watch_dir / "control.json"
+        future = "2030-01-01T00:00:00Z"
+        actions = [
+            ("start", lambda: laptop_driver_ctl.driver_watch_control("start", driver_root=self.tmp)),
+            ("pause", lambda: laptop_driver_ctl.driver_watch_control("pause")),
+            ("retire", lambda: laptop_driver_ctl.retire_dispatch("LAUNCH-TEST", ruling="c.1")),
+            ("install", lambda: laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)),
+            ("stop", lambda: laptop_driver_ctl.driver_watch_control("stop")),
+        ]
+        with self._resolver_env(HARNESS_DRIVER_CONTROL_FILE=str(record_path),
+                                HARNESS_DRIVER_WATCH_DIR=str(self.watch_dir)), \
+                patch.object(watch_readiness, "require_watch_readiness", return_value={}):
+            for name, act in actions:
+                record_path.write_text(json.dumps({
+                    "enabled": True, "paused": False, "driver_root": self.tmp,
+                    "updated_at": future, "updated_by": "a-stale-writer",
+                }), encoding="utf-8")
+                before = datetime.now(timezone.utc).replace(microsecond=0)
+                act()
+                after = datetime.now(timezone.utc)
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                stamped = datetime.strptime(
+                    record["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                mtime = datetime.fromtimestamp(record_path.stat().st_mtime, timezone.utc)
+                with self.subTest(action=name):
+                    self.assertNotEqual(record["updated_at"], future)
+                    self.assertGreaterEqual(stamped, before - timedelta(seconds=1))
+                    self.assertLessEqual(stamped, after + timedelta(seconds=1))
+                    self.assertLessEqual(abs((mtime - stamped).total_seconds()), 5)
+                    transcript = (record.get("retirement_transcripts") or [{}])[-1]
+                    if transcript:
+                        self.assertEqual(transcript.get("at"), record["updated_at"])
