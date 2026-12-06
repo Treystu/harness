@@ -199,6 +199,9 @@ jobs:
             fi
             echo "working tree clean; eol inventory:"
             git ls-files --eol | awk '{print $1}' | sort | uniq -c
+      - run:
+          name: driver_core canon holds and no surface names a non-canonical home
+          command: python scripts/check_driver_core_canon.py --scan
 
   driving-hygiene:
     executor: python
