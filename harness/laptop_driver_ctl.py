@@ -553,6 +553,15 @@ def _scheduler_module(driver_root: str):
     # The authority is pinned code in the driver checkout, imported at run time:
     # an older shim still executes the newest check, which is what lets adoption
     # repair the very shim it is running from.
+    #
+    # K7: the pinned module imports driver_core at its top level, and this
+    # launcher runs from the watch dir with no checkout on sys.path, so the
+    # checkout the control record names is put on the path for the import and
+    # taken off after it. Measured 2026-12-06 (Dot, DISPATCH 023 tick 4):
+    # without it the import raised, the ``except`` below answered None, and
+    # every shim proof reported "no scripts/driver_scheduler.py" in a checkout
+    # that has one. The suite could not see it because it runs with the
+    # checkout importable.
     path = Path(str(driver_root)) / "scripts" / "driver_scheduler.py"
     if not path.is_file():
         return None
@@ -561,10 +570,20 @@ def _scheduler_module(driver_root: str):
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
+    bootstrap = str(driver_root)
+    inserted = bootstrap not in sys.path
+    if inserted:
+        sys.path.insert(0, bootstrap)
     try:
         spec.loader.exec_module(module)
     except Exception:
         return None
+    finally:
+        if inserted:
+            try:
+                sys.path.remove(bootstrap)
+            except ValueError:
+                pass
     return module
 
 

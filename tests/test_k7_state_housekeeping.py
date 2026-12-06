@@ -9,6 +9,8 @@ itself; the installer half of the module is covered where it writes.
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -147,6 +149,54 @@ class LockOwnerStamp(unittest.TestCase):
         self.assertGreaterEqual(runner["_stamp_age_seconds"](f"4242 {stamp}"), 30)
         self.assertGreaterEqual(runner["_stamp_age_seconds"](f"4242 {stamp} tok"), 30)
         self.assertEqual(runner["_stamp_age_seconds"]("garbage"), -1)
+
+
+class SchedulerLoadBootstrap(unittest.TestCase):
+    """The emitted loader reaches pinned code with no checkout on sys.path.
+
+    Dot's tick-4 experiment (DISPATCH 023, gate note c.7465309069): the pinned
+    ``scripts/driver_scheduler.py`` imports ``driver_core`` at its top level, and
+    the emitted loader runs from the watch dir, so the load raised and
+    ``_scheduler_module`` answered None - every shim proof then read "the pinned
+    checkout carries no scripts/driver_scheduler.py". The 17/17 rail could not
+    see it: the test process has the checkout importable. The proof therefore
+    runs in an isolated interpreter, as the defect did.
+    """
+
+    def test_emitted_loader_loads_the_pinned_scheduler_in_an_isolated_process(self):
+        driver_root = str(Path(ctl.__file__).resolve().parents[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            shim = Path(tmp) / "run-watch.py"
+            shim.write_text(ctl._RUN_WATCH_PY, encoding="utf-8")
+            probe = Path(tmp) / "probe.py"
+            probe.write_text(
+                "import importlib.util, json, sys\n"
+                "spec = importlib.util.spec_from_file_location('emitted', sys.argv[1])\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(mod)\n"
+                "loaded = mod._scheduler_module(sys.argv[2])\n"
+                "print(json.dumps({\n"
+                "    'loaded': loaded is not None,\n"
+                "    'templates': bool(loaded is not None\n"
+                "                     and loaded.shim_templates(sys.argv[2],\n"
+                "                          mod.WATCH_DIR, mod.CONTROL_PATH)[0]),\n"
+                "    'checkout_on_path': sys.argv[2] in sys.path,\n"
+                "}))\n",
+                encoding="utf-8",
+            )
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            # -I: no cwd, no PYTHONPATH, no user site - the checkout is absent
+            # exactly as it is when the scheduler starts the shim.
+            run = subprocess.run(
+                [sys.executable, "-I", str(probe), str(shim), driver_root],
+                cwd=tmp, capture_output=True, text=True, env=env, timeout=120,
+            )
+
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout.strip().splitlines()[-1])
+        self.assertTrue(result["loaded"], run.stdout + run.stderr)
+        self.assertTrue(result["templates"])
+        self.assertFalse(result["checkout_on_path"], "the bootstrap path was left behind")
 
 
 if __name__ == "__main__":
