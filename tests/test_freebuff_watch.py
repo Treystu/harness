@@ -1987,6 +1987,11 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             return watch._NOT_MODIFIED, etag
 
         with tempfile.TemporaryDirectory() as tmp:
+            # U1: a tick has no bus until one is designated. This test isolates
+            # the record, so it also designates the queue it reads; a missing
+            # record is the fail-closed case pinned in test_freebuff_queue.
+            (Path(tmp) / "queue.json").write_text(
+                json.dumps({"current": 993, "history": [844]}), encoding="utf-8")
             state_path = Path(tmp) / "monitor.json"
             old_stats = dict(watch._POLL_STATS)
             watch._POLL_STATS["requests"] = 0

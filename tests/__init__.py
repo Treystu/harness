@@ -99,6 +99,26 @@ os.environ["HARNESS_AVAILABILITY_PATH"] = os.path.join(
     AVAILABILITY_ISOLATION_DIR, "availability.json")
 os.environ["HARNESS_AVAILABILITY_TTL"] = "0"
 
+#: The dispatch bus (U1, identity unification). ``scripts.freebuff_queue`` no
+#: longer carries a default issue number: a tick with no readable record refuses
+#: by name. That is right for the driver and wrong for a test that exercises
+#: posting without designating a bus - and the failures it caused were invisible
+#: on an operator machine that happened to hold a live ``queue.json``, so they
+#: surfaced only in CI. The suite therefore designates its OWN bus, in a temp
+#: directory, whatever the ambient environment says (the same override rule as
+#: the ledger above). The number is synthetic (900001) and is not a claim about
+#: any real issue; a test that needs a particular record patches
+#: ``HARNESS_FREEBUFF_QUEUE_STATE`` for its own duration.
+QUEUE_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-queue-")
+QUEUE_ISOLATION_PATH = os.path.join(QUEUE_ISOLATION_DIR, "queue.json")
+with open(QUEUE_ISOLATION_PATH, "w", encoding="utf-8") as _queue_handle:
+    # History names the buses this repository's fixtures are actually filed on
+    # (#684, #843, #844): a receipt or dispatch fixture keeps resolving, which
+    # is the same history rule the driver applies. The current bus stays
+    # synthetic so no test can read the suite's record as a real designation.
+    _queue_handle.write('{"current": 900001, "history": [900000, 844, 843, 684]}')
+os.environ["HARNESS_FREEBUFF_QUEUE_STATE"] = QUEUE_ISOLATION_PATH
+
 #: Driver watch control file (#656-class ambient state). The watch reads
 #: ``$HARNESS_DRIVER_CONTROL_FILE`` (defaulting to the operator's real
 #: ``~/.harness/driver-watch/control.json``), so a test that forgets to pin

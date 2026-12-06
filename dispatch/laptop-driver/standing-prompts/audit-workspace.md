@@ -1,5 +1,5 @@
 CHECK-IN STEER — Audit Freebuff Workspace Setup (GitHub project).
-Canon d28d6099e3914bcd6e8c5619e08add5ecc3bbe341585897aae5979d5392f341b governs: Lucas Gate first, then Jev, receipt
+Canon 60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0 governs: Lucas Gate first, then Jev, receipt
 before execution. Your channel is the private ledger
 (Treystu/slow-lane-ledger) at oversight/workspace-audit/: read
 APPROVALS.md and execute ONLY lines marked APPROVED, exactly as

@@ -27,7 +27,8 @@ from driver_core.observation import GUI, Target
 
 from .lane_manifest import (
     CONTINUATION as CONTINUATION,
-    LANE_BY_KEY,
+    LANE_BY_KEY, LANE_BY_THREAD, LaneIdentityError, lane_for_uuid,
+    registry_may_stand,
     burn_sessions as _burn_sessions, lane_markers as _lane_markers,
     pinned_uuids as _pinned_uuids, project_of as _project_of,
     session_titles as _session_titles, sessions as _sessions,
@@ -138,6 +139,20 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
                 if match:
                     return match.group(1).lower()
     return None
+def registry_identity(thread, *, live=""):
+    """A4: ``(uuid, reason)`` from the registry, or ``("", refusal)``.
+
+    The registry entry is read here and judged by the manifest's one rule; an
+    entry that contradicts the canon row is refused with the reason the audit
+    carries. Nothing is invented for a lane with no entry.
+    """
+    recorded = recorded_session_uuid(thread)
+    if not recorded:
+        return "", "registry-fallback: no session of record is filed for this lane"
+    may_stand, reason = registry_may_stand(thread, recorded, live=live)
+    return (recorded if may_stand else ""), reason
+
+
 def session_registry_path():
     """Where this host records each lane's current session of record.
 
@@ -2241,6 +2256,15 @@ class Dispatch:
             wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
         self.output = output
         self.key = key
+        # U2: a delivery arrives with a lane reference, and a full session UUID
+        # resolves to its canonical row before anything else runs. The row - not
+        # the caller's string - supplies the thread, label, project and goal;
+        # a launch still names a project slug that has no row yet.
+        try:
+            thread = lane_for_uuid(thread).thread
+        except LaneIdentityError:
+            row = LANE_BY_THREAD.get(str(thread or "").strip().lower())
+            thread = row.thread if row is not None else thread
         self.thread = thread
         self.scoped_input = scoped_input
         self.standing = standing
@@ -6240,24 +6264,23 @@ class Dispatch:
             # evidence of the wrong session, and refusing on them left SCM-A held
             # with "the exact pinned session route is required" while its registry
             # entry agreed with the pinned UUID.
-            recorded = recorded_session_uuid(self.thread)
-            # One rule, applied consistently (#295 route cure): the registry's
-            # session of record was written from the app's own evidence at a
-            # verified binding, and bind_duty_session already accepts it when the
-            # live read is unavailable - "the registry's session ... stands
-            # unchanged". This check demanded a SECOND source that also agreed, so
-            # a lane whose app store could not be read this cycle was refused with
-            # its registry entry sitting right there: measured 2026-12-01,
-            # dyn-7266941551, SCM-A held on "the exact pinned session route is
-            # required" while its registry entry was intact. A live read that
-            # DISAGREES still holds - that is rotation - and no address is invented.
-            if recorded and (not derived_uuid or recorded == str(derived_uuid).lower()):
+            # A4 ratification: the registry may CONFIRM the canon row when the
+            # app's route cannot be read; it may never designate a session. The
+            # fences live in lane_manifest.registry_may_stand, so the delivery
+            # path and its test read one rule instead of an inline comparison
+            # that accepted any recorded value for an unpinned lane.
+            recorded, fallback_reason = registry_identity(self.thread)
+            if recorded:
                 self.audit.append("verification", step_id="active-session-id",
                                   route_fallback="registry-session-of-record",
+                                  reason=fallback_reason,
                                   thread=self.thread, project=self.project,
                                   pinned_uuid=derived_uuid)
                 return
-            raise RuntimeError("the exact pinned session route is required for this standing dispatch")
+            self.audit.append("escalation", step_id="registry-session-of-record",
+                              reason=fallback_reason, thread=self.thread)
+            raise RuntimeError("the exact pinned session route is required for this "
+                               f"standing dispatch ({fallback_reason})")
         if not sessions and (getattr(self, "post_send", False)
                              or (self.phase != "send" and getattr(self, "allow_navigation", True))):
             # The walk that opened the lane can leave the list scrolled past its

@@ -169,6 +169,138 @@ def _read_status() -> dict:
         return {}
 
 
+#: States in which status.json claims this watch is running a tick. A claim
+#: in one of these states is a claim about a live process under a live
+#: control record, and the mirror cure (census c.7463671612 item 4, gate
+#: disposition c.7463824245 item 2) holds every status write to both.
+#: Measured 2026-12-06: status.json asserted running_tick / enabled=true on
+#: dead pid 18204 a full 24 minutes after the ctl stop, because the write
+#: path carried the enabled snapshot taken at tick start and never re-read
+#: control, so the mirror asserted a state control had already revoked.
+RUNNING_STATES = frozenset({"running_tick", "running"})
+
+
+class StatusMirrorRefused(ValueError):
+    """A status write was refused: it disagreed with control or its pid.
+
+    The refusal is the record: a refused write leaves the previous status
+    in place rather than asserting a running state the control record or
+    the process table contradicts. ``reason`` names the failing leg.
+    """
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"status-mirror-refused: {reason}" + (f": {detail}" if detail else ""))
+        self.reason = reason
+
+
+def _pid_alive(pid) -> bool:
+    """True when ``pid`` names a process that can still do work.
+
+    A local statement of driver_core.osal.pid_alive's semantics: this
+    launcher runs before driver_core is importable (the control record
+    names the checkout that carries it), so the probe is stated here once,
+    the same reason _resolved_control_path restates the resolver order.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        # PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE.
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # alive, owned by another user
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            stat = fh.read()
+        rparen = stat.rfind(")")
+        if rparen >= 0 and stat[rparen + 2:rparen + 3] == "Z":
+            return False
+    except OSError:
+        pass
+    return True
+
+
+def _write_status(payload: dict) -> None:
+    """The one write path for status.json: a mirror of the control record.
+
+    The record written is DERIVED from control at write time, never from a
+    snapshot taken earlier in the tick: ``enabled`` and ``paused`` in the
+    payload are replaced by the control record's current values, and an
+    ``idle_watching`` claim under a control record that has since been
+    disabled (or paused) is written as the ``stopped`` (or ``paused``)
+    state it actually is. A payload claiming a running state is REFUSED
+    (StatusMirrorRefused; nothing is written) when the fresh control
+    record disagrees - disabled, or paused - or when the pid it names is
+    absent from the process table; a claim of ``enabled: true`` is refused
+    when the control record cannot be read at all. Non-claims (stopped,
+    paused, error and readiness-refused records) always write, with the
+    derived control fields applied whenever control is readable.
+    """
+    record = dict(payload)
+    running_claim = record.get("state") in RUNNING_STATES
+    try:
+        control = _read_control()
+    except (OSError, ValueError) as error:
+        if running_claim or record.get("enabled") is True:
+            raise StatusMirrorRefused(
+                "control-unreadable",
+                f"state={record.get('state')!r} cannot be verified against "
+                f"the control record: {error}")
+        _atomic_write_json(STATUS_PATH, record)
+        return
+    derived_enabled = bool(control.get("enabled", False))
+    derived_paused = bool(control.get("paused", False))
+    if running_claim:
+        if not derived_enabled or derived_paused:
+            raise StatusMirrorRefused(
+                "control-mismatch",
+                f"running state {record.get('state')!r} claimed while the "
+                f"control record reads enabled={derived_enabled} "
+                f"paused={derived_paused}")
+        pid = record.get("pid")
+        if pid is None or not _pid_alive(pid):
+            raise StatusMirrorRefused(
+                "pid-absent",
+                f"running state {record.get('state')!r} names pid {pid!r}, "
+                "which is not a live process")
+    record["enabled"] = derived_enabled
+    record["paused"] = derived_paused
+    if record.get("state") == "idle_watching":
+        if not derived_enabled:
+            record["state"] = "stopped"
+        elif derived_paused:
+            record["state"] = "paused"
+    _atomic_write_json(STATUS_PATH, record)
+
+
 def _append_log(message: str) -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     if LOG_PATH.exists() and LOG_PATH.stat().st_size > MAX_LOG_BYTES:
@@ -675,10 +807,13 @@ def _dispatch_issue(control: dict) -> str:
         current = 0
     if current > 0:
         return str(current)
-    # No state file and no explicit id: there is no live queue to alert on, and
-    # an alert aimed at a retired queue is a comment nobody can post. The caller
-    # skips the alert and logs that it could not name a queue.
-    return str(control.get("dispatch_issue") or "")
+    # No state file: there is no live queue to alert on, and an alert aimed at
+    # a retired queue is a comment nobody can post. The caller skips the alert
+    # and logs that it could not name a queue. The install-time copy in
+    # control.json is NOT consulted (U1): a second designation can disagree
+    # with the one the runner posts on, which is the failure this record exists
+    # to prevent.
+    return ""
 
 
 def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures: int) -> bool:
@@ -714,7 +849,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
         control = _read_control()
     except (OSError, ValueError) as error:
         reason = "CONTROL_FILE_ABSENT" if isinstance(error, FileNotFoundError) else "CONTROL_FILE_UNREADABLE"
-        _atomic_write_json(STATUS_PATH, {"state": "readiness-refused", "last_error": reason,
+        _write_status({"state": "readiness-refused", "last_error": reason,
                                          "exit_code": 5, "last_run": _utc_now()})
         return 5
     lock = _acquire_lock()
@@ -726,7 +861,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             # log line nobody reads while status.json still says healthy.
             prior_after = _read_status()
             failures = int(prior_after.get("consecutive_failures") or 0) + 1
-            _atomic_write_json(STATUS_PATH, {
+            _write_status({
                 "state": "error",
                 "enabled": bool(control.get("enabled", False)),
                 "paused": bool(control.get("paused", False)),
@@ -772,7 +907,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             now = _utc_now()
 
             if not enabled:
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "stopped",
                     "enabled": False,
                     "paused": paused,
@@ -788,7 +923,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 return 0
 
             if paused:
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "paused",
                     "enabled": True,
                     "paused": True,
@@ -808,7 +943,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 failures = int(prior.get("consecutive_failures") or 0) + 1
                 _append_log(f"[{now}] ERROR {err}")
                 alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(control, 2, err, failures)
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "error",
                     "enabled": enabled,
                     "paused": paused,
@@ -839,7 +974,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(
                     control, 4, err, failures)
                 _append_log(f"[{now}] ERROR {err}")
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "error",
                     "enabled": enabled,
                     "paused": paused,
@@ -877,7 +1012,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 _append_log(f"[{_utc_now()}] {err}")
                 if not alerted:
                     alerted = _emit_failure_alert(control, 3, err, failures)
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "error",
                     "enabled": enabled,
                     "paused": paused,
@@ -912,7 +1047,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             try:
                 readiness = native_readiness.require_watch_readiness(CONTROL_PATH, VBS_PATH, active=True)
             except native_readiness.ReadinessRefused as error:
-                _atomic_write_json(STATUS_PATH, {"state": "readiness-refused", "last_error": str(error),
+                _write_status({"state": "readiness-refused", "last_error": str(error),
                                                  "readiness_code": error.code, "exit_code": 5,
                                                  "last_run": _utc_now()})
                 return 5
@@ -921,7 +1056,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             with lifetime_osal.audit_path_lock(str(CONTROL_PATH), timeout=30):
                 current_control = _read_control()
                 if not current_control.get("enabled") or current_control.get("paused"):
-                    _atomic_write_json(STATUS_PATH, {
+                    _write_status({
                         "state": "stopped" if not current_control.get("enabled") else "paused",
                         "pid": os.getpid(), "exit_code": 0, "last_run": _utc_now(),
                         "last_error": "watch admission revoked before driver startup"})
@@ -936,30 +1071,48 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 heartbeat.update(identity=lifetime["identity"], lifetime=lifetime)
                 _atomic_write_json(TICK_PATH, heartbeat)
 
-            _atomic_write_json(STATUS_PATH, {
-                "state": "running_tick",
-                "enabled": enabled,
-                "paused": paused,
-                "driver_root": driver_root,
-                "head_sha": head_sha,
-                "runtime_home": execute_root,
-                "runtime_state": runtime_state,
-                "runtime_detail": runtime_detail,
-                "shim_state": shim.get("state", ""),
-                "shim_sha": shim.get("found_sha", ""),
-                "shim_expected_sha": shim.get("expected_sha", ""),
-                "shim_detail": shim.get("detail", ""),
-                "task_entry": shim.get("task_entry", ""),
-                "pid": os.getpid(),
-                "last_run": now,
-                "exit_code": None,
-                "process_identity": lifetime["identity"],
-                "lifetime": lifetime,
-                "readiness": readiness,
-                "last_error": "",
-                "consecutive_failures": int(prior.get("consecutive_failures") or 0),
-                "alerted_failure": bool(prior.get("alerted_failure")),
-            })
+            try:
+                _write_status({
+                    "state": "running_tick",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "runtime_home": execute_root,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    "shim_state": shim.get("state", ""),
+                    "shim_sha": shim.get("found_sha", ""),
+                    "shim_expected_sha": shim.get("expected_sha", ""),
+                    "shim_detail": shim.get("detail", ""),
+                    "task_entry": shim.get("task_entry", ""),
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": None,
+                    "process_identity": lifetime["identity"],
+                    "lifetime": lifetime,
+                    "readiness": readiness,
+                    "last_error": "",
+                    "consecutive_failures": int(prior.get("consecutive_failures") or 0),
+                    "alerted_failure": bool(prior.get("alerted_failure")),
+                })
+            except StatusMirrorRefused as refusal:
+                # Control won the race between admission and this write: a
+                # stop or pause landed while the pin was loading. Mirror the
+                # control record instead of claiming a tick that must not
+                # run, and end the tick the way the admission-revoked path
+                # above does.
+                _append_log(f"[{_utc_now()}] {refusal}")
+                try:
+                    fresh = _read_control()
+                    end_state = "paused" if fresh.get("paused") else "stopped"
+                except (OSError, ValueError):
+                    end_state = "stopped"
+                _write_status({
+                    "state": end_state,
+                    "pid": os.getpid(), "exit_code": 0, "last_run": _utc_now(),
+                    "last_error": str(refusal)})
+                return 0
 
             buf = io.StringIO()
             old_out, old_err = sys.stdout, sys.stderr
@@ -1006,7 +1159,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             final_state = "error" if exit_code != 0 else ("paused" if paused else ("stopped" if not enabled else "idle_watching"))
             if exit_code == 5:
                 final_state = "readiness-refused"
-            _atomic_write_json(STATUS_PATH, {
+            _write_status({
                 "state": final_state,
                 "enabled": enabled,
                 "paused": paused,
@@ -1034,7 +1187,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             failures = int(prior.get("consecutive_failures") or 0) + 1
             _append_log(f"[{_utc_now()}] OUTER ERROR {err}\\n{traceback.format_exc()}")
             try:
-                _atomic_write_json(STATUS_PATH, {
+                _write_status({
                     "state": "error",
                     "enabled": False,
                     "paused": False,
@@ -1091,31 +1244,31 @@ exit $LASTEXITCODE
 """
 
 
-#: The queue file the driver writes (``scripts/freebuff_queue.py``); ctl reads
-#: that file instead of keeping a queue number of its own.
-QUEUE_STATE_PATH = Path.home() / ".harness" / "driver-watch" / "queue.json"
-#: The queue every dispatch predates any state file; only a missing file uses it.
-LEGACY_DISPATCH_ISSUE = 684
-
-
 def dispatch_issue(control: dict) -> str:
-    """The live dispatch queue: one file, read by the runner, the watch and ctl.
+    """The live dispatch queue id, or "" when nothing is designated.
 
     #684 became comment-capped (GitHub's 2,500 ceiling), so a hardcoded id here
     would keep pointing ctl's status and alerts at a queue that cannot accept a
-    comment. An explicit ``dispatch_issue`` in control.json still wins when no
-    state file exists yet.
+    comment. The record is the only home (U1): control.json's install-time copy
+    is not a second designation, and there is no literal fallback. ``control``
+    is accepted for the call sites that already hold it, and is never read for
+    the number.
+
+    Absence is reported, not invented: "" means no bus is designated, the
+    status surface shows none, and an alert is skipped with its reason logged.
+    The acting paths (``freebuff_queue.queue_id``/``claim_ids``/``post``) are
+    where absence refuses by name.
     """
-    raw = os.environ.get("HARNESS_FREEBUFF_QUEUE_STATE", "").strip()
-    target = Path(raw) if raw else QUEUE_STATE_PATH
-    try:
-        current = int(json.loads(target.read_text(encoding="utf-8")).get("current"))
-    except (OSError, ValueError, TypeError, AttributeError):
-        current = 0
-    if current:
-        return str(current)
     from scripts import freebuff_queue
-    return str(control.get("dispatch_issue") or freebuff_queue.DEFAULT_QUEUE)
+    try:
+        return str(freebuff_queue.queue_id())
+    except freebuff_queue.QueueStateMissing:
+        return ""
+
+
+def dispatch_issue_number(control: dict) -> int:
+    """The designated queue as an int, or 0 for "nothing designated" (U1)."""
+    return int(dispatch_issue(control) or 0)
 
 
 def watch_dir() -> Path:
@@ -1359,7 +1512,7 @@ def driver_watch_status() -> dict:
         "python": DEFAULT_PYTHONW,
         "driver_root": DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     }
     control_error = ""
@@ -1515,7 +1668,7 @@ def driver_watch_status() -> dict:
         "runtime_home": tick.get("runtime_home") or "",
         "runtime_state": tick.get("runtime_state") or "unknown",
         "runtime_detail": tick.get("runtime_detail") or "",
-        "dispatch_issue": int(dispatch_issue(ctl)),
+        "dispatch_issue": dispatch_issue_number(ctl),
         "last_error": tick.get("last_error") or "",
         "readiness": tick.get("readiness"),
         "control_file": str(control_path()),
@@ -1676,7 +1829,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         "python": DEFAULT_PYTHONW,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     })
     # Preserve the authority of legacy owner records before updating the
@@ -1819,7 +1972,7 @@ def _install_laptop_watch_locked(
         "python": pythonw,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     })
     if control_authority.stop_authority(ctl) == "owner":
@@ -1831,7 +1984,9 @@ def _install_laptop_watch_locked(
     # Measured 2026-11-28: the live queue was #844 while control.json still said
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
-    ctl["dispatch_issue"] = int(dispatch_issue(ctl))
+    # The value comes from the one bus record (U1); the write goes through the
+    # module's single writer so the install lands stamped and in the C2 log.
+    ctl["dispatch_issue"] = dispatch_issue_number(ctl)
     _write_control_record(ctl, action="install", by="install")
     task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
