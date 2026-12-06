@@ -35,8 +35,18 @@ class TickEnvelopeAdmissionTests(unittest.TestCase):
     def _started(seconds_ago):
         return patch.object(watch, "TICK_STARTED", time.monotonic() - seconds_ago)
 
+    # Every offset in this file derives from watch.TICK_ENVELOPE_SECONDS.
+    # The tests were written against the 1020s default and froze its
+    # arithmetic (1100 = past it, 1000 = 20s of it left); when d291241
+    # raised the shipped default to 1200 the frozen copies silently
+    # crossed the thresholds they were priced against -- the names-the-
+    # step test stopped raising, and the clean-stop test fell through
+    # to the runtime gate. A test that carries its own copy of the
+    # constant it prices against fails exactly this way; derive, never
+    # copy. (The floor test below already derived; it never broke.)
+
     def test_a_unit_is_not_admitted_into_an_envelope_it_cannot_fit(self):
-        with self._started(1000):
+        with self._started(watch.TICK_ENVELOPE_SECONDS - 200):
             refusal = watch.tick_admit("claim:dyn-1", 480)
         self.assertIn("tick-envelope", refusal)
         self.assertIn("waits for the next tick", refusal)
@@ -53,7 +63,8 @@ class TickEnvelopeAdmissionTests(unittest.TestCase):
     def test_the_envelope_names_the_step_that_spent_it(self):
         with self._started(40):
             watch.tick_envelope("claim:first")
-        with patch.object(watch, "TICK_STARTED", time.monotonic() - 1100):
+        with patch.object(watch, "TICK_STARTED",
+                          time.monotonic() - (watch.TICK_ENVELOPE_SECONDS + 80)):
             with self.assertRaises(watch.TickEnvelopeExceeded) as caught:
                 watch.tick_envelope("claim-scan-2")
         message = str(caught.exception)
@@ -69,7 +80,8 @@ class TickEnvelopeAdmissionTests(unittest.TestCase):
         execute = Mock()
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
-                patch.object(watch, "TICK_STARTED", time.monotonic() - 1000), \
+                patch.object(watch, "TICK_STARTED",
+                             time.monotonic() - (watch.TICK_ENVELOPE_SECONDS - 20)), \
                 patch.object(watch, "api", return_value=[comment]), \
                 patch.object(watch, "parse_dynamic_dispatch", return_value=parsed), \
                 patch.object(watch, "claim_order", lambda comments, parsed_by_id, deferred: list(comments)), \
@@ -91,7 +103,8 @@ class TickEnvelopeAdmissionTests(unittest.TestCase):
         lane = watch.THREAD
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.dict("os.environ", {"LOCALAPPDATA": tmp}, clear=False), \
-                patch.object(watch, "TICK_STARTED", time.monotonic() - 1100), \
+                patch.object(watch, "TICK_STARTED",
+                             time.monotonic() - (watch.TICK_ENVELOPE_SECONDS + 80)), \
                 patch.object(watch, "local_control_state",
                              return_value={"enabled": True, "watched_lanes": (lane,)}), \
                 patch.object(watch, "pause_requested", return_value=False), \
