@@ -16,7 +16,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from driver_core import osal, transport
+from driver_core import osal, session_registry, transport
 from driver_core.actions import MUTATING, Action, Vocabulary
 from driver_core.audit import AuditLog
 from driver_core.config import Settings
@@ -141,17 +141,12 @@ def lookup_local_session_uuid(short_id, *, appdata=None):
 def session_registry_path():
     """Where this host records each lane's current session of record.
 
-    The watch resolves the same file from its pinned runtime home; a dispatch
-    runs from the driver checkout, where ``runtime_root().parent`` is the
-    repository's parent directory - the registry then read as absent (measured
-    2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``). The
-    installed home is stable from both, and the environment override is kept so
-    a test or a second install can address its own registry.
+    Delegated to ``driver_core.session_registry`` so the dispatch and the watch
+    resolve one file (K6b, gate c.7463072615). The dispatch used to resolve the
+    watch-root copy unconditionally while a pinned watch wrote the runtime copy,
+    which split five lanes into three plus two nulled dispatch pointers.
     """
-    override = os.environ.get("HARNESS_SESSION_REGISTRY", "").strip()
-    if override:
-        return Path(override)
-    return Path.home() / ".harness" / "driver-watch" / "session-registry.json"
+    return session_registry.registry_path()
 
 
 def recorded_session_uuid(lane):

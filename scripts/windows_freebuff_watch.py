@@ -18,6 +18,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from driver_core import session_registry
 from driver_core.audit import AuditLog
 from driver_core.activation import control_path
 
@@ -2981,20 +2982,12 @@ def clear_lane_holds(state_dir, lane):
 def session_registry_path():
     """Where this host records each lane's current session of record.
 
-    With a pinned runtime home this is that home's parent. Without one the
-    watch runs from a checkout, where ``runtime_root().parent`` is the
-    repository's parent directory and the registry silently read as empty
-    (measured 2026-12-01: ``C:/Users/SCM/Documents/GitHub/session-registry.json``
-    while the installed registry held three lanes). The installed watch home is
-    stable from every process, and the environment override still wins.
+    Delegated to ``driver_core.session_registry`` (K6b, gate c.7463072615): the
+    runtime copy is authoritative, and the watch must not fall back to the
+    watch-root mirror from ``DEFAULT_CONTROL_PATH`` when no home is pinned - that
+    fallback is what made an unpinned process read a lossy, stale registry.
     """
-    override = os.environ.get("HARNESS_SESSION_REGISTRY")
-    if override:
-        return Path(override)
-    pinned = os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT", "").strip()
-    if pinned:
-        return Path(pinned).parent / "session-registry.json"
-    return DEFAULT_CONTROL_PATH.parent / "session-registry.json"
+    return session_registry.registry_path()
 
 
 def session_of_record(lane):
