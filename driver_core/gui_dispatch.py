@@ -565,13 +565,18 @@ class OsalGuiHand:
     def _window_is(window, other):
         """True when two window records are one window, by full identity.
 
-        Title, class, and the owning process's (pid, identity) -- plus,
-        when both records carry one, the screen rectangle: two dialogs
-        of one process can share everything else, and where they sit
-        is the evidence that tells them apart. A rectangle missing on
-        one side does not discriminate, and does not refuse either;
-        the callers that must discriminate count the matches and fail
-        closed when the count is not one.
+        Title, class, and the owning process's (pid, identity) -- plus
+        the screen rectangle, which is a required part of the join, not
+        an optional refinement: two dialogs of one process can share
+        everything else, and where they sit is the evidence that tells
+        them apart. A record whose rectangle is missing or malformed
+        cannot satisfy the join at all (hardening item 2): treating
+        the missing rectangle as a wildcard let an unrectangled read
+        "match" any of several twins, which is the ambiguity the join
+        exists to refuse. Callers that must discriminate count the
+        matches and fail closed when the count is not one; a caller
+        comparing a fresh read against a bound record reads a missing
+        rectangle as *not the same window*, and refuses on that.
         """
         if (str(window.get("title") or "").strip().casefold()
                 != str(other.get("title") or "").strip().casefold()):
@@ -582,9 +587,11 @@ class OsalGuiHand:
                 other.get("pid"), other.get("identity")):
             return False
         rect, other_rect = window.get("rect"), other.get("rect")
-        if rect is not None and other_rect is not None and rect != other_rect:
+        if not (isinstance(rect, list) and len(rect) == 4):
             return False
-        return True
+        if not (isinstance(other_rect, list) and len(other_rect) == 4):
+            return False
+        return rect == other_rect
 
     def _foreground_is_dialog(self, dialog):
         """True when the foreground window is ``dialog``, re-evidenced.
@@ -598,6 +605,33 @@ class OsalGuiHand:
         if current is None:
             return False
         return self._window_is(dialog, current)
+
+    def _rebind_save_dialog(self, previous):
+        """``(ok, detail)``: re-bind the dialog, preserving its identity.
+
+        A fresh :meth:`save_dialog_check` locates the dialog again --
+        but a locate that lands on a *different* window than the one
+        that was bound (a duplicate dialog of the same process, told
+        apart only by its full identity) is not a re-bind of the bound
+        dialog, and input committed against it would go to a window
+        the filename was never typed into. When a dialog was already
+        bound (``previous`` is not ``None``), the fresh bind must be
+        that same window by full identity (:meth:`_window_is`), or
+        the re-bind refuses (hardening item 1). The first bind passes
+        ``None``: there is no identity to preserve yet.
+        """
+        ok, detail = self.save_dialog_check()
+        if not ok:
+            return False, detail
+        if previous is not None and not self._window_is(
+                previous, self._save_dialog):
+            return False, ("the save dialog located by the re-bind is "
+                           "not the dialog that was bound before: its "
+                           "full window identity differs from the "
+                           "bound dialog's, so no commit is sent "
+                           "against a window the filename was not "
+                           "typed into")
+        return True, ""
 
     def type_save_filename(self, path):
         """``(ok, detail)``: type the save filename into the bound dialog.
@@ -639,8 +673,13 @@ class OsalGuiHand:
         rectangle in the dialog's client coordinates -- never by a
         coordinate this hand chose. Before any of that, the foreground
         is re-evidenced as the bound dialog (a fresh
-        :meth:`save_dialog_check`), because the dialog bound before
-        typing is not proof of the dialog that is foreground now.
+        :meth:`_rebind_save_dialog`, which also proves the re-bind is
+        the same window that was bound), because the dialog bound
+        before typing is not proof of the dialog that is foreground
+        now. The bounded target carries the bound dialog's owning
+        process (pid, identity) as its owner, and the osal primitive
+        refuses the click when the window it resolves is owned by
+        anything else (hardening item 3).
 
         Three outcomes, in the shape :meth:`launch` already uses:
         ``True`` -- the evidenced control was clicked; whether the
@@ -656,7 +695,7 @@ class OsalGuiHand:
         if dialog is None:
             return None, ("the save dialog was never bound by evidence, "
                           "so its Save control cannot be located")
-        ok, detail = self.save_dialog_check()
+        ok, detail = self._rebind_save_dialog(dialog)
         if not ok:
             return None, (f"the save dialog could not be re-bound by "
                           f"evidence before the commit: {detail}")
@@ -666,7 +705,9 @@ class OsalGuiHand:
             return None, why
         target = {"schema": osal.BOUNDED_TARGET_SCHEMA,
                   "window": dialog["title"], "rect": control["rect"],
-                  "space": "client-physical"}
+                  "space": "client-physical",
+                  "owner_pid": dialog.get("pid"),
+                  "owner_identity": dialog.get("identity")}
         ok, detail = osal.send_input("click", target=target)
         if not ok:
             return False, f"save commit refused at 'click': {detail}"
@@ -706,6 +747,14 @@ class OsalGuiHand:
                 continue
             if control.get("window_class") not in SAVE_CONTROL_WINDOW_CLASSES:
                 continue
+            if control.get("visible") is not True or (
+                    control.get("enabled") is not True):
+                # A hidden or disabled control cannot be committed,
+                # and a control whose state the enumeration did not
+                # record is not evidenced as committable either
+                # (hardening item 5): neither is this dialog's Save
+                # control for the commit's purposes.
+                continue
             if (control.get("owner_title"), control.get("owner_window_class")) != (
                     dialog.get("title"), dialog.get("window_class")):
                 continue
@@ -723,8 +772,9 @@ class OsalGuiHand:
         """``(ok, detail)``: the Enter fallback for the save commit.
 
         Enter is a fallback only, and it is not blind: the dialog is
-        re-bound by evidence first (a fresh :meth:`save_dialog_check`,
-        which locates it and proves the foreground is the dialog), and
+        re-bound by evidence first (a fresh
+        :meth:`_rebind_save_dialog`, proving the foreground is the
+        dialog and that it is the same window that was bound), and
         only then is Enter sent. A dialog that cannot be re-bound
         refuses here, and the caller keeps the not-persisted verdict
         the first verification already earned. The runner reaches this
@@ -732,7 +782,7 @@ class OsalGuiHand:
         file still did not persist -- battery run #4's shape, where
         Enter was the *only* commit tried; here it is the second.
         """
-        ok, detail = self.save_dialog_check()
+        ok, detail = self._rebind_save_dialog(self._save_dialog)
         if not ok:
             return False, (f"the save dialog could not be re-bound by "
                            f"evidence for the Enter fallback: {detail}")
@@ -1001,12 +1051,23 @@ def run_gui_task(plan, *, hand=None, clock=None):
               detail or "the saved file is verified on disk at the "
                         "dispatch-specified path")
         if not ok:
-            # The evidenced Save activation was sent and the file still
-            # did not persist: Enter is the fallback commit, sent only
-            # into a dialog the hand re-binds by evidence. Run #4's
-            # shape is exactly this sequence with Enter as the *first*
-            # commit; if the fallback also produces no file, the
-            # discharge is the not-persisted verdict either way.
+            # The Enter fallback exists for exactly one failure: the
+            # evidenced Save activation was sent and the file did not
+            # persist -- the dialog may still be open, its commit not
+            # landed. A verification that failed any other way (the
+            # file exists but its contents are not the dispatch's
+            # text: the save DID commit, to a file that is not the
+            # asked-for file) is not that failure, and Enter into a
+            # dialog that has already closed would land in the
+            # document (hardening item 4). The gate is the file's
+            # existence, the fact that separates the two.
+            if os.path.isfile(plan["save_as"]):
+                return discharge(VERDICT_SAVE_NOT_PERSISTED, detail)
+            # If the fallback also produces no file, the discharge is
+            # the not-persisted verdict either way -- but its detail
+            # must be the fallback's own outcome, not the first
+            # verification's stale one: a refused fallback discharges
+            # naming the refusal, with the first detail as context.
             enter_ok, enter_detail = hand.commit_save_enter()
             _step(record, "save_commit_enter", enter_ok,
                   enter_detail or "the Enter fallback was sent into "
@@ -1024,6 +1085,10 @@ def run_gui_task(plan, *, hand=None, clock=None):
                     detail = ""
                 else:
                     detail = verify_detail
+            else:
+                detail = (f"the Enter fallback was refused: "
+                          f"{enter_detail}; the first verification "
+                          f"reported: {detail}")
             if not ok:
                 return discharge(VERDICT_SAVE_NOT_PERSISTED, detail)
 
