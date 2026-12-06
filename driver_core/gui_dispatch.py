@@ -121,9 +121,13 @@ seconds the flow takes. The evidence that does survive is the typed
 filename itself, sitting in the dialog's filename field. So a
 re-bind whose full identity differs accepts the fresh dialog only
 when that dialog's filename field evidences the filename this hand
-typed (the field's text is the typed path, or its file name where
-the dialog shows the name alone); a dialog whose field holds
-anything else -- or cannot be read -- is refused exactly as before.
+typed -- the field's text is the full typed path, because the path
+is what names the save: a field holding the file name alone
+evidences the name but not the folder, and two dialogs of the one
+process can hold the same name for different folders, so a
+name-only field cannot tell the bound dialog's continuation from
+a twin and evidences nothing; a dialog whose field holds anything
+else -- or cannot be read -- is refused exactly as before.
 The discrimination is the property itself: the commit goes only to
 a dialog carrying this dispatch's filename, never to a window the
 filename was not typed into or carried into.
@@ -684,6 +688,14 @@ class OsalGuiHand:
         filename, or none that can be read, is refused exactly as a
         twin was. A hand that typed no filename holds no such
         evidence and gets no second form: identity or refusal.
+
+        A refusal adopts nothing: the locate inside the check has
+        already set the hand's bound dialog to the fresh window by
+        the time the comparison runs, so a refused re-bind restores
+        the previously bound dialog before returning. Otherwise the
+        hand would be left bound to the very window it just refused
+        -- and a later re-bind would compare that window against
+        itself, find the identity equal, and commit into it.
         """
         ok, detail = self.save_dialog_check()
         if not ok:
@@ -693,6 +705,7 @@ class OsalGuiHand:
             return True, ""
         if self._dialog_carries_typed_filename(self._save_dialog):
             return True, ""
+        self._save_dialog = previous
         detail = ("the save dialog located by the re-bind is "
                   "not the dialog that was bound before: its "
                   "full window identity differs from the "
@@ -713,26 +726,39 @@ class OsalGuiHand:
         class (:data:`SAVE_FILENAME_FIELD_CLASSES`), owned by this
         dialog (its title and class, and its process's (pid,
         identity)), whose text is the filename this hand typed --
-        the full typed path, or its file name alone, because a
-        dialog that has taken over the save may show the name in
-        its field and the folder elsewhere in its own UI. The
-        comparison is casefolded, like every title comparison in
-        this module. An enumeration that cannot be read, a field
-        in no declared class, or a field holding any other text
-        evidences nothing, and this returns False: the caller
-        refuses the re-bind, so an unreadable field fails closed
-        exactly as an unevidenced Save control does. Read-only:
-        enumerations are evidence, never input.
+        the full typed path. The path is the evidence, not the
+        name alone: a dialog that has taken over the save shows
+        the path it will save to, and a field holding only the
+        file name cannot distinguish this save from a twin
+        dialog of the same process holding the same name for a
+        different folder, so a name-only field evidences nothing
+        and the re-bind refuses (the same-basename twin case,
+        #995). The comparison is casefolded and separator-
+        normalised, like every title comparison in this module.
+        An enumeration that cannot be read -- it returns ``None``,
+        it raises, or the field's own text read comes back empty,
+        as a native text read of another process's edit control
+        does -- a field in no declared class, or a field holding
+        any other text evidences nothing, and this returns False:
+        the caller refuses the re-bind, so an unreadable field
+        fails closed exactly as an unevidenced Save control does.
+        Read-only: enumerations are evidence, never input.
         """
         typed = self._typed_filename
         if not typed:
             return False
-        controls = osal.child_controls(dialog)
+        try:
+            controls = osal.child_controls(dialog)
+        except Exception:
+            # An enumeration that raises is an enumeration that
+            # cannot be read: it evidences nothing, and the refusal
+            # it lands in is the named one, not an exception out of
+            # the commit path (which is read-only up to this point,
+            # so no commit input has been sent either way).
+            return False
         if controls is None:
             return False
-        wanted = {typed.strip().casefold(),
-                  typed.replace("\\", "/").rsplit("/", 1)[-1]
-                  .strip().casefold()}
+        wanted = typed.strip().replace("/", "\\").casefold()
         for control in controls:
             if (control.get("window_class")
                     not in SAVE_FILENAME_FIELD_CLASSES):
@@ -751,8 +777,9 @@ class OsalGuiHand:
             if (control.get("pid"), control.get("identity")) != (
                     dialog.get("pid"), dialog.get("identity")):
                 continue
-            text = str(control.get("title") or "").strip().casefold()
-            if text and text in wanted:
+            text = (str(control.get("title") or "").strip()
+                    .replace("/", "\\").casefold())
+            if text and text == wanted:
                 return True
         return False
 

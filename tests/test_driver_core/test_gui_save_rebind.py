@@ -16,11 +16,15 @@ the genuinely-same save once its geometry moves.
 
 The cure: the hand remembers the filename it typed, and a re-bind
 whose full identity differs accepts the fresh dialog only when that
-dialog's filename field evidences the typed filename (the full path,
-or the file name alone where the dialog shows the name only). The
-discrimination property is untouched: a dialog carrying any other
-filename -- or none that can be read -- is refused with zero commit
-input, exactly as a twin was.
+dialog's filename field evidences the typed filename -- the full
+typed path. A field holding the file name alone evidences nothing:
+two dialogs of the one process can hold the same name for different
+folders, so a name-only field cannot tell the bound dialog's
+continuation from a twin (the same-basename twin case, #995 --
+pinned in the refusal direction below). The discrimination
+property is untouched: a dialog carrying any other filename -- or
+none that can be read -- is refused with zero commit input,
+exactly as a twin was.
 
 These tests are hermetic: the production hand is exercised at the
 mocked osal boundary, and the runner test replays battery #8's movie
@@ -50,6 +54,11 @@ COMPACT_DIALOG = {"title": "Save As",
                   "rect": [578, 355, 366, 141], **NOTEPAD}
 FULL_DIALOG = {"title": "Save As", "window_class": "#32770",
                "rect": [50, 224, 768, 480], **NOTEPAD}
+# A twin: a second dialog of the same process, same title and class
+# as the full-size dialog, at its own rectangle -- another save,
+# for another folder, that the flow did not type into.
+TWIN_DIALOG = {"title": "Save As", "window_class": "#32770",
+               "rect": [300, 180, 768, 480], **NOTEPAD}
 SAVE_PATH = "C:\\Users\\SCM\\AppData\\Local\\Temp\\muse-battery-t3.txt"
 SAVE_NAME = "muse-battery-t3.txt"
 
@@ -63,6 +72,7 @@ FULL_SAVE_BUTTON = {
     "enabled": True, "rect": [560, 420, 80, 24],
     "owner_title": "Save As", "owner_window_class": "#32770",
     **NOTEPAD}
+TWIN_SAVE_BUTTON = dict(FULL_SAVE_BUTTON, rect=[860, 600, 80, 24])
 
 
 def _field(text, window_class="ComboBox", dialog=FULL_DIALOG, **states):
@@ -88,6 +98,7 @@ class _World:
         self.windows = []
         self.foreground = None
         self.controls = {}
+        self.controls_errors = set()
         self.sent = []
 
     def send_input(self, kind, value=None, target=None):
@@ -95,6 +106,8 @@ class _World:
         return True, ""
 
     def child_controls(self, window):
+        if tuple(window["rect"]) in self.controls_errors:
+            raise RuntimeError("the enumeration could not be read")
         return self.controls.get(tuple(window["rect"]))
 
     def patches(self):
@@ -162,6 +175,17 @@ class _HandCase(unittest.TestCase):
             controls.append(field)
         self.world.controls[tuple(FULL_DIALOG["rect"])] = controls
 
+    def _show_twin(self, field):
+        """A twin dialog holds the foreground at the re-bind: same
+        process, same title and class as the successor, its own
+        rectangle, a save this hand never typed into."""
+        self.world.show(
+            [DOCUMENT, COMPACT_DIALOG, TWIN_DIALOG], TWIN_DIALOG)
+        controls = [dict(TWIN_SAVE_BUTTON)]
+        if field is not None:
+            controls.append(field)
+        self.world.controls[tuple(TWIN_DIALOG["rect"])] = controls
+
 
 class RebindContinuationTests(_HandCase):
     """The cure's accepting direction: the dialog carrying the typed
@@ -200,12 +224,23 @@ class RebindContinuationTests(_HandCase):
         self.assertTrue(ok, detail)
         self.assertEqual(self.world.sent, [("key", "enter", None)])
 
-    def test_a_basename_field_evidences_the_successor(self):
+    def test_a_basename_only_field_evidences_nothing(self):
+        # The same-basename narrowing (#995): a field holding the
+        # file name alone evidences the name but not the folder, so
+        # it cannot tell the bound dialog's continuation from a
+        # twin holding the same name for a different folder. The
+        # re-bind refuses, on both commit paths, with zero input.
         self._bind_compact_and_type()
         self._show_successor(_field(SAVE_NAME, window_class="Edit"))
         (outcome, detail) = self._run(self.hand.commit_save_dialog)
-        self.assertEqual(outcome, True, detail)
-        self.assertEqual(len(self.world.sent), 1)
+        self.assertIsNone(outcome)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertIn("filename field does not evidence", detail)
+        self.assertEqual(self.world.sent, [])
+        ok, detail = self._run(self.hand.commit_save_enter)
+        self.assertFalse(ok)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertEqual(self.world.sent, [])
 
     def test_the_same_dialog_at_a_moved_rectangle_still_commits(self):
         # No successor: the one dialog itself moved between the bind
@@ -294,6 +329,91 @@ class RebindDiscriminationTests(_HandCase):
         self.assertIsNone(outcome)
         self.assertIn("not the dialog that was bound", detail)
         self.assertNotIn("filename field does not evidence", detail)
+        self.assertEqual(self.world.sent, [])
+
+    def test_a_refused_rebind_keeps_the_bound_dialog(self):
+        # The refusal adopts nothing: the locate inside the re-bind
+        # sets the hand's dialog to the fresh window before the
+        # comparison runs, so without a restore the hand would be
+        # left bound to the refused window -- and a later re-bind
+        # would compare it against itself and commit into it.
+        self._bind_compact_and_type()
+        self._show_successor(_field("Untitled.txt"))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertEqual(self.hand._save_dialog["rect"],
+                         COMPACT_DIALOG["rect"])
+        self.assertEqual(self.world.sent, [])
+
+    def test_a_twin_holding_the_same_basename_for_another_folder(self):
+        # The same-basename twin, full-path form (#995): the twin's
+        # field reads as a complete path -- the same file name in a
+        # different folder than the typed path. It is not the typed
+        # path, so it evidences nothing: zero commit input on both
+        # commit paths.
+        self._bind_compact_and_type()
+        self._show_twin(_field(
+            "C:\\Users\\SCM\\other-folder\\" + SAVE_NAME,
+            dialog=TWIN_DIALOG))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertIn("filename field does not evidence", detail)
+        self.assertEqual(self.world.sent, [])
+        ok, detail = self._run(self.hand.commit_save_enter)
+        self.assertFalse(ok)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertEqual(self.world.sent, [])
+
+    def test_a_basename_only_twin_refuses_both_commit_paths(self):
+        # The same-basename twin, name-only form: the twin's field
+        # holds the file name alone. Name-only evidence cannot name
+        # the folder, so the twin is refused exactly as the
+        # full-path twin is -- zero commit input on both paths.
+        self._bind_compact_and_type()
+        self._show_twin(_field(SAVE_NAME, dialog=TWIN_DIALOG))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertEqual(self.world.sent, [])
+        ok, detail = self._run(self.hand.commit_save_enter)
+        self.assertFalse(ok)
+        self.assertEqual(self.world.sent, [])
+
+    def test_an_empty_filename_field_evidences_nothing(self):
+        # The native failure shape (#995, condition 2): the field
+        # is present, visible, enabled and of a declared class, but
+        # its text read comes back empty -- what a native text read
+        # of another process's edit control returns. Empty text is
+        # no evidence: the re-bind refuses with zero commit input.
+        self._bind_compact_and_type()
+        self._show_successor(_field(""))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertIn("filename field does not evidence", detail)
+        self.assertEqual(self.world.sent, [])
+
+    def test_a_disabled_filename_field_evidences_nothing(self):
+        self._bind_compact_and_type()
+        self._show_successor(_field(SAVE_PATH, enabled=False))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertEqual(self.world.sent, [])
+
+    def test_an_enumeration_error_evidences_nothing(self):
+        # The field read's hard failure: the child enumeration of
+        # the fresh dialog raises. That is an enumeration that
+        # cannot be read -- the re-bind lands in the named refusal,
+        # not in an exception out of the commit path, and no commit
+        # input has been sent.
+        self._bind_compact_and_type()
+        self._show_successor(_field(SAVE_PATH))
+        self.world.controls_errors.add(tuple(FULL_DIALOG["rect"]))
+        (outcome, detail) = self._run(self.hand.commit_save_dialog)
+        self.assertIsNone(outcome)
+        self.assertIn("not the dialog that was bound", detail)
+        self.assertIn("filename field does not evidence", detail)
         self.assertEqual(self.world.sent, [])
 
     def test_a_partially_typed_filename_leaves_no_evidence(self):
