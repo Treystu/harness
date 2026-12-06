@@ -222,14 +222,24 @@ _ORIG_HTTP_CONDITIONAL = _http_get_conditional
 def issue_comment(message):
     """Post to the live queue, rolling over when that queue is comment-capped.
 
-    R6 (#295 c.7266405738): the census counted 3-4 comments per cycle across
-    #295/#844 for the same state, so an identical filing inside the hour is
-    that same state and is counted locally instead of posted.
+    GAP 2 (#995, census on #844: 57 exact-duplicate groups, 229 of 723
+    comments post-2026-12-03): the R6 suppression below is a one-hour
+    window over a capped local ledger, so the same filing re-emitted an
+    hour later, or after its record scrolled out of the ledger tail, or
+    from a restarted watch -- and landed as an exact duplicate. The
+    emission path now runs on the claim ledger instead: insert-if-absent
+    (:func:`claim_filing`). A filing whose stamp already holds a terminal
+    (emitted) record returns that record and emits NOTHING -- at any age;
+    a filing still inside its claim lease is likewise returned, so two
+    overlapping cycles cannot both post. Only a filing with no live claim
+    posts, and its claim is marked emitted when the post succeeds.
     """
-    if filed_recently(message):
+    record = claim_filing(message)
+    if record is not None:
         record_suppressed_filing(message)
-        return {"suppressed": True}
+        return {"suppressed": True, "record": record}
     response = post_queue_comment(message)
+    mark_filing_emitted(message)
     record_filing(message)
     _clear_comments_etag()
     return response
@@ -326,6 +336,86 @@ def record_suppressed_filing(message, *, now=None):
                 "at": _utc_stamp(now or datetime.now(timezone.utc))}) + chr(10))
     except OSError:
         pass
+
+
+#: How long a claimed-but-never-emitted filing holds its claim before a
+#: later cycle may re-claim it (the poster died between claim and post).
+CLAIM_LEASE_SECONDS = 600
+
+
+def _claim_ledger_path():
+    return _filing_root() / "claims.jsonl"
+
+
+def _claim_records():
+    """Every claim-ledger record, oldest first (the ledger is append-only)."""
+    try:
+        lines = _claim_ledger_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    records = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("sha"):
+            records.append(record)
+    return records
+
+
+def _append_claim(message, state, *, now=None):
+    record = {"sha": _filing_stamp(message),
+              "at": _utc_stamp(now or datetime.now(timezone.utc)),
+              "state": state}
+    path = _claim_ledger_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + chr(10))
+    except OSError:
+        pass
+    return record
+
+
+def claim_filing(message, *, now=None):
+    """Insert-if-absent on the claim ledger: the emission's one gate.
+
+    Returns the filing's existing record when the stamp already holds one
+    that binds -- a terminal (``emitted``) record at any age, or a
+    ``claimed`` record still inside its lease -- and the caller emits
+    NOTHING. Returns None after appending a fresh ``claimed`` record when
+    the stamp is absent, or when its only claim is an abandoned one
+    (claimed, never emitted, older than the lease): the caller posts and
+    then calls :func:`mark_filing_emitted`. The ledger is never rewritten
+    and never capped: the latest record per stamp governs, so a terminal
+    record cannot scroll out of a tail window the way the R6 ledger's
+    could.
+    """
+    digest = _filing_stamp(message)
+    moment = now or datetime.now(timezone.utc)
+    latest = None
+    for record in _claim_records():
+        if record.get("sha") == digest:
+            latest = record
+    if latest is not None:
+        if latest.get("state") == "emitted":
+            return latest
+        try:
+            at = datetime.fromisoformat(
+                str(latest.get("at")).replace("Z", "+00:00"))
+            age = (moment - at).total_seconds()
+        except ValueError:
+            age = 0
+        if age < CLAIM_LEASE_SECONDS:
+            return latest
+    _append_claim(message, "claimed", now=now)
+    return None
+
+
+def mark_filing_emitted(message, *, now=None):
+    """Mark a posted filing's claim terminal: it never emits again."""
+    return _append_claim(message, "emitted", now=now)
 
 
 def owner(comment):
