@@ -40,8 +40,18 @@ def stop_authority(control):
 
 
 def stop_generation(control):
-    """Identify the current hold, including records written before generations."""
-    if not isinstance(control, dict) or control.get("enabled") is True:
+    """Identify the current hold, including records written before generations.
+
+    An enabled record normally has no hold to identify. The exception is D1: an
+    ordinary write that flips ``enabled`` on an owner hold leaves the authority
+    reading ``owner`` while the hold identity disappeared, so an owner-authorized
+    resume could not name the generation it ended. When the authority is owner,
+    the stored generation is still that hold and is returned even if ``enabled``
+    was flipped; for an operator record an enabled flag still means no hold.
+    """
+    if not isinstance(control, dict):
+        return None
+    if control.get("enabled") is True and stop_authority(control) != "owner":
         return None
     return control.get("stop_generation") or (
         stop_authority(control), control.get("updated_at"), control.get("updated_by"),
@@ -49,9 +59,18 @@ def stop_generation(control):
 
 
 def start_refusal(control, *, owner_authorized=False):
-    """The reason a start must be refused, or ``''`` when it may proceed."""
+    """The reason a start must be refused, or ``''`` when it may proceed.
+
+    D2: an unreadable record must fail closed here, not only in the caller. For
+    ``None`` or a non-dict the authority reads ``unknown``, and returning no
+    refusal told every caller that a start could proceed on a record nobody could
+    read. An empty dict is a readable record with no stop, so it still proceeds.
+    """
     if owner_authorized:
         return ""
+    if not isinstance(control, dict):
+        return ("the control record is unreadable; a start is refused until it can "
+                "be read (fail closed)")
     if stop_authority(control) != "owner":
         return ""
     by = str((control or {}).get("updated_by") or "unknown")
