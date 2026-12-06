@@ -28,9 +28,12 @@ The rule, stated here once and only here:
   older queue keeps resolving -- and never as a claim source. **Claims read the
   live queue and only the live queue** (``claim_ids``).
 * A POST the comment cap rejects rolls the queue over instead of failing: the
-  newest open ``Freebuff lane dispatch queue`` issue is reused, or one is
-  created, the mapping is recorded, and the post is retried on the new queue.
-  Callers never see the 403.
+  successor the *record* designates is reused, or - when no open roll-over
+  issue exists at all - one is created, the mapping is recorded, and the post
+  is retried on the new queue. A title match is not a designation: an open
+  ``Freebuff lane dispatch queue`` issue the record does not name as the
+  capped queue's successor is refused by name (``QueueSuccessionRefused``),
+  never adopted by number. Callers never see the 403.
 
 Nothing here needs a token of its own: ``gh`` is the credential the runner
 already uses, and it is the same user that would file a dispatch by hand.
@@ -71,6 +74,33 @@ class QueueStateMissing(RuntimeError):
         super().__init__(
             f"queue-state-absent: no dispatch bus is designated at {self.path}; "
             "designate one with `python -m scripts.freebuff_queue --retarget <issue>`")
+
+
+class QueueSuccessionRefused(RuntimeError):
+    """A roll-over candidate exists but the record designates no successor.
+
+    A typed refusal, not a guess: a title match is not a designation (U1), so
+    adopting the highest-numbered open queue would let a stray or superseded
+    issue silently become the bus. The refusal names the capped queue, the
+    candidates and what the record does say; an operator designates the
+    successor in the record (``--retarget``) and the post is retried.
+    """
+
+    def __init__(self, capped, candidates=(), recorded=None, path=""):
+        self.capped = int(capped)
+        self.candidates = [int(number) for number in candidates]
+        self.recorded = recorded
+        self.path = str(path)
+        if self.candidates:
+            detail = (f"open title-matching queues {self.candidates} exist but the "
+                      f"record designates no successor for it")
+        else:
+            detail = (f"the record designates #{self.recorded} as the live queue "
+                      f"and records no rotation away from it")
+        super().__init__(
+            f"queue-succession-refused: #{self.capped} is comment-capped and {detail} "
+            f"(record at {self.path}); designate the successor with "
+            "`python -m scripts.freebuff_queue --retarget <issue>`")
 
 
 def load(path=None):
@@ -256,12 +286,28 @@ def _gh(args, timeout=60):
     return result.stdout or ""
 
 
-def locate_replacement(current, listed=None):
-    """The newest open roll-over queue that is not ``current``, or None.
+def locate_replacement(current, listed=None, path=None):
+    """The capped queue's recorded successor, or None when none exists anywhere.
 
-    A concurrent tick may already have created one; reusing it keeps one live
-    queue instead of racing two, and keeps the mapping single-valued.
+    Succession lives in the record, not in issue numbers. A concurrent tick
+    may already have rolled the queue over: then ``load`` names the successor
+    (the recorded ``current`` is another issue and the capped one sits in
+    ``history``), and that number is the answer even when a higher-numbered
+    title match is open. An open title match the record does not designate
+    is NOT a successor - adopting the highest number was the defect, since a
+    stray or superseded queue would silently become the bus - so that shape
+    raises ``QueueSuccessionRefused``, as does a record that designates a
+    different live queue with no rotation away from the capped one recorded.
+    Only when no title match exists at all does this return None, and the
+    caller creates the roll-over queue.
     """
+    capped = int(current)
+    state = load(path)
+    recorded = state["current"]
+    if recorded is not None and recorded != capped:
+        if capped in state["history"]:
+            return recorded
+        raise QueueSuccessionRefused(capped, recorded=recorded, path=state["path"])
     if listed is None:
         raw = _gh(["issue", "list", "--repo", REPO, "--state", "open",
                    "--search", f"{TITLE_PREFIX} in:title",
@@ -273,11 +319,13 @@ def locate_replacement(current, listed=None):
             number = int(item.get("number"))
         except (TypeError, ValueError):
             continue
-        if number == int(current):
+        if number == capped:
             continue
         if str(item.get("title") or "").startswith(TITLE_PREFIX):
             candidates.append(number)
-    return max(candidates) if candidates else None
+    if candidates:
+        raise QueueSuccessionRefused(capped, candidates=candidates, path=state["path"])
+    return None
 
 
 def create_replacement(current, reason=""):
@@ -306,7 +354,9 @@ def post(body, *, post_to, path=None, locate=None, create=None):
 
     ``post_to(issue, text)`` performs the POST and raises ``RuntimeError`` on
     failure; ``locate``/``create`` are injectable so the roll-over is testable
-    without touching GitHub.
+    without touching GitHub. A ``QueueSuccessionRefused`` from the locate step
+    propagates: it is a named refusal, not a lookup failure, and creating a
+    queue over it would defeat the fail-closed designation rule.
     """
     state = load(path)
     if not state["current"]:
@@ -319,6 +369,8 @@ def post(body, *, post_to, path=None, locate=None, create=None):
         replacement = None
         try:
             replacement = (locate or locate_replacement)(state["current"])
+        except QueueSuccessionRefused:
+            raise
         except (RuntimeError, ValueError):
             replacement = None
         if not replacement:
