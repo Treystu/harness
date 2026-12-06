@@ -95,11 +95,43 @@ Save control, located by evidence in the dialog's child controls and
 clicked at its evidenced rectangle; a Save control that cannot be
 evidenced discharges under :data:`VERDICT_SAVE_COMMIT_UNAVAILABLE`
 with zero commit input, and Enter survives only as the fallback after
-an evidenced Save activation that did not persist. And the step discharges ok only when the file is verified on disk at
-the dispatch-specified path -- contents compared against the typed
-text when the task typed any -- because a gesture's acceptance is
-evidence the input was sent, never that a file exists. A gesture that
-reports ok with no persisted file discharges under
+an evidenced Save activation that did not persist. And the step
+discharges ok only when the file is verified on disk at the
+dispatch-specified path -- contents compared against the typed text
+when the task typed any -- because a gesture's acceptance is evidence
+the input was sent, never that a file exists.
+
+**The re-bind keys on the typed filename, not on geometry.** The
+commit paths re-bind the dialog before sending anything, and the
+re-bind must prove the fresh dialog is the window the filename was
+typed into (hardening item 1). Full window identity was the first
+form of that proof, but its only per-window component is the screen
+rectangle -- the window record carries no handle, and its identity
+field is the owning *process's* creation token, shared by every
+window the process owns -- and a rectangle is a momentary geometry
+read, not an identity: battery #8's T3 leg bound the dialog, typed
+the filename and passed the commit re-bind, and the Enter fallback's
+re-bind then refused because the dialog's recorded identity had
+changed across the Save activation, with two save dialogs of the one
+fresh process on screen at very different rectangles (a compact
+dialog and a full-size one). This build's save UI changes its window
+geometry -- and presents its successor window -- across the flow's
+own acts, so geometry cannot carry the sameness proof across the
+seconds the flow takes. The evidence that does survive is the typed
+filename itself, sitting in the dialog's filename field. So a
+re-bind whose full identity differs accepts the fresh dialog only
+when that dialog's filename field evidences the filename this hand
+typed -- the field's text is the full typed path, because the path
+is what names the save: a field holding the file name alone
+evidences the name but not the folder, and two dialogs of the one
+process can hold the same name for different folders, so a
+name-only field cannot tell the bound dialog's continuation from
+a twin and evidences nothing; a dialog whose field holds anything
+else -- or cannot be read -- is refused exactly as before.
+The discrimination is the property itself: the commit goes only to
+a dialog carrying this dispatch's filename, never to a window the
+filename was not typed into or carried into.
+A gesture that reports ok with no persisted file discharges under
 :data:`VERDICT_SAVE_NOT_PERSISTED`, the named form of the
 ok-but-not-persisted false positive.
 
@@ -327,6 +359,14 @@ SAVE_DIALOG_WINDOW_CLASSES = frozenset(
 SAVE_CONTROL_TITLES = frozenset({"save"})
 SAVE_CONTROL_WINDOW_CLASSES = frozenset({"Button"})
 
+#: The save dialog's filename field, declared the same way: the
+#: classes the field arrives in -- a plain edit control, and the
+#: combo box the classic dialog's filename field is hosted in. The
+#: set grows only by live evidence, like the vocabularies above: a
+#: filename field that arrives in a class nobody has evidenced
+#: evidences nothing, and a re-bind that needed it refuses.
+SAVE_FILENAME_FIELD_CLASSES = frozenset({"Edit", "ComboBox"})
+
 
 class OsalGuiHand:
     """The production hand: every gesture reaches the machine via osal.
@@ -352,6 +392,14 @@ class OsalGuiHand:
         # clicks must be a control of *this* window, evidenced against
         # this record, not of any window that happens to be open.
         self._save_dialog = None
+        # The filename type_save_filename() last typed in full, or
+        # None when this hand has typed none (or its last typing was
+        # refused part-way). The re-bind reads it: a fresh dialog
+        # whose window identity differs from the bound dialog's is
+        # accepted as the bound dialog's continuation only when its
+        # filename field evidences this exact filename -- the
+        # property the identity join was proxying, read directly.
+        self._typed_filename = None
 
     def launch(self, app):
         """``(output, detail)``: start one allowlisted application."""
@@ -616,22 +664,124 @@ class OsalGuiHand:
         dialog, and input committed against it would go to a window
         the filename was never typed into. When a dialog was already
         bound (``previous`` is not ``None``), the fresh bind must be
-        that same window by full identity (:meth:`_window_is`), or
-        the re-bind refuses (hardening item 1). The first bind passes
-        ``None``: there is no identity to preserve yet.
+        that same window, or the re-bind refuses (hardening item 1).
+        The first bind passes ``None``: there is no identity to
+        preserve yet.
+
+        Sameness has two evidenced forms. The first is full window
+        identity (:meth:`_window_is`) -- the same window, unchanged.
+        The second exists because the first is not always available
+        for the genuinely-same save: the identity's only per-window
+        component is the screen rectangle, a momentary geometry read,
+        and this platform's save UI changes its geometry -- and
+        presents a full-size successor window -- across the flow's
+        own acts (battery #8: the commit re-bind passed, the Enter
+        fallback's re-bind found the identity changed, two dialogs of
+        the one process at very different rectangles). So when the
+        full identity differs, the fresh dialog is still the bound
+        dialog's continuation when its filename field evidences the
+        filename this hand typed into the bound dialog
+        (:meth:`_dialog_carries_typed_filename`): the application
+        carried the dispatch's filename into the window now
+        foreground, and that filename is the discrimination the
+        identity join was proxying -- a dialog carrying a different
+        filename, or none that can be read, is refused exactly as a
+        twin was. A hand that typed no filename holds no such
+        evidence and gets no second form: identity or refusal.
+
+        A refusal adopts nothing: the locate inside the check has
+        already set the hand's bound dialog to the fresh window by
+        the time the comparison runs, so a refused re-bind restores
+        the previously bound dialog before returning. Otherwise the
+        hand would be left bound to the very window it just refused
+        -- and a later re-bind would compare that window against
+        itself, find the identity equal, and commit into it.
         """
         ok, detail = self.save_dialog_check()
         if not ok:
             return False, detail
-        if previous is not None and not self._window_is(
+        if previous is None or self._window_is(
                 previous, self._save_dialog):
-            return False, ("the save dialog located by the re-bind is "
-                           "not the dialog that was bound before: its "
-                           "full window identity differs from the "
-                           "bound dialog's, so no commit is sent "
-                           "against a window the filename was not "
-                           "typed into")
-        return True, ""
+            return True, ""
+        if self._dialog_carries_typed_filename(self._save_dialog):
+            return True, ""
+        self._save_dialog = previous
+        detail = ("the save dialog located by the re-bind is "
+                  "not the dialog that was bound before: its "
+                  "full window identity differs from the "
+                  "bound dialog's, so no commit is sent "
+                  "against a window the filename was not "
+                  "typed into")
+        if self._typed_filename is not None:
+            detail += ("; and its filename field does not "
+                       "evidence the filename that was typed "
+                       "into the bound dialog")
+        return False, detail
+
+    def _dialog_carries_typed_filename(self, dialog):
+        """True when ``dialog``'s filename field holds the typed filename.
+
+        The child enumeration of the fresh dialog is the evidence:
+        a visible, enabled control of a declared filename-field
+        class (:data:`SAVE_FILENAME_FIELD_CLASSES`), owned by this
+        dialog (its title and class, and its process's (pid,
+        identity)), whose text is the filename this hand typed --
+        the full typed path. The path is the evidence, not the
+        name alone: a dialog that has taken over the save shows
+        the path it will save to, and a field holding only the
+        file name cannot distinguish this save from a twin
+        dialog of the same process holding the same name for a
+        different folder, so a name-only field evidences nothing
+        and the re-bind refuses (the same-basename twin case,
+        #995). The comparison is casefolded and separator-
+        normalised, like every title comparison in this module.
+        An enumeration that cannot be read -- it returns ``None``,
+        it raises, or the field's own text read comes back empty,
+        as a native text read of another process's edit control
+        does -- a field in no declared class, or a field holding
+        any other text evidences nothing, and this returns False:
+        the caller refuses the re-bind, so an unreadable field
+        fails closed exactly as an unevidenced Save control does.
+        Read-only: enumerations are evidence, never input.
+        """
+        typed = self._typed_filename
+        if not typed:
+            return False
+        try:
+            controls = osal.child_controls(dialog)
+        except Exception:
+            # An enumeration that raises is an enumeration that
+            # cannot be read: it evidences nothing, and the refusal
+            # it lands in is the named one, not an exception out of
+            # the commit path (which is read-only up to this point,
+            # so no commit input has been sent either way).
+            return False
+        if controls is None:
+            return False
+        wanted = typed.strip().replace("/", "\\").casefold()
+        for control in controls:
+            if (control.get("window_class")
+                    not in SAVE_FILENAME_FIELD_CLASSES):
+                continue
+            if control.get("visible") is not True or (
+                    control.get("enabled") is not True):
+                # A hidden or disabled field's text is not the
+                # dialog's live filename evidence, and a control
+                # whose state the enumeration did not record is
+                # not evidenced either (the item 5 discipline).
+                continue
+            if (control.get("owner_title"),
+                    control.get("owner_window_class")) != (
+                    dialog.get("title"), dialog.get("window_class")):
+                continue
+            if (control.get("pid"), control.get("identity")) != (
+                    dialog.get("pid"), dialog.get("identity")):
+                continue
+            text = (str(control.get("title") or "").strip()
+                    .replace("/", "\\").casefold())
+            if text and text == wanted:
+                return True
+        return False
 
     def type_save_filename(self, path):
         """``(ok, detail)``: type the save filename into the bound dialog.
@@ -649,8 +799,14 @@ class OsalGuiHand:
         commit that replaces Enter is the dialog's own Save control.
         Only ever called after :meth:`save_dialog_check` has bound the
         dialog as the foreground, so the keystrokes' destination is an
-        evidenced fact, not the gesture's hope.
+        evidenced fact, not the gesture's hope. A filename typed in
+        full is remembered on the hand (``_typed_filename``): it is
+        the evidence the re-bind keys on when the dialog's window
+        identity does not survive to the commit. A typing refused
+        part-way remembers nothing -- the field does not hold the
+        full filename, so it cannot evidence a continuation.
         """
+        self._typed_filename = None
         for index, character in enumerate(path):
             if index:
                 self._sleep(osal.TYPE_TEXT_PER_CHARACTER_DELAY)
@@ -658,6 +814,7 @@ class OsalGuiHand:
             if not ok:
                 return False, (f"save gesture refused at 'type' "
                                f"(filename character {index}): {detail}")
+        self._typed_filename = path
         return True, ""
 
     def commit_save_dialog(self):
@@ -674,12 +831,13 @@ class OsalGuiHand:
         coordinate this hand chose. Before any of that, the foreground
         is re-evidenced as the bound dialog (a fresh
         :meth:`_rebind_save_dialog`, which also proves the re-bind is
-        the same window that was bound), because the dialog bound
-        before typing is not proof of the dialog that is foreground
-        now. The bounded target carries the bound dialog's owning
-        process (pid, identity) as its owner, and the osal primitive
-        refuses the click when the window it resolves is owned by
-        anything else (hardening item 3).
+        the bound dialog -- the same window by full identity, or its
+        continuation evidenced by the typed filename it carries),
+        because the dialog bound before typing is not proof of the
+        dialog that is foreground now. The bounded target carries the
+        bound dialog's owning process (pid, identity) as its owner,
+        and the osal primitive refuses the click when the window it
+        resolves is owned by anything else (hardening item 3).
 
         Three outcomes, in the shape :meth:`launch` already uses:
         ``True`` -- the evidenced control was clicked; whether the
@@ -774,10 +932,12 @@ class OsalGuiHand:
         Enter is a fallback only, and it is not blind: the dialog is
         re-bound by evidence first (a fresh
         :meth:`_rebind_save_dialog`, proving the foreground is the
-        dialog and that it is the same window that was bound), and
-        only then is Enter sent. A dialog that cannot be re-bound
-        refuses here, and the caller keeps the not-persisted verdict
-        the first verification already earned. The runner reaches this
+        dialog and that it is the bound dialog -- the same window by
+        full identity, or its continuation evidenced by the typed
+        filename it carries), and only then is Enter sent. A dialog
+        that cannot be re-bound refuses here, and the caller keeps
+        the not-persisted verdict the first verification already
+        earned. The runner reaches this
         act only after an evidenced Save activation was sent and the
         file still did not persist -- battery run #4's shape, where
         Enter was the *only* commit tried; here it is the second.
