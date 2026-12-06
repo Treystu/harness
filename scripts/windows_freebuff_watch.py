@@ -222,14 +222,46 @@ _ORIG_HTTP_CONDITIONAL = _http_get_conditional
 def issue_comment(message):
     """Post to the live queue, rolling over when that queue is comment-capped.
 
-    R6 (#295 c.7266405738): the census counted 3-4 comments per cycle across
-    #295/#844 for the same state, so an identical filing inside the hour is
-    that same state and is counted locally instead of posted.
+    GAP 2 (#995, census on #844: 57 exact-duplicate groups, 229 of 723
+    comments post-2026-12-03): the R6 suppression below is a one-hour
+    window over a capped local ledger, so the same filing re-emitted an
+    hour later, or after its record scrolled out of the ledger tail, or
+    from a restarted watch -- and landed as an exact duplicate. The
+    emission path now runs on the claim ledger instead (ruling
+    c.7450326897): insert-if-absent on the filing's semantic event key
+    (:func:`claim_filing`). A filing whose key already holds a terminal
+    (emitted) record with the same body returns that record and emits
+    NOTHING -- at any age; the same key with a changed body files once,
+    as an explicit supersede of the recorded comment; a filing still
+    inside its claim lease is likewise returned, so two overlapping
+    cycles cannot both post; an abandoned claim is recovered by
+    search-back, never by blind re-post. And when a different live owner
+    holds the emitter role, this process files nothing at all.
     """
-    if filed_recently(message):
+    if _emitter_blocked():
+        return {"suppressed": True, "reason": "not-emitter",
+                "record": _latest_role()}
+    disposition, latest = filing_disposition(message)
+    if disposition == "suppressed":
         record_suppressed_filing(message)
-        return {"suppressed": True}
+        return {"suppressed": True, "record": latest}
+    if disposition == "supersede":
+        prior_id = latest.get("comment_id")
+        _append_claim(message, "claimed", supersedes=prior_id)
+        response = post_queue_comment(
+            message + f"\n\nsupersedes: {prior_id}")
+        mark_filing_emitted(message,
+                            comment_id=(response or {}).get("id"),
+                            supersedes=prior_id)
+        record_filing(message)
+        _clear_comments_etag()
+        return response
+    record = claim_filing(message)
+    if record is not None:
+        record_suppressed_filing(message)
+        return {"suppressed": True, "record": record}
     response = post_queue_comment(message)
+    mark_filing_emitted(message, comment_id=(response or {}).get("id"))
     record_filing(message)
     _clear_comments_etag()
     return response
@@ -326,6 +358,265 @@ def record_suppressed_filing(message, *, now=None):
                 "at": _utc_stamp(now or datetime.now(timezone.utc))}) + chr(10))
     except OSError:
         pass
+
+
+#: How long a claimed-but-never-emitted filing holds its claim before a
+#: later cycle treats it as abandoned and recovers it (the poster died
+#: between claim and post).
+CLAIM_LEASE_SECONDS = 600
+
+#: The machine line a filing body carries its semantic event key in:
+#: ``harness-event: <dispatch_id>|<event_kind>``. The key -- not the body
+#: bytes -- is the emission's identity (GAP 2 amendment, ruling
+#: c.7450326897): the same event re-rendered with different bytes is the
+#: same filing, and search-back finds a landed post by this line.
+EVENT_KEY_PREFIX = "harness-event:"
+
+
+def event_key(message):
+    """The filing's semantic event key, or None when the body carries none."""
+    for line in str(message).splitlines():
+        stripped = line.strip()
+        if stripped.startswith(EVENT_KEY_PREFIX):
+            key = stripped[len(EVENT_KEY_PREFIX):].strip()
+            if key:
+                return key
+    return None
+
+
+def event_verdict(message):
+    """The verdict segment of the event line (``key`` is id|kind|verdict).
+
+    The ledger key is dispatch_id|event_kind; the verdict is a field of
+    the filing, not part of its identity -- the same event re-rendered
+    with a fresh timestamp is the same filing, while the same event with
+    a changed verdict is a correction (a supersede).
+    """
+    key = event_key(message)
+    if key and key.count("|") >= 2:
+        return key.split("|", 2)[2].strip() or None
+    return None
+
+
+def _filing_key(message):
+    """The claim key: the semantic event key's id|kind, else the body stamp."""
+    key = event_key(message)
+    if key:
+        parts = key.split("|")
+        return "|".join(parts[:2]) if len(parts) >= 2 else key
+    return _filing_stamp(message)
+
+
+def _filing_token(message):
+    """What 'the same filing' means for one key: verdict, else body stamp."""
+    return event_verdict(message) or _filing_stamp(message)
+
+
+def _claim_ledger_path():
+    return _filing_root() / "claims.jsonl"
+
+
+def _claim_records():
+    """Every claim-ledger record, oldest first (the ledger is append-only)."""
+    try:
+        lines = _claim_ledger_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    records = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and (record.get("key") or record.get("role")):
+            records.append(record)
+    return records
+
+
+def _append_record(record):
+    path = _claim_ledger_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + chr(10))
+    except OSError:
+        pass
+    return record
+
+
+def _append_claim(message, state, *, now=None, comment_id=None,
+                  supersedes=None):
+    record = {"key": _filing_key(message),
+              "body_sha": _filing_stamp(message),
+              "token": _filing_token(message),
+              "at": _utc_stamp(now or datetime.now(timezone.utc)),
+              "state": state}
+    if comment_id is not None:
+        record["comment_id"] = comment_id
+    if supersedes is not None:
+        record["supersedes"] = supersedes
+    return _append_record(record)
+
+
+def _latest_claim(key):
+    latest = None
+    for record in _claim_records():
+        if record.get("key") == key:
+            latest = record
+    return latest
+
+
+def _record_age(record, moment):
+    try:
+        at = datetime.fromisoformat(str(record.get("at")).replace("Z", "+00:00"))
+        return (moment - at).total_seconds()
+    except ValueError:
+        return 0
+
+
+_event_searcher = None
+
+
+def set_event_searcher(searcher):
+    """Wire the search-back used to recover a landed-but-unmarked post.
+
+    ``searcher(key, since_iso)`` returns the comment id of an already-filed
+    comment carrying the key's machine line, or None. The watch's wiring
+    binds the queue-backed default (:func:`_default_event_searcher`); tests
+    inject their own.
+    """
+    global _event_searcher
+    _event_searcher = searcher
+
+
+def _default_event_searcher(key, since_iso):
+    """Search the queue's recent comments for the key's machine line."""
+    try:
+        from scripts.windows_freebuff_runner import recent_queue_comments
+        comments = recent_queue_comments(since_iso)
+    except Exception:
+        return None
+    needle = f"{EVENT_KEY_PREFIX} {key}"
+    for comment in comments or []:
+        if needle in str((comment or {}).get("body") or ""):
+            return (comment or {}).get("id")
+    return None
+
+
+def claim_filing(message, *, now=None, searcher=None):
+    """Insert-if-absent on the claim ledger: the emission's one gate.
+
+    Returns the filing's existing record when its key already holds one
+    that binds, and the caller emits NOTHING:
+
+    * a terminal (``emitted``) record whose body stamp matches -- at any
+      age (a changed body under the same key is NOT this gate's call: it
+      is a supersede, ruled by :func:`filing_disposition`);
+    * a ``claimed`` record still inside its lease.
+
+    An abandoned claim (claimed, never emitted, older than the lease) is
+    recovered by SEARCH-BACK, never by re-posting blind: the searcher
+    looks for the key's machine line among the queue's filed comments,
+    and a hit completes the row as emitted with the found comment id and
+    is returned. Only when the search finds nothing -- or the filing
+    carries no event key to search for -- is the claim re-taken (None
+    returned) and the caller posts. The ledger is never rewritten and
+    never capped: the latest record per key governs, so a terminal record
+    cannot scroll out of a tail window the way the R6 ledger's could.
+    """
+    moment = now or datetime.now(timezone.utc)
+    key = _filing_key(message)
+    latest = _latest_claim(key)
+    if latest is not None:
+        if latest.get("state") == "emitted":
+            if latest.get("token") == _filing_token(message):
+                return latest
+            return None  # changed verdict: disposition rules it a supersede
+        if _record_age(latest, moment) < CLAIM_LEASE_SECONDS:
+            return latest
+        # Abandoned claim: recover by search-back before any re-post.
+        if event_key(message):
+            find = searcher or _event_searcher or _default_event_searcher
+            try:
+                found = find(key, str(latest.get("at") or ""))
+            except Exception:
+                found = None
+            if found is not None:
+                return _append_claim(message, "emitted", now=now,
+                                     comment_id=found)
+    _append_claim(message, "claimed", now=now)
+    return None
+
+
+def mark_filing_emitted(message, *, now=None, comment_id=None,
+                        supersedes=None):
+    """Mark a posted filing's claim terminal: it never emits again."""
+    return _append_claim(message, "emitted", now=now,
+                         comment_id=comment_id, supersedes=supersedes)
+
+
+def filing_disposition(message, *, now=None):
+    """How this filing stands: 'new', 'suppressed', or 'supersede'.
+
+    A filing whose key holds a terminal record with the SAME token (the
+    event's verdict, or the exact body for unkeyed filings) is
+    'suppressed'. The same key with a CHANGED token is a correction: it
+    files once, as an explicit supersede of the recorded comment, and the
+    new emission becomes the key's terminal record (history preserved --
+    the ledger is append-only). Anything else is 'new' and runs the
+    claim gate. Returns (disposition, latest_record_or_None).
+    """
+    latest = _latest_claim(_filing_key(message))
+    if latest is not None and latest.get("state") == "emitted":
+        if latest.get("token") == _filing_token(message):
+            return "suppressed", latest
+        return "supersede", latest
+    return "new", latest
+
+
+#: How long an emitter role row binds before another emitter may take it.
+EMITTER_ROLE_LEASE_SECONDS = 900
+
+#: This process's emitter identity, set by the wiring at startup. When
+#: unset, the single-emitter check is unenforced (the mechanism ships;
+#: the laptop wiring arms it).
+EMITTER_OWNER = None
+
+
+def _latest_role():
+    latest = None
+    for record in _claim_records():
+        if record.get("role") == "emitter":
+            latest = record
+    return latest
+
+
+def claim_emitter_role(owner, *, now=None):
+    """Take or refresh the emitter role row; False when another holds it.
+
+    Single-emitter, reduced form (ruling c.7450326897): the role is a row
+    in the same claim ledger. A different owner whose row is still inside
+    its lease refuses the claim; an expired row, or the owner's own row,
+    is refreshed by appending a new one.
+    """
+    moment = now or datetime.now(timezone.utc)
+    latest = _latest_role()
+    if (latest is not None and latest.get("owner") != owner
+            and _record_age(latest, moment) < EMITTER_ROLE_LEASE_SECONDS):
+        return False
+    _append_record({"role": "emitter", "owner": owner,
+                    "at": _utc_stamp(moment)})
+    return True
+
+
+def _emitter_blocked(*, now=None):
+    """True when a different live owner holds the emitter role."""
+    if not EMITTER_OWNER:
+        return False
+    moment = now or datetime.now(timezone.utc)
+    latest = _latest_role()
+    return bool(latest is not None and latest.get("owner") != EMITTER_OWNER
+                and _record_age(latest, moment) < EMITTER_ROLE_LEASE_SECONDS)
 
 
 def owner(comment):
@@ -2164,6 +2455,41 @@ def clear_duty_hold(state_dir, item):
 
 SENSOR_HOLD_PREFIX = "ui-unreadable:"
 
+#: One sensor hold is re-probed at most this often. Measured 2026-12-05: the
+#: release ran on every tick, so a hold whose reading had not changed launched a
+#: phase child - a desktop capture plus OCR - on every poll, and each probe's
+#: record was named to the second, so the second probe of a tick overwrote the
+#: first verdict. The same call also runs twice in one tick (the marker path and
+#: the store-only refusal path), which doubled that cost. A recorded verdict now
+#: stands for this window: the hold is still released from a fresh probe that
+#: actually reads, never from a stale one, and a transient read cannot flip the
+#: hold off only to re-arm it on the next tick.
+HOLD_PROBE_INTERVAL_SECONDS = 60.0
+
+
+def _last_hold_probe_at(state_dir, item):
+    """The newest recorded probe's instant for this item, or ``None``.
+
+    Parsed with the exact stamp shape ``_utc_stamp`` writes, because the oldest
+    supported interpreter is 3.9 and ``fromisoformat`` does not read a trailing
+    ``Z`` there. An unreadable record is not a probe: it yields ``None`` and the
+    next call probes normally.
+    """
+    newest = None
+    try:
+        paths = list(Path(state_dir).glob(f"hold-probe-{item}-*.json"))
+    except OSError:
+        return None
+    for path in paths:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            at = datetime.strptime(str(record.get("at") or ""),
+                                   "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (OSError, ValueError, TypeError):
+            continue
+        newest = at if newest is None or at > newest else newest
+    return newest
+
 
 def _record_hold_probe(state_dir, item, check, reading, detail):
     """Keep every probe's verdict on disk: a release without a recorded probe
@@ -2201,6 +2527,13 @@ def release_sensor_hold_if_reads(state_dir, item, thread, hold, *, timeout=120):
     if not fingerprint.startswith(SENSOR_HOLD_PREFIX):
         return False
     check = fingerprint[len(SENSOR_HOLD_PREFIX):].split(":", 1)[0].strip() or "unknown"
+    last = _last_hold_probe_at(state_dir, item)
+    if last is not None \
+            and (datetime.now(timezone.utc) - last).total_seconds() < HOLD_PROBE_INTERVAL_SECONDS:
+        # A probe already ran inside the stability window - including the other
+        # call site in this same tick - and its recorded verdict stands. Nothing
+        # is launched here, and nothing is released from the older reading.
+        return False
     out = Path(state_dir) / item
     # The phase child's evidence dir is <item>/<phase>; the probe writes its
     # verdict there (measured 22:20:40Z: reading <item>/surface.json found
@@ -4627,9 +4960,6 @@ def run_burn(receipts, known, cancelled=(), retired=()):
                 mission["phases"] = ("project-census",)
                 mission["phase_timeout"] = 480
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
-            store_outcome(lease, item,
-                          "delivered" if status == "verified running" else "failed",
-                          cid=dispatch_id, thread=thread, detail=status)
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
@@ -4637,6 +4967,16 @@ def run_burn(receipts, known, cancelled=(), retired=()):
         except (OSError, RuntimeError) as error:
             status = "parked after claim"
             issue_comment(f"Vision watch #{dispatch_id} / `{thread}` {status}. {error}")
+        # Every outcome discharges the lease, including the two raise paths. An
+        # attempt that ran the driver and then raised is still an attempt: the
+        # earlier shape discharged only on the non-raising branch, so an
+        # interlock or a parked claim left the lease held until its TTL and
+        # never reached ``failed_attempt`` - the count that makes the designed
+        # cap real (A5). ``failed`` is the same class the other path gives a
+        # status that is neither a delivery nor a hold.
+        store_outcome(lease, item,
+                      "delivered" if status == "verified running" else "failed",
+                      cid=dispatch_id, thread=thread, detail=status)
         checkpoint(f"result-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": status})
         return
     heartbeat(known, "no unclaimed burn rows; parked rows stay isolated", current_evidence())

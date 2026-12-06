@@ -2168,6 +2168,71 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
             self.assertIn(", claimed ", verdict)
             self.assertIn(", completed ", verdict)
 
+    def test_a_raising_burn_attempt_still_discharges_and_counts(self):
+        """A5: an attempt that ran the driver and raised is still an attempt.
+
+        Measured 2026-12-05: the burn path called ``store_outcome`` only on the
+        branch that returned normally, so an interlock or a parked claim left
+        the lease held until its TTL and never reached ``failed_attempt`` - the
+        counter that makes the designed cap real. The discharge now happens for
+        every outcome, including the two raise paths.
+        """
+        comments = [
+            {
+                "id": 7158410813,
+                "user": {"id": watch.OWNER_ID},
+                "created_at": recent_stamp(20),
+                "body": "## RESTART DISPATCH \u2014 BigEnergyCo\nRunner action requested: Resume -> Start on the staged carrier.",
+            },
+            {
+                "id": 7159142905,
+                "user": {"id": watch.OWNER_ID},
+                "created_at": recent_stamp(5),
+                "body": 'OVERSIGHT RESTART DISPATCH \u2014 Lane 1\nAction for the runner alone: "continue in full"',
+            },
+        ]
+        # A live window (inside the queue's three hours) so the burn loop - not
+        # the end-of-window drain - is the path under test.
+        receipts = {watch.BURN_QUEUE: {"created_at": datetime.now(timezone.utc).isoformat(),
+                                      "body": "queue"}}
+        known = set()
+        lease = Mock(name="lease")
+        discharged = []
+        claims = []
+
+        def claim(item, dispatch_id, thread):
+            claims.append(item)
+            return True, "", False, lease
+
+        def raising_execute(out, item, mission, digest, bystanders, outcome=None):
+            raise RuntimeError("the driver could not be reached")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pinned_home(tmp, *(watch.SESSIONS[t][0] for t in ("0d7e2f37", watch.THREAD)))
+            with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
+                                           "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
+                    patch.object(watch, "api", return_value=comments), \
+                    patch.object(watch, "guard_approval", Mock()), \
+                    patch.object(watch, "require_driver_runtime", Mock()), \
+                    patch.object(watch, "desktop_idle", lambda: True), \
+                    patch.object(watch, "foreground_blocker", return_value=None), \
+                    patch.object(watch, "checkpoint", Mock()), \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "advance_cursor", Mock()), \
+                    patch.object(watch, "store_claim", side_effect=claim), \
+                    patch.object(watch, "store_outcome",
+                                 side_effect=lambda *args, **kwargs: discharged.append((args, kwargs))), \
+                    runtime_present(), \
+                    patch.object(watch, "execute", side_effect=raising_execute):
+                watch.run_burn(receipts, known)
+        self.assertTrue(claims, "the burn loop claimed a duty")
+        self.assertEqual(len(discharged), 1, "the raised attempt must discharge")
+        args, kwargs = discharged[0]
+        self.assertIs(args[0], lease, "the claim's own lease is discharged")
+        self.assertIn(args[1], claims, "the discharged item is the claimed duty")
+        self.assertEqual(args[2], "failed")
+        self.assertIn("parked after claim", kwargs.get("detail", ""))
+
     def test_claimable_excludes_claimed_and_alerts_stale_pickup_over_300s(self):
         now = datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc)
         comments = [
@@ -2495,6 +2560,8 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         no_arrow_frame.crop = Mock(return_value=no_arrow_crop)
         d.settle_view = Mock(return_value=no_arrow_frame)
         d.frame = Mock(return_value=no_arrow_frame)
+        # A Mock frame cannot be measured, so the input locator (A14) is stubbed.
+        d.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             d.prepare_draft()
         self.assertEqual([c.args[0] for c in d.act.call_args_list], ["focus-verified-composer", "type-continuation"])
@@ -2524,6 +2591,7 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         arrow_frame = _ArrowFrame()
         d2.settle_view = Mock(return_value=arrow_frame)
         d2.frame = Mock(return_value=arrow_frame)
+        d2.input_text_region = Mock(return_value=(640, 950, 1265, 1035))
         with patch.object(dispatch.time, "sleep"):
             with self.assertRaisesRegex(dispatch.Deferred, "composer-foreign-preserved"):
                 d2.prepare_draft()
@@ -4152,6 +4220,48 @@ class SensorHoldReleaseTests(unittest.TestCase):
         probe.assert_not_called()
         clear.assert_not_called()
         self.assertIsNone(recorded)
+
+    def test_one_probe_per_stability_window_and_no_lost_record(self):
+        """A9: a standing hold is not re-probed on every call.
+
+        Measured 2026-12-05: the release ran on every tick - and twice inside
+        one tick, from the marker path and the store-only refusal path - so a
+        hold whose reading had not changed launched a capture-plus-OCR phase
+        child each time. The probe records are named to the second, so the
+        second probe overwrote the first verdict. One recorded probe now stands
+        for the window, and the hold is still only released from a fresh read.
+        """
+        from scripts import windows_freebuff_watch as watch
+        item = self.ITEM
+        fingerprint = "ui-unreadable:control-row-unattributed"
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "runner"
+            state_dir.mkdir()
+            (state_dir / f"hold-{item}.json").write_text(json.dumps({
+                "dispatch": 7304230745, "thread": "315608d2", "state": "held",
+                "fingerprint": fingerprint}), encoding="utf-8")
+
+            def _probe(out, thread, audit, phases, **kwargs):
+                target = Path(out) / "probe-surface"
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "surface.json").write_text(json.dumps(
+                    {"reads": False, "band_source": "control-row"}), encoding="utf-8")
+                return True
+
+            with patch.object(watch, "run_phases", side_effect=_probe) as probe, \
+                    patch.object(watch, "AuditLog", Mock()), \
+                    patch.object(watch, "clear_duty_hold") as clear, \
+                    patch.object(watch, "issue_comment", Mock()), \
+                    patch.object(watch, "checkpoint", Mock()):
+                hold = {"fingerprint": fingerprint}
+                first = watch.release_sensor_hold_if_reads(state_dir, item, "315608d2", hold)
+                second = watch.release_sensor_hold_if_reads(state_dir, item, "315608d2", hold)
+            records = list(state_dir.glob(f"hold-probe-{item}-*.json"))
+        self.assertFalse(first)
+        self.assertFalse(second)
+        self.assertEqual(probe.call_count, 1, "one probe per stability window")
+        self.assertEqual(len(records), 1, "no verdict is overwritten")
+        clear.assert_not_called()
 
     def test_a_store_only_sensor_hold_is_named_and_probed(self):
         from scripts import windows_freebuff_watch as watch

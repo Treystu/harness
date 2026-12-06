@@ -446,18 +446,24 @@ Standalone `driver-core step` and `driver-core verify` commands start separate
 processes; their in-memory budgets are separate even when they use the same
 persistent audit path.
 
-## Vendoring `driver_core`
+## `driver_core`'s home
 
-The package under `driver_core/` is a vendored copy of
-[`Treystu/driver-core`](https://github.com/Treystu/driver-core), pinned by
-`driver_core/__init__.py`'s `__version__` (`3.6.0` as vendored), with the
-upstream identity recorded in `driver_core/UPSTREAM.json` (repository,
-version, commit and raw source URL). The standalone repository publishes no
-tags, so the pin is the version plus commit, not a tag.
+The package under `driver_core/` is this repository's own: its
+canonical home is `driver_core/` in `Treystu/harness` (the 2026-11-30
+Path B ruling, executed by the Segmentation RCA of 2026-12-05). The
+standalone `Treystu/driver-core` repository is retired at its final
+commit `2bdff61` and kept read-only as reference. `driver_core/UPSTREAM.json`
+is the canon marker: it names the home and the retired upstream with
+its final commit, and mirrors the version.
 
-**The copy is not a pure mirror.** The harness carries local patches upstream
-does not have, and harness-owned tests import modules upstream has removed. A
-wholesale copy over `driver_core/` is therefore wrong:
+The version's single owner is `driver_core/__init__.py`'s
+`__version__` (`3.6.0`); the marker's `version` field is its mirror,
+and a version change updates both in the same commit.
+
+**Why the two copies diverged before unification.** The harness copy
+was never a pure mirror of the standalone line: it carried local
+patches the standalone did not have, and harness-owned tests import
+modules the standalone removed.
 
 | Local fact | Evidence |
 |---|---|
@@ -472,32 +478,17 @@ The measured `3.4.0`-to-`3.5.0` delta (2026-11-04) is 66 files,
 `consent_ledger.py` is absent upstream; `guardrails.py`, `jev_audit.py`,
 `jev_context.py`, `locate.py` and `verdicts.py` are new. The sync landed at
 `76fb1cf` (#292). Upstream 3.5.0 is a parallel line, not a superset, so the
-harness patches in the table above were reapplied deliberately.
+harness patches in the table above were reapplied deliberately. That
+history is why no wholesale copy in either direction was ever right --
+and, after unification, why there is only one copy left to keep.
 
-### Sync procedure
-
-1. Record the upstream `main` commit SHA and its `__version__` in
-   `driver_core/UPSTREAM.json`; the SHA is the pin for the sync, because the
-   standalone repository has no tags.
-2. Reconstruct the upstream tree the vendored copy was taken from (the 3.4.0
-   base) before diffing; a two-way diff against `main` mixes the upstream delta
-   with the harness patches in the table above.
-3. Merge per file, resolving each harness patch deliberately: keep, port or
-   drop, with the reason in the sync PR.
-4. Port the harness-owned tests that reference removed modules rather than
-   deleting their coverage.
-5. Run `python -m unittest discover -s tests/test_driver_core -t .`,
-   `python -m unittest tests.test_driver_conformance`, the hermetic suite, and
-   `python -m ruff check harness tests` before landing.
-6. Update `__version__`, `driver_core/UPSTREAM.json` and this section in the
-   same commit.
-
-`scripts/check_driver_core_drift.py` is the live drift check. It compares
-`driver_core.__version__` with the pin, and with `--remote` it reads the
-standalone `driver_core/__init__.py` from the pin's HTTPS source and fails if
-that version differs. A fetch failure is a drift failure. The checkout-hygiene
-job runs the remote form; `tests/test_driver_core_drift.py` covers both the
-pin-only and remote paths without network access.
+`scripts/check_driver_core_canon.py` is the live canon check. It
+verifies the marker names this home and the retired upstream with its
+final commit, that the marker's version mirrors `__version__`, and
+that the retired pin's shape (a top-level `repository` or `source`
+field) has not returned. It is offline: there is no upstream left to
+fetch. The checkout-hygiene job runs it; `tests/test_driver_core_canon.py`
+covers the marker, the mirror, and the retired shape.
 
 ## Status
 

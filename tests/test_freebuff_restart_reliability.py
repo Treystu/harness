@@ -974,7 +974,11 @@ class DeliverWhenFreeTests(unittest.TestCase):
             instance = self._instance(folder)
             instance.measure_surface = lambda frame: {
                 "control": "arrow", "warm": 219, "composer": "empty",
-                "text": "", "pane": [], "row_sha256": "row"}
+                "text": "", "pane": [], "row_sha256": "row",
+                # The repeat gate holds the row to the band the locator
+                # measured; a reading that reaches it always carries both.
+                "band": [630, 958, 1539, 1012], "input_located": True,
+                "placeholder": None}
             calls = []
             instance.prepare_draft = lambda: calls.append("prepare")
             instance.send_draft = lambda: calls.append("send")

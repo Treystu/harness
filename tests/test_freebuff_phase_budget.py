@@ -45,6 +45,17 @@ class PhaseBudgetTests(unittest.TestCase):
         self.assertEqual(len(streams), 1)
         self.assertEqual(streams[0]["seconds"], 240.0)
 
+    def test_steering_waits_for_the_boundary_without_requesting_a_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(runner.subprocess, "Popen", return_value=_FakeProcess()) as start, \
+                 patch.object(runner, "require_delivery_receipt") as require_receipt:
+                self.assertTrue(runner.run_phases(Path(tmp), "9ecc3453", Mock(),
+                                                  phases=("deliver",), standing=True))
+        require_receipt.assert_called_once()
+        command = start.call_args.args[0]
+        self.assertIn("-WaitSeconds", command)
+        self.assertNotIn("-QueueWhenBusy", command)
+
     def test_a_kill_names_the_budget_it_exceeded(self):
         class _Stuck(_FakeProcess):
             def communicate(self, timeout=None):

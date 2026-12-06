@@ -1,6 +1,11 @@
 {
-  "repository": "Treystu/driver-core",
+  "home": {
+    "repository": "Treystu/harness",
+    "path": "driver_core/"
+  },
   "version": "3.6.0",
-  "commit": "2bdff61",
-  "source": "https://raw.githubusercontent.com/Treystu/driver-core/main/driver_core/__init__.py"
+  "retired_upstream": {
+    "repository": "Treystu/driver-core",
+    "final_commit": "2bdff61"
+  }
 }
