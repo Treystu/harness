@@ -34,6 +34,20 @@ named verdict carried on the discharge record rather than an exception or
 a silent partial success, because a filing that says "it mostly worked"
 is how a driver ends up typing into the wrong window.
 
+**Focus is evidenced, never assumed.** Locating the application names
+the window the report describes; it does not prove the foreground is
+still that window when a keystroke lands -- the battery re-run of
+2026-12-05 typed "hello world" into a foreground CMD window because the
+type path never checked. So the locate step also binds the target's
+identity evidence (image path, command line, creation record -- the
+:func:`driver_core.osal.process_evidence` triple, never a PID alone),
+and before every input step the hand re-evidences the foreground
+process against that target. A foreground that is a different process,
+or one that cannot be identified at all, discharges under
+:data:`VERDICT_FOCUS_NOT_ON_TARGET` with zero further input: the check
+is the type path's form of the evidence discipline the close path
+already carries.
+
 **Verification is bound to the discharge.** The runner captures a
 screenshot at each checkpoint -- after open, after typing, after close --
 through the existing capture machinery (:func:`driver_core.osal.
@@ -57,7 +71,7 @@ application launching are both enabled -- the kind launches applications,
 so write authority alone does not enable it.
 
 The runner talks to the machine through a **hand** -- a small protocol of
-six methods -- because the gestures are the platform's and the policy is
+seven methods -- because the gestures are the platform's and the policy is
 this module's. :class:`OsalGuiHand` is the production hand and reaches the
 machine only through :mod:`driver_core.osal`, the one OS-boundary module.
 Tests supply a fake hand and never touch a desktop.
@@ -97,6 +111,14 @@ VERDICT_LAUNCH_FAILED = "gui_launch_failed"
 #: locate, and when it happens at the open checkpoint no input was sent
 #: at all.
 VERDICT_APP_NOT_LOCATED = "gui_app_not_located"
+
+#: The foreground process at an input step is not the dispatch's
+#: creation-identified target -- a different process holds the foreground,
+#: or the foreground process cannot be identified by evidence at all.
+#: The focus verdict: when it is the verdict, no input was sent at or
+#: after the step whose check failed, because typing on a located-once
+#: assumption is how text lands in the wrong window.
+VERDICT_FOCUS_NOT_ON_TARGET = "gui_focus_not_on_target"
 
 #: An input gesture was refused by the input backend.
 VERDICT_INPUT_REFUSED = "gui_input_refused"
@@ -221,6 +243,11 @@ class OsalGuiHand:
         # A seam, like the runner's clock: the close confirmation polls
         # on this, and a test that scripts the foreground never waits.
         self._sleep = time.sleep if sleep is None else sleep
+        # The dispatch's target, bound by locate() as identity evidence
+        # (the process_evidence triple) at the moment the foreground is
+        # confirmed to be the located application. focus_check() reads
+        # it; nothing else writes it.
+        self._target = None
 
     def launch(self, app):
         """``(output, detail)``: start one allowlisted application."""
@@ -258,10 +285,47 @@ class OsalGuiHand:
             needles.add(stem[:-4] if stem.endswith(".exe") else stem)
         if any(needle and (needle in foreground or needle in title)
                for needle in needles):
+            # The foreground is confirmed as this application; bind its
+            # process identity as the dispatch's target, so the input
+            # steps can prove the foreground is still this process
+            # rather than assume the launch's focus survived. A platform
+            # with no evidence reader leaves the target unbound, and
+            # focus_check() then refuses: unprovable is not on-target.
+            self._target = osal.foreground_window_process()
             return fields, ""
         return None, (f"the foreground window is "
                       f"{fields.get('foreground_app')!r} "
                       f"({fields.get('window_title')!r}), not {app!r}")
+
+    def focus_check(self):
+        """``(ok, detail)``: is the foreground the target process?
+
+        The type path's evidence discipline, mirroring the close path's:
+        the foreground window's process is evidenced at the moment of
+        the check and compared to the target locate() bound -- the
+        (pid, identity) pair, the creation record doing the work a PID
+        alone cannot. A different process, an unidentifiable foreground,
+        or a target that was never bound by evidence all refuse: the
+        runner sends no input on a refusal, so the only way text is
+        typed is into a foreground proven to be the target.
+        """
+        target = self._target
+        if target is None:
+            return False, ("the target process was never identified by "
+                           "evidence, so no foreground can be confirmed "
+                           "as the target")
+        current = osal.foreground_window_process()
+        if current is None:
+            return False, ("the foreground window's process could not "
+                           "be identified by evidence")
+        if (current.get("pid"), current.get("identity")) == (
+                target.get("pid"), target.get("identity")):
+            return True, ""
+        return False, (f"the foreground process is "
+                       f"{current.get('image')!r} (pid "
+                       f"{current.get('pid')}), not the target "
+                       f"{target.get('image')!r} (pid "
+                       f"{target.get('pid')})")
 
     def screenshot(self):
         """``(path, detail)``: one frame of the screen, as captured."""
@@ -413,6 +477,21 @@ def run_gui_task(plan, *, hand=None, clock=None):
         record["finished_at"] = float(clock())
         return record
 
+    def focus_guard(step_name):
+        """Evidence the foreground before one input step.
+
+        The check itself is a step on the record, pass or fail, so a
+        battery filing reads the proof rather than trusting the path:
+        on a pass the foreground was the creation-identified target at
+        that moment; on a failure the caller discharges the focus
+        verdict and the step's gesture is never sent.
+        """
+        ok, detail = hand.focus_check()
+        _step(record, "focus", ok,
+              detail or f"foreground confirmed as the target before "
+                        f"the {step_name} step")
+        return ok, detail
+
     app = plan["app"]
     if app not in APP_ALLOWLIST:
         _step(record, "launch", False,
@@ -441,6 +520,9 @@ def run_gui_task(plan, *, hand=None, clock=None):
         return discharge(VERDICT_SCREENSHOT_UNAVAILABLE, why)
 
     if "type" in plan["steps"]:
+        ok, detail = focus_guard("type")
+        if not ok:
+            return discharge(VERDICT_FOCUS_NOT_ON_TARGET, detail)
         ok, detail = hand.type_text(plan["text"])
         record["input"].append({"kind": "type", "ok": bool(ok)})
         _step(record, "type", ok, detail)
@@ -452,6 +534,9 @@ def run_gui_task(plan, *, hand=None, clock=None):
             return discharge(VERDICT_SCREENSHOT_UNAVAILABLE, why)
 
     if "save" in plan["steps"]:
+        ok, detail = focus_guard("save")
+        if not ok:
+            return discharge(VERDICT_FOCUS_NOT_ON_TARGET, detail)
         ok, detail = hand.save_as(plan["save_as"])
         record["input"].append({"kind": "save_as", "ok": bool(ok)})
         _step(record, "save", ok, detail)
@@ -463,6 +548,9 @@ def run_gui_task(plan, *, hand=None, clock=None):
         if fields is None:
             _step(record, "locate", False, detail)
             return discharge(VERDICT_APP_NOT_LOCATED, detail)
+        ok, detail = focus_guard("close")
+        if not ok:
+            return discharge(VERDICT_FOCUS_NOT_ON_TARGET, detail)
         ok, detail = hand.close_app()
         record["input"].append({"kind": "close", "ok": bool(ok)})
         _step(record, "close", ok, detail)
