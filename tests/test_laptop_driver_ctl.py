@@ -497,6 +497,46 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             self.assertFalse(st_ok["alerted_failure"])
             self.assertTrue(self.log_path.with_suffix(".log.1").is_file())
 
+    def test_a_readiness_refusal_stops_the_launch_with_exit_5_and_a_named_state(self):
+        """#984: the refusal's consequence AT THE LAUNCH BOUNDARY, not the rule.
+
+        The rule is pinned in driver_core.watch_readiness and asserted there,
+        but nothing asserted what the launcher does with it: ruled at
+        c.7464442902 ruling 4 - exit 5, and a status record that names
+        readiness-refused with its code, written before any driver starts.
+        """
+        res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
+        self._seed_shim_templates()
+        runner_path = Path(res["runner"])
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_run_watch_refusal", str(runner_path))
+        mod = importlib.util.module_from_spec(spec)
+        (self.watch_dir / "control.json").write_text(
+            json.dumps({"enabled": True, "paused": False, "driver_root": self.tmp}),
+            encoding="utf-8",
+        )
+        scripts_dir = Path(self.tmp) / "scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        (scripts_dir / "windows_freebuff_watch.py").write_text(
+            "def main():\n    raise SystemExit('the driver must not start after a refusal')\n",
+            encoding="utf-8",
+        )
+        with patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
+        }), patch.object(watch_readiness, "require_watch_readiness",
+                         side_effect=watch_readiness.ReadinessRefused("CONTROL_FILE_ABSENT")):
+            self._load_runner(spec, mod)
+            exit_code = mod.run_tick(force=True, echo=False)
+
+        self.assertEqual(exit_code, 5)
+        status = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["state"], "readiness-refused")
+        self.assertEqual(status["exit_code"], 5)
+        self.assertEqual(status["readiness_code"], "CONTROL_FILE_ABSENT")
+        self.assertIn("CONTROL_FILE_ABSENT", status["last_error"])
+
     def test_server_watch_endpoints_require_auth_when_configured_and_control_state(self):
         httpd = make_server("127.0.0.1", 0, auth_token="secret-tok")
         port = httpd.server_address[1]

@@ -72,6 +72,7 @@ from pathlib import Path
 import subprocess
 import sys
 import traceback
+import uuid
 
 #: The control record this tick reads. ``driver_core/activation.py`` owns the
 #: one resolution order - the watch dir's ``control.json``, then an explicit
@@ -135,14 +136,27 @@ def _utc_now() -> str:
 
 
 def _atomic_write_json(path: Path, payload: dict, *, durable: bool = False) -> None:
+    """Write one JSON state record through the shared atomic writer (K7).
+
+    This launcher runs before the checkout that carries ``driver_core`` is on
+    ``sys.path`` (the control record names it), so the shared writer is used
+    once it is importable and a local atomic replace otherwise. Without the
+    fallback the bootstrapper died at import with ModuleNotFoundError on the
+    driver-root-not-found path and wrote no status at all.
+    """
+    text = json.dumps(payload, indent=2) + "\\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    with tmp.open("w", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, indent=2) + "\\n")
-        if durable:
+    try:
+        from driver_core import osal as driver_osal
+    except ImportError:
+        tmp = path.with_name(path.name + ".tmp." + str(os.getpid()))
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-    tmp.replace(path)
+        os.replace(tmp, path)
+        return
+    driver_osal.atomic_write(str(path), text, backup=False)
 
 
 def _read_status() -> dict:
@@ -323,7 +337,7 @@ def _acquire_lock():
             return None
     handle.seek(0)
     handle.truncate()
-    handle.write(f"{os.getpid()} {_utc_now()}\\n")
+    handle.write(f"{os.getpid()} {_utc_now()} {_LOCK_TOKEN}\\n")
     handle.flush()
     _atomic_write_json(TICK_PATH, {
         "pid": os.getpid(),
@@ -331,6 +345,7 @@ def _acquire_lock():
         "state": "running",
         "step": "acquired",
         "envelope_seconds": TICK_ENVELOPE_SECONDS,
+        "token": _LOCK_TOKEN,
     })
     return handle
 
@@ -338,15 +353,22 @@ def _acquire_lock():
 #: A tick may hold the lock for its longest legitimate phase budget (780 s plus
 #: setup). Past this, a holder is not slow, it is dead in place.
 LOCK_BOUND_SECONDS = 20 * 60
+#: Per-process token: tells this holder apart from a later process that reused
+#: its PID (K7). The tick heartbeat carries the same token.
+_LOCK_TOKEN = uuid.uuid4().hex[:12]
 #: The tick's own envelope, inside the hard bound so a slow tick names itself
 #: before the reaper has to. The watch checks it between steps.
 TICK_ENVELOPE_SECONDS = float(os.environ.get("HARNESS_DRIVER_TICK_ENVELOPE", "1020") or 1020)
 
 
 def lock_expired(stamp: str, now: datetime, bound_seconds: float = LOCK_BOUND_SECONDS) -> bool:
-    """Whether the holder recorded in the lock file has outlived the bound."""
+    """Whether the holder recorded in the lock file has outlived the bound.
+
+    The stamp carries pid, start time and (since K7) a per-process token, so
+    the parser accepts the two-field legacy stamp and every longer one.
+    """
     parts = str(stamp or "").split()
-    if len(parts) != 2:
+    if len(parts) < 2:
         return False
     try:
         pid = int(parts[0])
@@ -381,7 +403,7 @@ def _holder_stamp() -> tuple[str, str]:
 def _stamp_age_seconds(stamp: str, now: datetime | None = None) -> int:
     """How long the holder has been running, or -1 when unreadable."""
     parts = str(stamp or "").split()
-    if len(parts) != 2:
+    if len(parts) < 2:
         return -1
     try:
         held = datetime.strptime(parts[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -448,6 +470,36 @@ def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
                 "terminated; recorded")
     return (f"tick-wedged: pid={pid} held the lock {age}s (bound "
             f"{bound_seconds / 60:g} min, evidence from the {source}); reaped")
+
+
+def _sweep_state_litter() -> list[str]:
+    """Remove aged temp files a dead writer left beside the live state.
+
+    K7: an abnormal exit between ``write`` and ``replace`` leaves the staging
+    file behind, and nothing swept it. The shared writer no longer creates
+    that litter, and this removes what earlier writers left. Only files older
+    than an hour are taken, so a live tick's own staging is never touched.
+    """
+    try:
+        from driver_core import osal as driver_osal
+    except ImportError:
+        # Bootstrap (the record names the checkout that carries driver_core):
+        # sweep the same aged staging files without the shared writer.
+        cutoff = datetime.now().timestamp() - 3600
+        removed = []
+        for candidate in WATCH_DIR.glob("*.tmp.*"):
+            try:
+                if candidate.stat().st_mtime < cutoff:
+                    candidate.unlink()
+                    removed.append(candidate.name)
+            except OSError:
+                continue
+        removed.sort()
+    else:
+        removed = driver_osal.sweep_stale_tempfiles(str(WATCH_DIR), min_age_seconds=3600)
+    if removed:
+        _append_log(f"[{_utc_now()}] swept stale temp files: {', '.join(removed)}")
+    return removed
 
 
 def _release_lock(handle) -> None:
@@ -633,6 +685,15 @@ def _scheduler_module(driver_root: str):
     # The authority is pinned code in the driver checkout, imported at run time:
     # an older shim still executes the newest check, which is what lets adoption
     # repair the very shim it is running from.
+    #
+    # K7: the pinned module imports driver_core at its top level, and this
+    # launcher runs from the watch dir with no checkout on sys.path, so the
+    # checkout the control record names is put on the path for the import and
+    # taken off after it. Measured 2026-12-06 (Dot, DISPATCH 023 tick 4):
+    # without it the import raised, the ``except`` below answered None, and
+    # every shim proof reported "no scripts/driver_scheduler.py" in a checkout
+    # that has one. The suite could not see it because it runs with the
+    # checkout importable.
     path = Path(str(driver_root)) / "scripts" / "driver_scheduler.py"
     if not path.is_file():
         return None
@@ -641,10 +702,20 @@ def _scheduler_module(driver_root: str):
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
+    bootstrap = str(driver_root)
+    inserted = bootstrap not in sys.path
+    if inserted:
+        sys.path.insert(0, bootstrap)
     try:
         spec.loader.exec_module(module)
     except Exception:
         return None
+    finally:
+        if inserted:
+            try:
+                sys.path.remove(bootstrap)
+            except ValueError:
+                pass
     return module
 
 
@@ -823,6 +894,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
         if echo:
             print(msg)
         return 0
+    _sweep_state_litter()
     os.environ.setdefault("HARNESS_DRIVER_TICK_ENVELOPE", str(int(TICK_ENVELOPE_SECONDS)))
     prior = _read_status()
     prev_cwd = os.getcwd()
@@ -1228,14 +1300,12 @@ def _utc_now() -> str:
 
 
 def _atomic_write_json(path: Path, data: dict, *, durable: bool = False) -> None:
+    """Write one JSON state record through the shared atomic writer (the
+    module's one lifecycle; see the definition above for the K7 finding)."""
+    del durable
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    with tmp.open("w", encoding="utf-8") as handle:
-        handle.write(json.dumps(data, indent=2) + "\n")
-        if durable:
-            handle.flush()
-            os.fsync(handle.fileno())
-    tmp.replace(path)
+    driver_osal.atomic_write(str(path), json.dumps(data, indent=2) + "\n",
+                             backup=False)
 
 
 CONTROL_WRITE_LOG_NAME = "control-write-log.jsonl"
