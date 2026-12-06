@@ -62,7 +62,7 @@ LANE_ONLY = {
 }
 
 GATES = (
-    "python scripts/check_driver_core_drift.py --remote",
+    "python scripts/check_driver_core_canon.py",
     "python -m ruff check audits",
     "python audits/self/audit.py",
     "python -m ruff check harness tests examples/oc_handoff scripts",

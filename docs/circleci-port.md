@@ -16,7 +16,7 @@ the port is not allowed to relax it as part of moving CI vendors.
 
 | # | Required context (must keep this exact string until protection moves) | GitHub job id | Planned CircleCI job | Gate commands it must run |
 |---|---|---|---|---|
-| 1 | `Checkout hygiene` | `checkout-hygiene` | `checkout-hygiene` | clean-tree check; `python scripts/check_driver_core_drift.py --remote` |
+| 1 | `Checkout hygiene` | `checkout-hygiene` | `checkout-hygiene` | clean-tree check; `python scripts/check_driver_core_canon.py` |
 | 2 | `audit` | `audit` | `audit` | `python -m ruff check audits`; `python audits/self/audit.py` |
 | 3 | `hermetic suite (macos-latest, py3.11)` | `test` | `hermetic-macos-311` | `ruff check harness tests examples/oc_handoff scripts`; `compileall`; `python -m harness.repo_cards --check`; `python -W error::ResourceWarning -m unittest discover -s tests -v` |
 | 4 | `hermetic suite (ubuntu-22.04, py3.9)` | `test` | `hermetic-ubuntu2204-39` | same gate set |
