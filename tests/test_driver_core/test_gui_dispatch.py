@@ -349,8 +349,13 @@ class OsalHandTests(unittest.TestCase):
         self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt")])
 
     def test_type_and_close_go_through_the_one_input_boundary(self):
-        with mock.patch.object(gd.osal, "send_input",
-                               return_value=(True, "")) as send:
+        # The close path now evidences the foreground process around its
+        # gesture; with no evidence available it is the gesture alone,
+        # which is the case this test pins.
+        with mock.patch.object(gd.osal, "foreground_window_process",
+                               return_value=None), \
+                mock.patch.object(gd.osal, "send_input",
+                                  return_value=(True, "")) as send:
             self.assertEqual(self.hand.type_text("abc"), (True, ""))
             self.assertEqual(self.hand.close_app(), (True, ""))
         self.assertEqual(send.call_args_list,
