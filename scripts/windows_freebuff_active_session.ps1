@@ -203,8 +203,14 @@ foreach ($element in $root.FindAll($scope, $document)) {
         continue
     }
     # Only expose a session identifier from the active document's own route.
-    # Do not read the text of links, query parameters, or unrelated elements.
+    # Do not read the text of links or unrelated elements. The route has two
+    # declared shapes: the path form (/c/<uuid>, /chat/<uuid>,
+    # /session/<uuid>) and the query form the app now publishes
+    # (/?thread=<uuid>) -- the thread parameter, alone in the query, carrying
+    # the same full-UUID class. No other parameter is a route.
     if ($url.AbsolutePath -match '/(?:c|chats?|sessions?)/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?$') {
+        $active += $Matches[1].ToLowerInvariant()
+    } elseif ($url.Query -match '^\?thread=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$') {
         $active += $Matches[1].ToLowerInvariant()
     }
 }

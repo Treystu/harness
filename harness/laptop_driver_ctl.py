@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1060,6 +1061,59 @@ def _atomic_write_json(path: Path, data: dict, *, durable: bool = False) -> None
     tmp.replace(path)
 
 
+CONTROL_WRITE_LOG_NAME = "control-write-log.jsonl"
+CONTROL_WRITER = "harness.laptop_driver_ctl"
+
+
+def control_write_log_path() -> Path:
+    """The append-only write log beside the control record (C2)."""
+    return control_path().parent / CONTROL_WRITE_LOG_NAME
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _write_control_record(ctl: dict, *, action: str) -> None:
+    """Write the control record through the authority path, logged (C2).
+
+    Every control-record write this module makes goes through here, and
+    each appends one line to the write log beside the record: the
+    record's path, this writer, the action, the sha256 of the record's
+    bytes before and after the write, the record's ``updated_by``, and
+    the timestamp. A control claim is then checkable against writes
+    instead of inferred from mtime. R5 Instance A was a write that
+    bypassed the authority path, silently no-opped, and was attested as
+    done; under this log the claim must survive the hash chain -- an
+    entry's before-hash is the previous entry's after-hash unless a
+    write happened outside this path, which is itself the finding. A
+    write whose log append fails raises: an unlogged control write is
+    not a state this module will attest.
+    """
+    path = control_path()
+    before = _file_sha256(path)
+    _atomic_write_json(path, ctl, durable=True)
+    after = _file_sha256(path)
+    entry = {
+        "path": str(path),
+        "writer": CONTROL_WRITER,
+        "action": str(action),
+        "before_sha256": before,
+        "after_sha256": after,
+        "updated_by": ctl.get("updated_by"),
+        "timestamp": _utc_now(),
+    }
+    log = control_write_log_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def _read_json(path: Path, default: dict) -> dict:
     if not path.is_file():
         return dict(default)
@@ -1444,7 +1498,7 @@ def record_owner_stop_request(comment_id: int, reason: str) -> dict:
             ctl = control_authority.record_stop(ctl, by=source)
             ctl.update(updated_by=source, updated_at=_utc_now(),
                        owner_stop_comment=int(comment_id), owner_stop_reason=str(reason))
-            _atomic_write_json(control_path(), ctl, durable=True)
+            _write_control_record(ctl, action="owner-stop")
         _set_task_state("stop")
         return dict(driver_watch_status(), owner_stop_active=True)
 
@@ -1499,7 +1553,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         ctl = control_authority.record_stop(ctl, by=by)
     ctl["updated_at"] = _utc_now()
     ctl["updated_by"] = by
-    _atomic_write_json(control_path(), ctl, durable=True)
+    _write_control_record(ctl, action=verb)
     if verb != "stop":
         _set_task_state(verb)
         result = driver_watch_status()
@@ -1625,7 +1679,7 @@ def _install_laptop_watch_locked(
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
     ctl["dispatch_issue"] = int(dispatch_issue(ctl))
-    _atomic_write_json(control_path(), ctl, durable=True)
+    _write_control_record(ctl, action="install")
     task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
         "watch_dir": str(wdir),
