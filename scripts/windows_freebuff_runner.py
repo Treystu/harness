@@ -635,6 +635,19 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
                  head_sha=str((mission.get("pin") or {}).get("head_sha") or "")[:12])
     if not pin_ok:
         raise RuntimeError(f"{pin_why}: {pin_detail}; no desktop action taken")
+    # Claim-path performance (c.7412067857): the canary tick's envelope was
+    # spent before its first phase record existed, so the unit could not say
+    # which leg consumed it and the scan step was blamed instead. One timing
+    # record per leg makes the next occurrence name its own consumer.
+    _mark_at = [time.monotonic()]
+
+    def mark(leg):
+        now = time.monotonic()
+        audit.append("verification", step_id="unit-timing", leg=leg,
+                     seconds=round(now - _mark_at[0], 2))
+        _mark_at[0] = now
+
+    mark("claim-pin")
     ack_timing = f" (filed {filed_at}, claimed {claimed_at})" if filed_at else f" (claimed {claimed_at})"
     if not mission.get("skip_pre_ack"):
         post_queue_comment(f"Vision restart ack #{dispatch_id}: `{mission['thread']}`, "
@@ -664,10 +677,12 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
             if not foreground:
                 raise RuntimeError("the original foreground window could not be identified")
             prior = (freebuff.pid(foreground), freebuff.api.title_of(foreground))
+        mark("window")
         windows = [("freebuff", freebuff)]
         windows.extend((f"bystander-{index}", Bystander(title, freebuff))
                        for index, title in enumerate(bystanders, start=1))
         before = capture_set(output, "before", windows, audit)
+        mark("capture-before")
         phases = mission.get("phases", ("prepare", "send") if mission.get("resume_inside") else PHASES)
         t5_before = False
         if mission.get("standing") and not mission.get("skip_t5") and mission["thread"] != THREAD:
@@ -698,6 +713,7 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         if bystander_needs_pair(t5_before):
             paired = observe_bystander(output, audit, "after")
             audit.append("verification", step_id="t5-pair", target=THREAD, passed=paired)
+        mark("phases")
     except LaneTurnBoundary as error:
         # A delivery window that closed inside the lane's turn: the duty stays
         # owed to the lane. Deferred, never parked, so no runner execution is
@@ -742,6 +758,7 @@ def execute(output, number, mission, digest, bystanders, outcome=None):
         if windows:
             try:
                 after = capture_set(output, "after", windows, audit)
+                mark("capture-after")
                 for label in before.keys() & after.keys():
                     if label != "freebuff":
                         audit.append("verification", step_id="bystander-comparison",

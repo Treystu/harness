@@ -47,8 +47,11 @@ class FakeHand:
     """The hand protocol, scripted. Records every call it receives.
 
     ``input_calls`` is the subsequence that *sends input* (type, save,
-    close) -- the fail-closed tests assert against it, because "no input
-    was sent" is the property the kind exists to hold.
+    both save commits, close) -- the fail-closed tests assert against
+    it, because "no input was sent" is the property the kind exists
+    to hold. Both commit acts are in the subsequence: a commit sent on
+    a path that should have refused is exactly the input those tests
+    exist to catch (hardening item 6).
     """
 
     def __init__(self, root, *, located=True, launch_detail=None,
@@ -77,7 +80,8 @@ class FakeHand:
     @property
     def input_calls(self):
         return [call for call in self.calls
-                if call[0] in ("type_text", "save_as", "close_app")]
+                if call[0] in ("type_text", "save_as", "save_commit",
+                               "save_commit_enter", "close_app")]
 
     def launch(self, app):
         self.calls.append(("launch", app))

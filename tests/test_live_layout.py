@@ -183,12 +183,17 @@ class NoSizeGateTests(unittest.TestCase):
 class SessionRegistryTests(unittest.TestCase):
     """Item 12 step 1 (#295): the lane's registry entry is its address."""
 
-    def test_the_registry_path_is_installed_not_cwd_relative(self):
+    def test_the_registry_path_is_the_installed_runtime_copy(self):
+        # K6b (gate c.7463072615): the runtime copy is authoritative, so the
+        # dispatch resolves the file the pinned watch writes. The root copy this
+        # used to resolve was a lossy mirror (3 of 5 lanes, two pointers nulled).
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("HARNESS_SESSION_REGISTRY", None)
+            os.environ.pop("HARNESS_DRIVER_RUNTIME_ROOT", None)
             path = dispatch.session_registry_path()
         self.assertEqual(path.name, "session-registry.json")
-        self.assertEqual(path.parent.name, "driver-watch")
+        self.assertEqual(path.parent.name, "runtime")
+        self.assertEqual(path.parent.parent.name, "driver-watch")
 
     def test_an_override_addresses_its_own_registry(self):
         with tempfile.TemporaryDirectory() as folder:
