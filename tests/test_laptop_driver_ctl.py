@@ -1423,6 +1423,6 @@ class RetireDispatchCliTests(unittest.TestCase):
         self.assertEqual(outcome, 0)
         record = json.loads(as_json.getvalue())
         self.assertEqual(record["dispatch"], "7266893402")
-        control = laptop_driver_ctl._read_control()
+        control = laptop_driver_ctl._read_control_record({})
         self.assertIn("7266893401", control["retired_dispatches"])
         self.assertIn("7266893402", control["retired_dispatches"])
