@@ -11,9 +11,12 @@ this path (with ``--remote``) because this seat's API token cannot
 write workflow files. The shim accepts the legacy invocation --
 ``--remote`` included, though no remote exists anymore -- and
 delegates to the canon check, so the wiring keeps working and there
-is exactly one implementation. When a workflows-permitted change next
-touches ci.yml, the step should call the canon check directly and
-this shim should be deleted.
+is exactly one implementation. Since Segmentation RCA Step 3, the
+legacy ``--remote`` invocation also carries the surfaces scan
+(``--scan``): the wired step therefore enforces the floor gate with
+no workflow-file edit, the scan riding the same delegation. When a
+workflows-permitted change next touches ci.yml, the step should call
+the canon check directly and this shim should be deleted.
 """
 import sys
 
@@ -25,7 +28,12 @@ except ImportError:  # running as `python scripts/<this file>` by path
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    legacy_remote = "--remote" in argv
     argv = [arg for arg in argv if arg != "--remote"]
+    if legacy_remote and "--scan" not in argv:
+        # The one wired invocation enforces the Step 3 floor gate as
+        # well as the canon check; see this module's docstring.
+        argv.append("--scan")
     return _canon_main(argv)
 
 
