@@ -98,8 +98,20 @@ class FakeFocusHand:
         self.calls.append(("type_text", text))
         return True, ""
 
-    def save_as(self, path):
+    def open_save_dialog(self):
+        self.calls.append(("open_save_dialog",))
+        return True, ""
+
+    def save_dialog_check(self):
+        self.calls.append(("save_dialog_check",))
+        return True, ""
+
+    def type_save_filename(self, path):
         self.calls.append(("save_as", path))
+        return True, ""
+
+    def verify_saved(self, path, expected_text=None):
+        self.calls.append(("verify_saved", path))
         return True, ""
 
     def close_app(self):
@@ -121,9 +133,14 @@ class RunnerFocusTests(unittest.TestCase):
         record, hand = self._run()
         self.assertEqual(record["verdict"], gd.VERDICT_COMPLETED)
         names = [call[0] for call in hand.calls]
-        # The check precedes each gesture that sends input.
-        for gesture in ("type_text", "save_as", "close_app"):
+        # The check precedes each gesture that sends input: the focus
+        # check guards type and close; the save filename is guarded by
+        # the save-as cure's dialog binding, the save step's own
+        # window-level evidence check.
+        for gesture in ("type_text", "close_app"):
             self.assertEqual(names[names.index(gesture) - 1], "focus_check")
+        self.assertEqual(names[names.index("save_as") - 1],
+                         "save_dialog_check")
         self.assertEqual([entry["kind"] for entry in record["input"]],
                          ["type", "save_as", "close"])
         focus_steps = [s for s in record["steps"] if s["step"] == "focus"]

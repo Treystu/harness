@@ -1170,6 +1170,103 @@ def foreground_window_process():
     return process_evidence(pid.value)
 
 
+def _windows_window_record(user32, hwnd):
+    """One window's identity record, or ``None`` when it has no title.
+
+    The record joins the window's own facts (title, class) to its owning
+    process's evidence triple, because a window is identified by all of
+    them together: a title alone is shared by every dialog an application
+    opens, and a process alone owns many windows -- the document window
+    and its save dialog are the pair this join exists to tell apart.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    length = user32.GetWindowTextLengthW(hwnd)
+    if not length:
+        return None
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buffer, length + 1)
+    class_buffer = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, class_buffer, 256)
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    record = {"title": buffer.value, "window_class": class_buffer.value,
+              "pid": int(pid.value) if pid.value else None,
+              "image": None, "image_path": None, "command_line": None,
+              "identity": None}
+    if pid.value:
+        evidence = process_evidence(pid.value)
+        if evidence is not None:
+            record.update(evidence)
+    return record
+
+
+def foreground_window():
+    """The foreground window's identity record, or ``None``.
+
+    The window-level sibling of :func:`foreground_window_process`: the
+    same process evidence, joined to the foreground window's title and
+    class, so a caller can prove the foreground is one *specific*
+    window of the target process -- the save dialog rather than the
+    document window behind it -- and not merely some window the target
+    owns. Windows-only today, like the read it extends; ``None``
+    everywhere else and whenever the window cannot be evidenced.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    from ctypes import wintypes
+
+    user32.GetForegroundWindow.argtypes = ()
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    return _windows_window_record(user32, hwnd)
+
+
+def visible_windows():
+    """Every visible titled top-level window's identity record.
+
+    A list of :func:`foreground_window`-shaped records, one per visible
+    window that carries a title. This is the enumeration a caller
+    locates a specific window in -- a dialog that exists but does not
+    hold the foreground is invisible to every foreground read and
+    present here. Windows-only today; ``None`` where the platform
+    cannot enumerate, which a caller reads as unprovable, never as
+    "no windows".
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    from ctypes import wintypes
+
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    records = []
+    enum_proc_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            record = _windows_window_record(user32, hwnd)
+            if record is not None:
+                records.append(record)
+        return True
+
+    user32.EnumWindows(enum_proc_type(visit), 0)
+    return records
+
+
 # ---- screen capture -----------------------------------------------------
 # Declared per platform rather than detected, so "I could not capture" is
 # always a named answer and never an empty file that looks like a blank
