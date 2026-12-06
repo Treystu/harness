@@ -18,7 +18,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from driver_core import session_registry
+from driver_core import gui_dispatch, session_registry, store_dispatch
 from driver_core.audit import AuditLog
 from driver_core.activation import control_path
 
@@ -29,7 +29,7 @@ from . import freebuff_queue
 from . import standing_prompts
 from .lane_manifest import (
     CONTINUATION, LaneIdentityError, lane_aliases as _lane_aliases,
-    registry_stems as _registry_stems,
+    lane_for_name, registry_stems as _registry_stems,
     registry_stem_for as _registry_stem_for, resolve as resolve_lane,
     retired_session,
 )
@@ -1626,6 +1626,129 @@ def store_outcome(store, item, verdict, *, cid=None, thread=None, detail="",
                               detail=detail)
     except (driver_state_store.StateError, OSError, ValueError, KeyError, TypeError):
         return None
+
+
+# -- Store-native dispatch path (LEG 1, #995 c.7463712330) ------------------
+# The C1 store is the queue's home for store-native dispatches too, and
+# until this wiring the intake was orphaned in production: the lifecycle
+# was demonstrated end-to-end against a real store (armed -> claimed ->
+# delivered/consumed, #995 c.7463712330) but no tick ever discovered a
+# store dispatch, so a battery's claim demonstration could not be
+# performed by the watch itself. This sweep is that wiring. It is
+# additive: the comment-scan claim path is untouched, and a tick with
+# nothing pending in the store runs exactly as before.
+#
+# Readiness gates the whole path (gate ruling #995 c.7463824245):
+# store_dispatch carries no readiness reference, so the watch's existing
+# readiness evaluation -- guard_approval(), the same evaluation the
+# comment path runs before a claim -- runs here before discovery, and a
+# refusal means this sweep reads no store record, claims nothing and
+# discharges nothing.
+
+_STORE_INPUT_BACKEND_READY = False
+
+
+def _store_gui_hand():
+    """The production hand for one store-native gui_task execution.
+
+    Constructing the hand is also the act that registers the native
+    input backend in the watch process (full=True): registration is a
+    deployment decision a caller takes, so it happens here -- once per
+    process, at the first gui_task execution -- never at import time
+    and never on a tick that executes nothing.
+    """
+    global _STORE_INPUT_BACKEND_READY
+    if not _STORE_INPUT_BACKEND_READY:
+        from driver_core import osal
+
+        osal.register_native_input_backend(full=True)
+        _STORE_INPUT_BACKEND_READY = True
+    return gui_dispatch.OsalGuiHand()
+
+
+def _execute_store_dispatch(record, *, hand_factory=None):
+    """Execute one claimed store dispatch; returns ``(state, detail)``.
+
+    ``state`` is the receipt outcome the discharge writes: ``delivered``
+    only when the run's own discharge record carries the completed
+    verdict. Every other outcome -- a refusal verdict from the run, a
+    payload the gui_task parser refuses, a kind this watch does not
+    execute -- is ``failed`` with the reason as the detail, so the
+    dispatch stays armed under the claim machine's attempt policy
+    instead of being consumed by a run that did not deliver it.
+    """
+    kind = record.get("dispatch_kind")
+    if kind != gui_dispatch.GUI_TASK_ACTION:
+        return "failed", (f"dispatch kind {kind!r} is not executed by "
+                          f"this watch")
+    try:
+        plan = gui_dispatch.parse_gui_task(record.get("payload") or {})
+    except gui_dispatch.GuiTaskRefused as error:
+        return "failed", f"the gui_task payload was refused: {error}"
+    hand = (hand_factory or _store_gui_hand)()
+    outcome = gui_dispatch.run_gui_task(plan, hand=hand)
+    if outcome.get("verdict") == gui_dispatch.VERDICT_COMPLETED:
+        return "delivered", str(outcome.get("detail") or "")
+    return "failed", f"{outcome.get('verdict')}: {outcome.get('detail')}"
+
+
+def poll_store_dispatches(*, store=None, gate=None, hand_factory=None,
+                          readiness=None):
+    """One store-native sweep: discover, claim, execute, discharge.
+
+    Returns True when one dispatch was executed and discharged. The
+    readiness evaluation runs first and gates everything after it: on a
+    refusal the sweep returns False having made no store read at all,
+    so a readiness-refused tick leaves neither a claim record nor a
+    discharge for a pending dispatch (#995 c.7463824245). Discovery is
+    the store's own pending read, filtered to the lanes this watch
+    serves through the canonical lane table -- a dispatch naming no
+    registered lane is not this watch's to claim and stays armed for
+    the watch that serves it. A claim the gate refuses (a live lease
+    held by another instance, a terminal hold) is the claim machine's
+    named outcome, so the sweep moves to the next pending dispatch
+    rather than spending the tick on it; one executed dispatch is the
+    sweep's unit of work, as one comment dispatch is the poll's.
+    """
+    evaluate = readiness if readiness is not None else guard_approval
+    try:
+        evaluate()
+    except Exception as error:  # a readiness refusal claims nothing
+        print(f"store dispatch sweep skipped: readiness refused "
+              f"({type(error).__name__}: {error})", flush=True)
+        return False
+    tick_envelope("store-dispatch-sweep")
+    store = store or _claim_store()
+    if store is None:
+        return False
+    gate = gate or driver_state_store.ClaimGate(store)
+    for record in store_dispatch.pending_dispatches(store):
+        dispatch_id = record.get("dispatch")
+        try:
+            lane = lane_for_name(str(record.get("lane") or ""))
+        except LaneIdentityError:
+            continue
+        try:
+            store_dispatch.claim_dispatch(store, gate, dispatch_id,
+                                          thread=lane.thread)
+        except (store_dispatch.DispatchRefused,
+                driver_state_store.ClaimRefused):
+            continue
+        try:
+            state, detail = _execute_store_dispatch(
+                record, hand_factory=hand_factory)
+        except Exception as error:  # an execution fault is a failed attempt
+            state, detail = ("failed",
+                             f"execution error: {type(error).__name__}: "
+                             f"{error}")
+        try:
+            store_dispatch.discharge_dispatch(store, gate, dispatch_id,
+                                              state, detail=detail)
+        except Exception as error:  # the claim stands; its TTL frees it
+            print(f"store dispatch {dispatch_id} discharge failed: "
+                  f"{type(error).__name__}: {error}", flush=True)
+        return True
+    return False
 
 
 def lane_in_turn():
@@ -4414,6 +4537,13 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
     comments, evidence = scan_dispatch_comments(now=now, known=known)
     LAST_SCAN.clear()
     LAST_SCAN.update({key: value for key, value in evidence.items() if key != "parsed"})
+    # Store-native dispatches (LEG 1 wiring, #995 c.7463712330): the C1
+    # store's own queue, swept after the comment scan. One executed store
+    # dispatch is this poll's unit of work, exactly as one comment
+    # dispatch is; when the store holds nothing for this watch the sweep
+    # returns False and the comment path below runs unchanged.
+    if poll_store_dispatches():
+        return True
     # Episode supersession: only the newest parsed restart per lane is claimable.
     # Measured 2026-11-25 01:06Z, after the wording cure went live: the scan takes
     # the oldest unclaimed id first, so it claimed 7129310215 (episode L1-STOP-974,
