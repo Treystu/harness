@@ -119,19 +119,61 @@ class RollOverTests(_StateDir, unittest.TestCase):
         self.assertIn(684, state["history"])
 
     def test_an_existing_rollover_queue_is_reused_not_duplicated(self):
+        """Reuse is read from the succession record, not an injected number.
+
+        A concurrent tick rolled the queue over first and recorded it; this
+        tick's POST still meets the cap error. The real locate step - with the
+        issue listing fixtured, never a live read - returns the recorded
+        successor #905 even though a higher-numbered title match (#950) is
+        open, and no second queue is created.
+        """
         self.record(684)
         posted = []
 
         def post_to(issue, body):
             if issue == 684:
+                queue.record_rotation(905, 684, CAP_ERROR)
                 raise RuntimeError(CAP_ERROR)
             posted.append(issue)
             return {"queue_issue": issue}
 
-        result = queue.post("x", post_to=post_to, locate=lambda current: 905,
-                            create=lambda current, reason: self.fail("must not create a second queue"))
+        listed = [{"number": 905, "title": f"{queue.TITLE_PREFIX} (rollover after #684)"},
+                  {"number": 950, "title": f"{queue.TITLE_PREFIX} (rollover after #900)"}]
+        result = queue.post(
+            "x", post_to=post_to,
+            locate=lambda current: queue.locate_replacement(current, listed=listed),
+            create=lambda current, reason: self.fail("must not create a second queue"))
         self.assertEqual(result["queue_issue"], 905)
         self.assertEqual(posted, [905])
+        self.assertEqual(queue.load()["current"], 905)
+
+    def test_a_succession_refusal_propagates_and_creates_nothing(self):
+        """A title match the record does not designate refuses the whole post.
+
+        The refusal is not a lookup failure: post() must not swallow it into
+        the create path, or fail-closed designation would be theatre.
+        """
+        self.record(684)
+        listed = [{"number": 950, "title": f"{queue.TITLE_PREFIX} (rollover after #900)"}]
+
+        def post_to(issue, body):
+            raise RuntimeError(CAP_ERROR)
+
+        with self.assertRaises(queue.QueueSuccessionRefused):
+            queue.post("x", post_to=post_to,
+                       locate=lambda current: queue.locate_replacement(current, listed=listed),
+                       create=lambda c, r: self.fail("a refusal must not create a queue"))
+        self.assertEqual(queue.load()["current"], 684)
+
+    def test_a_successful_post_never_locates_or_creates(self):
+        """Below the cap nothing about succession is consulted at all."""
+        self.record(684)
+        result = queue.post(
+            "x", post_to=lambda issue, body: {"queue_issue": issue},
+            locate=lambda current: self.fail("no locate below the cap"),
+            create=lambda c, r: self.fail("no create below the cap"))
+        self.assertEqual(result["queue_issue"], 684)
+        self.assertEqual(queue.load()["current"], 684)
 
     def test_a_non_cap_failure_is_not_masked_by_a_rotation(self):
         self.record(684)
@@ -149,6 +191,49 @@ class RollOverTests(_StateDir, unittest.TestCase):
         self.assertEqual(reloaded["history"], [684])
         self.assertTrue(reloaded["rolled_at"])
         self.assertIn("2500 comments", reloaded["reason"])
+
+
+class LocateReplacementTests(_StateDir, unittest.TestCase):
+    """Succession-aware selection: the record designates, numbers never do."""
+
+    def listing(self, *numbers):
+        return [{"number": number,
+                 "title": f"{queue.TITLE_PREFIX} (rollover after #684)"}
+                for number in numbers]
+
+    def test_the_recorded_successor_wins_over_a_higher_title_match(self):
+        queue.record_rotation(905, 684, CAP_ERROR)
+        self.assertEqual(queue.locate_replacement(684, listed=self.listing(905, 950)), 905)
+
+    def test_the_recorded_successor_needs_no_title_match(self):
+        """The successor is read from the record alone; the listing is not consulted."""
+        queue.record_rotation(905, 684, CAP_ERROR)
+        self.assertEqual(queue.locate_replacement(684, listed=[]), 905)
+
+    def test_a_title_match_without_succession_is_refused(self):
+        self.record(684)
+        with self.assertRaises(queue.QueueSuccessionRefused) as caught:
+            queue.locate_replacement(684, listed=self.listing(950))
+        self.assertEqual(caught.exception.capped, 684)
+        self.assertEqual(caught.exception.candidates, [950])
+        self.assertIn("queue-succession-refused", str(caught.exception))
+        self.assertIn("950", str(caught.exception))
+
+    def test_no_title_match_and_no_succession_returns_none(self):
+        """Nothing anywhere to reuse: None, and the caller creates the roll-over."""
+        self.record(684)
+        self.assertIsNone(queue.locate_replacement(684, listed=[]))
+        foreign = [{"number": 950, "title": "Some other issue entirely"}]
+        self.assertIsNone(queue.locate_replacement(684, listed=foreign))
+
+    def test_a_record_designating_another_queue_without_rotation_is_refused(self):
+        """The record moved on without recording a rotation away from the capped
+        queue: creating over it would drop the designated queue from the record,
+        so this fails closed too - even with no title match open."""
+        self.record(844, history=[843])
+        with self.assertRaises(queue.QueueSuccessionRefused) as caught:
+            queue.locate_replacement(684, listed=[])
+        self.assertEqual(caught.exception.recorded, 844)
 
 
 class OutstandingWorkTests(_StateDir, unittest.TestCase):
