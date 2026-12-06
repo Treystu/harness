@@ -297,12 +297,12 @@ class VerifySavedHermeticTests(unittest.TestCase):
 
 
 DIALOG = {"title": "Save As", "window_class": "#32770",
-          **NOTEPAD_EVIDENCE}
+          "rect": [100, 100, 700, 500], **NOTEPAD_EVIDENCE}
 DOCUMENT = {"title": "Untitled - Notepad",
             "window_class": "WinUIDesktopWin32WindowClass",
-            **NOTEPAD_EVIDENCE}
+            "rect": [40, 40, 900, 700], **NOTEPAD_EVIDENCE}
 OTHER_DIALOG = {"title": "Save As", "window_class": "#32770",
-                **CMD_EVIDENCE}
+                "rect": [100, 100, 700, 500], **CMD_EVIDENCE}
 
 
 class OsalSaveDialogTests(unittest.TestCase):
@@ -423,10 +423,12 @@ class OsalSaveGestureTests(unittest.TestCase):
 
 
 SAVE_BUTTON = {"title": "Save", "window_class": "Button",
+               "visible": True, "enabled": True,
                "rect": [300, 400, 80, 24],
                "owner_title": "Save As", "owner_window_class": "#32770",
                **NOTEPAD_EVIDENCE}
 CANCEL_BUTTON = {"title": "Cancel", "window_class": "Button",
+                 "visible": True, "enabled": True,
                  "rect": [400, 400, 80, 24],
                  "owner_title": "Save As", "owner_window_class": "#32770",
                  **NOTEPAD_EVIDENCE}
@@ -481,7 +483,9 @@ class OsalCommitTests(unittest.TestCase):
         self.assertEqual(self.sent, [(
             "click", None,
             {"schema": gd.osal.BOUNDED_TARGET_SCHEMA, "window": "Save As",
-             "rect": [300, 400, 80, 24], "space": "client-physical"})])
+             "rect": [300, 400, 80, 24], "space": "client-physical",
+             "owner_pid": NOTEPAD_EVIDENCE["pid"],
+             "owner_identity": NOTEPAD_EVIDENCE["identity"]})])
 
     def test_no_save_control_is_unavailable_with_zero_input(self):
         self._bind_dialog()
