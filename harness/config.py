@@ -118,6 +118,97 @@ def is_cerebras_model_id(label):
 def is_direct_compat_id(label):
     """True when a model id names any generic OpenAI-compatible backend."""
     return is_groq_model_id(label) or is_cerebras_model_id(label)
+
+
+# Codex subscription lane: spends the operator's ChatGPT subscription
+# (Plus/Pro) through OpenAI's Codex backend instead of per-token API
+# billing. The Harness id is "codex-subscription/<wire>" where <wire> is
+# the Codex-native model id. This is NOT an OpenAI-compatible backend and
+# NOT a free tier: calls carry no per-token charge because they draw on
+# the subscription's Codex usage quota, so the ids never enter any free
+# pool, free preset, or $0 claim -- the backend lives in
+# harness/codex_subscription.py and its usage records carry
+# cost_basis="subscription_quota" to keep that distinction auditable.
+# The credential is an OAuth token bundle, not an API key: the Harness
+# slot below (written by scripts/codex_subscription_login.py) or the
+# Codex CLI's own auth file (written by `codex login`).
+CODEX_SUBSCRIPTION_PROVIDER = "codex_subscription"
+CODEX_SUBSCRIPTION_MODEL_PREFIX = "codex-subscription/"
+CODEX_SUBSCRIPTION_RESPONSES_URL = (
+    "https://chatgpt.com/backend-api/codex/responses")
+CODEX_SUBSCRIPTION_SLOT_FILE = os.path.join(
+    CONFIG_DIR, "codex-subscription.json")
+CODEX_CLI_AUTH_FILE = os.path.join(
+    os.path.expanduser("~"), ".codex", "auth.json")
+
+
+def is_codex_subscription_id(label):
+    """True when a model id names the Codex subscription backend."""
+    return isinstance(label, str) and label.startswith(
+        CODEX_SUBSCRIPTION_MODEL_PREFIX)
+
+
+# ---- Codex subscription routing priority (shadow price) ------------------
+# Billing truth and routing rank are separate questions for this tier.
+# Actual spend accounting never changes: subscription ids price at
+# (0.0, 0.0) with cost_basis="subscription_quota" (see
+# codex_subscription.subscription_price). But a (0.0, 0.0) price must not
+# silently make the tier rank as free capacity in cheapest-capable
+# ordering: the quota it draws on is finite and shared with the owner's
+# own lane sessions. So cheapest-capable ranking prices subscription ids
+# at a SHADOW price, used only as a ranking input -- never for spend,
+# never for admission (the free ladder admits from committed $0 offers
+# and catalogs only, which never list these ids).
+#
+# Modes (HARNESS_CODEX_SUBSCRIPTION_RANK):
+#   api_equivalent (DEFAULT): the shadow price is the per-token Platform
+#     API price of the model's closest API sibling (mapping below), so
+#     the tier ranks below genuinely-free ($0 committed) capacity and
+#     competes fairly with paid API routes, preserving the shared quota.
+#   free: shadow price (0.0, 0.0) -- rank the tier as free when the
+#     owner wants the subscription quota spent first.
+# An unrecognized value resolves to the default, never to free.
+CODEX_SUBSCRIPTION_RANK_ENV = "HARNESS_CODEX_SUBSCRIPTION_RANK"
+CODEX_SUBSCRIPTION_RANK_API_EQUIVALENT = "api_equivalent"
+CODEX_SUBSCRIPTION_RANK_FREE = "free"
+CODEX_SUBSCRIPTION_RANK_DEFAULT = CODEX_SUBSCRIPTION_RANK_API_EQUIVALENT
+
+#: wire id -> (Platform API sibling, prompt $/token, completion $/token).
+#: Source: OpenAI Platform API pricing page, checked Dec 2026 (GPT-5 /
+#: GPT-5.1 at $1.25 per 1M input and $10 per 1M output; GPT-5 mini at
+#: $0.25 / $2). Only models whose sibling carries a published API price
+#: are mapped; every other committed wire id takes the conservative
+#: default below rather than a guessed sibling price.
+CODEX_SUBSCRIPTION_API_EQUIVALENTS = {
+    "gpt-5.1-codex": ("gpt-5.1", 1.25e-6, 1.0e-5),
+    "gpt-5.1-codex-mini": ("gpt-5-mini", 0.25e-6, 2.0e-6),
+    "gpt-5-codex": ("gpt-5", 1.25e-6, 1.0e-5),
+}
+
+#: Shadow price for a committed subscription model with no mapped API
+#: equivalent: deliberately at or above every mapped equivalent, so an
+#: unmapped model never ranks as cheap on a guess. Ranking input only.
+CODEX_SUBSCRIPTION_DEFAULT_SHADOW_PRICE = (2.5e-6, 2.0e-5)
+
+#: The committed Codex-family wire models (Dec 2026) -- the ONE source
+#: of truth for the subscription lane's model list. The backend
+#: (harness/codex_subscription.py) imports this tuple as
+#: DEFAULT_CODEX_WIRE_MODELS for dispatch validation, and the
+#: namespaced preset pool below is derived from it, so the preset and
+#: the dispatch validator cannot drift apart. No pricing is attached
+#: to any of them: the cost basis is the subscription quota, never a
+#: per-token rate, invented or otherwise. The operator override
+#: (HARNESS_CODEX_SUBSCRIPTION_MODELS) is applied by the backend at
+#: dispatch time, never here.
+DEFAULT_CODEX_WIRE_MODELS = (
+    "gpt-5.1-codex",
+    "gpt-5.1-codex-mini",
+    "gpt-5-codex",
+    "gpt-5.2",
+    "gpt-5.3-codex",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+)
 # Daily usage rankings (model_permaslug + total_tokens per day). The
 # evidence source for pool-candidate refresh (see harness/rankings.py).
 OPENROUTER_RANKINGS_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
@@ -565,6 +656,19 @@ DEFAULT_CEREBRAS_POOL = [
     "cerebras/qwen-3-32b",
 ]
 
+# ---- Codex subscription lane ----
+# Every id is "codex-subscription/<wire>", derived from the one wire
+# list above (DEFAULT_CODEX_WIRE_MODELS) so this pool and the backend's
+# dispatch validator can never disagree. Like the direct pools above,
+# these ids never enter shipped_model_ids: they are not OpenRouter ids.
+# A missing token bundle excludes the lane at dispatch (fail closed with
+# a sign-in message), never by falling back to a paid route.
+DEFAULT_CODEX_SUBSCRIPTION_POOL = [
+    CODEX_SUBSCRIPTION_MODEL_PREFIX + wire
+    for wire in DEFAULT_CODEX_WIRE_MODELS
+]
+DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL = "codex-subscription/gpt-5.4"
+
 
 def shipped_model_ids():
     """Every default lane model id this install ships with, across both tier
@@ -603,6 +707,25 @@ def _direct_offer_rates():
         rates[mid] = (offer.prompt, offer.completion)
     for mid, offer in META_OFFERS.items():
         rates[mid] = (offer.prompt, offer.completion)
+    # Codex subscription ids enter the rate table at their SHADOW price
+    # (ranking input only -- see the routing-priority block above and
+    # codex_subscription.subscription_shadow_price). Spend accounting
+    # never reads this table for them; the governor prices them locally
+    # at (0.0, 0.0) with cost_basis="subscription_quota".
+    from .codex_subscription import (available_wire_models,
+                                     subscription_shadow_price)
+    committed = {CODEX_SUBSCRIPTION_MODEL_PREFIX + wire
+                 for wire in available_wire_models()}
+    for mid in DEFAULT_CODEX_SUBSCRIPTION_POOL:
+        if mid not in committed:
+            # The operator's HARNESS_CODEX_SUBSCRIPTION_MODELS override
+            # narrows the committed list: an excluded id has no rate
+            # and never gets pooled. (Pricing it would raise -- the
+            # shadow price fails closed on uncommitted ids -- and a
+            # settings load must not fail for an operator who runs a
+            # narrower list.)
+            continue
+        rates[mid] = subscription_shadow_price(mid)
     try:
         from .endpoint_pricing import load_fireworks_endpoints
         for path, price in load_fireworks_endpoints()["endpoints"].items():
@@ -614,7 +737,8 @@ def _direct_offer_rates():
 
 
 def direct_backend_pool(*, groq_key=None, cerebras_key=None,
-                        fireworks_key=None, meta_key=None):
+                        fireworks_key=None, meta_key=None,
+                        codex_subscription=False):
     """Key-available direct-backend ids, cheapest-capable-first (W0.5 #510).
 
     Candidates are the committed Fireworks paths, Muse ids, and groq/* /
@@ -623,6 +747,15 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
     Ordering is by blended apply-workload cost from existing price data
     (cheapest first, id tiebreak), so the cheapest capable rung is tried
     first. Keys are presence only here -- their values are never logged.
+
+    ``codex_subscription`` is the subscription tier's presence flag (the
+    caller passes bundle presence; the bundle itself is the dispatch
+    gate). Its ids join the same cost sort at their shadow price: in the
+    default api_equivalent mode they rank below any committed-$0
+    candidate and alongside paid API routes; in free mode they rank at
+    0. They never enter any free pool -- this is the paid/direct half's
+    ordering, and admission to the free ladder is a separate surface
+    that works from committed $0 offers only.
     """
     in_tok, out_tok = DIRECT_POOL_WORKLOAD
     rates = _direct_offer_rates()
@@ -631,6 +764,8 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
         keyed.extend(DEFAULT_GROQ_POOL)
     if cerebras_key:
         keyed.extend(DEFAULT_CEREBRAS_POOL)
+    if codex_subscription:
+        keyed.extend(DEFAULT_CODEX_SUBSCRIPTION_POOL)
     if fireworks_key:
         keyed.extend(_dedup(list(DEFAULT_FIREWORKS_APPLY_POOL)
                              + list(DEFAULT_FIREWORKS_PANEL_POOL)
@@ -651,17 +786,22 @@ def direct_backend_pool(*, groq_key=None, cerebras_key=None,
 
 
 def laptop_local_pool(*, groq_key=None, cerebras_key=None,
-                      fireworks_key=None, meta_key=None, free_pool=None):
+                      fireworks_key=None, meta_key=None, free_pool=None,
+                      codex_subscription=False):
     """The laptop-local pool (W0.5 #510): keyed direct ids, then :free rungs.
 
     ``free_pool`` defaults to ``FREE_APPLY_POOL``; callers serving another
     lane pass that lane's free pool. Existing pool order semantics are
     untouched -- both halves keep their own order, the direct half sorted
     cheapest-capable-first and the free half exactly as shipped.
+    ``codex_subscription`` (bundle presence) adds the subscription tier
+    to the direct half at its shadow price; the free half is never
+    touched by it.
     """
     return (direct_backend_pool(
         groq_key=groq_key, cerebras_key=cerebras_key,
-        fireworks_key=fireworks_key, meta_key=meta_key)
+        fireworks_key=fireworks_key, meta_key=meta_key,
+        codex_subscription=codex_subscription)
         + list(free_pool if free_pool is not None else FREE_APPLY_POOL))
 
 _ENV_NAMES = {
@@ -987,7 +1127,8 @@ class Settings:
                   meta_enabled=False, use_meta=False, meta_key="",
                   meta_budget_usd=0.0, groq_key="", cerebras_key="",
                   local_pool=None, use_local_pool=False,
-                  max_orch_rounds=3, fireworks_budget_explicit=None):
+                  max_orch_rounds=3, fireworks_budget_explicit=None,
+                  model_preset=""):
         self.use_free = use_free
         self.openrouter_enabled = bool(openrouter_enabled)
         self.fireworks_enabled = bool(fireworks_enabled or use_fireworks)
@@ -1013,6 +1154,11 @@ class Settings:
         self.fireworks_key = str(fireworks_key or "")
         self.use_meta = self.meta_enabled
         self.meta_key = str(meta_key or "")
+        # The named preset this Settings was loaded under ("" when none):
+        # session/routing read it to give the preset's backend its own
+        # initialization path instead of inferring the preset from pool
+        # membership after the fact.
+        self.model_preset = str(model_preset or "")
         # Direct OpenAI-compatible backends (W0.5 #510): keys only gate pool
         # membership (see direct_backend_pool); there is no enable toggle.
         self.groq_key = str(groq_key or "")
@@ -1324,10 +1470,20 @@ def load_settings(overrides=None):
     # one-switch form of use_meta. An unknown preset fails closed rather
     # than silently loading the default pools under a name nothing honors.
     model_preset = str(get("model_preset", "") or "").strip().lower()
-    if model_preset not in ("", "muse"):
+    if model_preset not in ("", "muse", "codex"):
         raise HarnessError(
-            f"unknown model_preset '{model_preset}' (only 'muse' is defined)")
+            f"unknown model_preset '{model_preset}' "
+            "(only 'muse' and 'codex' are defined)")
     use_meta = _as_bool(get("use_meta", False)) or model_preset == "muse"
+    if model_preset == "codex" and _as_bool(get("use_meta", False)):
+        # Fail closed instead of silently loading the Meta pools: the
+        # two switches name different billing sources (the operator's
+        # ChatGPT subscription vs the Meta lane), and the use_meta
+        # branch below would win without a word.
+        raise HarnessError(
+            "model_preset 'codex' cannot be combined with use_meta: "
+            "the presets name different billing sources (the ChatGPT "
+            "subscription vs the Meta lane). Set one or the other.")
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
     # a missing key only excludes that backend's ids from the laptop-local
@@ -1361,6 +1517,19 @@ def load_settings(overrides=None):
         default_apply_pool = list(DEFAULT_META_APPLY_POOL)
         default_specialist_pool = list(DEFAULT_META_APPLY_POOL[:1])
         default_escalation_pool = list(DEFAULT_META_ESCALATION_POOL)
+    elif model_preset == "codex":
+        # The Codex subscription preset: every lane defaults to the
+        # subscription pool. No key is required at load time -- the token
+        # bundle is the gate, enforced at dispatch (fail closed with the
+        # sign-in message), exactly like the direct backends' keys. The
+        # preset names a billing source (the operator's subscription),
+        # not a price tier: these ids are never free-pool members.
+        default_panel = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        default_judge = DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL
+        default_judge_top = DEFAULT_CODEX_SUBSCRIPTION_JUDGE_MODEL
+        default_apply_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
+        default_specialist_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL[:1])
+        default_escalation_pool = list(DEFAULT_CODEX_SUBSCRIPTION_POOL)
     elif use_fireworks:
         default_panel = list(DEFAULT_FIREWORKS_PANEL_POOL)
         default_judge = DEFAULT_FIREWORKS_JUDGE_MODEL
@@ -1460,9 +1629,11 @@ def load_settings(overrides=None):
     # use_free/paid saturation above: existing pools keep their order and
     # membership semantics exactly. The walk consumes this composition only
     # when use_local_pool opts in; otherwise the panel_pool ladder is used.
+    from .codex_subscription import bundle_present as _codex_bundle_present
     local_pool = laptop_local_pool(
         groq_key=groq_key or None, cerebras_key=cerebras_key or None,
-        fireworks_key=fireworks_key or None, meta_key=meta_key or None)
+        fireworks_key=fireworks_key or None, meta_key=meta_key or None,
+        codex_subscription=_codex_bundle_present())
 
     settings = Settings(
         use_free=use_free,
@@ -1470,6 +1641,7 @@ def load_settings(overrides=None):
         fireworks_key=fireworks_key or "",
         use_meta=use_meta,
         meta_key=meta_key or "",
+        model_preset=model_preset,
         groq_key=groq_key or "",
         cerebras_key=cerebras_key or "",
         local_pool=local_pool,

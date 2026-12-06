@@ -24,8 +24,8 @@ from typing import Any, Dict
 from .config import (
     OPENROUTER_KEY_URL, OPENROUTER_MODELS_URL,
     BYOK_DENYLIST_PREFIXES, BYOK_PREFIXES_PATH, load_byok_prefixes,
-    save_byok_prefixes, DEFAULT_MAX_COST, is_direct_compat_id,
-    is_fireworks_model_path, is_meta_model_id,
+    save_byok_prefixes, DEFAULT_MAX_COST, is_codex_subscription_id,
+    is_direct_compat_id, is_fireworks_model_path, is_meta_model_id,
 )
 from .errors import HarnessError, ToolCancelled
 from .provider_errors import ProviderSpendLimitError
@@ -597,6 +597,14 @@ class SpendGovernor:
 
     def is_free(self, model_id):
         """True if the model's per-token pricing is zero (no spend to leak)."""
+        if is_codex_subscription_id(model_id):
+            # A subscription id prices at (0.0, 0.0) as a marginal-cost
+            # statement, but the call draws the operator's finite
+            # subscription quota: quota-backed is not free, and every
+            # free-only / BYOK path consulting this predicate must
+            # classify the tier accordingly. (Its spend still books
+            # 0.0 -- see the pricing partition in fetch_pricing.)
+            return False
         pp, cp = self.fetch_pricing([model_id])[model_id]
         return pp == 0.0 and cp == 0.0
 
@@ -615,10 +623,13 @@ class SpendGovernor:
             fw_missing = [m_ for m_ in missing if is_fireworks_model_path(m_)]
             meta_missing = [m_ for m_ in missing if is_meta_model_id(m_)]
             direct_missing = [m_ for m_ in missing if is_direct_compat_id(m_)]
+            codex_missing = [m_ for m_ in missing
+                             if is_codex_subscription_id(m_)]
             or_missing = [m_ for m_ in missing
                           if not is_fireworks_model_path(m_)
                           and not is_meta_model_id(m_)
-                          and not is_direct_compat_id(m_)]
+                          and not is_direct_compat_id(m_)
+                          and not is_codex_subscription_id(m_)]
             if fw_missing:
                 from .endpoint_pricing import load_fireworks_endpoints
                 fw_pack = load_fireworks_endpoints()
@@ -659,6 +670,19 @@ class SpendGovernor:
                 for mid in direct_missing:
                     offer = _direct_offer(mid)
                     self._pricing_cache[mid] = (offer.prompt, offer.completion)
+            if codex_missing:
+                # Codex subscription ids are priced locally, never from
+                # the OpenRouter catalog (they are not OpenRouter ids).
+                # The (0.0, 0.0) is a marginal-cost statement -- the call
+                # draws the operator's subscription quota, not a metered
+                # balance -- NOT a free-tier price: free admission works
+                # from committed $0 offers and catalogs, which never list
+                # these ids, and usage records carry
+                # cost_basis="subscription_quota". An uncommitted wire id
+                # raises here, fail closed.
+                from .codex_subscription import subscription_price
+                for mid in codex_missing:
+                    self._pricing_cache[mid] = subscription_price(mid)
             if or_missing:
                 models = self.fetch_models(refresh=True)
                 by_id = {m_["id"]: m_ for m_ in (models or [])}
