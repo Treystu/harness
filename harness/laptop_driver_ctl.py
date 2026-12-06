@@ -634,6 +634,65 @@ def _runtime_home_module(driver_root: str):
     return module
 
 
+#: The last Step 5 tree-hash comparison this tick made, kept for the launch
+#: record: run_tick reads it after pinned_runtime_root resolves, so the
+#: comparison (pin, expected, computed) lands in status.json on the proceed
+#: path and on the refusal alike.
+_LAST_TREE_HASH_CHECK: dict = {}
+
+
+def _record_tree_hash_check(check: dict | None, pin: dict | None = None) -> dict:
+    """Remember a Step 5 comparison (or its absence) for the launch record."""
+    global _LAST_TREE_HASH_CHECK
+    if check is None:
+        _LAST_TREE_HASH_CHECK = {
+            "state": "unchecked",
+            "pin": str((pin or {}).get("sha") or ""),
+            "expected": "", "computed": "", "defect": "",
+            "differing_files": [],
+            "detail": "the runtime-home producer predates the Step 5 tree-hash check",
+        }
+    else:
+        _LAST_TREE_HASH_CHECK = {
+            "state": "match" if check.get("ok") else "mismatch",
+            "pin": check.get("pin", ""),
+            "expected": check.get("expected", ""),
+            "computed": check.get("computed", ""),
+            "defect": check.get("defect", ""),
+            "differing_files": check.get("differing_files", []),
+            "detail": check.get("detail", ""),
+        }
+    return _LAST_TREE_HASH_CHECK
+
+
+def _tree_hash_gate(module, home, pin) -> dict:
+    """The Step 5 gate for ``home``: the recorded comparison, match or not.
+
+    A producer module that predates Step 5 carries no ``verify_tree_hash``;
+    the gate then records "unchecked" and the launch proceeds exactly as it
+    did before - named on the record, never silently assumed.
+    """
+    check_fn = getattr(module, "verify_tree_hash", None)
+    if check_fn is None:
+        return _record_tree_hash_check(None, pin)
+    return _record_tree_hash_check(check_fn(home, pin), pin)
+
+
+def _tree_hash_fields() -> dict:
+    """The Step 5 comparison as launch-record (status.json) fields."""
+    check = _LAST_TREE_HASH_CHECK
+    fields = {
+        "tree_hash_state": check.get("state", "unchecked"),
+        "tree_hash_pin": check.get("pin", ""),
+        "tree_hash_expected": check.get("expected", ""),
+        "tree_hash_computed": check.get("computed", ""),
+    }
+    if check.get("defect"):
+        fields["tree_hash_defect"] = check["defect"]
+        fields["tree_hash_differing_files"] = check.get("differing_files", [])
+    return fields
+
+
 def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     """``(root, state, detail, sha)`` for the tree this tick executes (G4).
 
@@ -642,6 +701,7 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     refusals of 2026-11-27 were exactly that input. A home that already carries
     a verified pin at this HEAD is reused instead of rebuilt.
     """
+    _record_tree_hash_check(None)
     raw_home = os.environ.get("HARNESS_DRIVER_RUNTIME_HOME", "").strip()
     home_root = Path(raw_home) if raw_home else (WATCH_DIR / "runtime")
     sha = _git_head(driver_root)
@@ -664,6 +724,11 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
         held = _held_home(module)
         if held is not None:
             covered, pin_sha = held
+            gate = _tree_hash_gate(module, covered, module.read_pin(covered))
+            if gate["state"] == "mismatch":
+                return (driver_root, "unpublished",
+                        f"{detail}; the held home fails the Step 5 tree-hash "
+                        f"check ({gate['detail']}); no verified home to hold", sha)
             return (str(covered), "held",
                     f"{detail}; holding the verified home {covered.name}",
                     pin_sha or sha)
@@ -672,10 +737,21 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     try:
         pin = module.read_pin(home)
         if pin and module.verify(home, pin)[0]:
+            gate = _tree_hash_gate(module, home, pin)
+            if gate["state"] == "mismatch":
+                # Step 5: the installed driver_core tree disagrees with the
+                # pin it claims. Refuse by name - never re-copy here; repair
+                # is a separate install act and the launch is retried.
+                return (driver_root, "tree-hash-mismatch",
+                        f"install_tree_hash_mismatch: {gate['detail']}", sha)
             if registry_arg is not None:
                 pin = module.refresh_registry(home, registry_arg)
             return str(home), "pinned", "", str(pin.get("sha") or sha)
         pin = module.install(Path(driver_root), home, sha=sha, registry=registry_arg)
+        gate = _tree_hash_gate(module, home, pin)
+        if gate["state"] == "mismatch":
+            return (driver_root, "tree-hash-mismatch",
+                    f"install_tree_hash_mismatch: {gate['detail']}", sha)
     except Exception as exc:
         return driver_root, "unavailable", f"{type(exc).__name__}: {exc}", sha
     return str(home), "pinned", "", str(pin.get("sha") or sha)
@@ -982,6 +1058,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                     "head_sha": head_sha,
                     "runtime_state": runtime_state,
                     "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
                     "pid": os.getpid(),
                     "last_run": now,
                     "exit_code": 4,
@@ -992,6 +1069,36 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 if echo:
                     print(err, file=sys.stderr)
                 return 4
+            if runtime_state == "tree-hash-mismatch":
+                # Step 5: the installed driver_core tree does not match the
+                # pin it claims (install_tree_hash_mismatch). Refuse by name
+                # before anything executes; the comparison is on the launch
+                # record. No re-copy happens here - repair is a separate
+                # install act, and the launch is then retried.
+                err = runtime_detail or "install_tree_hash_mismatch"
+                failures = int(prior.get("consecutive_failures") or 0) + 1
+                alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(
+                    control, 6, err, failures)
+                _append_log(f"[{now}] ERROR {err}")
+                _write_status({
+                    "state": "error",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": 6,
+                    "last_error": err,
+                    "consecutive_failures": failures,
+                    "alerted_failure": alerted,
+                })
+                if echo:
+                    print(err, file=sys.stderr)
+                return 6
             if runtime_state == "held":
                 _append_log(f"[{now}] pin-held {head_sha[:12]}: {runtime_detail}")
             # R10: the pin is not deployed until the scheduler runs it. Measured
@@ -1021,6 +1128,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                     "runtime_home": execute_root,
                     "runtime_state": runtime_state,
                     "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
                     "shim_state": shim.get("state", ""),
                     "shim_sha": shim.get("found_sha", ""),
                     "shim_expected_sha": shim.get("expected_sha", ""),
@@ -1081,6 +1189,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                     "runtime_home": execute_root,
                     "runtime_state": runtime_state,
                     "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
                     "shim_state": shim.get("state", ""),
                     "shim_sha": shim.get("found_sha", ""),
                     "shim_expected_sha": shim.get("expected_sha", ""),
@@ -1168,6 +1277,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "runtime_home": execute_root,
                 "runtime_state": runtime_state,
                 "runtime_detail": runtime_detail,
+                **_tree_hash_fields(),
                 "shim_state": shim.get("state", ""),
                 "shim_sha": shim.get("found_sha", ""),
                 "shim_expected_sha": shim.get("expected_sha", ""),

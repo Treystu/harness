@@ -1188,9 +1188,38 @@ def resolve_pinned_home(driver_root, current=None):
         pin = driver_runtime_home.read_pin(home)
         if not pin or not driver_runtime_home.verify(home, pin)[0]:
             return None
+        # Step 5: the manifest verify alone cannot see a pin record whose
+        # per-file entries were regenerated over different bytes - the
+        # shadow-copy shape. The folded tree hash is the record's second
+        # statement of the same truth; a disagreement refuses the adoption
+        # by name, on the pin-refresh surface, and nothing is re-copied.
+        check = driver_runtime_home.verify_tree_hash(home, pin)
+        if not check["ok"]:
+            _record_tree_hash_refused(sha, check)
+            return None
     except (OSError, RuntimeError, ValueError):
         return None
     return home
+
+
+def _record_tree_hash_refused(sha, check):
+    """Leave a Step 5 tree-hash refusal on the pin-refresh surface.
+
+    The record names the pin, both hashes and the first differing files -
+    the comparison the launch refused on, never a silent non-adoption.
+    """
+    differing = ", ".join(check.get("differing_files") or []) or "none isolated"
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"refused {sha[:12]}: install_tree_hash_mismatch "
+            f"expected={check.get('expected', '')} "
+            f"computed={check.get('computed', '')} "
+            f"differing: {differing} ({check.get('detail', '')})" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
 
 
 def deploy_frozen(store=None, *, exclude=""):

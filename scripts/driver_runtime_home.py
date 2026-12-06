@@ -16,7 +16,8 @@ Layout of a home::
 
     <home>/scripts/...            tracked code at the pinned commit
     <home>/driver_core/...        tracked code at the pinned commit
-    <home>/.runtime-pin.json      {"sha": ..., "manifest": {rel: sha256, ...}}
+    <home>/.runtime-pin.json      {"sha": ..., "manifest": {rel: sha256, ...},
+                                   "driver_core_tree_hash": <folded hash>}
 
 ``install`` reads the source through ``git archive``, so only committed bytes
 are ever copied; an uncommitted edit in the source cannot leak into a home.
@@ -44,6 +45,35 @@ PIN_NAME = ".runtime-pin.json"
 #: Registry snapshot layout inside the home, mirroring the ledger.
 REGISTRY_DIR = "registry"
 PROMPTS_DIR = "standing-prompts"
+
+
+def _tree_hash_tool():
+    """The Step 5 tree-hash tool (``scripts/driver_core_tree_hash.py``).
+
+    Loaded lazily and by sibling path when needed: this module is itself
+    loaded by file path from a driver checkout (the ctl's producer load),
+    where a package import is not available, and the tool always sits
+    beside it in ``scripts/`` - in the checkout and in every runtime home,
+    which copies ``scripts/`` whole.
+    """
+    try:
+        from . import driver_core_tree_hash
+        return driver_core_tree_hash
+    except Exception:
+        pass
+    try:
+        from scripts import driver_core_tree_hash
+        return driver_core_tree_hash
+    except Exception:
+        pass
+    import importlib.util
+    path = Path(__file__).with_name("driver_core_tree_hash.py")
+    spec = importlib.util.spec_from_file_location("driver_core_tree_hash", str(path))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the tree-hash tool at {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _utc_now() -> str:
@@ -97,8 +127,13 @@ def write_pin(home: Path, sha: str, *, source: str = "") -> dict:
     code = manifest(home)
     if not any(rel.endswith("windows_freebuff_watch.py") for rel in code):
         raise RuntimeError(f"{home} does not carry scripts/windows_freebuff_watch.py")
+    tool = _tree_hash_tool()
     pin = {"sha": sha, "source": source, "installed_at": _utc_now(),
-           "paths": list(RUNTIME_PATHS), "manifest": code}
+           "paths": list(RUNTIME_PATHS), "manifest": code,
+           # Step 5: the folded driver_core tree hash, derived here from the
+           # very manifest this write records - one field, one home, and a
+           # value that is a pure function of the record's own per-file truth.
+           tool.PIN_FIELD: tool.fold(tool.manifest_subset(code))}
     (home / PIN_NAME).write_text(json.dumps(pin, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8")
     return pin
@@ -144,6 +179,63 @@ def verify(home: Path, pin: dict | None = None) -> tuple[bool, str]:
     if added:
         parts.append("not in the pin: " + ", ".join(added[:5]))
     return False, "; ".join(parts)
+
+
+def verify_tree_hash(home: Path, pin: dict | None = None) -> dict:
+    """The Step 5 launch comparison for the home at ``home``.
+
+    Returns the comparison record the launch writes either way::
+
+        {"pin": <pin sha>, "expected": <the pin record's folded hash>,
+         "computed": <the fold of the installed bytes>, "ok": bool,
+         "defect": "" or "install_tree_hash_mismatch",
+         "differing_files": [repo-relative paths, capped],
+         "detail": <the named reason>}
+
+    Three values must agree: the record's ``driver_core_tree_hash`` field,
+    the fold of the record's own manifest entries for ``driver_core/``,
+    and the fold of the bytes actually installed. Any disagreement is the
+    named defect - including a record that carries no field (a stale pin,
+    written before Step 5) and a record whose field disagrees with its own
+    manifest, so the record's two representations can never drift apart
+    silently. This is a read: it writes nothing, and a mismatch never
+    triggers a re-copy - repair is a separate, evidenced install act, and
+    the launch is then retried.
+    """
+    home = Path(home)
+    tool = _tree_hash_tool()
+    pin = pin if pin is not None else read_pin(home)
+    record = {"pin": "", "expected": "", "computed": "", "ok": False,
+              "defect": tool.DEFECT, "differing_files": [], "detail": ""}
+    if not pin:
+        record["detail"] = f"{home} carries no pin record"
+        return record
+    record["pin"] = str(pin.get("sha") or "")
+    expected = str(pin.get(tool.PIN_FIELD) or "")
+    record["expected"] = expected
+    actual = tool.file_hashes(home)
+    record["computed"] = tool.fold(actual)
+    if not expected:
+        record["detail"] = ("the pin record carries no "
+                            f"{tool.PIN_FIELD} (a stale pin; repair is a "
+                            "fresh install, then the launch is retried)")
+        return record
+    recorded = tool.manifest_subset(pin.get("manifest") or {})
+    if tool.fold(recorded) != expected:
+        record["differing_files"] = tool.differing_files(recorded, actual)
+        record["detail"] = (f"the pin record's {tool.PIN_FIELD} disagrees "
+                            "with its own manifest")
+        return record
+    if record["computed"] != expected:
+        record["differing_files"] = tool.differing_files(recorded, actual)
+        named = ", ".join(record["differing_files"]) or "none isolated"
+        record["detail"] = (f"the installed driver_core tree differs from "
+                            f"the pin (first differing: {named})")
+        return record
+    record["ok"] = True
+    record["defect"] = ""
+    record["detail"] = "the installed driver_core tree matches the pin's tree hash"
+    return record
 
 
 def install(source: Path, home: Path, *, sha: str | None = None,

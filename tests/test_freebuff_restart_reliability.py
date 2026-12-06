@@ -815,6 +815,14 @@ class PinRefreshTests(unittest.TestCase):
             watch.driver_runtime_home, "read_pin", return_value={"sha": sha}))
         stack.enter_context(patch.object(
             watch.driver_runtime_home, "verify", return_value=verified))
+        # Step 5: the adoption seam also runs the tree-hash gate; these
+        # tests mock the pin boundary, so the gate's answer is mocked too
+        # (the gate itself is pinned by tests/test_driver_core_tree_hash.py).
+        stack.enter_context(patch.object(
+            watch.driver_runtime_home, "verify_tree_hash",
+            return_value={"ok": True, "defect": "", "pin": sha,
+                          "expected": "e" * 64, "computed": "e" * 64,
+                          "differing_files": [], "detail": "matches the pin"}))
         return stack
 
     def test_a_newly_installed_home_is_adopted_without_a_restart(self):
