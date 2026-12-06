@@ -53,7 +53,7 @@ class FakeHand:
 
     def __init__(self, root, *, located=True, launch_detail=None,
                  screenshot_fail_at=None, type_ok=True, save_ok=True,
-                 close_ok=True, survives_close=False):
+                 close_ok=True, survives_close=False, focus_results=None):
         self.root = root
         self.calls = []
         self.located = located
@@ -63,8 +63,16 @@ class FakeHand:
         self.save_ok = save_ok
         self.close_ok = close_ok
         self.survives_close = survives_close
+        self.focus_results = (list(focus_results)
+                              if focus_results is not None else None)
         self._closed = False
         self._frames = 0
+
+    def focus_check(self):
+        self.calls.append(("focus_check",))
+        if self.focus_results:
+            return self.focus_results.pop(0)
+        return True, ""
 
     @property
     def input_calls(self):
@@ -197,8 +205,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(record["verdict"], gd.VERDICT_COMPLETED)
         self.assertEqual(record["schema"], gd.DISCHARGE_SCHEMA)
         self.assertEqual(record["kind"], "gui_task")
+        # The focus cure records its evidence check before each input
+        # step, so the step list carries a "focus" entry ahead of the
+        # type, save and close steps it guards.
         self.assertEqual([s["step"] for s in record["steps"]],
-                         ["launch", "locate", "type", "save", "close"])
+                         ["launch", "locate", "focus", "type", "focus",
+                          "save", "focus", "close"])
         self.assertTrue(all(s["ok"] for s in record["steps"]))
         self.assertEqual([s["checkpoint"] for s in record["screenshots"]],
                          list(gd.CHECKPOINTS))
