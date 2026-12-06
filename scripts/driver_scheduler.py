@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from driver_core import osal as driver_osal
 import subprocess
 from datetime import datetime, timezone
 
@@ -65,10 +66,9 @@ def text_of(path: Path) -> str:
 
 
 def write_text_atomic(path: Path, text: str) -> None:
+    """Write the scheduler record through the shared atomic writer (K7)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    driver_osal.atomic_write(str(path), text, backup=False)
 
 
 def template_value(source: str, name: str) -> str:
@@ -171,7 +171,7 @@ def record(kind: str, watch_dir: Path, payload: dict) -> str:
     path = watch_dir / f"tick-shim-{kind}-{stamp}-{os.getpid()}.json"
     try:
         write_text_atomic(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
-    except OSError:
+    except (OSError, driver_osal.OsalError):
         return ""
     return path.name
 
@@ -212,7 +212,7 @@ def ensure_shim(*, watch_dir: Path, driver_root: str, sha: str,
     if verdict["found_sha"] != verdict["expected_sha"]:
         try:
             write_text_atomic(shim_path, expected)
-        except OSError as exc:
+        except (OSError, driver_osal.OsalError) as exc:
             verdict.update(
                 state="failed",
                 detail=(f"installed shim {verdict['found_sha'][:12] or 'missing'} != pin "
@@ -226,7 +226,7 @@ def ensure_shim(*, watch_dir: Path, driver_root: str, sha: str,
     if launcher and not launcher_calls_shim(text_of(vbs_path), shim_path):
         try:
             write_text_atomic(vbs_path, launcher)
-        except OSError as exc:
+        except (OSError, driver_osal.OsalError) as exc:
             verdict.update(
                 state="failed",
                 detail=(f"the task's launcher does not call {shim_path.name} and could not be "

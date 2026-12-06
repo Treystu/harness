@@ -18,7 +18,7 @@ from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from driver_core import gui_dispatch, session_registry, store_dispatch
+from driver_core import gui_dispatch, osal as driver_osal, session_registry, store_dispatch
 from driver_core.audit import AuditLog
 from driver_core.activation import control_path
 
@@ -248,11 +248,11 @@ def _monitor_state_map(state, key):
 
 
 def _save_monitor_state(state):
+    """Write the monitor record through the shared atomic writer (K7)."""
     path = monitor_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    driver_osal.atomic_write(
+        str(path), json.dumps(state, sort_keys=True) + "\n", backup=False)
 
 
 def _gh_auth_token():
