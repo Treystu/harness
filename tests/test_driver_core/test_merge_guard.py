@@ -104,5 +104,89 @@ class MergeGuardTests(unittest.TestCase):
         self.assertNotIn("merged", ruling)
 
 
+class SpecT2ReplayTests(unittest.TestCase):
+    """The #958 replay, both legs (spec closing test T2).
+
+    The historical shape: a receipt issued for head e49c22a8 (authorization
+    comment 7359153253) while the PR's live head was 0afd9404, during an
+    owner stop. The guard must refuse on the receipt leg -- and, with the
+    stop in force, on the stop leg before it.
+    """
+
+    def _body(self):
+        return ("Gate authorization.\n\n"
+                + mg.receipt_block(pr_number=958, head="e49c22a8",
+                                   gate="proceed", verdict="proceed")
+                + "\n")
+
+    def test_receipt_leg_refuses_the_958_replay(self):
+        body = self._body()
+        ruling = mg.verify_merge(
+            pr_number=958, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: "0afd9404",
+            read_authorization_body=lambda: body)
+        self.assertEqual(ruling["verdict"], mg.VERDICT_HEAD_MOVED)
+        self.assertEqual(ruling["authorized_head"], "e49c22a8")
+        self.assertEqual(ruling["head"], "0afd9404")
+
+    def test_stop_leg_refuses_the_958_replay_first(self):
+        body = self._body()
+        ruling = mg.verify_merge(
+            pr_number=958, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: "0afd9404",
+            read_authorization_body=lambda: body,
+            read_stop_state=lambda: "owner-stop")
+        self.assertEqual(ruling["verdict"], mg.VERDICT_STOP_IN_FORCE)
+
+    def test_stop_leg_refuses_even_a_valid_receipt(self):
+        body = auth_body()
+        ruling = mg.verify_merge(
+            pr_number=PR, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: HEAD_A,
+            read_authorization_body=lambda: body,
+            read_stop_state=lambda: "owner-stop")
+        self.assertEqual(ruling["verdict"], mg.VERDICT_STOP_IN_FORCE)
+
+    def test_no_stop_and_open_pr_passes_both_legs(self):
+        body = auth_body()
+        ruling = mg.verify_merge(
+            pr_number=PR, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: HEAD_A,
+            read_authorization_body=lambda: body,
+            read_stop_state=lambda: "",
+            read_pr_state=lambda pr: "open")
+        self.assertEqual(ruling["verdict"], mg.VERDICT_AUTHORIZED)
+
+    def test_merged_or_closed_pr_refuses_on_the_state_leg(self):
+        body = auth_body()
+        for state in ("merged", "closed"):
+            ruling = mg.verify_merge(
+                pr_number=PR, expected_body_hash=mg.body_hash(body),
+                read_pr_head=lambda pr: HEAD_A,
+                read_authorization_body=lambda: body,
+                read_pr_state=lambda pr, s=state: s)
+            self.assertEqual(ruling["verdict"], mg.VERDICT_PR_NOT_OPEN)
+
+    def test_receipt_without_a_verdict_field_is_malformed(self):
+        body = ("Gate authorization.\n\nMERGE-RECEIPT\npr: 958\n"
+                "head: " + HEAD_A + "\nEND-MERGE-RECEIPT\n")
+        ruling = mg.verify_merge(
+            pr_number=958, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: HEAD_A,
+            read_authorization_body=lambda: body)
+        self.assertEqual(ruling["verdict"], mg.VERDICT_RECEIPT_MALFORMED)
+
+    def test_refusal_filing_names_the_tuple(self):
+        body = self._body()
+        ruling = mg.verify_merge(
+            pr_number=958, expected_body_hash=mg.body_hash(body),
+            read_pr_head=lambda pr: "0afd9404",
+            read_authorization_body=lambda: body)
+        text = mg.refusal_filing(ruling)
+        for fragment in ("958", "0afd9404", "e49c22a8",
+                         mg.VERDICT_HEAD_MOVED):
+            self.assertIn(fragment, text)
+
+
 if __name__ == "__main__":
     unittest.main()

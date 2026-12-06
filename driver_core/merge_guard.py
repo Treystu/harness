@@ -49,6 +49,8 @@ VERDICT_HEAD_MOVED = "merge_refused_head_moved"
 VERDICT_BODY_HASH_MISMATCH = "merge_refused_body_hash_mismatch"
 VERDICT_RECEIPT_MALFORMED = "merge_refused_receipt_malformed"
 VERDICT_UNREADABLE = "merge_refused_unreadable"
+VERDICT_STOP_IN_FORCE = "merge_refused_stop_in_force"
+VERDICT_PR_NOT_OPEN = "merge_refused_pr_not_open"
 
 _RECEIPT_BEGIN = "MERGE-RECEIPT"
 _RECEIPT_END = "END-MERGE-RECEIPT"
@@ -90,7 +92,8 @@ def _refusal(verdict: str, **detail) -> dict:
 
 
 def verify_merge(*, pr_number: int, expected_body_hash: str,
-                 read_pr_head, read_authorization_body) -> dict:
+                 read_pr_head, read_authorization_body,
+                 read_stop_state=None, read_pr_state=None) -> dict:
     """Re-read the head and the authorization at merge time; rule on them.
 
     ``read_pr_head(pr_number)`` returns the PR's current head SHA (or
@@ -98,7 +101,32 @@ def verify_merge(*, pr_number: int, expected_body_hash: str,
     returns the authorization comment's current body text. The merge is
     authorized only when the re-read body hashes to ``expected_body_hash``
     AND its receipt block names this PR and the PR's current head.
+
+    Two further legs run when their readers are injected (spec Part A, in
+    its order): the stop leg -- ``read_stop_state()`` returns a truthy
+    value when a stop is in force, and a stop in force refuses the merge
+    before anything else is read; and the PR-state leg --
+    ``read_pr_state(pr_number)`` returns the PR's state, and anything
+    other than ``"open"`` (already merged, closed) refuses.
     """
+    if read_stop_state is not None:
+        try:
+            stop = read_stop_state()
+        except Exception as exc:  # the path refuses what it cannot read
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number,
+                            error=f"{type(exc).__name__}: {exc}")
+        if stop:
+            return _refusal(VERDICT_STOP_IN_FORCE, pr=pr_number,
+                            stop_state=stop)
+    if read_pr_state is not None:
+        try:
+            state = read_pr_state(pr_number)
+        except Exception as exc:
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number,
+                            error=f"{type(exc).__name__}: {exc}")
+        if state != "open":
+            return _refusal(VERDICT_PR_NOT_OPEN, pr=pr_number,
+                            pr_state=state)
     try:
         current_head = read_pr_head(pr_number)
     except Exception as exc:  # the path refuses what it cannot read
@@ -124,7 +152,8 @@ def verify_merge(*, pr_number: int, expected_body_hash: str,
     if receipt is None:
         return _refusal(VERDICT_NO_RECEIPT, pr=pr_number,
                         head=current_head)
-    if receipt.get("pr") != str(pr_number) or not receipt.get("head"):
+    if receipt.get("pr") != str(pr_number) or not receipt.get("head") \
+            or not receipt.get("verdict"):
         return _refusal(VERDICT_RECEIPT_MALFORMED, pr=pr_number,
                         head=current_head, receipt=receipt)
     if receipt["head"] != current_head:
@@ -136,7 +165,8 @@ def verify_merge(*, pr_number: int, expected_body_hash: str,
 
 
 def guarded_merge(*, pr_number: int, expected_body_hash: str,
-                  read_pr_head, read_authorization_body, merge) -> dict:
+                  read_pr_head, read_authorization_body, merge,
+                  read_stop_state=None, read_pr_state=None) -> dict:
     """Run the merge-path check; call ``merge`` only on the pass verdict.
 
     ``merge(pr_number, head)`` performs the actual merge (its return value
@@ -146,25 +176,46 @@ def guarded_merge(*, pr_number: int, expected_body_hash: str,
     ruling = verify_merge(pr_number=pr_number,
                           expected_body_hash=expected_body_hash,
                           read_pr_head=read_pr_head,
-                          read_authorization_body=read_authorization_body)
+                          read_authorization_body=read_authorization_body,
+                          read_stop_state=read_stop_state,
+                          read_pr_state=read_pr_state)
     if not ruling["authorized"]:
         return ruling
     outcome = merge(pr_number, ruling["head"])
     return {**ruling, "merged": True, "merge_result": outcome}
 
 
-def receipt_block(*, pr_number: int, head: str, gate: str = "") -> str:
+def receipt_block(*, pr_number: int, head: str, gate: str = "",
+                  verdict: str = "proceed") -> str:
     """Render the receipt block an authorization comment carries.
 
     The authorizing surface embeds this block in its comment; the body
     hash the merging lane presents is :func:`body_hash` over the whole
-    comment body including this block.
+    comment body including this block. The block carries the gate's
+    verdict explicitly; the receipt's comment id stays caller-presented
+    (the merging lane names the comment it read).
     """
-    lines = [_RECEIPT_BEGIN, f"pr: {pr_number}", f"head: {head}"]
+    lines = [_RECEIPT_BEGIN, f"pr: {pr_number}", f"head: {head}",
+             f"verdict: {verdict}"]
     if gate:
         lines.append(f"gate: {gate}")
     lines.append(_RECEIPT_END)
     return "\n".join(lines)
+
+
+def refusal_filing(ruling: dict) -> str:
+    """The refusal comment the merging caller files on the PR.
+
+    Filing a refusal is the caller's contract duty (the guard itself has
+    no network); this renders its text so every surface files the same
+    shape, naming {pr, live_head, receipt_head or "none", failing_leg}.
+    """
+    receipt_head = ruling.get("authorized_head") or "none"
+    live_head = ruling.get("head") or "unread"
+    return (f"MERGE REFUSED at the merge path: pr {ruling.get('pr')}, "
+            f"live_head {live_head}, receipt_head {receipt_head}, "
+            f"failing_leg {ruling.get('verdict')}. "
+            f"The merge call was not made.")
 
 
 def canonical_json(obj) -> str:
