@@ -795,8 +795,11 @@ class SpendGovernor:
             reason = (
                 f"zero-spend preset refuses preflight: worst-case "
                 f"estimate ${total:.6f} is not $0")
-            self._record_refusal(site="preflight", reason=reason,
-                                 requested=total)
+            # Recorded under the spend lock, like every other refusal
+            # in this class: the trace row is governor state.
+            with self._spend_lock:
+                self._record_refusal(site="preflight", reason=reason,
+                                     requested=total)
             raise HarnessError(reason)
         with self._spend_lock:
             ceiling = self._phase_ceiling()

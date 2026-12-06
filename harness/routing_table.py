@@ -581,41 +581,27 @@ OPENROUTER_BACKEND = "openrouter"
 def backend_for_model(model_id: str) -> str:
     """The provider a model id belongs to, by the id's own shape.
 
-    ``muse-`` ids are Meta's, ``groq/`` / ``cerebras/`` ids are their direct
-    backends', confirmed Fireworks paths are Fireworks', and everything else
-    is OpenRouter -- the same precedence ``resolve_route`` applies, exposed
-    as data so the table can report its coverage.
+    ``muse-`` ids are Meta's; every namespaced direct id (``groq/``,
+    ``cerebras/``, ``kilo/``, ``tokenrouter/``, ``nim/``, ``zai/``,
+    ``cloudflare/``, ``googleai/``) belongs to its direct backend --
+    that mapping is owned by :func:`harness.direct_compat.provider_for`
+    and delegated to here, never re-implemented; confirmed Fireworks
+    paths are Fireworks'; everything else is OpenRouter. The precedence
+    matches ``resolve_route``, exposed as data so the table can report
+    its coverage.
     """
-    from .config import (CEREBRAS_PROVIDER, CLOUDFLARE_PROVIDER,
-                         FIREWORKS_PROVIDER, GOOGLEAI_PROVIDER,
-                         GROQ_PROVIDER, KILO_PROVIDER, META_PROVIDER,
-                         NIM_PROVIDER, TOKENROUTER_PROVIDER, ZAI_PROVIDER,
-                         is_cerebras_model_id, is_cloudflare_model_id,
-                         is_fireworks_model_path, is_googleai_model_id,
-                         is_groq_model_id,
-                         is_kilo_model_id, is_meta_model_id,
-                         is_nim_model_id, is_tokenrouter_model_id,
-                         is_zai_model_id)
+    from .config import (FIREWORKS_PROVIDER, META_PROVIDER,
+                         is_fireworks_model_path, is_meta_model_id)
+    from .direct_compat import provider_for as _direct_provider_for
+    from .errors import HarnessError
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("a model id is required to resolve a backend")
     if is_meta_model_id(model_id):
         return META_PROVIDER
-    if is_groq_model_id(model_id):
-        return GROQ_PROVIDER
-    if is_cerebras_model_id(model_id):
-        return CEREBRAS_PROVIDER
-    if is_kilo_model_id(model_id):
-        return KILO_PROVIDER
-    if is_tokenrouter_model_id(model_id):
-        return TOKENROUTER_PROVIDER
-    if is_nim_model_id(model_id):
-        return NIM_PROVIDER
-    if is_zai_model_id(model_id):
-        return ZAI_PROVIDER
-    if is_cloudflare_model_id(model_id):
-        return CLOUDFLARE_PROVIDER
-    if is_googleai_model_id(model_id):
-        return GOOGLEAI_PROVIDER
+    try:
+        return _direct_provider_for(model_id)
+    except HarnessError:
+        pass  # not a direct-backend id: fall through to Fireworks/OR
     if is_fireworks_model_path(model_id):
         return FIREWORKS_PROVIDER
     return OPENROUTER_BACKEND

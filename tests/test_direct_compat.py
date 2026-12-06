@@ -18,8 +18,13 @@ from unittest import mock
 from harness import config
 from harness.chat import (chat, chat_for_route, chat_routed,
                             governed_completion)
-from harness.direct_compat import (base_url_for, chat_url_for,
-                                   provider_for, resolve_offer,
+from harness.direct_compat import (CEREBRAS_BASE_URL_ENV,
+                                   CLOUDFLARE_BASE_URL_ENV,
+                                   GOOGLEAI_BASE_URL_ENV, GROQ_BASE_URL_ENV,
+                                   KILO_BASE_URL_ENV, NIM_BASE_URL_ENV,
+                                   TOKENROUTER_BASE_URL_ENV,
+                                   ZAI_BASE_URL_ENV, base_url_for,
+                                   chat_url_for, provider_for, resolve_offer,
                                    wire_model)
 from harness.config import (CEREBRAS_PROVIDER, CLOUDFLARE_PROVIDER,
                             DEFAULT_CEREBRAS_POOL, DEFAULT_CLOUDFLARE_POOL,
@@ -159,7 +164,31 @@ class _IsolatedHome(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
 
-class NamespaceTests(unittest.TestCase):
+class _DefaultUrlTests(unittest.TestCase):
+    """Isolate default-URL assertions from HARNESS_*_BASE_URL overrides.
+
+    base_url_for honors an env override per backend, so a developer or
+    CI environment carrying one flips the namespace classes' default-URL
+    assertions. Tests here run with every override cleared; the
+    override-honored cases patch theirs back explicitly.
+    """
+
+    _BASE_URL_ENV = (GROQ_BASE_URL_ENV, CEREBRAS_BASE_URL_ENV,
+                     KILO_BASE_URL_ENV, TOKENROUTER_BASE_URL_ENV,
+                     NIM_BASE_URL_ENV, ZAI_BASE_URL_ENV,
+                     CLOUDFLARE_BASE_URL_ENV, GOOGLEAI_BASE_URL_ENV)
+
+    def setUp(self):
+        self._saved_env = dict(os.environ)
+        for name in self._BASE_URL_ENV:
+            os.environ.pop(name, None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._saved_env)
+
+
+class NamespaceTests(_DefaultUrlTests):
     def test_prefix_predicates(self):
         self.assertTrue(is_groq_model_id(GROQ_ID))
         self.assertTrue(is_cerebras_model_id(CEREBRAS_ID))
@@ -541,7 +570,7 @@ class NoNetworkTests(unittest.TestCase):
             laptop_local_pool(groq_key="g")
 
 
-class KiloNamespaceTests(unittest.TestCase):
+class KiloNamespaceTests(_DefaultUrlTests):
     def test_prefix_predicates(self):
         self.assertTrue(is_kilo_model_id(KILO_ID))
         self.assertTrue(is_direct_compat_id(KILO_ID))
@@ -671,7 +700,7 @@ class KiloDispatchTests(_IsolatedHome):
                 gov.fetch_pricing(["kilo/no-such-model"])
 
 
-class TokenRouterNamespaceTests(unittest.TestCase):
+class TokenRouterNamespaceTests(_DefaultUrlTests):
     def test_prefix_predicates(self):
         self.assertTrue(is_tokenrouter_model_id(TR_ID))
         self.assertTrue(is_direct_compat_id(TR_ID))
@@ -815,7 +844,7 @@ class TokenRouterDispatchTests(_IsolatedHome):
             self.assertNotIn(mid, pool)
 
 
-class NimZaiNamespaceTests(unittest.TestCase):
+class NimZaiNamespaceTests(_DefaultUrlTests):
     """NVIDIA NIM + Z.ai: the two endpoint/model-priced $0 backends
     added by the 2026-12-04 free census refresh."""
 
@@ -958,7 +987,7 @@ GAI_URL = ("https://generativelanguage.googleapis.com"
            "/v1beta/openai/chat/completions")
 
 
-class CloudflareGoogleNamespaceTests(unittest.TestCase):
+class CloudflareGoogleNamespaceTests(_DefaultUrlTests):
     """Workers AI (Tier 2f) + Google AI Studio (Tier 2g), 2026-12-04."""
 
     def test_prefix_predicates(self):

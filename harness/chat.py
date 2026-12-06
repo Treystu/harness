@@ -35,14 +35,7 @@ from .config import (
     assert_stealth_gate,
     is_direct_compat_id,
     is_fireworks_model_path,
-    is_groq_model_id,
-    is_cloudflare_model_id,
-    is_googleai_model_id,
-    is_kilo_model_id,
     is_meta_model_id,
-    is_nim_model_id,
-    is_tokenrouter_model_id,
-    is_zai_model_id,
     resolve_cerebras_key,
     resolve_cloudflare_key,
     resolve_fireworks_key,
@@ -472,6 +465,90 @@ def _kilo_dispatch_key(key):
     return "" if key == KILO_NO_KEY_SENTINEL else key
 
 
+#: The direct-backend key surface, one row per provider: the config
+#: resolver, the Settings attribute that feeds it, and the refusal text
+#: when no key exists anywhere. chat(), chat_for_route() and
+#: chat_routed() all draw from this table -- the eight-provider surface
+#: exists exactly once, so a new backend is one row, not three chains.
+_DIRECT_KEY_SURFACE = {
+    GROQ_PROVIDER: (
+        resolve_groq_key, "groq_key",
+        "Groq key missing: set ~/.config/scmorc/groq.env, "
+        "$HARNESS_CONFIG_DIR/groq.env (default: "
+        "~/.config/harness/groq.env), GROQ_API_KEY, or "
+        "HARNESS_GROQ_KEY"),
+    CEREBRAS_PROVIDER: (
+        resolve_cerebras_key, "cerebras_key",
+        "Cerebras key missing: set ~/.config/scmorc/cerebras.env, "
+        "$HARNESS_CONFIG_DIR/cerebras.env (default: "
+        "~/.config/harness/cerebras.env), CEREBRAS_API_KEY, or "
+        "HARNESS_CEREBRAS_KEY"),
+    KILO_PROVIDER: (
+        resolve_kilo_key, "kilo_key",
+        "Kilo key missing: set ~/.config/scmorc/kilo.env, "
+        "$HARNESS_CONFIG_DIR/kilo.env (default: "
+        "~/.config/harness/kilo.env), KILO_API_KEY, or "
+        "HARNESS_KILO_KEY"),
+    TOKENROUTER_PROVIDER: (
+        resolve_tokenrouter_key, "tokenrouter_key",
+        "TokenRouter key missing: set "
+        "~/.config/scmorc/tokenrouter.env, "
+        "$HARNESS_CONFIG_DIR/tokenrouter.env (default: "
+        "~/.config/harness/tokenrouter.env), "
+        "TOKENROUTER_API_KEY, or HARNESS_TOKENROUTER_KEY"),
+    NIM_PROVIDER: (
+        resolve_nim_key, "nim_key",
+        "NVIDIA NIM key missing: set "
+        "~/.config/scmorc/nvidia.env, "
+        "$HARNESS_CONFIG_DIR/nvidia.env (default: "
+        "~/.config/harness/nvidia.env), "
+        "NVIDIA_API_KEY, or HARNESS_NVIDIA_KEY"),
+    ZAI_PROVIDER: (
+        resolve_zai_key, "zai_key",
+        "Z.ai key missing: set ~/.config/scmorc/zai.env, "
+        "$HARNESS_CONFIG_DIR/zai.env (default: "
+        "~/.config/harness/zai.env), "
+        "ZAI_API_KEY, or HARNESS_ZAI_KEY"),
+    CLOUDFLARE_PROVIDER: (
+        resolve_cloudflare_key, "cloudflare_key",
+        "Cloudflare key missing: set "
+        "~/.config/scmorc/cloudflare.env, "
+        "$HARNESS_CONFIG_DIR/cloudflare.env (default: "
+        "~/.config/harness/cloudflare.env), "
+        "CLOUDFLARE_API_TOKEN, or HARNESS_CLOUDFLARE_KEY"),
+    GOOGLEAI_PROVIDER: (
+        resolve_google_key, "google_key",
+        "Google AI key missing: set ~/.config/scmorc/google.env, "
+        "$HARNESS_CONFIG_DIR/google.env (default: "
+        "~/.config/harness/google.env), "
+        "GOOGLE_API_KEY, or HARNESS_GOOGLE_KEY"),
+}
+
+
+def _direct_key_for_provider(provider, explicit=None, settings=None):
+    """Resolve one direct backend's key without refusing.
+
+    Precedence: an explicit argument, then the Settings surface that
+    feeds that backend, then the configured key. None when unset.
+    """
+    resolver, attr, _msg = _DIRECT_KEY_SURFACE[provider]
+    key = explicit or getattr(settings, attr, None) or resolver()
+    return key
+
+
+def _require_direct_key(provider, explicit=None):
+    """Resolve one direct backend's key, refusing with its message.
+
+    Kilo's resolver returns the no-key sentinel rather than None, so
+    this branch's refusal is unreachable for Kilo in practice -- the
+    row is kept so the surface stays uniform.
+    """
+    key = explicit or _DIRECT_KEY_SURFACE[provider][0]()
+    if not key:
+        raise HarnessError(_DIRECT_KEY_SURFACE[provider][2])
+    return key
+
+
 def _may_lend_threaded_key(governor, api_key, backend_label="meta"):
     """Whether the lane-threaded api_key may serve a direct backend (#449).
 
@@ -495,7 +572,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
          max_price=None, provider_sort="price", meta_key=None,
          groq_key=None, cerebras_key=None, kilo_key=None,
          tokenrouter_key=None, nim_key=None, zai_key=None,
-         cloudflare_key=None, google_key=None):
+         cloudflare_key=None, google_key=None, cloudflare_account_id=None):
     """One chat completion with the spend governor's payload guards.
 
     Provider dispatch happens at the head: Fireworks model paths and
@@ -564,77 +641,25 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         # threaded api_key is the OpenRouter key (session.governor_for) and
         # must never be posted to a direct backend -- only an explicit key
         # for that backend or the configured key is used. No key at all
-        # refuses here rather than falling back to another provider.
-        if is_groq_model_id(model):
-            key = groq_key or resolve_groq_key()
-            missing_msg = (
-                "Groq key missing: set ~/.config/scmorc/groq.env, "
-                "$HARNESS_CONFIG_DIR/groq.env (default: "
-                "~/.config/harness/groq.env), GROQ_API_KEY, or "
-                "HARNESS_GROQ_KEY")
-        elif is_tokenrouter_model_id(model):
-            key = tokenrouter_key or resolve_tokenrouter_key()
-            missing_msg = (
-                "TokenRouter key missing: set ~/.config/scmorc/tokenrouter.env, "
-                "$HARNESS_CONFIG_DIR/tokenrouter.env (default: "
-                "~/.config/harness/tokenrouter.env), TOKENROUTER_API_KEY, or "
-                "HARNESS_TOKENROUTER_KEY")
-        elif is_nim_model_id(model):
-            key = nim_key or resolve_nim_key()
-            missing_msg = (
-                "NVIDIA NIM key missing: set ~/.config/scmorc/nvidia.env, "
-                "$HARNESS_CONFIG_DIR/nvidia.env (default: "
-                "~/.config/harness/nvidia.env), NVIDIA_API_KEY, or "
-                "HARNESS_NVIDIA_KEY")
-        elif is_zai_model_id(model):
-            key = zai_key or resolve_zai_key()
-            missing_msg = (
-                "Z.ai key missing: set ~/.config/scmorc/zai.env, "
-                "$HARNESS_CONFIG_DIR/zai.env (default: "
-                "~/.config/harness/zai.env), ZAI_API_KEY, or "
-                "HARNESS_ZAI_KEY")
-        elif is_cloudflare_model_id(model):
-            key = cloudflare_key or resolve_cloudflare_key()
-            missing_msg = (
-                "Cloudflare key missing: set "
-                "~/.config/scmorc/cloudflare.env, "
-                "$HARNESS_CONFIG_DIR/cloudflare.env (default: "
-                "~/.config/harness/cloudflare.env), "
-                "CLOUDFLARE_API_TOKEN, or HARNESS_CLOUDFLARE_KEY")
-        elif is_googleai_model_id(model):
-            key = google_key or resolve_google_key()
-            missing_msg = (
-                "Google AI key missing: set ~/.config/scmorc/google.env, "
-                "$HARNESS_CONFIG_DIR/google.env (default: "
-                "~/.config/harness/google.env), GOOGLE_API_KEY, or "
-                "HARNESS_GOOGLE_KEY")
-        elif is_kilo_model_id(model):
-            # Kilo is keyless: resolve_kilo_key returns the no-key
-            # sentinel when nothing is configured, so this branch's
-            # missing-key refusal is unreachable in practice -- it is kept
-            # so the direct branch's shape stays uniform. The sentinel is
-            # translated to an empty posted key below, after the
-            # missing-key check (Kilo rejects bogus bearer tokens; see
-            # _kilo_dispatch_key).
-            key = kilo_key or resolve_kilo_key()
-            missing_msg = (
-                "Kilo key missing: set ~/.config/scmorc/kilo.env, "
-                "$HARNESS_CONFIG_DIR/kilo.env (default: "
-                "~/.config/harness/kilo.env), KILO_API_KEY, or "
-                "HARNESS_KILO_KEY")
-        else:
-            key = cerebras_key or resolve_cerebras_key()
-            missing_msg = (
-                "Cerebras key missing: set ~/.config/scmorc/cerebras.env, "
-                "$HARNESS_CONFIG_DIR/cerebras.env (default: "
-                "~/.config/harness/cerebras.env), CEREBRAS_API_KEY, or "
-                "HARNESS_CEREBRAS_KEY")
-        if not key:
-            raise HarnessError(missing_msg)
-        if is_kilo_model_id(model):
+        # refuses here rather than falling back to another provider. The
+        # per-provider surface (resolver + refusal text) is the one table,
+        # _DIRECT_KEY_SURFACE; Kilo's sentinel is translated to an empty
+        # posted key after resolution (see _kilo_dispatch_key).
+        from .direct_compat import provider_for as _provider_for
+        provider = _provider_for(model)
+        explicit = {
+            GROQ_PROVIDER: groq_key, CEREBRAS_PROVIDER: cerebras_key,
+            KILO_PROVIDER: kilo_key, TOKENROUTER_PROVIDER: tokenrouter_key,
+            NIM_PROVIDER: nim_key, ZAI_PROVIDER: zai_key,
+            CLOUDFLARE_PROVIDER: cloudflare_key,
+            GOOGLEAI_PROVIDER: google_key,
+        }
+        key = _require_direct_key(provider, explicit[provider])
+        if provider == KILO_PROVIDER:
             key = _kilo_dispatch_key(key)
         return _chat_direct(transport, key, model, messages, max_tokens,
-                            governor=governor)
+                            governor=governor,
+                            account_id=cloudflare_account_id)
     canonical_model = strip_variant_suffix(model)
     if governor:
         governor.check_byok(canonical_model)
@@ -1151,13 +1176,15 @@ def _ensure_direct_accounted(offer, usage):
 
 
 def _chat_direct(transport, api_key, model, messages, max_tokens,
-                 governor=None):
+                 governor=None, account_id=None):
     """One generic OpenAI-compatible chat completion (W0.5 #510).
 
     The payload is the plain OpenAI shape -- ``model`` (the provider-native
     wire id), ``messages``, ``max_tokens`` -- with no provider object, no
     floor, and no reasoning parameter. The worst case is checked against the
-    governor's remaining budget before anything is sent.
+    governor's remaining budget before anything is sent. ``account_id`` is
+    the Settings-carried Cloudflare account id, threaded to the URL builder
+    (only the Cloudflare backend consults it).
     """
     offer = resolve_direct_offer(model)
     payload = {"model": direct_wire_model(model), "messages": messages,
@@ -1174,8 +1201,9 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
                 f"direct backend spend ${worst:.6f} would exceed the "
                 f"remaining budget ${remaining:.6f} for "
                 f"'{model}'; refusing to send")
-    status, resp = transport.post(direct_chat_url_for(model), api_key,
-                                  payload)
+    status, resp = transport.post(
+        direct_chat_url_for(model, account_id=account_id), api_key,
+        payload)
     if governor is not None and status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
         if isinstance(usage, dict) and "cost" not in usage:
@@ -1285,7 +1313,8 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                    reasoning_effort="auto", reasoning_token_budget=0.4,
                    groq_key=None, cerebras_key=None, kilo_key=None,
                    tokenrouter_key=None, nim_key=None, zai_key=None,
-                   cloudflare_key=None, google_key=None):
+                   cloudflare_key=None, google_key=None,
+                   cloudflare_account_id=None):
     """Dispatch one call to the provider a Route names.
 
     OpenRouter routes go through the unchanged chat() path, including the
@@ -1310,88 +1339,23 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
         # W0.5 (#510): the key surface follows the backend the route names,
         # exactly as the Fireworks/Meta branches do. Without the
         # configured-key fallback a settings-less lane would refuse even
-        # when a key is installed.
-        if route.provider == GROQ_PROVIDER:
-            groq_key = groq_key or resolve_groq_key()
-            if not groq_key:
-                raise HarnessError(
-                    "Groq key missing: set ~/.config/scmorc/groq.env, "
-                    "$HARNESS_CONFIG_DIR/groq.env (default: "
-                    "~/.config/harness/groq.env), GROQ_API_KEY, or "
-                    "HARNESS_GROQ_KEY")
-            direct_key = groq_key
-        elif route.provider == TOKENROUTER_PROVIDER:
-            tokenrouter_key = tokenrouter_key or resolve_tokenrouter_key()
-            if not tokenrouter_key:
-                raise HarnessError(
-                    "TokenRouter key missing: set "
-                    "~/.config/scmorc/tokenrouter.env, "
-                    "$HARNESS_CONFIG_DIR/tokenrouter.env (default: "
-                    "~/.config/harness/tokenrouter.env), "
-                    "TOKENROUTER_API_KEY, or HARNESS_TOKENROUTER_KEY")
-            direct_key = tokenrouter_key
-        elif route.provider == KILO_PROVIDER:
-            # Keyless: resolve_kilo_key's sentinel means this never
-            # refuses in practice (see chat()'s direct branch); the
-            # sentinel is translated to an empty posted key.
-            kilo_key = kilo_key or resolve_kilo_key()
-            if not kilo_key:
-                raise HarnessError(
-                    "Kilo key missing: set ~/.config/scmorc/kilo.env, "
-                    "$HARNESS_CONFIG_DIR/kilo.env (default: "
-                    "~/.config/harness/kilo.env), KILO_API_KEY, or "
-                    "HARNESS_KILO_KEY")
-            direct_key = _kilo_dispatch_key(kilo_key)
-        elif route.provider == NIM_PROVIDER:
-            nim_key = nim_key or resolve_nim_key()
-            if not nim_key:
-                raise HarnessError(
-                    "NVIDIA NIM key missing: set "
-                    "~/.config/scmorc/nvidia.env, "
-                    "$HARNESS_CONFIG_DIR/nvidia.env (default: "
-                    "~/.config/harness/nvidia.env), "
-                    "NVIDIA_API_KEY, or HARNESS_NVIDIA_KEY")
-            direct_key = nim_key
-        elif route.provider == ZAI_PROVIDER:
-            zai_key = zai_key or resolve_zai_key()
-            if not zai_key:
-                raise HarnessError(
-                    "Z.ai key missing: set ~/.config/scmorc/zai.env, "
-                    "$HARNESS_CONFIG_DIR/zai.env (default: "
-                    "~/.config/harness/zai.env), "
-                    "ZAI_API_KEY, or HARNESS_ZAI_KEY")
-            direct_key = zai_key
-        elif route.provider == CLOUDFLARE_PROVIDER:
-            cloudflare_key = cloudflare_key or resolve_cloudflare_key()
-            if not cloudflare_key:
-                raise HarnessError(
-                    "Cloudflare key missing: set "
-                    "~/.config/scmorc/cloudflare.env, "
-                    "$HARNESS_CONFIG_DIR/cloudflare.env (default: "
-                    "~/.config/harness/cloudflare.env), "
-                    "CLOUDFLARE_API_TOKEN, or HARNESS_CLOUDFLARE_KEY")
-            direct_key = cloudflare_key
-        elif route.provider == GOOGLEAI_PROVIDER:
-            google_key = google_key or resolve_google_key()
-            if not google_key:
-                raise HarnessError(
-                    "Google AI key missing: set "
-                    "~/.config/scmorc/google.env, "
-                    "$HARNESS_CONFIG_DIR/google.env (default: "
-                    "~/.config/harness/google.env), "
-                    "GOOGLE_API_KEY, or HARNESS_GOOGLE_KEY")
-            direct_key = google_key
-        else:
-            cerebras_key = cerebras_key or resolve_cerebras_key()
-            if not cerebras_key:
-                raise HarnessError(
-                    "Cerebras key missing: set ~/.config/scmorc/cerebras.env, "
-                    "$HARNESS_CONFIG_DIR/cerebras.env (default: "
-                    "~/.config/harness/cerebras.env), CEREBRAS_API_KEY, or "
-                    "HARNESS_CEREBRAS_KEY")
-            direct_key = cerebras_key
+        # when a key is installed. The surface itself (resolver + refusal
+        # text) is the one table, _DIRECT_KEY_SURFACE; Kilo's sentinel is
+        # translated to an empty posted key (see _kilo_dispatch_key).
+        explicit = {
+            GROQ_PROVIDER: groq_key, CEREBRAS_PROVIDER: cerebras_key,
+            KILO_PROVIDER: kilo_key, TOKENROUTER_PROVIDER: tokenrouter_key,
+            NIM_PROVIDER: nim_key, ZAI_PROVIDER: zai_key,
+            CLOUDFLARE_PROVIDER: cloudflare_key,
+            GOOGLEAI_PROVIDER: google_key,
+        }
+        direct_key = _require_direct_key(route.provider,
+                                         explicit[route.provider])
+        if route.provider == KILO_PROVIDER:
+            direct_key = _kilo_dispatch_key(direct_key)
         return _chat_direct(transport, direct_key, route.wire_model,
-                            messages, max_tokens, governor)
+                            messages, max_tokens, governor,
+                            account_id=cloudflare_account_id)
     if route.provider == FIREWORKS_PROVIDER:
         if not fireworks_key:
             raise HarnessError(
@@ -1411,7 +1375,8 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
                 governor=None, *, settings=None, meta_key=None,
                 fireworks_key=None, groq_key=None, cerebras_key=None,
                 kilo_key=None, tokenrouter_key=None, nim_key=None,
-                zai_key=None, cloudflare_key=None, google_key=None):
+                zai_key=None, cloudflare_key=None, google_key=None,
+                cloudflare_account_id=None):
     """Resolve *model* to its backend and dispatch through that route.
 
     The single entry point for lanes that hold a model id -- panel seats, the
@@ -1459,30 +1424,28 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
                             GOOGLEAI_PROVIDER):
         # W0.5 (#510): same key-surface rule for the generic direct
         # backends -- the settings surface feeds the route's backend.
-        groq_key = (groq_key
-                    or getattr(settings, "groq_key", None)
-                    or resolve_groq_key())
-        cerebras_key = (cerebras_key
-                        or getattr(settings, "cerebras_key", None)
-                        or resolve_cerebras_key())
-        kilo_key = (kilo_key
-                    or getattr(settings, "kilo_key", None)
-                    or resolve_kilo_key())
-        tokenrouter_key = (tokenrouter_key
-                           or getattr(settings, "tokenrouter_key", None)
-                           or resolve_tokenrouter_key())
-        nim_key = (nim_key
-                   or getattr(settings, "nim_key", None)
-                   or resolve_nim_key())
-        zai_key = (zai_key
-                   or getattr(settings, "zai_key", None)
-                   or resolve_zai_key())
-        cloudflare_key = (cloudflare_key
-                          or getattr(settings, "cloudflare_key", None)
-                          or resolve_cloudflare_key())
-        google_key = (google_key
-                      or getattr(settings, "google_key", None)
-                      or resolve_google_key())
+        # The resolution itself is the one table, _DIRECT_KEY_SURFACE.
+        explicit = {
+            GROQ_PROVIDER: groq_key, CEREBRAS_PROVIDER: cerebras_key,
+            KILO_PROVIDER: kilo_key, TOKENROUTER_PROVIDER: tokenrouter_key,
+            NIM_PROVIDER: nim_key, ZAI_PROVIDER: zai_key,
+            CLOUDFLARE_PROVIDER: cloudflare_key,
+            GOOGLEAI_PROVIDER: google_key,
+        }
+        resolved = {provider: _direct_key_for_provider(
+            provider, explicit[provider], settings=settings)
+            for provider in _DIRECT_KEY_SURFACE}
+        groq_key = resolved[GROQ_PROVIDER]
+        cerebras_key = resolved[CEREBRAS_PROVIDER]
+        kilo_key = resolved[KILO_PROVIDER]
+        tokenrouter_key = resolved[TOKENROUTER_PROVIDER]
+        nim_key = resolved[NIM_PROVIDER]
+        zai_key = resolved[ZAI_PROVIDER]
+        cloudflare_key = resolved[CLOUDFLARE_PROVIDER]
+        google_key = resolved[GOOGLEAI_PROVIDER]
+        cloudflare_account_id = (
+            cloudflare_account_id
+            or getattr(settings, "cloudflare_account_id", None))
     return chat_for_route(
         route, transport, api_key, fireworks_key, messages, max_tokens,
         governor=governor, meta_key=meta_key,
@@ -1491,7 +1454,8 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
         groq_key=groq_key, cerebras_key=cerebras_key, kilo_key=kilo_key,
         tokenrouter_key=tokenrouter_key, nim_key=nim_key,
         zai_key=zai_key, cloudflare_key=cloudflare_key,
-        google_key=google_key)
+        google_key=google_key,
+        cloudflare_account_id=cloudflare_account_id)
 
 
 def chat_ladder(settings) -> list:

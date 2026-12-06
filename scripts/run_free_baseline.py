@@ -21,10 +21,37 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from harness._http import HttpTransport  # noqa: E402
-from harness.chat import chat_routed, extract_content_and_cost  # noqa: E402
+from harness.chat import (REASONING_FALLBACK_PREFIX, chat_routed,  # noqa: E402
+                          extract_content_and_cost)
 from harness.config import load_settings, resolve_api_key  # noqa: E402
+from harness.direct_compat import provider_for  # noqa: E402
+from harness.errors import HarnessError  # noqa: E402
 from harness.free_baseline import run_baseline  # noqa: E402
 from harness.spend import SpendGovernor  # noqa: E402
+
+
+#: Route labels that break the "<provider>-key" pattern, taken from the
+#: committed baseline records: Kilo's gateway is keyless, and the
+#: Cloudflare/Google lanes are recorded as connector routes.
+_ROUTE_LABELS = {
+    "kilo": "kilo-keyless",
+    "cloudflare": "cloudflare-connector",
+    "googleai": "googleai-connector",
+}
+
+
+def _route_label(model):
+    """The route a baselined model actually dispatched through.
+
+    Derived from the model's own backend (direct_compat.provider_for),
+    never assumed: a TokenRouter/NIM/Z.ai/Cloudflare/Google model is not
+    an "openrouter-key" call. Non-direct ids are OpenRouter's.
+    """
+    try:
+        provider = provider_for(model)
+    except HarnessError:
+        return "openrouter-key"
+    return _ROUTE_LABELS.get(provider, f"{provider}-key")
 
 
 def main():
@@ -45,6 +72,10 @@ def main():
     def complete(model, prompt, max_tokens):
         last_error = None
         for attempt in range(3):
+            # Per-attempt error state: an attempt's raw-log row and any
+            # raised message name THIS attempt's failure, never a stale
+            # error carried over from an earlier attempt.
+            last_error = None
             started = time.monotonic()
             try:
                 status, resp = chat_routed(
@@ -53,16 +84,40 @@ def main():
                     governor=governor, settings=settings)
             except Exception as exc:  # transport-level failure: retry
                 status, resp = None, {}
-                last_error = str(exc)
+                last_error = f"{type(exc).__name__}: {exc}"
             latency = round(time.monotonic() - started, 3)
             content = ""
             cost = None
+            billed = None
             if status == 200:
                 try:
                     content, _finish, cost, _byok = \
                         extract_content_and_cost(resp)
                 except Exception:
                     content = ""
+                if content and content.startswith(
+                        REASONING_FALLBACK_PREFIX):
+                    # Reasoning-only output is not an answer: the probe
+                    # checkers must never score a reasoning trace, and
+                    # the response counts as empty downstream.
+                    content = ""
+                if cost:
+                    # Book every nonzero reported charge with the
+                    # governor BEFORE any $0 claim is made on this run
+                    # (the record_actual/record_overrun pattern chat.py
+                    # uses), and stop: a billed "free" call is evidence
+                    # the run must surface, not absorb.
+                    try:
+                        governor.record_actual(cost, model)
+                    except HarnessError:
+                        governor.record_overrun(cost, model)
+                    billed = cost
+            elif status is not None:
+                try:
+                    body = json.dumps(resp)[:300]
+                except Exception:
+                    body = str(resp)[:300]
+                last_error = f"HTTP {status}: {body}"
             if raw:
                 raw.write(json.dumps({
                     "model": model, "attempt": attempt, "status": status,
@@ -71,6 +126,11 @@ def main():
                     "content_head": (content or "")[:200],
                 }) + "\n")
                 raw.flush()
+            if billed is not None:
+                raise RuntimeError(
+                    f"nonzero cost ${billed:.6f} reported for free "
+                    f"model {model}; booked with the governor, "
+                    f"stopping the run")
             if status == 200:
                 return content or ""
             if status in (429, 503) or status is None:
@@ -87,8 +147,7 @@ def main():
         record = run_baseline(complete, model, max_tokens=args.max_tokens)
         record["baselined_at"] = time.strftime(
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        record["route"] = ("kilo-keyless" if model.startswith("kilo/")
-                           else "openrouter-key")
+        record["route"] = _route_label(model)
         records[model] = record
         print(f"{model}: accuracy={record['accuracy']:.2f} "
               f"admitted={len(record['admitted_activities'])}/"

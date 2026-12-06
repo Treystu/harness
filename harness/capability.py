@@ -26,20 +26,24 @@ from dataclasses import dataclass, replace
 
 from .ledger_canary import evidence_rows
 from .config import (CAPABILITIES_PATH, CAPABILITIES_TTL,
-                     is_fireworks_model_path, is_meta_model_id)
+                     is_direct_compat_id, is_fireworks_model_path,
+                     is_meta_model_id)
 from .output import eprint
 
 
 def is_direct_provider_path(model_id):
     """True when the id names its own backend instead of an OpenRouter model.
 
-    A confirmed Fireworks path (``accounts/fireworks/models/...``) and a Muse
-    id route and price from their own provider surface, so the OpenRouter
-    ``/models`` catalog is not the authority on whether they exist. #492: this
-    predicate exists so the catalog-membership filter below cannot drop them
-    as "unknown".
+    A confirmed Fireworks path (``accounts/fireworks/models/...``), a Muse
+    id, and every namespaced direct-compat id (``groq/``, ``kilo/``,
+    ``tokenrouter/``, ...) route and price from their own provider surface,
+    so the OpenRouter ``/models`` catalog is not the authority on whether
+    they exist. #492: this predicate exists so the catalog-membership filter
+    below cannot drop them as "unknown" -- a Kilo rung absent from the
+    OpenRouter catalog was being dropped exactly that way.
     """
-    return is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+    return (is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+            or is_direct_compat_id(model_id))
 
 # ---- score weights (task-aware) ----------------------------------------------
 # Capability is blended from three declared signals. Structured JSON is the

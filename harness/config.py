@@ -2384,7 +2384,10 @@ def load_settings(overrides=None):
     use_stealth = model_preset == STEALTH_MODEL_PRESET
     use_free_opt = model_preset == FREE_MODEL_PRESET
     global _LOADED_MODEL_PRESET
-    _LOADED_MODEL_PRESET = model_preset
+    # _LOADED_MODEL_PRESET is recorded at the END of this function, once
+    # every validation below has passed: recording it here would let a
+    # refused load poison later settings-less dispatches with a preset
+    # that never validated.
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
     # a missing key only excludes that backend's ids from the laptop-local
@@ -2685,6 +2688,9 @@ def load_settings(overrides=None):
         _enforce_stealth_allowlist(settings)
     if use_free_opt:
         _enforce_free_allowlist(settings)
+    # The load has fully validated; only now does the resolved preset
+    # become the recorded one settings-less dispatches consult.
+    _LOADED_MODEL_PRESET = model_preset
     return settings
 
 

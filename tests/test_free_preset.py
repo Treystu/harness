@@ -6,11 +6,14 @@ stealth gate tests in test_direct_compat.py; the baseline tests drive
 harness.free_baseline with completers that answer from ground truth.
 """
 import os
+import shutil
+import tempfile
+import time
 import unittest
 from unittest import mock
 
-from harness import config
-from harness.chat import chat
+from harness import config, free_baseline
+from harness.chat import chat, chat_routed
 from harness.config import (FREE_CATALOG_ONLY, FREE_LADDER_RATIONALE,
                             FREE_OPTIMIZED_POOL,
                             FREE_TIER2_CLOUDFLARE_POOL,
@@ -18,8 +21,9 @@ from harness.config import (FREE_CATALOG_ONLY, FREE_LADDER_RATIONALE,
                             FREE_TIER2_TOKENROUTER_POOL, FREE_TIER2_ZAI_POOL,
                             free_ladder, free_qualifies, load_settings)
 from harness.errors import HarnessError
-from harness.free_baseline import (ACTIVITIES, ladder_admission,
-                                   run_baseline)
+from harness.free_baseline import (ACTIVITIES, GENERATED_CODE_TIMEOUT_S,
+                                   NO_CONTENT_PREFIX, _run_generated_code,
+                                   ladder_admission, run_baseline)
 
 KILO_ID = "kilo/stealth/glyph-cluster"
 MESSAGES = [{"role": "user", "content": "Reply with the single word: ok"}]
@@ -59,6 +63,14 @@ class _IsolatedHome(unittest.TestCase):
                      "GOOGLE_API_KEY", "HARNESS_GOOGLE_KEY",
                      "FIREWORKS_API_KEY", "META_API_KEY", "MUSE_API_KEY"):
             os.environ.pop(name, None)
+        # The key resolvers also read ~/.config/scmorc via expanduser,
+        # which the CONFIG_DIR patch below does not cover: point HOME
+        # (and USERPROFILE, its Windows counterpart) at an empty temp
+        # home so a developer machine's real key files cannot leak
+        # keyed rungs into these tests.
+        self._home = tempfile.mkdtemp(prefix="harness-test-home-")
+        os.environ["HOME"] = self._home
+        os.environ["USERPROFILE"] = self._home
         self._tmp = mock.patch.object(
             config, "CONFIG_DIR", "/nonexistent-free-preset-test")
         self._tmp.start()
@@ -67,6 +79,7 @@ class _IsolatedHome(unittest.TestCase):
         self._tmp.stop()
         os.environ.clear()
         os.environ.update(self._env)
+        shutil.rmtree(self._home, ignore_errors=True)
         config._LOADED_MODEL_PRESET = ""
 
 
@@ -309,9 +322,124 @@ class FreePresetTests(_IsolatedHome):
                 "model_preset": "free",
                 "apply_pool": "deepseek/deepseek-v4-flash"})
 
+    def test_scmorc_key_in_an_unisolated_home_would_leak(self):
+        # Control: pointed at a home carrying a scmorc key, the
+        # resolver finds it -- that is the leak the fixture exists to
+        # close, and the reason HOME is isolated in setUp.
+        fake_home = tempfile.mkdtemp(prefix="harness-fake-home-")
+        try:
+            scmorc = os.path.join(fake_home, ".config", "scmorc")
+            os.makedirs(scmorc)
+            key_path = os.path.join(scmorc, "tokenrouter.env")
+            with open(key_path, "w") as f:
+                f.write("TOKENROUTER_API_KEY=" "fixture-leak-key-123\n")
+            os.chmod(key_path, 0o600)
+            with mock.patch.dict(os.environ, {"HOME": fake_home}):
+                self.assertEqual(config.resolve_tokenrouter_key(),
+                                 "fixture-leak-key-123")
+        finally:
+            shutil.rmtree(fake_home, ignore_errors=True)
+        # Under the fixture's isolated HOME, the same load resolves no
+        # key and arms no keyed tier.
+        settings = load_settings(overrides={"model_preset": "free"})
+        self.assertFalse(settings.tokenrouter_key)
+        self.assertEqual(settings.apply_pool, FREE_OPTIMIZED_POOL)
+
+    def test_cloudflare_account_id_from_settings_threads_to_url(self):
+        # No CLOUDFLARE_ACCOUNT_ID in the environment (the fixture pops
+        # it) and no key files (isolated HOME): the account id can only
+        # arrive via Settings, threaded through chat_routed to the URL.
+        settings = load_settings(overrides={
+            "model_preset": "free", "cloudflare_key": "cf-key",
+            "cloudflare_account_id": "acct-from-settings"})
+        transport = RecordingTransport([(200, _resp(cost=0.0))])
+        status, _ = chat_routed(
+            transport, "or-key",
+            "cloudflare/@cf/meta/llama-3.1-8b-instruct",
+            MESSAGES, 64, settings=settings)
+        self.assertEqual(status, 200)
+        (url, key, _), = transport.calls
+        self.assertEqual(
+            url, "https://api.cloudflare.com/client/v4/accounts/"
+            "acct-from-settings/ai/v1/chat/completions")
+        self.assertEqual(key, "cf-key")
+
     def test_stealth_preset_still_stricter(self):
         settings = load_settings(overrides={"model_preset": "stealth"})
         self.assertEqual(settings.apply_pool, [KILO_ID])
+
+
+class LoadedPresetRecordTests(_IsolatedHome):
+    """_LOADED_MODEL_PRESET is recorded only by a load that succeeds."""
+
+    def test_refused_load_does_not_record_the_preset(self):
+        self.assertEqual(config._LOADED_MODEL_PRESET, "")
+        with self.assertRaisesRegex(HarnessError, "free preset"):
+            load_settings(overrides={
+                "model_preset": "free",
+                "apply_pool": "deepseek/deepseek-v4-flash"})
+        # The refused load must not poison later settings-less
+        # dispatches with a preset that never validated.
+        self.assertEqual(config._LOADED_MODEL_PRESET, "")
+        self.assertFalse(config.free_preset_active())
+
+    def test_successful_load_records_the_preset(self):
+        load_settings(overrides={"model_preset": "free"})
+        self.assertEqual(config._LOADED_MODEL_PRESET, "free")
+        self.assertTrue(config.free_preset_active())
+
+
+class ScriptRouteLabelTests(unittest.TestCase):
+    """The baseline runner derives each record's route from the backend.
+
+    The committed records carry 'groq-key', 'cloudflare-connector',
+    'googleai-connector', 'kilo-keyless'; a hardcoded 'openrouter-key'
+    for every non-Kilo model mislabels the new backends' records.
+    """
+
+    def test_route_labels_follow_the_backend(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "scripts", "run_free_baseline.py")
+        spec = importlib.util.spec_from_file_location(
+            "run_free_baseline", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        label = module._route_label
+        self.assertEqual(label("kilo/stealth/glyph-cluster"),
+                         "kilo-keyless")
+        self.assertEqual(label("groq/openai/gpt-oss-120b"), "groq-key")
+        self.assertEqual(
+            label("cloudflare/@cf/meta/llama-3.1-8b-instruct"),
+            "cloudflare-connector")
+        self.assertEqual(label("googleai/gemini-flash-lite-latest"),
+                         "googleai-connector")
+        self.assertEqual(
+            label("tokenrouter/deepseek/deepseek-v4.1-flash-1017-free"),
+            "tokenrouter-key")
+        self.assertEqual(label("google/gemma-4-31b-it:free"),
+                         "openrouter-key")
+
+
+class OrderedPoolDirectPathTests(unittest.TestCase):
+    """Catalog absence must not drop a direct-backend rung (#492 class)."""
+
+    def test_kilo_rung_survives_a_catalog_that_lacks_it(self):
+        from harness.capability import CapabilityProfile, ordered_pool
+
+        class _Governor:
+            def fetch_models(self):
+                return []
+
+        profiles = {"vendor/catalog-model": CapabilityProfile(
+            "vendor/catalog-model", context_length=131072,
+            supports_structured_json=True)}
+        ordered, _ = ordered_pool(
+            [KILO_ID, "vendor/catalog-model"], governor=_Governor(),
+            ledger=None, task="default", free_tier=True,
+            profiles=profiles)
+        self.assertIn("vendor/catalog-model", ordered)
+        self.assertIn(KILO_ID, ordered)
 
 
 class _ScriptedCompleter:
@@ -344,7 +472,7 @@ class BaselineTests(unittest.TestCase):
             ("Invoice INV-2091", '{"invoice": "INV-2091", '
              '"due": "2026-12-01", "amount": "1,204.50"}'),
             ("four lanes", "REFUTED"),
-            ("changed the public API", "REFUTED"),
+            ("shipped with a new parser", "SUPPORTED"),
             ("input 5?", "24"),
             ("input 'abc'?", "cba3"),
             ("clamp(x, lo, hi)", "```python\ndef clamp(x, lo, hi):\n"
@@ -388,6 +516,94 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(record["operational"]["errors"], len(ACTIVITIES))
         self.assertTrue(all(r["tier"] == 0
                             for r in record["activities"].values()))
+
+    def test_constant_refuted_cannot_earn_claims_tier2(self):
+        # The claim probes split REFUTED (core) / SUPPORTED (hard): a
+        # one-word model passes the core and fails the hard probe.
+        record = run_baseline(_ScriptedCompleter([], default="REFUTED"),
+                              "test/reflexive",
+                              activities=["claims_verification"])
+        result = record["activities"]["claims_verification"]
+        self.assertTrue(result["core"])
+        self.assertEqual(result["tier"], 1)
+
+    def test_constant_supported_fails_the_claims_core(self):
+        record = run_baseline(_ScriptedCompleter([], default="SUPPORTED"),
+                              "test/credulous",
+                              activities=["claims_verification"])
+        self.assertEqual(
+            record["activities"]["claims_verification"]["tier"], 0)
+
+    def test_reasoning_fallback_marker_counts_as_empty(self):
+        marker = (NO_CONTENT_PREFIX
+                  + "; showing reasoning trace instead.\n\ntrace")
+        record = run_baseline(_ScriptedCompleter([], default=marker),
+                              "test/marker")
+        self.assertEqual(record["operational"]["empty_responses"],
+                         len(ACTIVITIES))
+        self.assertTrue(all(r["tier"] == 0
+                            for r in record["activities"].values()))
+
+    def test_no_content_prefix_matches_the_chat_constant(self):
+        from harness.chat import REASONING_FALLBACK_PREFIX
+        self.assertEqual(NO_CONTENT_PREFIX, REASONING_FALLBACK_PREFIX)
+
+    def test_fidelity_forbidden_terms_match_whole_words(self):
+        # "guide" contains the forbidden term "gui" as a substring; the
+        # fidelity check must match whole words, so this summary passes.
+        table = [
+            ("tide tables", "It is a Python CLI that parses tide tables "
+             "from CSV files and prints a weekly chart."),
+            ("Rust daemon", "A Rust daemon guide: it copies changed "
+             "files to a USB drive when they change."),
+        ]
+        record = run_baseline(_ScriptedCompleter(table), "test/fidelity",
+                              activities=["repo_summary_fidelity"])
+        self.assertEqual(
+            record["activities"]["repo_summary_fidelity"]["tier"], 2)
+
+
+_CLAMP_CASES = [((5, 0, 10), 5), ((-1, 0, 10), 0), ((99, 0, 10), 10)]
+
+
+class GeneratedCodeProbeTests(unittest.TestCase):
+    """Generated code runs in a child interpreter, never in-process."""
+
+    def test_plain_and_helper_using_code_pass(self):
+        plain = ("```python\ndef clamp(x, lo, hi):\n"
+                 "    return max(lo, min(hi, x))\n```")
+        self.assertTrue(_run_generated_code(plain, "clamp", _CLAMP_CASES))
+        # A helper defined beside the target resolves (one namespace).
+        helper = ("```python\ndef _cap(v, hi):\n"
+                  "    return hi if v > hi else v\n"
+                  "def clamp(x, lo, hi):\n"
+                  "    return max(lo, _cap(x, hi))\n```")
+        self.assertTrue(_run_generated_code(helper, "clamp", _CLAMP_CASES))
+
+    def test_generated_code_cannot_touch_this_process(self):
+        hostile = (
+            "```python\ndef clamp(x, lo, hi):\n"
+            "    subs = ().__class__.__base__.__subclasses__()\n"
+            "    wc = [c for c in subs if c.__name__ == '_wrap_close'][0]\n"
+            "    sys = wc.__init__.__globals__['sys']\n"
+            "    sys.modules['harness.free_baseline']"
+            ".GENERATED_CODE_PWNED = True\n"
+            "    return x\n```")
+        try:
+            _run_generated_code(hostile, "clamp", _CLAMP_CASES)
+            self.assertFalse(
+                hasattr(free_baseline, "GENERATED_CODE_PWNED"))
+        finally:
+            if hasattr(free_baseline, "GENERATED_CODE_PWNED"):
+                delattr(free_baseline, "GENERATED_CODE_PWNED")
+
+    def test_nonterminating_code_fails_instead_of_hanging(self):
+        loop = ("```python\ndef clamp(x, lo, hi):\n"
+                "    while True:\n        pass\n```")
+        started = time.monotonic()
+        self.assertFalse(_run_generated_code(loop, "clamp", _CLAMP_CASES))
+        self.assertLess(time.monotonic() - started,
+                        GENERATED_CODE_TIMEOUT_S + 10)
 
 
 if __name__ == "__main__":

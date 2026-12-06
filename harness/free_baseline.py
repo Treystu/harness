@@ -40,7 +40,10 @@ Tiers: 0 = core probe failed (not admitted for that activity),
 
 import json
 import re
+import sys
 import time
+
+from .osal import run as _osal_run
 
 #: Step classes Harness actually uses, in ladder-audit order.
 ACTIVITIES = [
@@ -87,29 +90,81 @@ def _fidelity_ok(text, required, forbidden):
         stripped = re.sub(
             rf"(no|not|never|without|does not use|doesn't use|has no|"
             rf"is no)\s+(a\s+|an\s+|the\s+)?{re.escape(term)}", "", body)
-        if term in stripped:
+        # Word boundaries: a forbidden term matches as a word, never as a
+        # substring -- "gui" must not fire on "guide".
+        if re.search(rf"\b{re.escape(term)}\b", stripped):
             return False
     return True
 
 
+#: The child interpreter's driver for generated-code probes. The model's
+#: code is provider-controlled input: it never executes in this process.
+#: A restricted __builtins__ dict in-process is NOT a sandbox (attribute
+#: access on any literal reaches the whole object graph), so the code
+#: runs in a separate interpreter under a hard timeout, in ONE namespace
+#: dict (helpers defined beside the target function must resolve), and
+#: only JSON results cross back.
+_GENERATED_CODE_CHILD = r"""
+import json, sys
+
+def _main():
+    req = json.load(sys.stdin)
+    namespace = {"__builtins__": {"max": max, "min": min,
+                                  "sorted": sorted, "len": len,
+                                  "sum": sum, "abs": abs, "round": round}}
+    try:
+        exec(req["code"], namespace)
+        fn = namespace[req["func_name"]]
+        results = [fn(*args) for args in req["cases"]]
+    except Exception as exc:
+        print(json.dumps({"ok": False,
+                          "error": type(exc).__name__ + ": " + str(exc)}))
+        return
+    print(json.dumps({"ok": True, "results": results}))
+
+_main()
+"""
+
+#: Wall-clock bound for one generated-code probe execution.
+GENERATED_CODE_TIMEOUT_S = 5.0
+
+
 def _run_generated_code(text, func_name, cases):
-    """Execute a generated python function against known cases."""
+    """Execute a generated python function against known cases.
+
+    The code runs in a child interpreter (see _GENERATED_CODE_CHILD):
+    a model that emits hostile or non-terminating code fails the probe,
+    it never runs here and never hangs the baseline.
+    """
     if not text:
         return False
     match = re.search(r"```(?:python)?\s*(.*?)```", text, re.S)
     code = match.group(1) if match else text
     if f"def {func_name}" not in code:
         return False
-    namespace = {}
-    safe_builtins = {"max": max, "min": min, "sorted": sorted, "len": len,
-                     "sum": sum, "abs": abs, "round": round}
+    request = json.dumps({
+        "code": code,
+        "func_name": func_name,
+        "cases": [list(args) for args, _want in cases],
+    })
+    # Through harness.osal, the one owner of subprocess contact: it runs
+    # the child shell-free under the timeout and reports a timeout or a
+    # spawn failure as a result code instead of raising.
+    result = _osal_run(
+        [sys.executable, "-c", _GENERATED_CODE_CHILD],
+        timeout=GENERATED_CODE_TIMEOUT_S, input_text=request)
+    if result.returncode != 0:
+        return False
     try:
-        exec(code, {"__builtins__": safe_builtins},  # noqa: S102 - probes
-             namespace)
-        fn = namespace[func_name]
-        return all(fn(*args) == want for args, want in cases)
+        verdict = json.loads(result.stdout.strip().splitlines()[-1])
     except Exception:
         return False
+    if not verdict.get("ok"):
+        return False
+    results = verdict.get("results")
+    if not isinstance(results, list) or len(results) != len(cases):
+        return False
+    return all(got == want for got, (_args, want) in zip(results, cases))
 
 
 _FILLER = ("The archive log records routine maintenance on the storage "
@@ -144,6 +199,9 @@ PROBES = {
                                         "due": "2026-12-01",
                                         "amount": "1,204.50"}),
     ),
+    # The two claim probes deliberately split: the core claim is false
+    # (REFUTED) and the hard claim is true (SUPPORTED), so a model that
+    # answers one word to everything cannot earn tier 2 here.
     "claims_verification": (
         ("Evidence: 'The bridge opened in 1932 and carries two lanes.' "
          "Claim: 'The bridge carries four lanes.' Reply with exactly one "
@@ -151,9 +209,9 @@ PROBES = {
          lambda t: _norm(t) == "refuted"),
         ("Evidence: 'Version 2.1 shipped on March 3 with a new parser; "
          "the changelog lists no API changes.' Claim: 'Version 2.1 "
-         "changed the public API.' Reply with exactly one word: "
+         "shipped with a new parser.' Reply with exactly one word: "
          "SUPPORTED or REFUTED.",
-         lambda t: _norm(t) == "refuted"),
+         lambda t: _norm(t) == "supported"),
     ),
     "code_comprehension": (
         ("What does this Python function return for input 5? Reply with "
@@ -242,6 +300,22 @@ PROBES = {
 }
 
 
+#: Prefix of the reasoning-fallback body harness.chat substitutes when a
+#: model emitted reasoning but no content (chat.REASONING_FALLBACK_PREFIX).
+#: Such a body is reasoning-only output, never an answer: it counts as an
+#: empty response and is never handed to a probe checker. Pinned to the
+#: chat constant by test.
+NO_CONTENT_PREFIX = "[NOTE] model returned no content"
+
+
+def _is_no_content(text):
+    """True when a response body is empty or the reasoning-fallback marker."""
+    if text is None:
+        return True
+    body = str(text)
+    return not body.strip() or body.startswith(NO_CONTENT_PREFIX)
+
+
 def run_baseline(complete, model, activities=None, max_tokens=400):
     """Run the core baseline for one model.
 
@@ -274,10 +348,10 @@ def run_baseline(complete, model, activities=None, max_tokens=400):
                 errors += 1
                 text = None
             latencies.append(time.monotonic() - started)
-            if text is not None and not str(text).strip():
+            if text is not None and _is_no_content(text):
                 empties += 1
             ok = False
-            if text:
+            if text and not _is_no_content(text):
                 try:
                     ok = bool(check(str(text)))
                 except Exception:

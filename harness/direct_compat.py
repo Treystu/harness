@@ -1,8 +1,9 @@
-"""W0.5 (#510): generic OpenAI-compatible direct backends (Groq, Cerebras, Kilo, TokenRouter, NIM, Z.ai).
+"""W0.5 (#510): generic OpenAI-compatible direct backends (Groq, Cerebras, Kilo, TokenRouter, NIM, Z.ai, Cloudflare Workers AI, Google AI Studio).
 
 A model reaches a direct backend only when it is named by its Harness
 namespace id (``groq/<wire>``, ``cerebras/<wire>``, ``kilo/<wire>``,
-``tokenrouter/<wire>``, ``nim/<wire>`` or ``zai/<wire>``) and
+``tokenrouter/<wire>``, ``nim/<wire>``, ``zai/<wire>``,
+``cloudflare/<wire>`` or ``googleai/<wire>``) and
 that wire id has a committed offer below. Every other model stays on its
 existing provider, so no existing pool, panel, or apply lane changes
 dispatch because this module exists. An id carrying a ``groq/``,
@@ -64,7 +65,8 @@ class DirectOffer:
 
     model: str       # Harness id, e.g. "groq/openai/gpt-oss-120b"
     wire: str        # provider-native id posted on the wire
-    provider: str    # GROQ/CEREBRAS/KILO/TOKENROUTER/NIM/ZAI provider constant
+    provider: str    # GROQ/CEREBRAS/KILO/TOKENROUTER/NIM/ZAI/CLOUDFLARE/
+                     # GOOGLEAI provider constant
     prompt: float    # USD per input token
     completion: float  # USD per output token
 
@@ -333,8 +335,15 @@ def wire_model(model):
     return resolve_offer(model).wire
 
 
-def base_url_for(model):
-    """The base URL a namespaced id dispatches to (env override wins)."""
+def base_url_for(model, account_id=None):
+    """The base URL a namespaced id dispatches to (env override wins).
+
+    ``account_id`` is the caller's Settings-carried Cloudflare account id
+    (threaded from load_settings through dispatch); it is consulted only
+    for the Cloudflare backend, whose URLs are per-account, and wins over
+    the env/key-file resolver -- a Settings object is the more specific
+    surface. Other backends ignore it.
+    """
     provider = provider_for(model)
     if provider == GROQ_PROVIDER:
         return (os.environ.get(GROQ_BASE_URL_ENV) or GROQ_BASE_URL).rstrip("/")
@@ -354,7 +363,7 @@ def base_url_for(model):
         override = os.environ.get(CLOUDFLARE_BASE_URL_ENV)
         if override:
             return override.rstrip("/")
-        account_id = resolve_cloudflare_account_id()
+        account_id = account_id or resolve_cloudflare_account_id()
         if not account_id:
             raise HarnessError(
                 "Cloudflare account id missing: set "
@@ -369,9 +378,9 @@ def base_url_for(model):
             or CEREBRAS_BASE_URL).rstrip("/")
 
 
-def chat_url_for(model):
+def chat_url_for(model, account_id=None):
     """The full chat-completions URL a namespaced id dispatches to."""
-    return base_url_for(model) + CHAT_COMPLETIONS_PATH
+    return base_url_for(model, account_id=account_id) + CHAT_COMPLETIONS_PATH
 
 
 def cost_estimate(offer, prompt_tokens, completion_tokens):
