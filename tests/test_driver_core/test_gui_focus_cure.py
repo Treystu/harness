@@ -68,7 +68,8 @@ class FakeFocusHand:
     @property
     def input_calls(self):
         return [call for call in self.calls
-                if call[0] in ("type_text", "save_as", "close_app")]
+                if call[0] in ("type_text", "save_as", "save_commit",
+                               "save_commit_enter", "close_app")]
 
     def launch(self, app):
         self.calls.append(("launch", app))
@@ -192,8 +193,12 @@ class RunnerFocusTests(unittest.TestCase):
             (False, "the foreground process is 'cmd.exe' (pid 7777), "
                     "not the target 'Notepad.exe' (pid 4242)")])
         self.assertEqual(record["verdict"], gd.VERDICT_FOCUS_NOT_ON_TARGET)
+        # The save commit legitimately sent earlier in the run is
+        # counted now that the whitelist names it (hardening item 6);
+        # the property this test guards is unchanged: no close gesture
+        # follows the focus loss.
         self.assertEqual([call[0] for call in hand.input_calls],
-                         ["type_text", "save_as"])
+                         ["type_text", "save_as", "save_commit"])
 
 
 class OsalHandFocusTests(unittest.TestCase):

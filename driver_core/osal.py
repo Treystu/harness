@@ -1315,8 +1315,10 @@ def child_controls(window):
     """The child controls of the bound window, or ``None``.
 
     Each record names the control's own facts (``title``,
-    ``window_class``) and its rectangle in the parent window's client
-    coordinates, physical pixels (``rect``: ``[x, y, width, height]``),
+    ``window_class``, and the control's ``visible`` / ``enabled``
+    state at the enumeration) and its rectangle in the parent
+    window's client coordinates, physical pixels (``rect``:
+    ``[x, y, width, height]``),
     joined to the parent window's identity record (``owner_title``,
     ``owner_window_class``, and the owning process's evidence triple),
     because a control is identified by the window that owns it: a
@@ -1361,7 +1363,13 @@ def child_controls(window):
                 parents.append((hwnd, record))
         return True
 
-    user32.EnumWindows(enum_proc_type(visit), 0)
+    if not user32.EnumWindows(enum_proc_type(visit), 0):
+        # A failed enumeration is not an enumeration with no results:
+        # the parent selection below would run on a partial census
+        # and could bind -- or refuse -- on evidence that was never
+        # complete (hardening item 7). The read is None, like every
+        # other unevidenced read in this function.
+        return None
     selected = _select_parent(parents, window)
     if selected is None:
         return None
@@ -1384,6 +1392,8 @@ def child_controls(window):
         controls.append({
             "title": buffer.value,
             "window_class": class_buffer.value,
+            "visible": bool(user32.IsWindowVisible(hwnd)),
+            "enabled": bool(user32.IsWindowEnabled(hwnd)),
             "rect": [int(rect.left - origin.x), int(rect.top - origin.y),
                      int(rect.right - rect.left),
                      int(rect.bottom - rect.top)],
@@ -2375,7 +2385,9 @@ SCROLL_DELTA = 120
 #: The target schema a bounded click or submit must carry. Duplicated as a
 #: literal rather than imported from :mod:`driver_core.targeting` because this
 #: module is the OS boundary and must not depend on the model that aims it;
-#: the value is pinned by a test in both homes.
+#: the value is pinned by a test in both homes. A target may additionally
+#: declare its owner (``owner_pid`` + ``owner_identity``): the aimed
+#: resolution then refuses any window not owned by that process.
 BOUNDED_TARGET_SCHEMA = "target@2"
 
 #: Windows input flags, declared once rather than spelled at each call site.
@@ -3415,6 +3427,37 @@ def windows_input_backend(*, window_api=None, input_api=None, full=False):
             return False, (f"expected one visible window titled {title!r}; "
                            f"found {len(matches)}")
         hwnd = matches[0]
+        owner_pid = target.get("owner_pid")
+        owner_identity = target.get("owner_identity")
+        if owner_pid is not None or owner_identity is not None:
+            # A target that declares its owner is aimed only at that
+            # owner's window (hardening item 3): the title is shared
+            # by every same-titled window on the screen, and the
+            # rectangle is in the resolved window's client space, so a
+            # title-only resolution can aim a commit at the wrong
+            # process's dialog. A window API that cannot evidence the
+            # resolved window's owner refuses a target that declares
+            # one -- the declaration is not decor.
+            pid_of = getattr(api, "process_id", None)
+            if not callable(pid_of):
+                return False, (f"{kind} target declares an owner but "
+                               "the window API cannot evidence the "
+                               "resolved window's owner")
+            try:
+                resolved_pid = pid_of(hwnd)
+            except Exception as exc:  # an API failure is a refusal
+                return False, (f"{kind} could not evidence the "
+                               f"resolved window's owner: {exc}")
+            resolved_identity = process_identity(resolved_pid)
+            if (resolved_pid != owner_pid
+                    or resolved_identity != owner_identity):
+                return False, (f"{kind} target's window {title!r} is "
+                               f"owned by (pid={resolved_pid!r}, "
+                               f"identity={resolved_identity!r}), "
+                               f"not the declared owner "
+                               f"(pid={owner_pid!r}, "
+                               f"identity={owner_identity!r}); refusing "
+                               "to aim at another process's window")
         if not api.focus(hwnd, title):
             return False, f"Windows refused to focus the window titled {title!r}"
         x, y, width, height = rect
