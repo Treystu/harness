@@ -896,6 +896,280 @@ def terminate(pid, timeout=3.0) -> bool:
     return not pid_alive(pid)
 
 
+# ---- protected processes and fenced termination -------------------------
+# The standing rule (#995 c.7447681783 Part 1, owner order 2026-12-05): a
+# named set of owner-approved processes is never terminated, signalled,
+# suspended or starved by any seat, lane, or the driver itself, under any
+# cleanup, stand-down, re-stop or census act. The rule exists because of
+# a near-kill: a pythonw process was recorded as a "watch task residual"
+# on its PID alone and only an access-denied stood between that record
+# and a wrong termination -- the process was the Omada Syslog Receiver,
+# an approved service (gate ruling #295 c.7404745675). PIDs are reused;
+# a PID number is not identification.
+#
+# So a process act of any kind first gathers identity evidence -- image
+# path, command line, and the creation record (:func:`process_identity`)
+# -- and the termination entry point in this section consults the
+# registry below before it signals anything. An entry matches on the
+# image base name plus, where the entry declares them, command-line
+# fragments: the image alone cannot tell the syslog receiver's pythonw
+# from any other pythonw on the machine. A target whose evidence cannot
+# be gathered in full is *unidentified*, and an unidentified target is
+# refused exactly like a protected one: the caller discharges
+# unconfirmed and never terminates. Over-matching is the safe direction
+# for this registry -- the cost of a false match is a refused act, never
+# a wrong kill.
+
+#: The protected-process registry, as data. One home: a process joins
+#: this set by an owner-approved ruling naming it, and leaves it the
+#: same way. ``images`` are executable base names, matched
+#: case-insensitively; ``command_line_fragments`` are substrings of
+#: which at least one must appear in the command line (an empty tuple
+#: declares that the image alone is the identity).
+PROTECTED_PROCESSES = (
+    {"name": "omada-syslog-receiver",
+     "images": ("pythonw.exe",),
+     "command_line_fragments": ("syslog",)},
+    {"name": "omada-viz-servers",
+     "images": ("python.exe", "pythonw.exe"),
+     "command_line_fragments": ("omada",)},
+    {"name": "freebuff-app",
+     "images": ("freebuff.exe",),
+     "command_line_fragments": ()},
+    {"name": "verification-process-watch-collectors",
+     "images": ("python.exe", "pythonw.exe"),
+     "command_line_fragments": ("process-watch", "process_watch")},
+)
+
+#: The outcomes :func:`terminate_guarded` can return. Declared so a
+#: caller (and a filing) can assert against the set rather than a
+#: spelling it has to guess at.
+TERMINATE_GUARDED_OUTCOMES = ("terminated", "refused_protected",
+                              "refused_unidentified", "failed")
+
+
+def _windows_process_command_line(handle):
+    """The command line of an open Windows process, or ``None``.
+
+    Read via ``NtQueryInformationProcess`` info class 60
+    (ProcessCommandLineInformation), which hands back a UNICODE_STRING
+    followed by the string itself inside the caller's buffer. A first
+    call that reports the buffer too small is retried once at the size
+    it names; anything else unreadable is ``None``, which the caller
+    reads as unidentified rather than as an empty command line.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class UNICODE_STRING(ctypes.Structure):
+        _fields_ = (("Length", wintypes.USHORT),
+                    ("MaximumLength", wintypes.USHORT),
+                    ("Buffer", wintypes.LPWSTR))
+
+    ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+    query = ntdll.NtQueryInformationProcess
+    query.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                      wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+    query.restype = wintypes.ULONG
+    size = 8192
+    for _attempt in range(2):
+        buffer = ctypes.create_string_buffer(size)
+        needed = wintypes.ULONG(0)
+        status = query(handle, 60, buffer, size, ctypes.byref(needed))
+        if status == 0:
+            header = UNICODE_STRING.from_address(ctypes.addressof(buffer))
+            if not header.Buffer or not header.Length:
+                return None
+            return ctypes.wstring_at(header.Buffer, header.Length // 2)
+        if status != 0xC0000023 or not needed.value or needed.value <= size:
+            return None  # not a size report: genuinely unreadable
+        size = int(needed.value)
+    return None
+
+
+def _windows_process_image_and_command(pid):
+    """``(image_path, command_line)`` for one Windows process, else Nones."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                   wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD))
+    kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    # PROCESS_QUERY_LIMITED_INFORMATION.
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None, None
+    try:
+        image = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        if not kernel.QueryFullProcessImageNameW(handle, 0, image,
+                                                 ctypes.byref(size)):
+            return None, None
+        return image.value, _windows_process_command_line(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _posix_process_image_and_command(pid):
+    """``(image_path, command_line)`` for one POSIX process, else Nones."""
+    try:
+        image_path = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None, None
+    if image_path.endswith(" (deleted)"):
+        image_path = image_path[: -len(" (deleted)")]
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None, None
+    command_line = raw.replace(b"\0", b" ").decode("utf-8",
+                                                   "replace").strip()
+    return image_path, command_line or None
+
+
+def process_evidence(pid):
+    """Identity evidence for one process, or ``None`` when unprovable.
+
+    The evidence is the triple the protected-process rule requires --
+    image path, command line, creation record -- read at the moment of
+    the read. ``None`` is a load-bearing answer, not a failure to be
+    defaulted past: any element that cannot be established makes the
+    process unidentified, and an unidentified process is not a target.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    identity = process_identity(pid)
+    if not identity:
+        return None
+    if os.name == "nt":
+        image_path, command_line = _windows_process_image_and_command(pid)
+    else:
+        image_path, command_line = _posix_process_image_and_command(pid)
+    if not image_path or not command_line:
+        return None
+    image = image_path.replace("\\", "/").rsplit("/", 1)[-1]
+    return {"pid": pid, "image_path": image_path, "image": image,
+            "command_line": command_line, "identity": identity}
+
+
+def protected_process_name(evidence):
+    """The registry name ``evidence`` matches, or ``None``.
+
+    Matching is on evidence, never on a PID: the image base name must be
+    one the entry declares, and where the entry declares command-line
+    fragments at least one must appear. ``None`` evidence matches
+    nothing -- the caller treats that case as unidentified before it
+    gets here.
+    """
+    if not isinstance(evidence, dict):
+        return None
+    image = str(evidence.get("image") or "").replace("\\", "/")
+    image = image.rsplit("/", 1)[-1].casefold()
+    command_line = str(evidence.get("command_line") or "").casefold()
+    if not image:
+        return None
+    for entry in PROTECTED_PROCESSES:
+        if image not in entry["images"]:
+            continue
+        fragments = entry["command_line_fragments"]
+        if fragments and not any(fragment in command_line
+                                 for fragment in fragments):
+            continue
+        return entry["name"]
+    return None
+
+
+def terminate_guarded(pid, *, evidence=None, terminator=None):
+    """Terminate one process behind the protected-process fence.
+
+    Returns ``(outcome, detail)`` with outcome one of
+    :data:`TERMINATE_GUARDED_OUTCOMES`. The order is the rule: evidence
+    first, registry second, signal last -- and the signal is only ever
+    :func:`terminate_owned` carrying the evidence's creation record, so
+    the process signalled is the process evidenced, not whatever now
+    holds its PID. A protected target and an unidentified target are
+    both refusals: the terminator is not invoked for either, and the
+    caller discharges unconfirmed rather than terminated.
+
+    ``evidence`` may be supplied when the caller already holds a fresh
+    read (the close path evidences the foreground process before its
+    gesture); it is re-checked against ``pid`` here, and a mismatch is
+    unidentified, not a rounding error. ``terminator`` is a test seam: a
+    zero-argument callable returning whether the termination completed.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return "refused_unidentified", f"{pid!r} is not a process id"
+    if evidence is None:
+        evidence = process_evidence(pid)
+    if (not evidence or evidence.get("pid") != pid
+            or not evidence.get("identity")):
+        return ("refused_unidentified",
+                f"process {pid}: identity evidence (image path, command "
+                f"line, creation record) could not be established; an "
+                f"unidentified process is never terminated")
+    name = protected_process_name(evidence)
+    if name is not None:
+        return ("refused_protected",
+                f"process {pid} is the protected {name} "
+                f"({evidence['image']}: {evidence['command_line']}); "
+                f"termination refused under the standing rule")
+    if terminator is None:
+        def terminator():
+            return terminate_owned(pid, evidence["identity"])
+    if terminator():
+        return ("terminated",
+                f"process {pid} ({evidence['image']}) terminated behind "
+                f"the protected-process check")
+    return ("failed",
+            f"process {pid} ({evidence['image']}) was identified and "
+            f"unprotected, but the termination did not complete")
+
+
+def foreground_window_process():
+    """Identity evidence for the foreground window's process, or ``None``.
+
+    The close path's targeting read: it names *which* process a
+    termination fallback would act on, in the evidence form the fence
+    requires, before any fallback is considered. Windows-only today --
+    the fallback it feeds is the WinUI 3 close cure -- and ``None``
+    everywhere else, which the caller reads as "no fallback available",
+    never as "target anything".
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetForegroundWindow.argtypes = ()
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    return process_evidence(pid.value)
+
+
 # ---- screen capture -----------------------------------------------------
 # Declared per platform rather than detected, so "I could not capture" is
 # always a named answer and never an empty file that looks like a blank
@@ -1878,6 +2152,28 @@ BOUNDED_TARGET_SCHEMA = "target@2"
 #: Windows input flags, declared once rather than spelled at each call site.
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+
+#: The pause between characters on the per-character typing path, in
+#: seconds. Batch ``SendInput`` garbles text in WinUI 3 applications --
+#: the mechanism battery of 2026-12-05 watched "hello world" arrive as
+#: "hello worldhello lllll" in Windows 11's Notepad -- because the
+#: application's input handling coalesces a same-instant batch into
+#: repeats and drops. One character at a time with this pause is the
+#: behaviour the battery evidenced as working on that class of target.
+TYPE_TEXT_PER_CHARACTER_DELAY = 0.02
+
+#: Window classes that take the per-character typing path. Declared, like
+#: every vocabulary in this module: ``WinUIDesktopWin32WindowClass`` is
+#: the top-level window class the Windows App SDK (WinUI 3) registers for
+#: a desktop window, and it is the class of target the battery exercised.
+PER_CHARACTER_TYPE_WINDOW_CLASSES = frozenset({"WinUIDesktopWin32WindowClass"})
+
+#: Process images (base names, lower-cased) that take the per-character
+#: path even when their window class is not in the declared set. On
+#: Windows 11 -- the driver's target -- ``notepad.exe`` is the WinUI 3
+#: Microsoft.WindowsNotepad and no classic Notepad ships, so the image
+#: is a class signal there; the battery's garbled typing was this image.
+PER_CHARACTER_TYPE_PROCESS_IMAGES = frozenset({"notepad.exe"})
 #: ``INPUT.type`` for a keyboard record, the only record type this module sends.
 INPUT_KEYBOARD = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -2305,6 +2601,20 @@ def _bind_user32(*, ctypes_module=None, wintypes_module=None):
     if foreground is not None:
         foreground.argtypes = ()
         foreground.restype = wintypes.HWND
+    # Declared only when present, for the same reason: these two feed
+    # signals the typing and close paths consult (the window's class,
+    # its owning process), and a partial table must still describe the
+    # window operations it does have.
+    class_name = getattr(user32, "GetClassNameW", None)
+    if class_name is not None:
+        class_name.argtypes = (wintypes.HWND, wintypes.LPWSTR,
+                               ctypes.c_int)
+        class_name.restype = ctypes.c_int
+    thread_process = getattr(user32, "GetWindowThreadProcessId", None)
+    if thread_process is not None:
+        thread_process.argtypes = (wintypes.HWND,
+                                   ctypes.POINTER(wintypes.DWORD))
+        thread_process.restype = wintypes.DWORD
     return ctypes, user32, enum_proc
 
 
@@ -2454,6 +2764,38 @@ class _WindowsWindowApi:
     def title_of(self, hwnd):
         """The exact title of one window handle. Public for the input tier."""
         return self._title_of(hwnd)
+
+    def window_class(self, hwnd):
+        """The window class name of one handle, or "" when unreadable.
+
+        Read-only like the rest of this API. An undeclared binding (a
+        partial table, an older export) reads as "" rather than failing:
+        the class is a signal the typing path consults, not a fact it
+        acts on alone, and "" matches no declared class.
+        """
+        getter = getattr(self._user32, "GetClassNameW", None)
+        if getter is None:
+            return ""
+        buffer = self._ctypes.create_unicode_buffer(256)
+        copied = getter(int(hwnd), buffer, 256)
+        return buffer.value if copied > 0 else ""
+
+    def process_id(self, hwnd):
+        """The id of the process that owns one window, or ``None``.
+
+        An id is a lookup key, never an identity: a caller that would
+        act on the process must gather its evidence
+        (:func:`process_evidence`) and let the creation record, not the
+        number, say which process it is.
+        """
+        getter = getattr(self._user32, "GetWindowThreadProcessId", None)
+        if getter is None:
+            return None
+        from ctypes import wintypes
+
+        pid = wintypes.DWORD()
+        getter(int(hwnd), self._ctypes.byref(pid))
+        return int(pid.value) or None
 
 
 def parse_key_combo(combo):
@@ -2655,6 +2997,44 @@ class _WindowsInputApi:
         self._user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
         self._user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
+    def _type_specs(self, text):
+        """The ``(unit, flags)`` records one literal string becomes.
+
+        Shared by the batch and per-character paths so the two can never
+        disagree about what a character is: a newline is a Return press,
+        an astral character is its UTF-16 surrogate pair, a C0 control
+        other than a newline is refused by :func:`type_units`.
+        """
+        specs = []
+        for kind, value in type_units(text):
+            if kind == "key":
+                for code in value:
+                    specs.append((int(code), 0))
+                for code in reversed(value):
+                    specs.append((int(code), KEYEVENTF_KEYUP))
+                continue
+            specs.append((int(value), KEYEVENTF_UNICODE))
+            specs.append((int(value), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        return specs
+
+    def _send_specs(self, specs):
+        """Send one list of records as one ``SendInput`` call, or refuse."""
+        send_input = getattr(self._user32, "SendInput", None)
+        if send_input is None:
+            raise OsalError(
+                "the Windows SendInput entry point is unavailable; literal "
+                "text cannot be typed without it")
+        records = (self._INPUT * len(specs))()
+        for index, (unit, flags) in enumerate(specs):
+            records[index] = self._INPUT(
+                type=INPUT_KEYBOARD,
+                u=self._INPUTUNION(ki=self._KEYBDINPUT(0, unit, flags, 0, None)))
+        sent = send_input(len(records), records, self._ctypes.sizeof(self._INPUT))
+        if sent != len(records):
+            raise OsalError(
+                f"SendInput accepted {sent} of {len(records)} input records; "
+                "the text was not typed atomically")
+
     def type_text(self, text):
         """Type one literal string as one atomic ``SendInput`` batch.
 
@@ -2672,31 +3052,29 @@ class _WindowsInputApi:
         """
         if not isinstance(text, str) or not text:
             raise OsalError(f"typing needs a non-empty string, got {text!r}")
-        send_input = getattr(self._user32, "SendInput", None)
-        if send_input is None:
-            raise OsalError(
-                "the Windows SendInput entry point is unavailable; literal "
-                "text cannot be typed without it")
-        specs = []
-        for kind, value in type_units(text):
-            if kind == "key":
-                for code in value:
-                    specs.append((int(code), 0))
-                for code in reversed(value):
-                    specs.append((int(code), KEYEVENTF_KEYUP))
-                continue
-            specs.append((int(value), KEYEVENTF_UNICODE))
-            specs.append((int(value), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-        records = (self._INPUT * len(specs))()
-        for index, (unit, flags) in enumerate(specs):
-            records[index] = self._INPUT(
-                type=INPUT_KEYBOARD,
-                u=self._INPUTUNION(ki=self._KEYBDINPUT(0, unit, flags, 0, None)))
-        sent = send_input(len(records), records, self._ctypes.sizeof(self._INPUT))
-        if sent != len(records):
-            raise OsalError(
-                f"SendInput accepted {sent} of {len(records)} input records; "
-                "the text was not typed atomically")
+        self._send_specs(self._type_specs(text))
+
+    def type_text_per_character(self, text, *,
+                                delay=TYPE_TEXT_PER_CHARACTER_DELAY,
+                                sleep=time.sleep):
+        """Type one literal string one character at a time, with a pause.
+
+        The WinUI 3 cure: a same-instant batch garbles in that class of
+        application (see :data:`TYPE_TEXT_PER_CHARACTER_DELAY`), so each
+        character -- a newline as a Return press, an astral character as
+        its whole surrogate pair -- goes out as its own ``SendInput``
+        call, with ``delay`` seconds of pause between characters. The
+        whole string is validated first, so a character the keyboard
+        cannot express refuses the string before the first event rather
+        than leaving it half-typed. ``sleep`` is a test seam.
+        """
+        if not isinstance(text, str) or not text:
+            raise OsalError(f"typing needs a non-empty string, got {text!r}")
+        type_units(text)  # validation pass: refuse before the first event
+        for index, character in enumerate(text.replace("\r\n", "\n")):
+            if index:
+                sleep(delay)
+            self._send_specs(self._type_specs(character))
 
     def key(self, codes):
         """Press the codes in order and release them in reverse."""
@@ -2838,6 +3216,42 @@ def windows_input_backend(*, window_api=None, input_api=None, full=False):
         except OsalError as exc:
             return None, str(exc)
 
+    def per_character_target():
+        """True when the foreground window is a WinUI-class typing target.
+
+        Two declared signals, either sufficient: the window's class is
+        in :data:`PER_CHARACTER_TYPE_WINDOW_CLASSES`, or the process
+        owning the window has an image in
+        :data:`PER_CHARACTER_TYPE_PROCESS_IMAGES`. A window API that
+        cannot report either (a test double, a partial binding) answers
+        False: the batch path is the default everywhere it is proven,
+        and the per-character path is taken only on a positive
+        identification of the class it cures.
+        """
+        hwnd = api.foreground()
+        if hwnd is None:
+            return False
+        class_of = getattr(api, "window_class", None)
+        if callable(class_of):
+            try:
+                if class_of(hwnd) in PER_CHARACTER_TYPE_WINDOW_CLASSES:
+                    return True
+            except Exception:
+                pass
+        pid_of = getattr(api, "process_id", None)
+        if callable(pid_of):
+            try:
+                pid = pid_of(hwnd)
+            except Exception:
+                pid = None
+            if pid:
+                evidence = process_evidence(pid)
+                if (evidence is not None
+                        and evidence["image"].casefold()
+                        in PER_CHARACTER_TYPE_PROCESS_IMAGES):
+                    return True
+        return False
+
     def backend(kind, *, value=None, target=None):
         if kind not in kinds:
             return False, (f"{name} does not support {kind!r}; it supports "
@@ -2858,6 +3272,13 @@ def windows_input_backend(*, window_api=None, input_api=None, full=False):
             if kind == "type":
                 if not isinstance(value, str) or not value:
                     return False, "type needs a non-empty string"
+                per_character = getattr(sender, "type_text_per_character",
+                                        None)
+                if per_character is not None and per_character_target():
+                    per_character(value)
+                    return True, (f"typed {len(value)} characters one at "
+                                  f"a time into the foreground window "
+                                  f"{title!r}")
                 sender.type_text(value)
                 return True, (f"typed {len(value)} characters into the "
                               f"foreground window {title!r}")

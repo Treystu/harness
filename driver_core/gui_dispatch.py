@@ -197,6 +197,16 @@ def parse_gui_task(params):
             "save_as": save_as, "close_app": close_app, "steps": steps}
 
 
+#: How the production hand confirms a close: the foreground is re-read
+#: this many times, this far apart, before the close is called unlanded
+#: and the termination fallback is considered. The whole window is under
+#: a second -- a window that is going to close on a gesture does so at
+#: once, and a longer wait would only delay the fallback that exists
+#: for the windows that never do.
+CLOSE_CONFIRM_ATTEMPTS = 10
+CLOSE_CONFIRM_INTERVAL = 0.1
+
+
 class OsalGuiHand:
     """The production hand: every gesture reaches the machine via osal.
 
@@ -206,6 +216,11 @@ class OsalGuiHand:
     launcher -- because a second, different resolution rule for the same
     declaration is exactly the divergence the allowlist exists to prevent.
     """
+
+    def __init__(self, *, sleep=None):
+        # A seam, like the runner's clock: the close confirmation polls
+        # on this, and a test that scripts the foreground never waits.
+        self._sleep = time.sleep if sleep is None else sleep
 
     def launch(self, app):
         """``(output, detail)``: start one allowlisted application."""
@@ -274,8 +289,69 @@ class OsalGuiHand:
         return True, ""
 
     def close_app(self):
-        """``(ok, detail)``: close the foreground window (Alt+F4)."""
-        return osal.send_input("key", value="alt+f4")
+        """``(ok, detail)``: close the foreground window, confirming it.
+
+        Alt+F4 is the gesture. On a classic window that is the whole
+        story, and the confirmation -- the foreground process's identity
+        evidence changing hands or vanishing -- is what lets this hand
+        say the close landed. On a WinUI 3 window the gesture is a no-op
+        (the mechanism battery of 2026-12-05: Alt+F4, Ctrl+W, WM_CLOSE
+        and UIA close all ineffective against Windows 11's Notepad), so
+        when the same evidenced process still owns the foreground after
+        the confirmation window, the close falls back to terminating
+        that process -- behind :func:`driver_core.osal.terminate_guarded`,
+        which checks the target against the protected-process registry
+        on identity evidence (image path, command line, creation record,
+        never a PID alone) and refuses a protected or unidentified
+        target. A refused fallback is not an input refusal: the gesture
+        was sent, so this hand reports it, and the run's own locate
+        check discharges the close as unconfirmed -- the honest record
+        for a window that is still there.
+
+        With no foreground evidence to confirm against (a platform with
+        no evidence reader, a window that will not be evidenced), the
+        gesture's own result is the answer and no fallback is attempted:
+        a fallback without a target identity is the act the fence exists
+        to prevent.
+        """
+        before = osal.foreground_window_process()
+        ok, detail = osal.send_input("key", value="alt+f4")
+        if not ok:
+            return False, detail
+        if before is None:
+            return True, detail
+        if self._close_confirmed(before):
+            return True, (f"{detail}; the window is confirmed gone from "
+                          f"the foreground" if detail else
+                          "the window is confirmed gone from the "
+                          "foreground")
+        outcome, why = osal.terminate_guarded(before["pid"],
+                                              evidence=before)
+        if outcome == "terminated":
+            return True, (f"the close gesture did not land on the "
+                          f"foreground window; {why}")
+        return True, (f"the close gesture did not land on the foreground "
+                      f"window; the termination fallback was not taken "
+                      f"({outcome}): {why}")
+
+    def _close_confirmed(self, before):
+        """True when the foreground is no longer ``before``'s process.
+
+        Confirmation is at the process level because the kind's close is
+        at the application level: the same creation-identified process
+        still owning the foreground is the window that did not close,
+        whatever its title now says.
+        """
+        target = (before["pid"], before["identity"])
+        for attempt in range(CLOSE_CONFIRM_ATTEMPTS):
+            if attempt:
+                self._sleep(CLOSE_CONFIRM_INTERVAL)
+            after = osal.foreground_window_process()
+            if after is None:
+                return True
+            if (after.get("pid"), after.get("identity")) != target:
+                return True
+        return False
 
 
 def _step(record, name, ok, detail=""):
