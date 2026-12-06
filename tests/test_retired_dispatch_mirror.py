@@ -18,7 +18,78 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from harness import laptop_driver_ctl
 from scripts import windows_freebuff_watch as watch
+
+
+class RetirementTranscriptionWriterTests(unittest.TestCase):
+    """A8: the retirement act writes the record the skip reads, in the same act.
+
+    Canary defect (i), #295 c.7424578801: a retirement, once ruled, was never
+    transcribed by any code path - a census found no writer at all. The skip can
+    only honor what the control file carries, and it did not carry #7266893401
+    (retired by ruling, quiet only because its claim had settled).
+    """
+
+    def _control(self, tmp, data):
+        path = Path(tmp) / "driver-watch" / "control.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_a_retirement_lands_in_the_control_file_in_one_act(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._control(tmp, {"enabled": False, "paused": True,
+                                       "retired_dispatches": ["7270028906"]})
+            with patch.dict("os.environ", {"HARNESS_DRIVER_WATCH_DIR": str(path.parent)}):
+                result = laptop_driver_ctl.retire_dispatch(
+                    "7266893401", ruling="c.7411180582", reason="retired by ruling",
+                    by="gate-seat")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["retired_dispatches"], ["7270028906", "7266893401"])
+        self.assertEqual(result["dispatch"], "7266893401")
+        transcript = saved["retirement_transcripts"][-1]
+        self.assertEqual(transcript["dispatch"], "7266893401")
+        self.assertEqual(transcript["ruling"], "c.7411180582")
+        self.assertEqual(transcript["by"], "gate-seat")
+        self.assertTrue(transcript["at"])
+        # The act transcribes; it does not touch the watch's run state.
+        self.assertFalse(saved["enabled"])
+        self.assertTrue(saved["paused"])
+
+    def test_a_repeat_retirement_is_the_same_record_not_a_second_act(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._control(tmp, {"retired_dispatches": []})
+            with patch.dict("os.environ", {"HARNESS_DRIVER_WATCH_DIR": str(path.parent)}):
+                laptop_driver_ctl.retire_dispatch("7266893401", ruling="c.1")
+                laptop_driver_ctl.retire_dispatch("7266893401", ruling="c.2")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["retired_dispatches"], ["7266893401"])
+        self.assertEqual(len(saved["retirement_transcripts"]), 1)
+        self.assertEqual(saved["retirement_transcripts"][0]["ruling"], "c.2")
+
+    def test_an_empty_retirement_is_refused_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._control(tmp, {"retired_dispatches": ["7270028906"]})
+            before = path.read_text(encoding="utf-8")
+            with patch.dict("os.environ", {"HARNESS_DRIVER_WATCH_DIR": str(path.parent)}):
+                for name in ("", "   ", None):
+                    with self.assertRaises(laptop_driver_ctl.HarnessError):
+                        laptop_driver_ctl.retire_dispatch(name)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_the_written_record_reaches_the_claim_path_and_is_named_in_the_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._control(tmp, {"retired_dispatches": ["7270028906"]})
+            with patch.dict("os.environ", {"HARNESS_DRIVER_WATCH_DIR": str(path.parent)}):
+                laptop_driver_ctl.retire_dispatch("7266893401", ruling="c.7411180582")
+            with patch.dict("os.environ", {"HARNESS_DRIVER_CONTROL_FILE": str(path),
+                                           "HARNESS_DRIVER_WATCH_DIR": ""}):
+                state = watch.local_control_state()
+        self.assertIn("7266893401", state["retired_dispatches"])
+        self.assertEqual(state["retirement_transcripts"][0]["ruling"], "c.7411180582")
+        parsed = {"dispatch_id": "LAUNCH-ALL-2026-11-29-LANE1", "comment_id": 7266893401}
+        self.assertEqual(watch.retired_name(parsed, state["retired_dispatches"]), "7266893401")
 
 
 class DispatchRetiredTests(unittest.TestCase):
@@ -80,6 +151,8 @@ class DispatchRetiredTests(unittest.TestCase):
                 f"dyn-7270028906-{watch.THREAD}")
             self.assertTrue(skipped.called)
             self.assertIn("retired this dispatch", skipped.call_args[0][2])
+            # A8: the skip is evidence, so the filing names the record it read.
+            self.assertIn("LAUNCH-ITEM2-2026-11-29-SCMA", skipped.call_args[0][2])
 
 
 if __name__ == "__main__":
