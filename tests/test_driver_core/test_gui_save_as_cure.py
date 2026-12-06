@@ -17,6 +17,15 @@ its sibling paths carry:
   filename input;
 * the filename is typed one character at a time (the WinUI
   per-character discipline, applied explicitly);
+* the commit is the evidenced activation of the bound dialog's own
+  Save control (Track A, after battery run #4 bound the dialog, typed
+  the path and pressed Enter -- all ok -- and still nothing
+  persisted): the control is located in the dialog's child controls
+  by declared title/class joined to the bound dialog and its owner,
+  and clicked at its evidenced rectangle. No evidenced control
+  discharges under VERDICT_SAVE_COMMIT_UNAVAILABLE with zero commit
+  input; Enter survives only as the fallback after a sent Save
+  activation that did not persist;
 * the runner discharges the save step ok only on file-on-disk
   verification at the dispatch-specified path, contents compared to the
   typed text -- a gesture ok with no persisted file discharges under
@@ -108,6 +117,14 @@ class FalsePositiveHand:
         self.calls.append(("save_as", path))
         return True, ""  # the gesture's ok -- and nothing is written
 
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        return True, ""  # the Save control's ok -- and nothing is written
+
+    def commit_save_enter(self):
+        self.calls.append(("save_commit_enter",))
+        return True, ""  # the Enter fallback's ok -- still nothing written
+
     def verify_saved(self, path, expected_text=None):
         # The production check, delegated so the model stays honest:
         # it polls the real filesystem at the exact path.
@@ -120,13 +137,33 @@ class FalsePositiveHand:
 
 
 class PersistingHand(FalsePositiveHand):
-    """The same hand, except its filename gesture actually writes the file."""
+    """The same hand, except its Save-control commit writes the file."""
 
-    def type_save_filename(self, path):
-        self.calls.append(("save_as", path))
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        path = [call[1] for call in self.calls if call[0] == "save_as"][-1]
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("hello world")
         return True, ""
+
+
+class EnterFallbackHand(FalsePositiveHand):
+    """The Save click reports ok and writes nothing; the Enter fallback writes."""
+
+    def commit_save_enter(self):
+        self.calls.append(("save_commit_enter",))
+        path = [call[1] for call in self.calls if call[0] == "save_as"][-1]
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("hello world")
+        return True, ""
+
+
+class CommitUnavailableHand(FalsePositiveHand):
+    """No Save control can be evidenced: the commit sends nothing at all."""
+
+    def commit_save_dialog(self):
+        self.calls.append(("save_commit",))
+        return None, "no control of the save dialog is its Save control"
 
 
 class RunnerSaveVerificationTests(unittest.TestCase):
@@ -151,6 +188,50 @@ class RunnerSaveVerificationTests(unittest.TestCase):
         self.assertEqual(record["verdict"], gd.VERDICT_COMPLETED)
         steps = {step["step"]: step["ok"] for step in record["steps"]}
         self.assertTrue(steps["save_verify"])
+        # The Save-control commit sufficed: the Enter fallback never ran.
+        self.assertNotIn(("save_commit_enter",), hand.calls)
+
+    def test_run4_shape_both_commits_ok_no_file_is_not_persisted(self):
+        # Battery run #4, modelled at the commit layer: the dialog was
+        # bound, the path was typed, the commit reported ok -- and no
+        # file persisted. Here both commits (the evidenced Save
+        # activation, then the Enter fallback) report ok and write
+        # nothing; the discharge is still not-persisted, never a
+        # completion, and both commit acts are on the record.
+        hand = FalsePositiveHand(self._tmp.name)
+        record = gd.run_gui_task(plan(save_as=self.path), hand=hand)
+        self.assertEqual(record["verdict"], gd.VERDICT_SAVE_NOT_PERSISTED)
+        steps = {step["step"]: step["ok"] for step in record["steps"]}
+        self.assertTrue(steps["save_commit"])
+        self.assertTrue(steps["save_commit_enter"])
+        self.assertFalse(steps["save_verify"])
+        self.assertFalse(steps["save_verify_fallback"])
+        self.assertEqual([entry["kind"] for entry in record["input"]],
+                         ["type", "save_as", "save_commit",
+                          "save_commit_enter"])
+
+    def test_the_enter_fallback_can_still_persist_the_save(self):
+        hand = EnterFallbackHand(self._tmp.name)
+        record = gd.run_gui_task(plan(save_as=self.path), hand=hand)
+        self.assertEqual(record["verdict"], gd.VERDICT_COMPLETED)
+        steps = {step["step"]: step["ok"] for step in record["steps"]}
+        self.assertFalse(steps["save_verify"])
+        self.assertTrue(steps["save_verify_fallback"])
+
+    def test_an_unevidenced_save_control_is_commit_unavailable(self):
+        # No evidenced Save control: the named verdict, and the loop
+        # stops there -- no Enter fallback, no verification, no
+        # completion. The only input on the record is the filename
+        # typed into the (evidenced) dialog.
+        hand = CommitUnavailableHand(self._tmp.name)
+        record = gd.run_gui_task(plan(save_as=self.path), hand=hand)
+        self.assertEqual(record["verdict"],
+                         gd.VERDICT_SAVE_COMMIT_UNAVAILABLE)
+        self.assertNotIn(("save_commit_enter",), hand.calls)
+        self.assertNotIn("save_verify",
+                         [step["step"] for step in record["steps"]])
+        self.assertEqual([entry["kind"] for entry in record["input"]],
+                         ["type", "save_as"])
 
     def test_a_gesture_refusal_still_discharges_save_failed(self):
         hand = PersistingHand(self._tmp.name)
@@ -316,7 +397,10 @@ class OsalSaveGestureTests(unittest.TestCase):
                                side_effect=self._send_input):
             ok, detail = self.hand.type_save_filename(SAVE_PATH)
         self.assertTrue(ok, detail)
-        self.assertEqual(self.sent[-1], ("key", "enter"))
+        # Typing only: no Enter, no key of any kind -- the commit is
+        # commit_save_dialog's separate act now.
+        self.assertEqual([entry for entry in self.sent
+                          if entry[0] == "key"], [])
         typed = [value for kind, value in self.sent if kind == "type"]
         self.assertEqual("".join(typed), SAVE_PATH)
         self.assertTrue(all(len(value) == 1 for value in typed))
@@ -336,6 +420,254 @@ class OsalSaveGestureTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("refused at 'key'", detail)
         self.assertEqual(send.call_count, 1)
+
+
+SAVE_BUTTON = {"title": "Save", "window_class": "Button",
+               "rect": [300, 400, 80, 24],
+               "owner_title": "Save As", "owner_window_class": "#32770",
+               **NOTEPAD_EVIDENCE}
+CANCEL_BUTTON = {"title": "Cancel", "window_class": "Button",
+                 "rect": [400, 400, 80, 24],
+                 "owner_title": "Save As", "owner_window_class": "#32770",
+                 **NOTEPAD_EVIDENCE}
+
+
+class OsalCommitTests(unittest.TestCase):
+    """The production hand's evidenced Save commit, at the mocked osal boundary."""
+
+    def setUp(self):
+        self.hand = gd.OsalGuiHand(sleep=lambda seconds: None)
+        self.sent = []
+
+    def _send_input(self, kind, value=None, target=None):
+        self.sent.append((kind, value, target))
+        return True, ""
+
+    def _bind_dialog(self):
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.save_dialog_check()
+        self.assertTrue(ok, detail)
+        self.sent.clear()
+
+    def _commit(self, controls):
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  return_value=controls), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            return self.hand.commit_save_dialog()
+
+    def test_an_evidenced_save_button_is_clicked_at_its_rectangle(self):
+        self._bind_dialog()
+        outcome, detail = self._commit([dict(CANCEL_BUTTON),
+                                        dict(SAVE_BUTTON)])
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(self.sent, [(
+            "click", None,
+            {"schema": gd.osal.BOUNDED_TARGET_SCHEMA, "window": "Save As",
+             "rect": [300, 400, 80, 24], "space": "client-physical"})])
+
+    def test_no_save_control_is_unavailable_with_zero_input(self):
+        self._bind_dialog()
+        outcome, detail = self._commit([dict(CANCEL_BUTTON)])
+        self.assertIsNone(outcome)
+        self.assertIn("no control of the save dialog", detail)
+        self.assertEqual(self.sent, [])  # zero blind input
+
+    def test_another_processs_save_button_is_not_the_dialogs(self):
+        self._bind_dialog()
+        foreign = dict(SAVE_BUTTON, **CMD_EVIDENCE)
+        outcome, detail = self._commit([foreign])
+        self.assertIsNone(outcome)
+        self.assertEqual(self.sent, [])
+
+    def test_an_unenumerable_dialog_is_unavailable_with_zero_input(self):
+        self._bind_dialog()
+        outcome, detail = self._commit(None)
+        self.assertIsNone(outcome)
+        self.assertIn("could not be enumerated", detail)
+        self.assertEqual(self.sent, [])
+
+    def test_a_refused_click_is_a_refusal_not_an_unavailable(self):
+        self._bind_dialog()
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  return_value=[dict(SAVE_BUTTON)]), \
+                mock.patch.object(gd.osal, "send_input",
+                                  return_value=(False, "no input backend")):
+            outcome, detail = self.hand.commit_save_dialog()
+        self.assertEqual(outcome, False)
+        self.assertIn("refused at 'click'", detail)
+
+    def test_the_enter_fallback_rebinds_then_sends_only_enter(self):
+        self._bind_dialog()
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.commit_save_enter()
+        self.assertTrue(ok, detail)
+        self.assertEqual(self.sent, [("key", "enter", None)])
+
+    def test_an_accelerator_marked_save_button_is_clicked(self):
+        # The live dialog's Save button is titled "&Save": the
+        # ampersand is the accelerator marker, not part of the name.
+        self._bind_dialog()
+        outcome, detail = self._commit(
+            [dict(SAVE_BUTTON, title="&Save")])
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "click")
+
+    def test_a_longer_accelerator_title_is_not_the_save_control(self):
+        self._bind_dialog()
+        outcome, detail = self._commit(
+            [dict(SAVE_BUTTON, title="&Save As")])
+        self.assertIsNone(outcome)
+        self.assertEqual(self.sent, [])
+
+    def test_child_controls_is_asked_for_the_bound_dialog_record(self):
+        self._bind_dialog()
+        asked = []
+
+        def capture(window):
+            asked.append(window)
+            return [dict(SAVE_BUTTON)]
+
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dict(DIALOG)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(DIALOG)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  side_effect=capture), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            outcome, detail = self.hand.commit_save_dialog()
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(asked), 1)
+        self.assertIsInstance(asked[0], dict)
+        self.assertEqual(asked[0]["title"], "Save As")
+
+    def test_a_duplicate_dialog_does_not_void_the_bound_one(self):
+        # Two "Save As" dialogs of the one process, told apart only by
+        # where they sit; the foreground one is the bound one, and its
+        # controls are what the commit enumerates.
+        dialog_a = dict(DIALOG, rect=[100, 100, 700, 500])
+        dialog_b = dict(DIALOG, rect=[320, 300, 700, 500])
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dialog_b]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_b)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.save_dialog_check()
+        self.assertTrue(ok, detail)
+        self.assertEqual(self.hand._save_dialog["rect"], dialog_b["rect"])
+        asked = []
+
+        def capture(window):
+            asked.append(window)
+            return [dict(SAVE_BUTTON)]
+
+        self.sent.clear()
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dialog_b]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_b)), \
+                mock.patch.object(gd.osal, "child_controls",
+                                  side_effect=capture), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            outcome, detail = self.hand.commit_save_dialog()
+        self.assertEqual(outcome, True, detail)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0]["rect"], dialog_b["rect"])
+
+    def test_indistinguishable_duplicate_dialogs_fail_the_bind_closed(self):
+        dialog_a = dict(DIALOG, rect=[100, 100, 700, 500])
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=[dict(DOCUMENT), dialog_a,
+                                             dict(dialog_a)]), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  return_value=dict(dialog_a)), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            ok, detail = self.hand.save_dialog_check()
+        self.assertFalse(ok)
+        self.assertIn("does not discriminate", detail)
+        self.assertEqual(self.sent, [])  # no focus, no input of any kind
+
+
+class OsalSelectParentTests(unittest.TestCase):
+    """osal._select_parent: the bound window's identity join, pure."""
+
+    BOUND = {"title": "Save As", "window_class": "#32770", "pid": 42,
+             "identity": "notepad.exe|42", "rect": [100, 100, 700, 500]}
+
+    def test_the_bound_twin_is_selected_by_its_rectangle(self):
+        twin = dict(self.BOUND, rect=[320, 300, 700, 500])
+        selected = gd.osal._select_parent(
+            [(11, dict(self.BOUND)), (12, twin)], dict(self.BOUND))
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected[0], 11)
+
+    def test_identical_twins_cannot_be_discriminated(self):
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, dict(self.BOUND)), (12, dict(self.BOUND))],
+            dict(self.BOUND)))
+
+    def test_a_bound_record_without_a_rectangle_matches_nothing(self):
+        bound = {key: value for key, value in self.BOUND.items()
+                 if key != "rect"}
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, dict(self.BOUND))], bound))
+
+    def test_another_processs_window_is_not_the_parent(self):
+        foreign = dict(self.BOUND, pid=7, identity="cmd.exe|7")
+        self.assertIsNone(gd.osal._select_parent(
+            [(11, foreign)], dict(self.BOUND)))
+
+    def test_no_candidates_is_no_parent(self):
+        self.assertIsNone(gd.osal._select_parent([], dict(self.BOUND)))
 
 
 if __name__ == "__main__":

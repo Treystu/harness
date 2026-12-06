@@ -1173,11 +1173,16 @@ def foreground_window_process():
 def _windows_window_record(user32, hwnd):
     """One window's identity record, or ``None`` when it has no title.
 
-    The record joins the window's own facts (title, class) to its owning
-    process's evidence triple, because a window is identified by all of
-    them together: a title alone is shared by every dialog an application
-    opens, and a process alone owns many windows -- the document window
-    and its save dialog are the pair this join exists to tell apart.
+    The record joins the window's own facts (title, class, and its
+    screen rectangle) to its owning process's evidence triple, because
+    a window is identified by all of them together: a title alone is
+    shared by every dialog an application opens, a process alone owns
+    many windows -- the document window and its save dialog are the
+    pair this join exists to tell apart -- and two dialogs of one
+    process can share title, class, and process at once, told apart
+    only by where they are. The rectangle is ``None`` when the
+    platform read fails, and a record without one cannot discriminate
+    between such twins.
     """
     import ctypes
     from ctypes import wintypes
@@ -1191,8 +1196,15 @@ def _windows_window_record(user32, hwnd):
     user32.GetClassNameW(hwnd, class_buffer, 256)
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    rect = None
+    window_rect = wintypes.RECT()
+    if user32.GetWindowRect(hwnd, ctypes.byref(window_rect)):
+        rect = [int(window_rect.left), int(window_rect.top),
+                int(window_rect.right - window_rect.left),
+                int(window_rect.bottom - window_rect.top)]
     record = {"title": buffer.value, "window_class": class_buffer.value,
               "pid": int(pid.value) if pid.value else None,
+              "rect": rect,
               "image": None, "image_path": None, "command_line": None,
               "identity": None}
     if pid.value:
@@ -1265,6 +1277,126 @@ def visible_windows():
 
     user32.EnumWindows(enum_proc_type(visit), 0)
     return records
+
+
+def _select_parent(candidates, bound):
+    """The one candidate that IS ``bound``, or ``None``.
+
+    ``candidates`` is a list of ``(hwnd, record)`` pairs and ``bound``
+    is a window record: the match is on the window's full identity --
+    title, class, the owning process's (pid, identity), and the screen
+    rectangle -- because each proper subset is shared: two save
+    dialogs of one process carry the same title, class, and process
+    evidence, and only the rectangle tells them apart. A bound record
+    whose rectangle is missing cannot discriminate between such
+    twins, so it matches nothing; zero or several full matches are
+    likewise ``None``. An ambiguous parent is unprovable, never a
+    guess -- the caller reads ``None`` as exactly that.
+    """
+    if not isinstance(bound, dict):
+        return None
+    bound_rect = bound.get("rect")
+    if not (isinstance(bound_rect, list) and len(bound_rect) == 4):
+        return None
+    matches = []
+    for hwnd, record in candidates:
+        if (record.get("title") == bound.get("title")
+                and record.get("window_class") == bound.get("window_class")
+                and (record.get("pid"), record.get("identity"))
+                == (bound.get("pid"), bound.get("identity"))
+                and record.get("rect") == bound_rect):
+            matches.append((hwnd, record))
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def child_controls(window):
+    """The child controls of the bound window, or ``None``.
+
+    Each record names the control's own facts (``title``,
+    ``window_class``) and its rectangle in the parent window's client
+    coordinates, physical pixels (``rect``: ``[x, y, width, height]``),
+    joined to the parent window's identity record (``owner_title``,
+    ``owner_window_class``, and the owning process's evidence triple),
+    because a control is identified by the window that owns it: a
+    "Save" button is a common title, and only the join to the bound
+    dialog makes it *that dialog's* Save button.
+
+    The parent is the bound window itself, passed as its window
+    record and selected from the visible windows by its full identity
+    (:func:`_select_parent`) -- never by title alone, because a
+    duplicate same-title dialog (a prior save left open, a second
+    document's dialog) would otherwise void the enumeration of the
+    bound one, or worse, silently enumerate the wrong one. Zero or
+    several full-identity matches are ``None``: an ambiguous parent
+    is unprovable, never a guess. Windows-only today, like the reads
+    it extends; ``None`` everywhere else and whenever the window
+    cannot be evidenced. An empty list is a different fact than
+    ``None``: the window was evidenced and has no child controls the
+    enumeration can see.
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.ClientToScreen.argtypes = (
+        wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+    user32.ClientToScreen.restype = wintypes.BOOL
+    if not isinstance(window, dict):
+        return None
+    parents = []
+    enum_proc_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            record = _windows_window_record(user32, hwnd)
+            if record is not None and record["title"] == window.get("title"):
+                parents.append((hwnd, record))
+        return True
+
+    user32.EnumWindows(enum_proc_type(visit), 0)
+    selected = _select_parent(parents, window)
+    if selected is None:
+        return None
+    parent_hwnd, parent = selected
+    origin = wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(parent_hwnd, ctypes.byref(origin)):
+        return None
+    controls = []
+
+    def visit_child(hwnd, _lparam):
+        length = user32.GetWindowTextLengthW(hwnd)
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        if length:
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+        class_buffer = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, class_buffer, 256)
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return True
+        controls.append({
+            "title": buffer.value,
+            "window_class": class_buffer.value,
+            "rect": [int(rect.left - origin.x), int(rect.top - origin.y),
+                     int(rect.right - rect.left),
+                     int(rect.bottom - rect.top)],
+            "owner_title": parent["title"],
+            "owner_window_class": parent["window_class"],
+            "pid": parent["pid"], "image": parent["image"],
+            "image_path": parent["image_path"],
+            "command_line": parent["command_line"],
+            "identity": parent["identity"]})
+        return True
+
+    user32.EnumChildWindows(parent_hwnd, enum_proc_type(visit_child), 0)
+    return controls
 
 
 # ---- screen capture -----------------------------------------------------
