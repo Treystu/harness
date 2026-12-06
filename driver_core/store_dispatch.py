@@ -30,6 +30,14 @@ The rules, stated once here:
   record is returned, never rewritten, never resurrected); the same id
   with a different payload is refused, because it is a different dispatch
   wearing a spent name.
+* **A dispatch's named code home is judged at intake.** A payload
+  that names a code home is validated against the canon marker this
+  package carries (``driver_core/UPSTREAM.json``) by
+  :func:`validate_dispatch_code_home` before the record is written:
+  a dispatch naming a non-canonical home -- above all the retired
+  upstream as a code source -- is refused at intake with the canon
+  verdict, never launched and corrected later (Segmentation RCA
+  Step 3, the dispatch-side leg of the CI floor gate).
 * **GitHub is a mirror, filed from the record, after the fact.**
   :func:`mirror_pending` is a separate step that hands each pending
   record to an injected poster and marks the record mirrored with the
@@ -95,6 +103,106 @@ class DispatchRefused(DriverError):
     """A store-native dispatch this intake refuses by name."""
 
 
+#: The canon marker this package carries beside the intake. The code
+#: home a dispatch may name is read from it at intake time, never
+#: restated here: the marker is the canon's one home, and a second
+#: declaration of its values in this module would be exactly the
+#: split the canon exists to refuse.
+_CANON_MARKER = (__file__.replace("\\", "/").rsplit("/", 1)[0]
+                 + "/UPSTREAM.json")
+
+#: Payload keys that name a dispatch's code home. A value under one of
+#: these keys is a claim about where the dispatch's code lives, and
+#: intake judges the claim against the marker.
+_CODE_HOME_KEYS = frozenset(
+    {"code_home", "codehome", "code_source", "codebase"})
+
+#: Payload keys that name a source repository wherever they sit in a
+#: payload. Naming the retired upstream under one of these is naming
+#: it as a code source, whatever the surrounding shape.
+_SOURCE_KEYS = frozenset({"repository", "source", "repo"})
+
+
+def _canon_homes():
+    """The marker's (home repository, home path, retired repository).
+
+    Returns None when the marker cannot be read or parsed: intake
+    then refuses any dispatch that names a code home at all, rather
+    than guessing the canon it could not read.
+    """
+    try:
+        with open(_CANON_MARKER, encoding="utf-8") as handle:
+            data = json.loads(handle.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    home = data.get("home")
+    retired = data.get("retired_upstream")
+    if not isinstance(home, dict) or not isinstance(retired, dict):
+        return None
+    return (home.get("repository"), home.get("path"),
+            retired.get("repository"))
+
+
+def validate_dispatch_code_home(payload):
+    """Refuse a dispatch whose payload names a non-canonical code home.
+
+    The verdict is the canon marker's own vocabulary: the canon home
+    is the marker's ``home``; the retired upstream may be named as
+    history in the marker and nowhere as a dispatch's code source.
+    A payload that names no code home is untouched by this check.
+    """
+    homes = _canon_homes()
+    home_repo = homes[0] if homes else None
+    home_path = homes[1] if homes else None
+    retired_repo = homes[2] if homes else None
+
+    def refuse(value):
+        if homes:
+            raise DispatchRefused(
+                f"dispatch names code home {value!r}; canon is "
+                f"{home_repo} {home_path} and {retired_repo} is the "
+                f"retired upstream (driver_core/UPSTREAM.json): a "
+                f"dispatch naming a non-canonical home is refused at "
+                f"intake")
+        raise DispatchRefused(
+            f"dispatch names code home {value!r} but the canon "
+            f"marker (driver_core/UPSTREAM.json) cannot be read; "
+            f"refusing at intake rather than guessing the canon")
+
+    def walk(node, key=None):
+        if isinstance(node, dict):
+            if (key is not None
+                    and re.sub(r"[^a-z0-9]", "", str(key).lower())
+                    in _CODE_HOME_KEYS):
+                named = node.get("repository")
+                if isinstance(named, str) and named.strip():
+                    if retired_repo and named.strip().lower() \
+                            == retired_repo.lower():
+                        refuse(named)
+                    if home_repo and named.strip() != home_repo:
+                        refuse(named)
+            for child_key, value in node.items():
+                walk(value, child_key)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value, key)
+        elif isinstance(node, str) and key is not None:
+            norm = re.sub(r"[^a-z0-9]", "", str(key).lower())
+            if retired_repo and retired_repo.lower() in node.lower() \
+                    and (norm in _CODE_HOME_KEYS
+                         or norm in _SOURCE_KEYS):
+                refuse(node)
+            if norm in _CODE_HOME_KEYS:
+                named = node.strip()
+                if named and "/" in named \
+                        and named not in (home_repo, home_path):
+                    refuse(node)
+
+    walk(payload)
+
+
 def payload_sha256(payload):
     """The digest that binds a dispatch record to its exact payload.
 
@@ -137,6 +245,7 @@ def file_dispatch(store, dispatch_id, *, kind, payload, lane):
     if not isinstance(payload, dict):
         raise DispatchRefused(
             f"a dispatch payload is a mapping, got {type(payload).__name__}")
+    validate_dispatch_code_home(payload)
     try:
         digest = payload_sha256(payload)
     except (TypeError, ValueError) as exc:
