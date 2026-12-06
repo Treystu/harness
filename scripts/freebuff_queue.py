@@ -8,16 +8,25 @@ with no failure the driver could recover from on its own.
 
 The rule, stated here once and only here:
 
-* The live queue id lives in ``queue.json`` (``HARNESS_FREEBUFF_QUEUE_STATE``;
-  default ``~/.harness/driver-watch/queue.json``). ``windows_freebuff_runner``,
-  ``windows_freebuff_watch`` and ``harness/laptop_driver_ctl`` all resolve the
-  queue through this module, so there is one number, not three literals.
-* ``history`` records every queue this driver has used. **Claims read the live
-  queue and only the live queue** (``claim_ids``); history (plus the original
-  #684, never dropped) is read for *resolution* -- a receipt filed on an older
-  queue keeps resolving -- and never as a claim source. Measured 2026-11-28: a
-  heartbeat posted on #844 still folded #684's 2,391-comment page into its
-  census and reported "0 claimable" against an issue nothing is written to.
+* **The recorded state file is the only home of the dispatch bus.** The live
+  queue id lives in ``queue.json`` (``HARNESS_FREEBUFF_QUEUE_STATE``; default
+  ``~/.harness/driver-watch/queue.json``), and ``history`` records every queue
+  this driver has used. ``windows_freebuff_runner``, ``windows_freebuff_watch``
+  and ``harness/laptop_driver_ctl`` all resolve the queue through this module,
+  so there is one number, not three literals. No issue number is written into
+  code as a default or a fallback (U1): a literal here is a second designation,
+  and a second designation is a falsehood class - the two can disagree and no
+  test keeps them true.
+* **Absence fails closed.** With no readable record there is no designated bus,
+  so ``queue_id``/``queue_ids``/``claim_ids`` raise ``QueueStateMissing`` and a
+  caller refuses by name. The driver never claims from, or posts to, a queue it
+  guessed: measured 2026-11-28, a fallback to the original queue had a heartbeat
+  posting into an issue that could not accept comments while the live bus sat
+  unused. An operator (or the roll-over itself) designates the bus once, in the
+  record; ``--retarget`` is that act.
+* ``history`` is read for *resolution* -- a dispatch or receipt filed on an
+  older queue keeps resolving -- and never as a claim source. **Claims read the
+  live queue and only the live queue** (``claim_ids``).
 * A POST the comment cap rejects rolls the queue over instead of failing: the
   newest open ``Freebuff lane dispatch queue`` issue is reused, or one is
   created, the mapping is recorded, and the post is retried on the new queue.
@@ -32,8 +41,6 @@ import subprocess
 from pathlib import Path
 
 REPO = "Treystu/harness"
-#: The queue every dispatch and receipt in this driver's history was filed on.
-DEFAULT_QUEUE = 684
 #: GitHub's ceiling; a queue at or past it cannot accept another comment.
 COMMENT_CAP = 2500
 #: Title prefix a rolled-over queue carries, used to locate (not duplicate) one.
@@ -51,19 +58,41 @@ def state_path():
     return base / "queue.json"
 
 
+class QueueStateMissing(RuntimeError):
+    """No dispatch bus is designated: the record is absent or carries no id.
+
+    A typed refusal, not a default. The caller names this state (the watch holds
+    the tick, ctl refuses install/status, an alert is skipped with its reason
+    logged) instead of acting on a queue number nothing designated.
+    """
+
+    def __init__(self, path):
+        self.path = str(path)
+        super().__init__(
+            f"queue-state-absent: no dispatch bus is designated at {self.path}; "
+            "designate one with `python -m scripts.freebuff_queue --retarget <issue>`")
+
+
 def load(path=None):
-    """The recorded mapping, defaulting to the original queue when absent."""
+    """The recorded designation; ``current`` is None when nothing is designated.
+
+    Reading never invents a queue. An absent, unreadable or malformed record is
+    reported as ``current: None`` and the callers that act (claim, post, alert)
+    raise ``QueueStateMissing`` from it.
+    """
     target = Path(path) if path else state_path()
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raw = {}
+        raw = None
     if not isinstance(raw, dict):
         raw = {}
     try:
         current = int(raw.get("current"))
     except (TypeError, ValueError):
-        current = DEFAULT_QUEUE
+        current = None
+    if current is not None and current <= 0:
+        current = None
     history = []
     for item in raw.get("history") or ():
         try:
@@ -77,6 +106,7 @@ def load(path=None):
         "history": history,
         "rolled_at": str(raw.get("rolled_at") or ""),
         "reason": str(raw.get("reason") or ""),
+        "path": str(target),
     }
 
 
@@ -84,6 +114,8 @@ def save(state, path=None):
     """Write the mapping atomically: a half-written queue file would be an outage."""
     target = Path(path) if path else state_path()
     target.parent.mkdir(parents=True, exist_ok=True)
+    if state.get("current") in (None, ""):
+        raise ValueError("a designation needs a positive issue number, not absence")
     payload = json.dumps(
         {"current": int(state["current"]), "history": [int(i) for i in state.get("history") or ()],
          "rolled_at": state.get("rolled_at") or "", "reason": state.get("reason") or ""},
@@ -95,21 +127,25 @@ def save(state, path=None):
 
 
 def queue_id(path=None):
-    """The live dispatch queue issue number."""
-    return load(path)["current"]
+    """The live dispatch queue issue number, or ``QueueStateMissing``."""
+    state = load(path)
+    if not state["current"]:
+        raise QueueStateMissing(state["path"])
+    return state["current"]
 
 
 def queue_ids(path=None):
-    """Every queue to read: live first, then history, then the original queue.
+    """Every queue to read: live first, then the recorded history.
 
-    #684 is never dropped even when a fresh state file forgets it, because the
-    dispatches and receipts already filed there have to keep resolving.
+    History is whatever the record says it is. Nothing is appended here: the
+    original queue is in the record's history because the roll-over that left it
+    recorded it, and a record that forgot it can be repaired through the record -
+    no code path re-adds a literal.
     """
     state = load(path)
-    ordered = [state["current"]] + state["history"]
-    if DEFAULT_QUEUE not in ordered:
-        ordered.append(DEFAULT_QUEUE)
-    return ordered
+    if not state["current"]:
+        raise QueueStateMissing(state["path"])
+    return [state["current"]] + state["history"]
 
 
 def comments_endpoint(issue):
@@ -143,9 +179,17 @@ def issue_url(issue):
 
 
 def comment_belongs_to_queue(comment, path=None):
-    """Is this comment on a queue this driver reads (live or historical)?"""
+    """Is this comment on a queue this driver reads (live or historical)?
+
+    With no recorded designation nothing belongs: a comment is never attributed
+    to a queue the record does not name.
+    """
+    try:
+        known = queue_ids(path)
+    except QueueStateMissing:
+        return False
     url = str((comment or {}).get("issue_url") or "").casefold()
-    return any(url.endswith(f"/issues/{issue}") for issue in queue_ids(path))
+    return any(url.endswith(f"/issues/{issue}") for issue in known)
 
 
 def is_comment_cap_error(message):
@@ -159,9 +203,11 @@ def is_comment_cap_error(message):
 def record_rotation(new_issue, old_issue, reason, path=None):
     """Record that ``new_issue`` is live and ``old_issue`` is now history."""
     state = load(path)
-    history = [int(old_issue)] + [issue for issue in state["history"] if issue != int(old_issue)]
-    if int(new_issue) in history:
-        history.remove(int(new_issue))
+    target = int(new_issue)
+    previous = int(old_issue) if old_issue else None
+    history = [previous] if previous and previous != target else []
+    history += [issue for issue in state["history"]
+                if issue != previous and issue != target and issue not in history]
     updated = {
         "current": int(new_issue),
         "history": history,
@@ -263,6 +309,8 @@ def post(body, *, post_to, path=None, locate=None, create=None):
     without touching GitHub.
     """
     state = load(path)
+    if not state["current"]:
+        raise QueueStateMissing(state["path"])
     try:
         return post_to(state["current"], body)
     except RuntimeError as error:

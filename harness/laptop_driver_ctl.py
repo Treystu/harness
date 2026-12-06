@@ -736,10 +736,13 @@ def _dispatch_issue(control: dict) -> str:
         current = 0
     if current > 0:
         return str(current)
-    # No state file and no explicit id: there is no live queue to alert on, and
-    # an alert aimed at a retired queue is a comment nobody can post. The caller
-    # skips the alert and logs that it could not name a queue.
-    return str(control.get("dispatch_issue") or "")
+    # No state file: there is no live queue to alert on, and an alert aimed at
+    # a retired queue is a comment nobody can post. The caller skips the alert
+    # and logs that it could not name a queue. The install-time copy in
+    # control.json is NOT consulted (U1): a second designation can disagree
+    # with the one the runner posts on, which is the failure this record exists
+    # to prevent.
+    return ""
 
 
 def _emit_failure_alert(control: dict, exit_code: int, error_text: str, failures: int) -> bool:
@@ -1169,31 +1172,31 @@ exit $LASTEXITCODE
 """
 
 
-#: The queue file the driver writes (``scripts/freebuff_queue.py``); ctl reads
-#: that file instead of keeping a queue number of its own.
-QUEUE_STATE_PATH = Path.home() / ".harness" / "driver-watch" / "queue.json"
-#: The queue every dispatch predates any state file; only a missing file uses it.
-LEGACY_DISPATCH_ISSUE = 684
-
-
 def dispatch_issue(control: dict) -> str:
-    """The live dispatch queue: one file, read by the runner, the watch and ctl.
+    """The live dispatch queue id, or "" when nothing is designated.
 
     #684 became comment-capped (GitHub's 2,500 ceiling), so a hardcoded id here
     would keep pointing ctl's status and alerts at a queue that cannot accept a
-    comment. An explicit ``dispatch_issue`` in control.json still wins when no
-    state file exists yet.
+    comment. The record is the only home (U1): control.json's install-time copy
+    is not a second designation, and there is no literal fallback. ``control``
+    is accepted for the call sites that already hold it, and is never read for
+    the number.
+
+    Absence is reported, not invented: "" means no bus is designated, the
+    status surface shows none, and an alert is skipped with its reason logged.
+    The acting paths (``freebuff_queue.queue_id``/``claim_ids``/``post``) are
+    where absence refuses by name.
     """
-    raw = os.environ.get("HARNESS_FREEBUFF_QUEUE_STATE", "").strip()
-    target = Path(raw) if raw else QUEUE_STATE_PATH
-    try:
-        current = int(json.loads(target.read_text(encoding="utf-8")).get("current"))
-    except (OSError, ValueError, TypeError, AttributeError):
-        current = 0
-    if current:
-        return str(current)
     from scripts import freebuff_queue
-    return str(control.get("dispatch_issue") or freebuff_queue.DEFAULT_QUEUE)
+    try:
+        return str(freebuff_queue.queue_id())
+    except freebuff_queue.QueueStateMissing:
+        return ""
+
+
+def dispatch_issue_number(control: dict) -> int:
+    """The designated queue as an int, or 0 for "nothing designated" (U1)."""
+    return int(dispatch_issue(control) or 0)
 
 
 def watch_dir() -> Path:
@@ -1439,7 +1442,7 @@ def driver_watch_status() -> dict:
         "python": DEFAULT_PYTHONW,
         "driver_root": DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     }
     control_error = ""
@@ -1595,7 +1598,7 @@ def driver_watch_status() -> dict:
         "runtime_home": tick.get("runtime_home") or "",
         "runtime_state": tick.get("runtime_state") or "unknown",
         "runtime_detail": tick.get("runtime_detail") or "",
-        "dispatch_issue": int(dispatch_issue(ctl)),
+        "dispatch_issue": dispatch_issue_number(ctl),
         "last_error": tick.get("last_error") or "",
         "readiness": tick.get("readiness"),
         "control_file": str(control_path()),
@@ -1756,7 +1759,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         "python": DEFAULT_PYTHONW,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     })
     # Preserve the authority of legacy owner records before updating the
@@ -1899,7 +1902,7 @@ def _install_laptop_watch_locked(
         "python": pythonw,
         "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
         "repo": "Treystu/harness",
-        "dispatch_issue": int(dispatch_issue({})),
+        "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
     })
     if control_authority.stop_authority(ctl) == "owner":
@@ -1911,7 +1914,9 @@ def _install_laptop_watch_locked(
     # Measured 2026-11-28: the live queue was #844 while control.json still said
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
-    ctl["dispatch_issue"] = int(dispatch_issue(ctl))
+    # The value comes from the one bus record (U1); the write goes through the
+    # module's single writer so the install lands stamped and in the C2 log.
+    ctl["dispatch_issue"] = dispatch_issue_number(ctl)
     _write_control_record(ctl, action="install", by="install")
     task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
