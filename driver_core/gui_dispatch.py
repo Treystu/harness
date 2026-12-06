@@ -567,7 +567,7 @@ class OsalGuiHand:
         if expected_text is None:
             return True, ""
         try:
-            with open(path, "r", encoding="utf-8-sig") as handle:
+            with open(path, encoding="utf-8-sig") as handle:
                 contents = handle.read()
         except (OSError, UnicodeDecodeError) as exc:
             return False, (f"the saved file at {path!r} could not be "
