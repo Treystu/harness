@@ -130,10 +130,27 @@ class CheckTests(CanonFixture):
         workflow = (root / ".github" / "workflows"
                     / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/check_driver_core_canon.py", docs)
-        self.assertIn("scripts/check_driver_core_canon.py", workflow)
         self.assertNotIn("check_driver_core_drift", docs)
-        self.assertNotIn("check_driver_core_drift", workflow)
+        # The workflow still names the retired path: this seat's API
+        # token cannot write workflow files, so the step runs the
+        # delegating shim of that name (see the shim's docstring). The
+        # canon check is the only implementation either way.
+        self.assertIn("scripts/check_driver_core_drift.py", workflow)
         self.assertEqual(DEFAULT_PACKAGE.name, "__init__.py")
+
+    def test_the_retired_name_is_a_shim_that_delegates(self):
+        from scripts import check_driver_core_drift as shim
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = shim.main(["--remote", "--marker", str(self.marker),
+                              "--package", str(self.package), "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["ok"], True)
+        self.write_marker({**MARKER, "version": "3.5.0"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = shim.main(["--marker", str(self.marker),
+                              "--package", str(self.package)])
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":
