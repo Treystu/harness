@@ -70,8 +70,33 @@ executor tier's consent gate, registered only when writes *and*
 application launching are both enabled -- the kind launches applications,
 so write authority alone does not enable it.
 
+**The save is verified on disk, never on the gesture.** The battery's
+T3 leg is the counterexample, twice over. First the gesture lied: on
+Windows 11's modern Notepad the save gesture returned ok and no file
+persisted. Then the diagnosis found the mechanism (WA's ruling request
+on #995): the Save As dialog exists but is not foreground -- it is a
+separate window of the same process, never focus-bound, so the path
+keystrokes and Enter landed in the document window instead. Process
+evidence alone cannot tell the dialog from the document behind it, so
+the save path binds the dialog as a *window*: after the save gesture
+opens it, the runner locates the dialog by its window evidence (the
+owning process's identity triple, joined to the dialog's declared
+title and window class), focus-checks it as the input target -- the
+foreground window must *be* the dialog -- and only then types the
+filename, one character at a time (the WinUI per-character discipline,
+applied explicitly because the dialog's own window need not identify
+as a per-character target). A dialog that cannot be bound discharges
+under :data:`VERDICT_SAVE_DIALOG_NOT_BOUND` with zero filename input.
+And the step discharges ok only when the file is verified on disk at
+the dispatch-specified path -- contents compared against the typed
+text when the task typed any -- because a gesture's acceptance is
+evidence the input was sent, never that a file exists. A gesture that
+reports ok with no persisted file discharges under
+:data:`VERDICT_SAVE_NOT_PERSISTED`, the named form of the
+ok-but-not-persisted false positive.
+
 The runner talks to the machine through a **hand** -- a small protocol of
-seven methods -- because the gestures are the platform's and the policy is
+ten methods -- because the gestures are the platform's and the policy is
 this module's. :class:`OsalGuiHand` is the production hand and reaches the
 machine only through :mod:`driver_core.osal`, the one OS-boundary module.
 Tests supply a fake hand and never touch a desktop.
@@ -125,6 +150,24 @@ VERDICT_INPUT_REFUSED = "gui_input_refused"
 
 #: The save gesture was refused or failed part-way.
 VERDICT_SAVE_FAILED = "gui_save_failed"
+
+#: The save dialog could not be bound as the input target: after the
+#: save gesture, no visible window is the target process's save dialog
+#: (declared title and window class, joined to the owner's identity
+#: evidence), or the dialog could not be brought to the foreground and
+#: evidenced there. The battery's T3 mechanism -- the dialog exists but
+#: is not foreground, so filename keystrokes land in the document
+#: window. When this is the verdict, zero filename input was sent.
+VERDICT_SAVE_DIALOG_NOT_BOUND = "gui_save_dialog_not_bound"
+
+#: The save gesture reported success but the file is not on disk at the
+#: dispatch-specified path afterwards -- or is there with contents that
+#: are not the typed text. The ok-but-not-persisted false positive the
+#: battery's T3 leg evidenced on modern Notepad: the gesture's ok is
+#: evidence the input was sent, never that a file exists, so the step
+#: discharges ok only on file-on-disk verification, and a save that did
+#: not persist discharges here rather than as a completion.
+VERDICT_SAVE_NOT_PERSISTED = "gui_save_not_persisted"
 
 #: The close gesture was sent but the application is still in the
 #: foreground afterwards: the close did not land, and the record says so
@@ -227,6 +270,31 @@ def parse_gui_task(params):
 #: for the windows that never do.
 CLOSE_CONFIRM_ATTEMPTS = 10
 CLOSE_CONFIRM_INTERVAL = 0.1
+
+#: How the production hand evidences the save dialog and verifies the
+#: saved file. The dialog poll is the close window's shape (a dialog
+#: that is coming appears at once); the verify window is longer,
+#: because the check is a filesystem flush landing after the dialog
+#: closes, on a machine whose load the driver does not control -- five
+#: seconds of patience before the run names a save unpersisted.
+SAVE_DIALOG_ATTEMPTS = 10
+SAVE_DIALOG_INTERVAL = 0.1
+SAVE_VERIFY_ATTEMPTS = 20
+SAVE_VERIFY_INTERVAL = 0.25
+
+#: The save dialog's declared window vocabulary. The title is the strong
+#: signal -- an application's document window is never titled exactly
+#: this -- and the classes are the two the platform's dialogs arrive in:
+#: ``#32770``, the Win32 common-dialog class every Windows file dialog
+#: has carried for decades, and the WinUI 3 desktop window class, for a
+#: save experience hosted in the application's own window class. The
+#: set grows only by live evidence: a dialog that arrives in a class
+#: nobody has evidenced is not bound on a guess, it discharges under
+#: the not-bound verdict and the battery filing names the class it
+#: actually saw.
+SAVE_DIALOG_TITLES = frozenset({"save as"})
+SAVE_DIALOG_WINDOW_CLASSES = frozenset(
+    {"#32770", "WinUIDesktopWin32WindowClass"})
 
 
 class OsalGuiHand:
@@ -335,22 +403,183 @@ class OsalGuiHand:
         """``(ok, detail)``: type a literal string into the focused window."""
         return osal.send_input("type", value=text)
 
-    def save_as(self, path):
-        """``(ok, detail)``: the application's own save gesture, aimed.
+    def open_save_dialog(self):
+        """``(ok, detail)``: the save gesture that opens the dialog.
 
-        Ctrl+S opens the save dialog in the applications this kind is
-        aimed at; the file name is typed into the dialog's focused name
-        field and confirmed with Enter. Each primitive goes through
-        ``osal.send_input`` and the first refusal stops the gesture, so a
-        save that half-happened is reported as one, by the primitive that
-        refused.
+        Ctrl+S, and nothing else: opening the dialog and typing into it
+        are separate acts with an evidence check between them, because
+        the battery's T3 mechanism lives exactly in that gap -- the
+        dialog opens as a separate window that does not hold the
+        foreground, and input sent on the assumption that it does lands
+        in the document window.
         """
-        for kind, value in (("key", "ctrl+s"), ("type", path),
-                            ("key", "enter")):
-            ok, detail = osal.send_input(kind, value=value)
-            if not ok:
-                return False, f"save gesture refused at {kind!r}: {detail}"
+        ok, detail = osal.send_input("key", value="ctrl+s")
+        if not ok:
+            return False, f"save gesture refused at 'key': {detail}"
         return True, ""
+
+    def save_dialog_check(self):
+        """``(ok, detail)``: the save dialog, bound as the input target.
+
+        The dialog is located by its window evidence: a visible window
+        whose title and class are the declared save-dialog vocabulary
+        (:data:`SAVE_DIALOG_TITLES`, :data:`SAVE_DIALOG_WINDOW_CLASSES`)
+        and whose owning process is the creation-identified target
+        locate() bound -- the triple joined to the window, because the
+        process alone owns the document window too. A located dialog
+        that does not hold the foreground is focused by its exact
+        title, and the check passes only when the foreground window
+        then *is* the dialog, re-evidenced after the focus. No dialog,
+        a dialog owned by a different process, or a foreground that
+        will not become the dialog all refuse: the runner sends no
+        filename input on a refusal, so the only way a path is typed is
+        into a foreground proven to be the target's save dialog.
+        """
+        target = self._target
+        if target is None:
+            return False, ("the target process was never identified by "
+                           "evidence, so its save dialog cannot be "
+                           "bound")
+        dialog = None
+        why = "no save dialog appeared in the window enumeration"
+        for attempt in range(SAVE_DIALOG_ATTEMPTS):
+            if attempt:
+                self._sleep(SAVE_DIALOG_INTERVAL)
+            dialog, why = self._locate_save_dialog(target)
+            if dialog is not None:
+                break
+        if dialog is None:
+            return False, why
+        if self._foreground_is_dialog(dialog):
+            return True, ""
+        ok, detail = osal.send_input("focus", target=dialog["title"])
+        if not ok:
+            return False, (f"the save dialog {dialog['title']!r} was "
+                           f"located but could not be focused: {detail}")
+        for attempt in range(SAVE_DIALOG_ATTEMPTS):
+            if attempt:
+                self._sleep(SAVE_DIALOG_INTERVAL)
+            if self._foreground_is_dialog(dialog):
+                return True, ""
+        return False, (f"the save dialog {dialog['title']!r} was "
+                       f"focused by title but the foreground window "
+                       f"could not be evidenced as the dialog "
+                       f"afterwards")
+
+    def _locate_save_dialog(self, target):
+        """``(dialog, detail)``: the target's save dialog, if visible.
+
+        One enumeration pass. A candidate must match on all three
+        evidences -- declared title, declared class, and an owning
+        process whose (pid, identity) is the bound target's -- because
+        each alone binds the wrong window: the title is shared by any
+        application's save dialog, the class by every dialog the target
+        opens, and the process owns the document window as well.
+        """
+        windows = osal.visible_windows()
+        if windows is None:
+            return None, ("the platform cannot enumerate windows, so "
+                          "the save dialog cannot be located by "
+                          "evidence")
+        for window in windows:
+            if (str(window.get("title") or "").strip().casefold()
+                    not in SAVE_DIALOG_TITLES):
+                continue
+            if window.get("window_class") not in SAVE_DIALOG_WINDOW_CLASSES:
+                continue
+            if (window.get("pid"), window.get("identity")) != (
+                    target.get("pid"), target.get("identity")):
+                continue
+            return window, ""
+        return None, (f"no visible window is the target "
+                      f"{target.get('image')!r}'s save dialog (declared "
+                      f"titles {sorted(SAVE_DIALOG_TITLES)}, classes "
+                      f"{sorted(SAVE_DIALOG_WINDOW_CLASSES)}, owner the "
+                      f"bound target)")
+
+    def _foreground_is_dialog(self, dialog):
+        """True when the foreground window is ``dialog``, re-evidenced.
+
+        The comparison is the located dialog's own triple-plus-window:
+        title, class, and the owning process's (pid, identity) must all
+        match the foreground window's fresh read.
+        """
+        current = osal.foreground_window()
+        if current is None:
+            return False
+        return (
+            str(current.get("title") or "").strip().casefold()
+            == str(dialog.get("title") or "").strip().casefold()
+            and current.get("window_class") == dialog.get("window_class")
+            and (current.get("pid"), current.get("identity"))
+            == (dialog.get("pid"), dialog.get("identity")))
+
+    def type_save_filename(self, path):
+        """``(ok, detail)``: type the save filename and confirm it.
+
+        The file name goes in one character at a time, with the osal
+        per-character pause between characters: the WinUI discipline,
+        applied explicitly here because the save dialog's own window
+        need not identify as a per-character target even when the
+        application behind it does, and a batch-typed path is an input
+        the modern dialog has already mishandled once. Enter confirms.
+        Only ever called after :meth:`save_dialog_check` has bound the
+        dialog as the foreground, so the keystrokes' destination is an
+        evidenced fact, not the gesture's hope.
+        """
+        for index, character in enumerate(path):
+            if index:
+                self._sleep(osal.TYPE_TEXT_PER_CHARACTER_DELAY)
+            ok, detail = osal.send_input("type", value=character)
+            if not ok:
+                return False, (f"save gesture refused at 'type' "
+                               f"(filename character {index}): {detail}")
+        ok, detail = osal.send_input("key", value="enter")
+        if not ok:
+            return False, f"save gesture refused at 'key': {detail}"
+        return True, ""
+
+    def verify_saved(self, path, expected_text=None):
+        """``(ok, detail)``: the saved file, verified on disk.
+
+        The check reads the exact path the dispatch specified -- no
+        substituted verify path, because a file at some other path is a
+        different fact than the save the dispatch asked for. The path
+        is polled for the verify window (a flush lands after the dialog
+        closes, not necessarily with it); a file that never appears is
+        the not-persisted fact, named as such. When the task typed text,
+        the file's contents are read back and compared to it -- line
+        endings normalised, a byte-order mark tolerated, because those
+        are the editor's encodings of the same text -- and a mismatch
+        is likewise not-persisted: the file that exists is not the file
+        the dispatch's text makes.
+        """
+        for attempt in range(SAVE_VERIFY_ATTEMPTS):
+            if attempt:
+                self._sleep(SAVE_VERIFY_INTERVAL)
+            if os.path.isfile(path):
+                break
+        else:
+            return False, (f"no file exists at the save path {path!r} "
+                           f"after the save gesture reported success; "
+                           f"the gesture's ok is not evidence the file "
+                           f"persisted")
+        if expected_text is None:
+            return True, ""
+        try:
+            with open(path, encoding="utf-8-sig") as handle:
+                contents = handle.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            return False, (f"the saved file at {path!r} could not be "
+                           f"read back for verification: {exc}")
+        if (contents.replace("\r\n", "\n")
+                == expected_text.replace("\r\n", "\n")):
+            return True, ""
+        return False, (f"the file at {path!r} exists but its contents "
+                       f"are not the typed text ({len(contents)} "
+                       f"characters read back against "
+                       f"{len(expected_text)} typed); the save did not "
+                       f"persist the dispatch's text")
 
     def close_app(self):
         """``(ok, detail)``: close the foreground window, confirming it.
@@ -537,11 +766,27 @@ def run_gui_task(plan, *, hand=None, clock=None):
         ok, detail = focus_guard("save")
         if not ok:
             return discharge(VERDICT_FOCUS_NOT_ON_TARGET, detail)
-        ok, detail = hand.save_as(plan["save_as"])
+        ok, detail = hand.open_save_dialog()
+        _step(record, "save_open", ok, detail)
+        if not ok:
+            return discharge(VERDICT_SAVE_FAILED, detail)
+        ok, detail = hand.save_dialog_check()
+        _step(record, "save_dialog", ok,
+              detail or "the save dialog is bound as the input target")
+        if not ok:
+            return discharge(VERDICT_SAVE_DIALOG_NOT_BOUND, detail)
+        ok, detail = hand.type_save_filename(plan["save_as"])
         record["input"].append({"kind": "save_as", "ok": bool(ok)})
         _step(record, "save", ok, detail)
         if not ok:
             return discharge(VERDICT_SAVE_FAILED, detail)
+        expected = plan["text"] if "type" in plan["steps"] else None
+        ok, detail = hand.verify_saved(plan["save_as"], expected)
+        _step(record, "save_verify", ok,
+              detail or "the saved file is verified on disk at the "
+                        "dispatch-specified path")
+        if not ok:
+            return discharge(VERDICT_SAVE_NOT_PERSISTED, detail)
 
     if "close" in plan["steps"]:
         fields, detail = hand.locate(app)

@@ -107,9 +107,21 @@ class FakeHand:
         self.calls.append(("type_text", text))
         return self.type_ok, "" if self.type_ok else "no input backend"
 
-    def save_as(self, path):
+    def open_save_dialog(self):
+        self.calls.append(("open_save_dialog",))
+        return self.save_ok, "" if self.save_ok else "dialog refused"
+
+    def save_dialog_check(self):
+        self.calls.append(("save_dialog_check",))
+        return True, ""
+
+    def type_save_filename(self, path):
         self.calls.append(("save_as", path))
         return self.save_ok, "" if self.save_ok else "dialog refused"
+
+    def verify_saved(self, path, expected_text=None):
+        self.calls.append(("verify_saved", path))
+        return True, ""
 
     def close_app(self):
         self.calls.append(("close_app",))
@@ -207,10 +219,13 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(record["kind"], "gui_task")
         # The focus cure records its evidence check before each input
         # step, so the step list carries a "focus" entry ahead of the
-        # type, save and close steps it guards.
+        # type, save and close steps it guards; the save-as cure splits
+        # the save into its open, dialog-binding, gesture and on-disk
+        # verification steps.
         self.assertEqual([s["step"] for s in record["steps"]],
                          ["launch", "locate", "focus", "type", "focus",
-                          "save", "focus", "close"])
+                          "save_open", "save_dialog", "save",
+                          "save_verify", "focus", "close"])
         self.assertTrue(all(s["ok"] for s in record["steps"]))
         self.assertEqual([s["checkpoint"] for s in record["screenshots"]],
                          list(gd.CHECKPOINTS))
@@ -334,7 +349,7 @@ class OsalHandTests(unittest.TestCase):
         self.assertIsNone(fields)
         self.assertEqual(detail, "no foreground window")
 
-    def test_the_save_gesture_sends_its_three_primitives_in_order(self):
+    def test_open_save_dialog_sends_only_ctrl_s(self):
         sent = []
 
         def fake_send(kind, value=None, **kwargs):
@@ -342,12 +357,26 @@ class OsalHandTests(unittest.TestCase):
             return True, ""
 
         with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
-            ok, detail = self.hand.save_as("run-123.txt")
+            ok, detail = self.hand.open_save_dialog()
         self.assertTrue(ok)
-        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt"),
-                                ("key", "enter")])
+        self.assertEqual(sent, [("key", "ctrl+s")])
 
-    def test_the_save_gesture_stops_at_the_first_refusal(self):
+    def test_the_filename_is_typed_per_character_and_confirmed(self):
+        # The save-as cure: the filename one character at a time (the
+        # WinUI per-character discipline), then Enter.
+        sent = []
+
+        def fake_send(kind, value=None, **kwargs):
+            sent.append((kind, value))
+            return True, ""
+
+        with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
+            ok, detail = self.hand.type_save_filename("run-123.txt")
+        self.assertTrue(ok)
+        self.assertEqual(sent, [("type", ch) for ch in "run-123.txt"]
+                         + [("key", "enter")])
+
+    def test_the_filename_typing_stops_at_the_first_refusal(self):
         sent = []
 
         def fake_send(kind, value=None, **kwargs):
@@ -355,10 +384,10 @@ class OsalHandTests(unittest.TestCase):
             return (False, "no backend") if kind == "type" else (True, "")
 
         with mock.patch.object(gd.osal, "send_input", side_effect=fake_send):
-            ok, detail = self.hand.save_as("run-123.txt")
+            ok, detail = self.hand.type_save_filename("run-123.txt")
         self.assertFalse(ok)
         self.assertIn("'type'", detail)
-        self.assertEqual(sent, [("key", "ctrl+s"), ("type", "run-123.txt")])
+        self.assertEqual(sent, [("type", "r")])
 
     def test_type_and_close_go_through_the_one_input_boundary(self):
         # The close path now evidences the foreground process around its
