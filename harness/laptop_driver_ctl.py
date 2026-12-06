@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1084,20 +1085,62 @@ def _atomic_write_json(path: Path, data: dict, *, durable: bool = False) -> None
     tmp.replace(path)
 
 
-def _write_control_record(ctl: dict, *, by: str) -> dict:
-    """Write the control record with its stamp taken at the write.
+CONTROL_WRITE_LOG_NAME = "control-write-log.jsonl"
+CONTROL_WRITER = "harness.laptop_driver_ctl"
 
-    Measured 2026-12-05 (gate ruling c.7448297577 §2, THE STAMP): the live
-    record said ``updated_at 23:55:00Z`` while the write that produced it was
-    ``23:44:44Z``, so the record claimed a moment 10m16s after its own mtime and
-    could not be read as chronology. ``updated_at`` is a fact about the write,
-    so it is read from the system clock here, in the one writer, at the moment
-    of writing - never carried in from a caller's earlier read or computation.
+
+def control_write_log_path() -> Path:
+    """The append-only write log beside the control record (C2)."""
+    return control_path().parent / CONTROL_WRITE_LOG_NAME
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _write_control_record(ctl: dict, *, action: str, by: str | None = None) -> dict:
+    """Write the control record: stamped at the write, and logged (C2).
+
+    Two laws meet in this one writer. THE STAMP (gate ruling
+    c.7448297577 \u00a72, measured 2026-12-05): ``updated_at`` is a fact about
+    the write, so it is read from the system clock here, at the moment of
+    writing -- never carried in from a caller's earlier read or
+    computation; ``updated_by`` likewise lands here from the caller's
+    ``by``. C2: every write appends one line to the write log beside the
+    record -- the record's path, this writer, the action, the sha256 of
+    the record's bytes before and after the write, the record's
+    ``updated_by``, and the timestamp -- so a control claim is checkable
+    against writes instead of inferred from mtime; a write whose log
+    append fails raises, because an unlogged control write is not a
+    state this module will attest.
     """
+    if by is not None:
+        ctl["updated_by"] = str(by or "harness-ctl")
     ctl["updated_at"] = _utc_now()
-    ctl["updated_by"] = str(by or "harness-ctl")
-    _atomic_write_json(control_path(), ctl, durable=True)
+    path = control_path()
+    before = _file_sha256(path)
+    _atomic_write_json(path, ctl, durable=True)
+    after = _file_sha256(path)
+    entry = {
+        "path": str(path),
+        "writer": CONTROL_WRITER,
+        "action": str(action),
+        "before_sha256": before,
+        "after_sha256": after,
+        "updated_by": ctl.get("updated_by"),
+        "timestamp": _utc_now(),
+    }
+    log = control_write_log_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     return ctl
+
 
 
 def _read_json(path: Path, default: dict) -> dict:
@@ -1483,7 +1526,7 @@ def record_owner_stop_request(comment_id: int, reason: str) -> dict:
         if ctl.get("owner_stop_comment") != int(comment_id) or ctl.get("enabled", False):
             ctl = control_authority.record_stop(ctl, by=source)
             ctl.update(owner_stop_comment=int(comment_id), owner_stop_reason=str(reason))
-            _write_control_record(ctl, by=source)
+            _write_control_record(ctl, action="owner-stop", by=source)
         _set_task_state("stop")
         return dict(driver_watch_status(), owner_stop_active=True)
 
@@ -1545,7 +1588,7 @@ def retire_dispatch(dispatch_id, *, ruling: str = "", reason: str = "",
                        and str(item.get("dispatch") or "") != name]
         transcripts.append(record)
         ctl[RETIREMENT_TRANSCRIPTS_KEY] = transcripts
-        _write_control_record(ctl, by=by)
+        _write_control_record(ctl, action="retire-dispatch", by=by)
     return {"dispatch": name, "retired_dispatches": retired, "transcript": record}
 
 
@@ -1597,7 +1640,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         ctl["paused"] = True
     elif verb == "stop":
         ctl = control_authority.record_stop(ctl, by=by)
-    _write_control_record(ctl, by=by)
+    _write_control_record(ctl, action=verb, by=by)
     if verb != "stop":
         _set_task_state(verb)
         result = driver_watch_status()
@@ -1719,7 +1762,7 @@ def _install_laptop_watch_locked(
     # 684, the capped issue, so any consumer that reads the field instead of the
     # queue file targets a queue that cannot accept a comment.
     ctl["dispatch_issue"] = int(dispatch_issue(ctl))
-    _write_control_record(ctl, by="install")
+    _write_control_record(ctl, action="install", by="install")
     task_registered = _register_watch_task(vbs, enabled=ctl.get("enabled") is True)
     return {
         "watch_dir": str(wdir),
