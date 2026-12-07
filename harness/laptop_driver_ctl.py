@@ -33,6 +33,13 @@ LEGACY_POPUP_TASK_NAME = "HarnessVisionWatch-7093801996"
 SUPERVISOR_TASK_NAME = "HarnessLaptopDriverSupervisor"
 KEEPALIVE_TASK_NAME = "HarnessKeepalive"
 VALID_ACTIONS = ("status", "start", "stop", "pause", "resume", "run-once")
+#: status.json states that claim a tick is running, and the states a stop
+#: record settles into. A stop must supersede a claim in the first set with a
+#: record in the second in the same commit of the file (gate ruling
+#: c.7470938460): a stop that leaves its predecessor's running record standing
+#: has not stopped on the record.
+RUNNING_RECORD_STATES = frozenset({"running_tick", "running"})
+SETTLED_RECORD_STATES = frozenset({"stopped", "stop-unverified", "stop-pending"})
 DEFAULT_DRIVER_ROOT = r"C:\Users\SCM\Documents\GitHub\Harness-laptop-vision-20261122"
 DEFAULT_PYTHONW = r"C:\Python314\pythonw.exe"
 DEFAULT_PYTHON = r"C:\Python314\python.exe"
@@ -1614,6 +1621,31 @@ def _recorded_lifetime(heartbeat, status):
     return record if record is None or isinstance(record, dict) else {}
 
 
+def _recorded_tick_identity(tick: dict, lifetime, heartbeat: dict) -> str:
+    """The creation token the running record's pid was started under.
+
+    status.json's own ``process_identity`` is the direct answer. When a record
+    carries none - the record that outlived the 01:47Z stop carried no
+    identity at all - the token is read from the record that owns the same
+    pid: the watch lifetime, then the tick heartbeat. A token is only taken
+    from a record naming the pid being judged, so a newer tick's token can
+    never be used to condemn an older pid (gate ruling c.7470938460: pid 22456
+    was a watch pid at 01:28Z and Kalshi's collector.py at 17:13Z).
+    """
+    identity = str(tick.get("process_identity") or "")
+    if identity:
+        return identity
+    pid = tick.get("pid")
+    if pid is None:
+        return ""
+    for record in (lifetime, heartbeat):
+        if isinstance(record, dict) and record.get("pid") == pid:
+            candidate = str(record.get("identity") or "")
+            if candidate:
+                return candidate
+    return ""
+
+
 def driver_watch_status() -> dict:
     """Return the combined local control, last tick, task, and log-tail state."""
     default_ctl = {
@@ -1637,10 +1669,21 @@ def driver_watch_status() -> dict:
     paused = bool(ctl.get("paused", False))
     effective = "stopped" if not enabled else ("paused" if paused else (tick.get("state") or "running"))
     tick_state = str(tick.get("state") or "")
-    running_record = tick_state in ("running_tick", "running") and tick.get("exit_code") is None
-    tick_alive = _pid_alive(tick.get("pid")) if (running_record and tick.get("pid")) else None
-    tick_identity = tick.get("process_identity")
-    if running_record and tick_identity and tick.get("pid"):
+    stop_record = tick.get("stop") if isinstance(tick.get("stop"), dict) else {}
+    running_record = tick_state in RUNNING_RECORD_STATES and tick.get("exit_code") is None
+    # A settled record names the pid the stop left behind, so its liveness is
+    # read too: a pid still alive under a stopped record is exactly what
+    # stop-pending reports, and silence about it would be a stopped claim over
+    # a live child (gate ruling c.7470938460).
+    tick_alive = (_pid_alive(tick.get("pid"))
+                  if (tick.get("pid") and (running_record
+                                           or tick_state in SETTLED_RECORD_STATES))
+                  else None)
+    # One identity comparison over the best token available, for a running
+    # claim and for a settled one: a reused pid is not this watch's tick in
+    # either, and a live stranger must never read as our running child.
+    tick_identity = _recorded_tick_identity(tick, lifetime, heartbeat)
+    if tick_alive and tick_identity and tick.get("pid"):
         actual_identity = driver_process.process_identity(tick["pid"])
         if actual_identity and actual_identity != tick_identity:
             tick_alive = False
@@ -1695,6 +1738,9 @@ def driver_watch_status() -> dict:
             else:
                 effective = "stopped"
                 detail = "the captured tick process tree has exited"
+        elif stop_record.get("outcome") == "exited-unverified":
+            effective = "stop-unverified"
+            detail = "the recorded tick pid is gone; its creation identity and full process tree were not proved"
         elif heartbeat.get("state") == "running" and not tick_alive:
             effective = "stop-unverified"
             detail = "the recorded tick has no verified process-tree stop proof; child termination is unverified"
@@ -1985,42 +2031,188 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         _set_task_state(verb)
     except HarnessError as error:
         scheduler_error = str(error)
-    result = _stop_recorded_watch()
+    result = _stop_recorded_watch(by=by)
     if scheduler_error:
         result["scheduler_error"] = scheduler_error
     return result
 
 
-def _stop_recorded_watch() -> dict:
+def _stop_tick_identity(tick: dict, status: dict) -> dict:
+    """The tick a legacy stop is stopping: its pid and its creation token.
+
+    A pid number is not an identity. Measured 2026-12-07 (gate ruling
+    c.7470938460): pid 22456 was this watch's tick at 01:28Z and Kalshi's
+    ``collector.py`` at 17:13Z, and the record written against it named only
+    the number. The token is read from the record that owns the pid -
+    status.json's ``process_identity``, else the tick heartbeat's ``identity``
+    - preferring a record that claims a running tick, so a stopped record's
+    leftovers cannot stand in for a live one.
+    """
+    entries = []
+    pid = None
+    for source, record in (("status", status), ("heartbeat", tick)):
+        if not isinstance(record, dict):
+            continue
+        if pid is None and record.get("pid") is not None:
+            pid = record.get("pid")
+        identity = str(record.get("process_identity") or record.get("identity") or "")
+        if not identity:
+            continue
+        claims_running = str(record.get("state") or "") in RUNNING_RECORD_STATES
+        entries.append((0 if claims_running else 1, source, record.get("pid"), identity))
+    if not entries:
+        return {"pid": pid, "identity": "", "source": ""}
+    entries.sort(key=lambda entry: entry[0])
+    _, source, entry_pid, identity = entries[0]
+    return {"pid": entry_pid if entry_pid is not None else pid,
+            "identity": identity, "source": source}
+
+
+def _tick_identity_evidence(pid, identity: str) -> dict:
+    """Whether the live process table still holds the recorded token.
+
+    ``verified``: pid holds the recorded token, so it is the process the
+    record names. ``mismatch``: pid is alive under a different token, so the
+    recorded tick has exited and its number was reused - proof of exit, never
+    a reason to kill. Neither is set when the token cannot be read: unknown is
+    not evidence of anything, least of all a stop.
+    """
+    evidence = {"tick_pid": pid, "tick_identity": str(identity or ""),
+                "probe_identity": "", "verified": False, "mismatch": False,
+                "detail": ""}
+    if not evidence["tick_identity"]:
+        evidence["detail"] = (f"pid {pid} has no recorded creation identity"
+                              if pid is not None else "no tick process is recorded")
+        return evidence
+    if pid is None:
+        evidence["detail"] = "a creation identity is recorded without a pid"
+        return evidence
+    probe = str(driver_process.process_identity(pid) or "")
+    evidence["probe_identity"] = probe
+    if not probe:
+        evidence["detail"] = f"the creation identity of pid {pid} could not be read"
+    elif probe == evidence["tick_identity"]:
+        evidence["verified"] = True
+        evidence["detail"] = f"pid {pid} holds the recorded creation identity"
+    else:
+        evidence["mismatch"] = True
+        evidence["detail"] = (f"pid {pid} is not the recorded tick: it holds creation "
+                              f"identity {probe}, not {evidence['tick_identity']}")
+    return evidence
+
+
+def _stop_outcome(*, evidence: dict, terminated: bool, pid, lifetime, tick: dict,
+                  status: dict, refusal: str) -> tuple:
+    """What the stop proved, as ``(state, outcome, detail)`` in one place.
+
+    ``stopped`` is claimed only for what the stop verified: the watch lifetime
+    emptied under its own recorded job, the recorded tick's pid is gone on a
+    platform whose process table proves it, the recorded tick is provably gone
+    because the pid now holds another creation identity, or no tick process
+    was recorded at all. When the creation identity cannot be established the
+    record says so instead - a stop that could not name the tick it stopped
+    has not proved the stop.
+    """
+    if lifetime is not None:
+        if terminated:
+            return ("stopped", "terminated",
+                    f"the watch lifetime ended; recorded tick pid {pid} is no longer running")
+        return ("stop-unverified", "lifetime-unverified",
+                refusal or "the watch lifetime's termination is unverified")
+    if terminated:
+        return ("stopped", "terminated",
+                f"the recorded tick pid {pid} terminated under its recorded creation identity")
+    if evidence["mismatch"]:
+        return ("stopped", "identity-mismatch",
+                f"{evidence['detail']}; the recorded tick had already exited and was not killed")
+    if pid is not None and not osal.pid_alive(pid):
+        if osal.IS_WINDOWS and not evidence["verified"]:
+            return ("stop-unverified", "exited-unverified",
+                    f"the recorded tick pid {pid} is gone; its creation identity and "
+                    "full process tree were not proved")
+        return ("stopped", "exited", f"the recorded tick pid {pid} is gone")
+    if (pid is None and not evidence["tick_identity"]
+            and str(status.get("state") or "") not in RUNNING_RECORD_STATES
+            and str(tick.get("state") or "") != "running"):
+        return ("stopped", "no-tick-recorded",
+                "no tick process was recorded; there was nothing running to stop")
+    if not evidence["tick_identity"]:
+        return ("stop-unverified", "identity-unavailable",
+                "the stop could not establish the creation identity of the tick it was "
+                "stopping" + (f" ({refusal})" if refusal else "")
+                + "; the running record is not a proven stop")
+    return ("stop-unverified", "unverified",
+            refusal or "the recorded tick's termination is unverified")
+
+
+def _write_stopped_status(record: dict) -> dict:
+    """Supersede status.json with the stop's own record, in one atomic write.
+
+    One ``os.replace`` of a staged sibling (``driver_osal.atomic_write``),
+    never a truncate-then-write, so a reader sees the predecessor's complete
+    record or the stop's complete record and never half of either. The
+    predecessor's running claim cannot survive it - the bar the gate set: a
+    stop that leaves its predecessor's running record standing has not stopped
+    on the record (c.7470938460). ``enabled`` and ``paused`` are re-derived
+    from the control record at this write, so the stopped record cannot assert
+    an authority control has revoked (the mirror law the tick's own writer
+    keeps).
+    """
+    payload = dict(record)
+    try:
+        control = _read_control_record({})
+    except HarnessError:
+        control = {}
+    payload["enabled"] = bool(control.get("enabled", False))
+    payload["paused"] = bool(control.get("paused", False))
+    _atomic_write_json(status_path(), payload, durable=True)
+    return payload
+
+
+def _stop_recorded_watch(*, by: str = "") -> dict:
     started = time.monotonic()
     # STOPPED is a claim about the child, not about the task state: stop the
     # recorded tick and verify it. A tick that started before the stop was
     # still holding its lock when control.json said enabled=false (measured
     # 2026-12-02: tick 19:49:29Z, stop 19:50:39Z), so disabling the task alone
     # is not a stop. The pid is killed only when the tick record agrees it is
-    # the running tick: a reused pid is not ours to kill.
+    # the running tick, by creation identity: a reused pid is not ours to kill,
+    # and the record must name the process it stopped rather than the number
+    # that process used to hold (gate ruling c.7470938460).
     tick = _read_json(watch_dir() / "watch-tick.json", {})
     status = _read_json(status_path(), {})
-    pid = status.get("pid") or tick.get("pid")
-    terminated = False
-    kill_refusal = ""
     lifetime = _recorded_lifetime(tick, status)
     if lifetime is not None:
-        pid = lifetime.get("pid")
+        recorded = {"pid": lifetime.get("pid"),
+                    "identity": str(lifetime.get("identity") or ""),
+                    "source": "lifetime"}
+    else:
+        recorded = _stop_tick_identity(tick, status)
+    pid = recorded["pid"] if recorded["pid"] is not None else (status.get("pid") or tick.get("pid"))
+    # Verified before anything is killed: this evidence is what the stop record
+    # will claim, so it is gathered while the process still holds its identity.
+    evidence = _tick_identity_evidence(pid, recorded["identity"])
+    terminated = False
+    kill_refusal = ""
+    if lifetime is not None:
+        pid = lifetime.get("pid") or pid
         outcome = driver_process.stop_watch_lifetime(lifetime, timeout=5.0)
         terminated = bool(outcome.get("verified"))
         _atomic_write_json(watch_dir() / "stop-proof.json", {
             "tick_pid": lifetime.get("pid"), "tick_identity": lifetime.get("identity"),
             "job_name": lifetime.get("job_name"), "job_verified": terminated,
+            "identity_source": recorded["source"],
+            "identity_verified": evidence["verified"],
+            "identity_mismatch": evidence["mismatch"],
+            "probe_identity": evidence["probe_identity"],
             "detail": outcome.get("detail"), "requested_at": _utc_now()}, durable=True)
         if not terminated:
             kill_refusal = str(outcome.get("detail") or "watch lifetime termination unverified")
     elif pid and osal.pid_alive(pid):
         age = _tick_age_seconds(tick)
-        identity = str(tick.get("identity") or "")
-        current_identity = driver_process.process_identity(pid)
+        identity = recorded["identity"]
         if (tick.get("pid") == pid and tick.get("state") == "running"
-                and identity and current_identity == identity):
+                and identity and evidence["verified"]):
             try:
                 members = driver_process.process_tree(pid)
                 if (not members or members[0].get("identity") != identity
@@ -2038,15 +2230,53 @@ def _stop_recorded_watch() -> dict:
         else:
             kill_refusal = (f"pid {pid} is alive but does not match the recorded tick "
                             f"(tick pid={tick.get('pid')!r}, state={tick.get('state')!r}, "
-                            f"age={age!r}, creation identity matched={bool(identity and identity == current_identity)}); "
-                            "refusing to kill it")
+                            f"age={age!r}, creation identity matched={evidence['verified']}); "
+                            f"refusing to kill it [{evidence['detail']}]")
+    state, stop_outcome, stop_detail = _stop_outcome(
+        evidence=evidence, terminated=terminated, pid=pid, lifetime=lifetime,
+        tick=tick, status=status, refusal=kill_refusal)
+    at = _utc_now()
+    stop_record = {
+        "at": at,
+        "by": str(by or "harness-ctl"),
+        "tick_pid": pid,
+        "tick_identity": evidence["tick_identity"],
+        "identity_source": recorded["source"],
+        "identity_verified": bool(evidence["verified"]),
+        "identity_mismatch": bool(evidence["mismatch"]),
+        "probe_identity": evidence["probe_identity"],
+        "pid_alive": bool(osal.pid_alive(pid)) if pid is not None else None,
+        "outcome": stop_outcome,
+        "detail": stop_detail,
+        "kill_refused": bool(kill_refusal),
+    }
+    # One record, one atomic replace: the running claim and the stop that
+    # supersedes it land in the same commit of status.json, so no reader can
+    # see a stopped control record beside a standing running one.
+    write_error = ""
+    try:
+        _write_stopped_status({
+            "state": state,
+            "pid": pid,
+            "process_identity": evidence["tick_identity"],
+            "last_run": status.get("last_run") or tick.get("last_run") or "",
+            "head_sha": status.get("head_sha") or "",
+            "stopped_at": at,
+            "stop": stop_record,
+            "last_error": "" if state == "stopped" else stop_detail,
+        })
+    except (OSError, OsalError) as error:
+        write_error = f"the stop record could not be written: {error}"
     result = driver_watch_status()
     result["child_gone"] = result["state"] == "stopped"
     result["child_pid"] = pid
     result["child_terminated"] = terminated
     result["child_wait_seconds"] = round(time.monotonic() - started, 2)
+    result["stop_record"] = stop_record
     if kill_refusal:
         result["child_kill_refusal"] = kill_refusal
+    if write_error:
+        result["status_write_error"] = write_error
     return result
 
 

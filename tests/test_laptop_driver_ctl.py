@@ -1466,3 +1466,162 @@ class RetireDispatchCliTests(unittest.TestCase):
         control = laptop_driver_ctl._read_control_record({})
         self.assertIn("7266893401", control["retired_dispatches"])
         self.assertIn("7266893402", control["retired_dispatches"])
+
+
+class WatchStopIntegrityTests(unittest.TestCase):
+    """Gate ruling c.7470938460: the stop must supersede the running record it
+    replaces in one atomic write, and must name the tick it stopped by creation
+    identity - never a pid number a stranger may have inherited (pid 22456 was
+    this watch at 01:28Z and Kalshi's collector.py at 17:13Z).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="harness-watch-stop-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.watch_dir.mkdir(parents=True)
+        env_patch = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "logs" / "driver-watch.log"),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
+    def _write(self, name, payload):
+        (self.watch_dir / name).write_text(json.dumps(payload), encoding="utf-8")
+
+    def _record(self, name="status.json"):
+        return json.loads((self.watch_dir / name).read_text(encoding="utf-8"))
+
+    def _running_tick(self, pid, identity=None):
+        status = {"state": "running_tick", "enabled": True, "pid": pid,
+                  "exit_code": None, "last_run": "2026-12-07T01:28:00Z"}
+        heartbeat = {"state": "running", "pid": pid,
+                     "started_at": "2026-12-07T01:28:00Z"}
+        if identity:
+            status["process_identity"] = identity
+            heartbeat["identity"] = identity
+        self._write("status.json", status)
+        self._write("watch-tick.json", heartbeat)
+
+    def test_the_stop_supersedes_the_running_record_in_one_atomic_write(self):
+        self._running_tick(4242, "tick-a")
+        writes = []
+        real_write = laptop_driver_ctl.driver_osal.atomic_write
+
+        def spy(path, content, **kwargs):
+            writes.append((str(path), content))
+            return real_write(path, content, **kwargs)
+
+        target = str(self.watch_dir / "status.json")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.osal, "pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="tick-a"), \
+                patch.object(laptop_driver_ctl.driver_process, "process_tree",
+                             return_value=[{"pid": 4242, "identity": "tick-a"}]), \
+                patch.object(laptop_driver_ctl.driver_process, "terminate_owned",
+                             return_value=True), \
+                patch.object(laptop_driver_ctl.driver_osal, "atomic_write", side_effect=spy):
+            result = laptop_driver_ctl.driver_watch_control("stop", by="cli")
+
+        # One replace of the whole file: the stop's record and the superseded
+        # running claim land in the same commit, and no reader can meet a
+        # truncated one.
+        status_writes = [content for path, content in writes if path == target]
+        self.assertEqual(len(status_writes), 1, "status.json must be replaced once")
+        written = json.loads(status_writes[0])
+        self.assertEqual(written["state"], "stopped")
+        self.assertFalse(written["enabled"])
+        self.assertNotIn("running_tick", status_writes[0])
+        self.assertEqual(written["process_identity"], "tick-a")
+        self.assertEqual(written["stop"]["tick_identity"], "tick-a")
+        self.assertEqual(written["stop"]["identity_source"], "status")
+        self.assertTrue(written["stop"]["identity_verified"])
+        self.assertEqual(written["stop"]["outcome"], "terminated")
+        self.assertTrue(written["stopped_at"])
+        self.assertEqual(written["last_run"], "2026-12-07T01:28:00Z")
+        self.assertEqual(self._record(), written)
+        self.assertTrue(result["child_terminated"])
+        self.assertEqual(result["stop_record"]["tick_identity"], "tick-a")
+        # The written record claims the stop it proved; the refresh still holds
+        # Windows to the legacy tree-unverified posture it already keeps.
+        self.assertEqual(result["state"], "stop-unverified" if os.name == "nt" else "stopped")
+
+    def test_a_reused_pid_is_never_killed_and_the_stop_still_supersedes_the_record(self):
+        self._running_tick(22456, "tick-0128Z")
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.osal, "pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="collector-1713Z"), \
+                patch.object(laptop_driver_ctl.driver_process, "terminate_owned") as terminate:
+            result = laptop_driver_ctl.driver_watch_control("stop", by="cli")
+        terminate.assert_not_called()
+        self.assertFalse(result["child_terminated"])
+        self.assertIn("does not match the recorded tick", result["child_kill_refusal"])
+        record = self._record()
+        self.assertEqual(record["stop"]["outcome"], "identity-mismatch")
+        self.assertEqual(record["stop"]["tick_identity"], "tick-0128Z")
+        self.assertEqual(record["stop"]["probe_identity"], "collector-1713Z")
+        self.assertFalse(record["stop"]["identity_verified"])
+        self.assertTrue(record["stop"]["identity_mismatch"])
+        # The running claim is superseded by the stop, not left standing.
+        self.assertEqual(record["state"], "stopped")
+        self.assertNotIn("running_tick", json.dumps(record))
+        self.assertFalse(record["enabled"])
+        # And the read path never reports the stranger as our live child.
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="collector-1713Z"):
+            refreshed = laptop_driver_ctl.driver_watch_status()
+        self.assertNotIn(refreshed["state"], {"running_tick", "running", "stop-pending"})
+        self.assertIs(refreshed["tick_alive"], False)
+
+    def test_a_stop_that_cannot_identify_the_tick_records_that_plainly(self):
+        self._running_tick(4242)
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.osal, "pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value=""), \
+                patch.object(laptop_driver_ctl.driver_process, "terminate_owned") as terminate:
+            result = laptop_driver_ctl.driver_watch_control("stop", by="cli")
+        terminate.assert_not_called()
+        record = self._record()
+        self.assertEqual(record["stop"]["tick_identity"], "")
+        self.assertFalse(record["stop"]["identity_verified"])
+        self.assertEqual(record["stop"]["outcome"], "identity-unavailable")
+        self.assertEqual(record["state"], "stop-unverified")
+        self.assertIn("could not establish the creation identity", record["last_error"])
+        self.assertIn("could not establish the creation identity",
+                      result["stop_record"]["detail"])
+        self.assertNotIn("running_tick", json.dumps(record))
+        self.assertFalse(record["enabled"])
+        self.assertFalse(result["child_terminated"])
+
+    def test_a_running_record_that_outlived_its_stop_is_not_read_as_running(self):
+        self._write("control.json", {"enabled": False, "paused": False})
+        self._write("status.json", {"state": "running_tick", "enabled": True,
+                                    "pid": 22456, "exit_code": None,
+                                    "last_run": "2026-12-07T01:28:00Z",
+                                    "process_identity": "tick-0128Z"})
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="collector-1713Z"):
+            reused = laptop_driver_ctl.driver_watch_status()
+        self.assertNotIn(reused["state"], {"running_tick", "running", "stop-pending"})
+        self.assertIs(reused["tick_alive"], False)
+        self.assertIn("22456", reused["status_detail"])
+        # The measured record carried no identity of its own; the heartbeat that
+        # owns the same pid does, and one comparison over it is enough.
+        self._write("status.json", {"state": "running_tick", "enabled": True,
+                                    "pid": 22456, "exit_code": None,
+                                    "last_run": "2026-12-07T01:28:00Z"})
+        self._write("watch-tick.json", {"state": "running", "pid": 22456,
+                                        "identity": "tick-0128Z"})
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=True), \
+                patch.object(laptop_driver_ctl.driver_process, "process_identity",
+                             return_value="collector-1713Z"):
+            survived = laptop_driver_ctl.driver_watch_status()
+        self.assertNotIn(survived["state"], {"running_tick", "running", "stop-pending"})
+        self.assertIs(survived["tick_alive"], False)
