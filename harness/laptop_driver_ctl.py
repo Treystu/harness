@@ -1654,21 +1654,19 @@ def _recorded_tick_identity(tick: dict, lifetime, heartbeat: dict) -> str:
     return ""
 
 
-def _stop_proof_for_same_tick(proof: dict, stop_record: dict) -> bool:
-    """Whether a persisted stop proof names the tick the stop record stopped.
+def _members_establish_root(members, pid, identity: str) -> bool:
+    """Whether a captured member list contains the recorded root it claims.
 
-    Both sides must name a creation token. Two empty identities are string-
-    equal while saying nothing at all, and a record that could not establish
-    the tick's identity cannot be cleared by a proof that also could not
-    (gate ruling c.7472718958).
+    The members branch verifies every process it is given, but a list that
+    omits the recorded tick proves nothing about that tick however clean it
+    is: the root has to be in the list before the list can speak for it
+    (gate ruling c.7473253161).
     """
-    if not proof or not stop_record or stop_record.get("tick_pid") is None:
+    if pid is None or not identity:
         return False
-    identity = str(stop_record.get("tick_identity") or "")
-    if not identity:
-        return False
-    return (proof.get("tick_pid") == stop_record.get("tick_pid")
-            and identity == str(proof.get("tick_identity") or ""))
+    return any(isinstance(member, dict) and member.get("pid") == pid
+               and str(member.get("identity") or "") == identity
+               for member in members or [])
 
 
 def _stop_proof_is_newer(proof: dict, stop_record: dict) -> bool:
@@ -1683,43 +1681,73 @@ def _stop_proof_is_newer(proof: dict, stop_record: dict) -> bool:
     return bool(requested and recorded and requested > recorded)
 
 
-def _stop_proof_carries_exit_evidence(proof: dict) -> bool:
-    """Whether a proof's payload establishes an exit, not just a header.
-
-    The two payloads this reader already treats as proof: verified job
-    evidence for the recorded job, and captured members with their own creation
-    tokens. A matching ``tick_pid`` / ``tick_identity`` header alone is
-    metadata agreement, and metadata agreement is not evidence that anything
-    exited (c.7472718958).
-    """
-    if proof.get("job_verified") is True:
-        return bool(str(proof.get("job_name") or ""))
-    members = proof.get("members")
-    return isinstance(members, list) and bool(members)
-
-
-def _persisted_stop_uncertainty(stop_record: dict, proof: dict) -> str:
-    """The uncertainty a persisted stop record leaves, or ``""`` when it proved.
+def _persisted_stop_verdict(proof: dict, stop_record: dict, *, lifetime) -> dict:
+    """What a persisted unverified stop may report now, from verification alone.
 
     A record that settled into an unverified outcome is the stop's own word
-    that it did not prove the tick exited; reporting ``stopped`` over it turns
-    persisted uncertainty into a clean stop, which is the failure class the
-    status-integrity bar exists to kill (c.7472213244: an ``identity-unavailable``
-    stop read back as ``stopped`` and the STOP response claimed ``child_gone``).
-    Only newer proof naming the same nonempty tick identity, and carrying exit
-    evidence of its own, supersedes it; older proof is the evidence that record
-    already judged, and a proof whose payload is empty proves nothing however
-    well its header matches (c.7472718958).
+    that it did not prove the tick exited, and nothing about a proof's shape
+    changes that. Only a positive verification of this same tick may report
+    ``stopped`` over it, and the verifications are the reader's own:
+
+    - a live lifetime read for the record's pid and creation identity;
+    - a verified job, tied to the lifetime record naming that same pid,
+      identity and job name;
+    - captured members that include the recorded root, with every member
+      verified exited (the Windows legacy limitation still applies).
+
+    Every other proof, however well-formed, leaves the record's uncertainty
+    standing. A payload-shape predicate never clears it, a named job with no
+    matching lifetime never clears it, and members that omit the recorded root
+    never clear it (gate rulings c.7472213244, c.7472718958, c.7473253161).
     """
     outcome = str(stop_record.get("outcome") or "")
-    if outcome not in UNVERIFIED_STOP_OUTCOMES:
-        return ""
-    if (_stop_proof_for_same_tick(proof, stop_record)
-            and _stop_proof_is_newer(proof, stop_record)
-            and _stop_proof_carries_exit_evidence(proof)):
-        return ""
-    return (str(stop_record.get("detail") or "")
-            or f"the recorded stop outcome {outcome} did not prove the tick exited")
+    uncertain = {"state": "stop-unverified", "detail": str(stop_record.get("detail") or "") or (
+        f"the recorded stop outcome {outcome} did not prove the tick exited")}
+    pid = stop_record.get("tick_pid")
+    identity = str(stop_record.get("tick_identity") or "")
+    if pid is None or not identity:
+        return uncertain
+    # The lifetime record that names this same tick, if any: its own read is a
+    # live verification, and it is the record a verified job must tie to.
+    same_lifetime = (lifetime is not None and lifetime.get("pid") == pid
+                     and str(lifetime.get("identity") or "") == identity)
+    if same_lifetime:
+        status = driver_process.watch_lifetime_status(lifetime)
+        if status.get("verified"):
+            return {"state": "stopped",
+                    "detail": str(status.get("detail")
+                                  or "the watch lifetime has no active processes")}
+        if status.get("active_processes"):
+            return {"state": "stop-pending",
+                    "detail": str(status.get("detail") or "child still active")}
+    if not isinstance(proof, dict) or not proof:
+        return uncertain
+    # The proof has to be about this record's tick, and newer than the record:
+    # an older proof is the evidence that record already judged.
+    if (proof.get("tick_pid") != pid
+            or str(proof.get("tick_identity") or "") != identity
+            or not _stop_proof_is_newer(proof, stop_record)):
+        return uncertain
+    if same_lifetime and proof.get("job_verified") is True:
+        job_name = str(proof.get("job_name") or "")
+        if job_name and job_name == str(lifetime.get("job_name") or ""):
+            return {"state": "stopped",
+                    "detail": "the watch lifetime has no active processes"}
+    members = proof.get("members")
+    if isinstance(members, list) and _members_establish_root(members, pid, identity):
+        survivors, unknown = _remaining_stop_members(members)
+        member_detail = (f"stop verification: live recorded processes={survivors}; "
+                         f"uncertain processes={unknown}")
+        if survivors:
+            return {"state": "stop-pending", "detail": member_detail}
+        if unknown:
+            return {"state": "stop-unverified", "detail": member_detail}
+        if osal.IS_WINDOWS:
+            return {"state": "stop-unverified",
+                    "detail": "captured legacy processes exited; complete Windows "
+                              "watch lifetime is unverified"}
+        return {"state": "stopped", "detail": "the captured tick process tree has exited"}
+    return uncertain
 
 
 def driver_watch_status() -> dict:
@@ -1781,12 +1809,15 @@ def driver_watch_status() -> dict:
                   "stopped is not reported until it is gone")
     if not enabled:
         proof = _read_json(watch_dir() / "stop-proof.json", {})
-        # The stop's own record outranks the absence of a live child: no pid
-        # now alive is not proof that the tick the stop failed to name exited.
-        # A live recorded child still reports stop-pending above.
-        uncertainty = "" if tick_alive else _persisted_stop_uncertainty(stop_record, proof)
-        if uncertainty:
-            effective, detail = "stop-unverified", uncertainty
+        # A persisted unverified stop is decided by verification, never by the
+        # proof's shape: only a positive same-tick exit result can report
+        # stopped over it, so no later branch can carry the record to stopped
+        # on a predicate (gate rulings c.7472213244, c.7472718958, c.7473253161).
+        if str(stop_record.get("outcome") or "") in UNVERIFIED_STOP_OUTCOMES:
+            if not tick_alive:
+                verdict = _persisted_stop_verdict(proof, stop_record, lifetime=lifetime)
+                effective, detail = verdict["state"], verdict["detail"]
+            # A live recorded child already reported stop-pending above.
         elif (heartbeat.get("state") == "running" and heartbeat.get("step") == "acquired"
                 and not heartbeat.get("lifetime") and heartbeat.get("pid")):
             absence = driver_process.process_absence(heartbeat["pid"])
