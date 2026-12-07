@@ -1326,7 +1326,12 @@ _CONTENT_TEXT_TIMEOUT_MS = 750
 #: exists for is a filename field's content -- a path, bounded well
 #: under this -- and a longer report is not a text the read can
 #: evidence: it reads as no text rather than truncating into a
-#: prefix that could compare equal to something shorter.
+#: prefix that could compare equal to something shorter. The copy
+#: below is sized from this fixed bound, never from a reported
+#: length, and a copy that fills the bound is saturated -- the
+#: field's text is at least this long and may be longer, so the
+#: copy is not demonstrably the whole text -- and reads as no text
+#: on the same ground.
 _CONTENT_TEXT_MAX = 32768
 
 #: Classes whose text is content, not a caption. An edit control
@@ -1360,9 +1365,20 @@ def _windows_content_text(user32, hwnd):
     unanswered (timeout, hung owner, error on exit), a zero
     reported length (an empty control, or a length the platform
     would not report), a reported length past the carried bound,
-    or zero characters copied. The read never raises and never
-    substitutes another control's text: the wrong text and no text
-    are different facts, and only no text is a safe answer here.
+    zero characters copied, or a copy that fills the carried
+    buffer. The buffer is sized from the fixed bound
+    (:data:`_CONTENT_TEXT_MAX`), not from the reported length, so
+    completeness does not rest on the two sends agreeing: a copy
+    that ends short of the buffer's capacity is the control's
+    whole text at the moment of the copy, and a copy that fills
+    the buffer is saturated -- the text is at least that long and
+    may be longer (the field grew between the length report and
+    the copy, or simply exceeds the bound) -- so it is not
+    demonstrably the whole text and reads as no text rather than
+    as a prefix that could compare equal to something shorter.
+    The read never raises and never substitutes another control's
+    text: the wrong text and no text are different facts, and only
+    no text is a safe answer here.
     """
     import ctypes
 
@@ -1375,14 +1391,16 @@ def _windows_content_text(user32, hwnd):
     length = int(result.value)
     if not length or length > _CONTENT_TEXT_MAX:
         return ""
-    buffer = ctypes.create_unicode_buffer(length + 1)
+    buffer = ctypes.create_unicode_buffer(_CONTENT_TEXT_MAX + 1)
     result = ctypes.c_size_t()
     if not user32.SendMessageTimeoutW(
-            hwnd, _WM_GETTEXT, length + 1, ctypes.addressof(buffer),
+            hwnd, _WM_GETTEXT, _CONTENT_TEXT_MAX + 1,
+            ctypes.addressof(buffer),
             _CONTENT_TEXT_FLAGS, _CONTENT_TEXT_TIMEOUT_MS,
             ctypes.byref(result)):
         return ""
-    if not result.value:
+    copied = int(result.value)
+    if not copied or copied >= _CONTENT_TEXT_MAX:
         return ""
     return buffer.value
 
@@ -1403,6 +1421,9 @@ def child_controls(window):
     returns empty cross-process -- so a filename field's record
     carries the text the field actually holds, and a content read
     that fails carries ``""``, no text, never another control's.
+    A content control that is not both visible and enabled is not
+    read by message at all and carries ``""``: its text can never
+    be the dialog's live evidence, and the send is not spent on it.
     joined to the parent window's identity record (``owner_title``,
     ``owner_window_class``, and the owning process's evidence triple),
     because a control is identified by the window that owns it: a
@@ -1471,11 +1492,23 @@ def child_controls(window):
     def visit_child(hwnd, _lparam):
         class_buffer = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, class_buffer, 256)
+        visible = bool(user32.IsWindowVisible(hwnd))
+        enabled = bool(user32.IsWindowEnabled(hwnd))
         if class_buffer.value in _CONTENT_TEXT_CLASSES:
             # The control's text is its content, and the caption
             # read returns it empty from this process: read it by
             # window message, the read the control itself answers.
-            text = _windows_content_text(user32, hwnd)
+            # The message read is the enumeration's only
+            # cross-process cost per control (two timeout-bounded
+            # sends), and a hidden or disabled field's text can
+            # never be the dialog's live evidence -- the evidence
+            # consumer's own filter requires a visible, enabled
+            # field -- so the send is spent only on a control whose
+            # text could evidence anything; the rest carry no text.
+            if visible and enabled:
+                text = _windows_content_text(user32, hwnd)
+            else:
+                text = ""
         else:
             length = user32.GetWindowTextLengthW(hwnd)
             buffer = ctypes.create_unicode_buffer(length + 1)
@@ -1488,8 +1521,8 @@ def child_controls(window):
         controls.append({
             "title": text,
             "window_class": class_buffer.value,
-            "visible": bool(user32.IsWindowVisible(hwnd)),
-            "enabled": bool(user32.IsWindowEnabled(hwnd)),
+            "visible": visible,
+            "enabled": enabled,
             "rect": [int(rect.left - origin.x), int(rect.top - origin.y),
                      int(rect.right - rect.left),
                      int(rect.bottom - rect.top)],

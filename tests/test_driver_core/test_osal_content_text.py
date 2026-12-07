@@ -19,6 +19,18 @@ shape of that read -- unanswered, empty, over-long, zero copied --
 populates ``""``, no text, which the re-bind reads as evidencing
 nothing, exactly as it read the caption read's empty return.
 
+Follow-on (Dot's finding on the first cure head, upheld at
+c.7469818337): the message read sized its copy from the reported
+length, so a field that grew between the length report and the
+copy yielded a saturated prefix the caller could not tell from
+exact text. The copy is now sized from the fixed carried bound
+and a copy that fills the bound reads as no text; the fake models
+the disagreement (``copy_text``) and the completeness pins below
+fail against the pre-cure read. The same follow-on spends the
+message send only on a visible, enabled content control: a hidden
+or disabled field's text can never be the dialog's live evidence,
+and the send is the enumeration's only cross-process cost.
+
 These tests are hermetic: a scripted fake user32 at the ctypes
 edge, in the form the osal enumeration tests established -- no
 desktop is touched. The end-to-end cell (the shipped route on the
@@ -42,6 +54,7 @@ WM_GETTEXT = 0x000D
 WM_GETTEXTLENGTH = 0x000E
 
 PATH = "C:\\Users\\SCM\\AppData\\Local\\Temp\\muse-battery-t3.txt"
+OTHER = "C:\\Users\\SCM\\Documents\\muse-other.txt"
 EVIDENCE = {"pid": 4242,
             "image_path": "C:\\Program Files\\WindowsApps\\Notepad.exe",
             "image": "Notepad.exe",
@@ -72,17 +85,27 @@ class _FakeUser32:
     content across the process boundary. Content lives behind the
     window messages, per hwnd, in ``content``; the failure shapes
     are scripted per hwnd in the ``fail_*`` / ``zero_copy`` /
-    ``length_override`` sets and maps.
+    ``length_override`` sets and maps. ``copy_text`` models a field
+    whose text changes between the length report and the copy: the
+    length message answers from ``content``, the copy serves
+    ``copy_text`` -- the disagreement the follow-on cure pins.
     """
 
     def __init__(self):
         self.classes = {PARENT_HWND: "#32770",
                         201: "Edit", 202: "ComboBox", 203: "Button",
                         204: "Edit", 205: "Edit", 206: "Edit",
-                        207: "Edit"}
+                        207: "Edit", 208: "Edit", 209: "Edit",
+                        210: "Edit", 211: "Edit"}
         self.captions = {PARENT_HWND: "Save As", 203: "&Save"}
         self.content = {201: PATH, 202: PATH,
-                        205: PATH, 206: PATH, 207: ""}
+                        205: PATH, 206: PATH, 207: "",
+                        208: OTHER, 209: "C:\\short.txt",
+                        210: PATH, 211: PATH}
+        self.copy_text = {208: OTHER + ".bak",
+                          209: PATH + "A" * 40000}
+        self.hidden = {210}
+        self.disabled = {211}
         self.fail_length = {204}
         self.fail_gettext = set()
         self.zero_copy = {205}
@@ -103,15 +126,16 @@ class _FakeUser32:
         return True
 
     def _EnumChildWindows(self, _parent, proc, _lparam):
-        for hwnd in (201, 202, 203, 204, 205, 206, 207):
+        for hwnd in (201, 202, 203, 204, 205, 206, 207,
+                     208, 209, 210, 211):
             proc(hwnd, 0)
         return True
 
-    def _IsWindowVisible(self, _hwnd):
-        return True
+    def _IsWindowVisible(self, hwnd):
+        return hwnd not in self.hidden
 
-    def _IsWindowEnabled(self, _hwnd):
-        return True
+    def _IsWindowEnabled(self, hwnd):
+        return hwnd not in self.disabled
 
     # -- caption reads ------------------------------------------------
     def _GetWindowTextLengthW(self, hwnd):
@@ -166,7 +190,8 @@ class _FakeUser32:
             if hwnd in self.zero_copy:
                 result.contents.value = 0
                 return 1
-            text = self.content.get(hwnd, "")[:wparam - 1]
+            text = self.copy_text.get(
+                hwnd, self.content.get(hwnd, ""))[:wparam - 1]
             written = (ctypes.c_wchar * wparam).from_address(lparam)
             written.value = text
             result.contents.value = len(text)
@@ -288,6 +313,57 @@ class ContentTextFailureTests(_ChildControlsCase):
             self.assertEqual(timeout, osal._CONTENT_TEXT_TIMEOUT_MS)
 
 
+class ContentTextCompletenessTests(_ChildControlsCase):
+    """The follow-on pins (Dot's finding on PR #1034, upheld at
+    c.7469818337): the read must be demonstrably complete. The
+    pre-cure read sized its copy buffer from the reported length,
+    so a field that grew between the length report and the copy
+    yielded a saturated prefix indistinguishable from exact text.
+    The cured read copies into the fixed carried bound: a copy
+    that ends short of the bound is the whole text, and a copy
+    that fills the bound is saturated and reads as no text."""
+
+    def test_a_field_that_grew_between_the_reads_yields_its_whole_text(self):
+        user32 = _FakeUser32()
+        controls = self._controls(user32)
+        edit208 = controls[7]  # children visit in scripted order
+        self.assertEqual(edit208["window_class"], "Edit")
+        # The length report named OTHER; by the copy the field held
+        # more. The record carries the whole copy-time text, never
+        # the reported-length prefix the pre-cure read returned.
+        self.assertEqual(edit208["title"], OTHER + ".bak")
+
+    def test_a_saturated_copy_reads_as_no_text(self):
+        user32 = _FakeUser32()
+        controls = self._controls(user32)
+        edit209 = controls[8]
+        self.assertEqual(edit209["window_class"], "Edit")
+        # The length report was short; the copy-time text overruns
+        # the carried bound and fills the copy buffer exactly --
+        # saturated, not demonstrably the whole text.
+        self.assertEqual(edit209["title"], "")
+
+    def test_a_hidden_content_field_is_not_read_by_message(self):
+        user32 = _FakeUser32()
+        controls = self._controls(user32)
+        edit210 = controls[9]
+        self.assertEqual(edit210["window_class"], "Edit")
+        self.assertEqual(edit210["visible"], False)
+        self.assertEqual(edit210["title"], "")
+        self.assertFalse([c for c in user32.message_calls
+                          if c[0] == 210])
+
+    def test_a_disabled_content_field_is_not_read_by_message(self):
+        user32 = _FakeUser32()
+        controls = self._controls(user32)
+        edit211 = controls[10]
+        self.assertEqual(edit211["window_class"], "Edit")
+        self.assertEqual(edit211["enabled"], False)
+        self.assertEqual(edit211["title"], "")
+        self.assertFalse([c for c in user32.message_calls
+                          if c[0] == 211])
+
+
 class RebindBoundaryIntegrationTests(_ChildControlsCase):
     """The hand's re-bind decision over the real enumeration's
     records: the shipped route, exercised at the osal boundary.
@@ -312,6 +388,22 @@ class RebindBoundaryIntegrationTests(_ChildControlsCase):
     def test_the_field_unreadable_evidences_nothing(self):
         user32 = _FakeUser32()
         user32.fail_length.add(201)
+        user32.content[202] = ""
+        controls = self._controls(user32)
+        with mock.patch.object(gd.osal, "child_controls",
+                               return_value=controls):
+            self.assertFalse(
+                self._hand()._dialog_carries_typed_filename(
+                    dict(DIALOG)))
+
+    def test_a_field_that_grew_past_the_typed_path_evidences_nothing(self):
+        user32 = _FakeUser32()
+        # The only field that could evidence is 201, and between
+        # the hand's typing and this read its text grew past the
+        # typed path. The pre-cure read returned the typed-path
+        # prefix and the hand accepted; the cured read returns the
+        # whole grown text, which is not the typed path.
+        user32.copy_text[201] = PATH + ".bak"
         user32.content[202] = ""
         controls = self._controls(user32)
         with mock.patch.object(gd.osal, "child_controls",
