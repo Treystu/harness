@@ -874,25 +874,35 @@ def _scheduler_module(driver_root: str):
     path = Path(str(driver_root)) / "scripts" / "driver_scheduler.py"
     if not path.is_file():
         return None
+    # K7 sentinel cure: a checkout that carries scripts/driver_scheduler.py
+    # but no driver_core must be refused BEFORE the import, so an ambient
+    # driver_core on the loader's sys.path cannot execute in this process
+    # before the refusal. Title-only / path-only presence is never enough;
+    # the checkout must carry its own driver_core/__init__.py.
+    driver_core_init = Path(str(driver_root)) / "driver_core" / "__init__.py"
+    if not driver_core_init.is_file():
+        return None
     import importlib.util
     spec = importlib.util.spec_from_file_location("harness_driver_scheduler", str(path))
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
     bootstrap = str(driver_root)
-    inserted = bootstrap not in sys.path
-    if inserted:
-        sys.path.insert(0, bootstrap)
+    # Save the original path, put the checkout at the front so its own
+    # driver_core wins over any ambient one, and restore afterwards. The
+    # pre-check above already refused roots without their own
+    # driver_core, so an ambient driver_core can never execute before
+    # the refusal.
+    saved_path = list(sys.path)
     try:
+        if bootstrap in sys.path:
+            sys.path.remove(bootstrap)
+        sys.path.insert(0, bootstrap)
         spec.loader.exec_module(module)
     except Exception:
         return None
     finally:
-        if inserted:
-            try:
-                sys.path.remove(bootstrap)
-            except ValueError:
-                pass
+        sys.path[:] = saved_path
     return module
 
 
