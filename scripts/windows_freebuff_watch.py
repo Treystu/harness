@@ -1190,10 +1190,16 @@ def resolve_pinned_home(driver_root, current=None):
             return None
         # Step 5: the manifest verify alone cannot see a pin record whose
         # per-file entries were regenerated over different bytes - the
-        # shadow-copy shape. The folded tree hash is the record's second
-        # statement of the same truth; a disagreement refuses the adoption
-        # by name, on the pin-refresh surface, and nothing is re-copied.
+        # shadow-copy shape. The folded tree hash, anchored to the pinned
+        # archive byte set, is the independent statement of the same
+        # truth; a disagreement refuses the adoption by name, on the
+        # pin-refresh surface, and nothing is re-copied. An expectation
+        # that cannot be anchored at all is likewise a refusal, recorded
+        # under its own name - never adopted on the destination's say-so.
         check = driver_runtime_home.verify_tree_hash(home, pin)
+        if check.get("unavailable"):
+            _record_verifier_unavailable(sha, check)
+            return None
         if not check["ok"]:
             _record_tree_hash_refused(sha, check)
             return None
@@ -1214,6 +1220,24 @@ def _record_tree_hash_refused(sha, check):
             f"expected={check.get('expected', '')} "
             f"computed={check.get('computed', '')} "
             f"differing: {differing} ({check.get('detail', '')})" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
+def _record_verifier_unavailable(sha, check):
+    """Leave a Step 5 verifier-unavailable refusal on the pin-refresh surface.
+
+    No comparison was made - the expectation could not be anchored to the
+    pinned archive - so the record names that, distinctly from a mismatch:
+    the adoption refused because there was nothing independent to trust.
+    """
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"refused {sha[:12]}: step5_verifier_unavailable "
+            f"({check.get('detail', '')})" + chr(10))
     try:
         log = runtime_root().parent.parent / "pin-refresh.log"
         with open(log, "a", encoding="utf-8") as handle:
