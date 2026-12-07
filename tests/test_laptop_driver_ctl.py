@@ -1599,6 +1599,58 @@ class WatchStopIntegrityTests(unittest.TestCase):
         self.assertFalse(record["enabled"])
         self.assertFalse(result["child_terminated"])
 
+    def test_an_unverified_stop_record_is_read_back_as_unverified(self):
+        """Gate ruling c.7472213244: the stop records `stop-unverified` because it
+        could not establish the creation identity of the tick it stopped. A
+        fresh read must surface that uncertainty, not collapse it to `stopped`.
+        """
+        self._write("status.json", {"state": "running_tick", "enabled": True,
+                                    "pid": None, "exit_code": None,
+                                    "last_run": "2026-12-07T01:28:00Z"})
+        result = laptop_driver_ctl.driver_watch_control("stop", by="cli")
+        self.assertEqual(result["stop_record"]["outcome"], "identity-unavailable")
+        self.assertEqual(result["stop_record"]["tick_identity"], "")
+        self.assertEqual(self._record()["state"], "stop-unverified")
+        # The STOP response derives child_gone from the fresh read: no positive
+        # proof for the same tick means the child is not claimed gone.
+        self.assertEqual(result["state"], "stop-unverified")
+        self.assertFalse(result["child_gone"])
+        refreshed = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(refreshed["state"], "stop-unverified")
+        self.assertIn("could not establish the creation identity",
+                      refreshed["status_detail"])
+
+    def test_only_newer_positive_proof_for_the_same_tick_clears_the_uncertainty(self):
+        """A persisted unverified stop stays unverified unless proof written
+        after it names the same tick and shows its processes gone.
+        """
+        self._write("control.json", {"enabled": False, "paused": False})
+        self._write("status.json", {
+            "state": "stop-unverified", "pid": 4242, "process_identity": "tick-a",
+            "exit_code": None, "last_run": "2026-12-07T01:28:00Z",
+            "stopped_at": "2026-12-07T02:00:00Z",
+            "stop": {"at": "2026-12-07T02:00:00Z", "tick_pid": 4242,
+                     "tick_identity": "tick-a", "outcome": "unverified",
+                     "detail": "the recorded tick's termination is unverified"}})
+        self._write("watch-tick.json", {"state": "running", "pid": 4242,
+                                        "identity": "tick-a"})
+        proof = {"tick_pid": 4242, "tick_identity": "tick-a",
+                 "members": [{"pid": 4242, "identity": "tick-a"}]}
+        # A proof the stop itself wrote precedes the record it produced, and
+        # that record already judged it: it cannot clear the uncertainty.
+        self._write("stop-proof.json", dict(proof, requested_at="2026-12-07T01:59:00Z"))
+        with patch.object(laptop_driver_ctl, "_remaining_stop_members", return_value=([], [])):
+            stale = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(stale["state"], "stop-unverified")
+        self.assertEqual(stale["status_detail"],
+                         "the recorded tick's termination is unverified")
+        # Proof written after the record, for the same tick, is newer evidence.
+        self._write("stop-proof.json", dict(proof, requested_at="2026-12-07T02:05:00Z"))
+        with patch.object(laptop_driver_ctl, "_remaining_stop_members", return_value=([], [])):
+            proven = laptop_driver_ctl.driver_watch_status()
+        # Windows legacy proofs still cannot claim the full watch lifetime.
+        self.assertEqual(proven["state"], "stop-unverified" if os.name == "nt" else "stopped")
+
     def test_a_running_record_that_outlived_its_stop_is_not_read_as_running(self):
         self._write("control.json", {"enabled": False, "paused": False})
         self._write("status.json", {"state": "running_tick", "enabled": True,

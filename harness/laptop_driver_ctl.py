@@ -40,6 +40,14 @@ VALID_ACTIONS = ("status", "start", "stop", "pause", "resume", "run-once")
 #: has not stopped on the record.
 RUNNING_RECORD_STATES = frozenset({"running_tick", "running"})
 SETTLED_RECORD_STATES = frozenset({"stopped", "stop-unverified", "stop-pending"})
+#: Stop-record outcomes that did not prove the recorded tick exited. A record
+#: carrying one is read back as uncertainty until newer positive proof for the
+#: same tick supersedes it: a stop that could not name the tick it stopped has
+#: not proved the stop, and its own record must not read back as a clean stop
+#: (gate rulings c.7470938460, c.7472213244).
+UNVERIFIED_STOP_OUTCOMES = frozenset({
+    "exited-unverified", "lifetime-unverified", "identity-unavailable", "unverified",
+})
 DEFAULT_DRIVER_ROOT = r"C:\Users\SCM\Documents\GitHub\Harness-laptop-vision-20261122"
 DEFAULT_PYTHONW = r"C:\Python314\pythonw.exe"
 DEFAULT_PYTHON = r"C:\Python314\python.exe"
@@ -1646,6 +1654,47 @@ def _recorded_tick_identity(tick: dict, lifetime, heartbeat: dict) -> str:
     return ""
 
 
+def _stop_proof_for_same_tick(proof: dict, stop_record: dict) -> bool:
+    """Whether a persisted stop proof names the tick the stop record stopped."""
+    if not proof or not stop_record or stop_record.get("tick_pid") is None:
+        return False
+    return (proof.get("tick_pid") == stop_record.get("tick_pid")
+            and str(proof.get("tick_identity") or "")
+            == str(stop_record.get("tick_identity") or ""))
+
+
+def _stop_proof_is_newer(proof: dict, stop_record: dict) -> bool:
+    """Whether a proof was written after the stop record it would supersede.
+
+    Both stamps are UTC ``...Z`` strings, so lexical order is time order. A
+    stamp that cannot be read is not newer: unknown age is not evidence, and
+    the proof a stop itself writes precedes the record it produces.
+    """
+    requested = str(proof.get("requested_at") or "")
+    recorded = str(stop_record.get("at") or "")
+    return bool(requested and recorded and requested > recorded)
+
+
+def _persisted_stop_uncertainty(stop_record: dict, proof: dict) -> str:
+    """The uncertainty a persisted stop record leaves, or ``""`` when it proved.
+
+    A record that settled into an unverified outcome is the stop's own word
+    that it did not prove the tick exited; reporting ``stopped`` over it turns
+    persisted uncertainty into a clean stop, which is the failure class the
+    status-integrity bar exists to kill (c.7472213244: an ``identity-unavailable``
+    stop read back as ``stopped`` and the STOP response claimed ``child_gone``).
+    Only newer positive proof naming the same tick supersedes it; older proof
+    is the evidence that record already judged.
+    """
+    outcome = str(stop_record.get("outcome") or "")
+    if outcome not in UNVERIFIED_STOP_OUTCOMES:
+        return ""
+    if _stop_proof_for_same_tick(proof, stop_record) and _stop_proof_is_newer(proof, stop_record):
+        return ""
+    return (str(stop_record.get("detail") or "")
+            or f"the recorded stop outcome {outcome} did not prove the tick exited")
+
+
 def driver_watch_status() -> dict:
     """Return the combined local control, last tick, task, and log-tail state."""
     default_ctl = {
@@ -1705,7 +1754,13 @@ def driver_watch_status() -> dict:
                   "stopped is not reported until it is gone")
     if not enabled:
         proof = _read_json(watch_dir() / "stop-proof.json", {})
-        if (heartbeat.get("state") == "running" and heartbeat.get("step") == "acquired"
+        # The stop's own record outranks the absence of a live child: no pid
+        # now alive is not proof that the tick the stop failed to name exited.
+        # A live recorded child still reports stop-pending above.
+        uncertainty = "" if tick_alive else _persisted_stop_uncertainty(stop_record, proof)
+        if uncertainty:
+            effective, detail = "stop-unverified", uncertainty
+        elif (heartbeat.get("state") == "running" and heartbeat.get("step") == "acquired"
                 and not heartbeat.get("lifetime") and heartbeat.get("pid")):
             absence = driver_process.process_absence(heartbeat["pid"])
             effective = "stop-pending" if absence is False else "stop-unverified"
@@ -1738,9 +1793,6 @@ def driver_watch_status() -> dict:
             else:
                 effective = "stopped"
                 detail = "the captured tick process tree has exited"
-        elif stop_record.get("outcome") == "exited-unverified":
-            effective = "stop-unverified"
-            detail = "the recorded tick pid is gone; its creation identity and full process tree were not proved"
         elif heartbeat.get("state") == "running" and not tick_alive:
             effective = "stop-unverified"
             detail = "the recorded tick has no verified process-tree stop proof; child termination is unverified"
