@@ -1311,6 +1311,82 @@ def _select_parent(candidates, bound):
     return matches[0]
 
 
+#: Window messages for the content-text read below (winuser.h).
+_WM_GETTEXT = 0x000D
+_WM_GETTEXTLENGTH = 0x000E
+
+#: The SendMessageTimeoutW flags and timeout of the content-text
+#: read -- abort if the owning thread is hung, error on exit; the
+#: form the proven reader in scripts/windows_notepad_window.py
+#: already sends with.
+_CONTENT_TEXT_FLAGS = 0x0002 | 0x0020
+_CONTENT_TEXT_TIMEOUT_MS = 750
+
+#: The longest content text the read will carry. The text this read
+#: exists for is a filename field's content -- a path, bounded well
+#: under this -- and a longer report is not a text the read can
+#: evidence: it reads as no text rather than truncating into a
+#: prefix that could compare equal to something shorter.
+_CONTENT_TEXT_MAX = 32768
+
+#: Classes whose text is content, not a caption. An edit control
+#: keeps its text itself and a combo box keeps its edit portion's
+#: text itself; neither is in the caption slot ``GetWindowTextW``
+#: reads, and that read is documented to come back empty for
+#: another process's control -- which is every control this driver
+#: ever enumerates. These classes' text is therefore read by
+#: window message (:func:`_windows_content_text`), the read that
+#: crosses the process boundary. The membership coincides with
+#: gui_dispatch's filename-field vocabulary because the filename
+#: field is the content control the save flow evidences; the claim
+#: here is the platform one, about where each class keeps its text.
+_CONTENT_TEXT_CLASSES = frozenset({"Edit", "ComboBox"})
+
+
+def _windows_content_text(user32, hwnd):
+    """One control's content text, read by window message, or ``""``.
+
+    ``WM_GETTEXT`` sent to the control is answered by the control
+    itself, in its own process, so the text crosses the process
+    boundary that ``GetWindowTextW`` does not cross for a control
+    (WA's cell read on the laptop is the live evidence: the message
+    read returned the save dialog's filename-field text where the
+    ``GetWindowTextW`` read of the same field returned empty). The
+    send is timeout-bounded, so a hung owning thread cannot hang
+    the read.
+
+    Every failure shape returns ``""`` -- no text, which a caller
+    reads as the control evidencing nothing: the message
+    unanswered (timeout, hung owner, error on exit), a zero
+    reported length (an empty control, or a length the platform
+    would not report), a reported length past the carried bound,
+    or zero characters copied. The read never raises and never
+    substitutes another control's text: the wrong text and no text
+    are different facts, and only no text is a safe answer here.
+    """
+    import ctypes
+
+    result = ctypes.c_size_t()
+    if not user32.SendMessageTimeoutW(
+            hwnd, _WM_GETTEXTLENGTH, 0, 0,
+            _CONTENT_TEXT_FLAGS, _CONTENT_TEXT_TIMEOUT_MS,
+            ctypes.byref(result)):
+        return ""
+    length = int(result.value)
+    if not length or length > _CONTENT_TEXT_MAX:
+        return ""
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    result = ctypes.c_size_t()
+    if not user32.SendMessageTimeoutW(
+            hwnd, _WM_GETTEXT, length + 1, ctypes.addressof(buffer),
+            _CONTENT_TEXT_FLAGS, _CONTENT_TEXT_TIMEOUT_MS,
+            ctypes.byref(result)):
+        return ""
+    if not result.value:
+        return ""
+    return buffer.value
+
+
 def child_controls(window):
     """The child controls of the bound window, or ``None``.
 
@@ -1318,7 +1394,15 @@ def child_controls(window):
     ``window_class``, and the control's ``visible`` / ``enabled``
     state at the enumeration) and its rectangle in the parent
     window's client coordinates, physical pixels (``rect``:
-    ``[x, y, width, height]``),
+    ``[x, y, width, height]``). A record's ``title`` is the
+    control's text as the platform gives it to a reader in another
+    process: the caption read (``GetWindowTextW``) for the classes
+    that keep their text as a caption, and the message read
+    (:func:`_windows_content_text`) for the content classes
+    (:data:`_CONTENT_TEXT_CLASSES`), whose text the caption read
+    returns empty cross-process -- so a filename field's record
+    carries the text the field actually holds, and a content read
+    that fails carries ``""``, no text, never another control's.
     joined to the parent window's identity record (``owner_title``,
     ``owner_window_class``, and the owning process's evidence triple),
     because a control is identified by the window that owns it: a
@@ -1350,6 +1434,11 @@ def child_controls(window):
     user32.ClientToScreen.argtypes = (
         wintypes.HWND, ctypes.POINTER(wintypes.POINT))
     user32.ClientToScreen.restype = wintypes.BOOL
+    user32.SendMessageTimeoutW.argtypes = (
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+        wintypes.UINT, wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t))
+    user32.SendMessageTimeoutW.restype = wintypes.LPARAM
     if not isinstance(window, dict):
         return None
     parents = []
@@ -1380,17 +1469,24 @@ def child_controls(window):
     controls = []
 
     def visit_child(hwnd, _lparam):
-        length = user32.GetWindowTextLengthW(hwnd)
-        buffer = ctypes.create_unicode_buffer(length + 1)
-        if length:
-            user32.GetWindowTextW(hwnd, buffer, length + 1)
         class_buffer = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, class_buffer, 256)
+        if class_buffer.value in _CONTENT_TEXT_CLASSES:
+            # The control's text is its content, and the caption
+            # read returns it empty from this process: read it by
+            # window message, the read the control itself answers.
+            text = _windows_content_text(user32, hwnd)
+        else:
+            length = user32.GetWindowTextLengthW(hwnd)
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            if length:
+                user32.GetWindowTextW(hwnd, buffer, length + 1)
+            text = buffer.value
         rect = wintypes.RECT()
         if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
             return True
         controls.append({
-            "title": buffer.value,
+            "title": text,
             "window_class": class_buffer.value,
             "visible": bool(user32.IsWindowVisible(hwnd)),
             "enabled": bool(user32.IsWindowEnabled(hwnd)),
