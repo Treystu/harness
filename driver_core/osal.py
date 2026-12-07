@@ -1275,7 +1275,17 @@ def visible_windows():
                 records.append(record)
         return True
 
-    user32.EnumWindows(enum_proc_type(visit), 0)
+    ctypes.set_last_error(0)
+    if not user32.EnumWindows(enum_proc_type(visit), 0):
+        # A failed enumeration is not an enumeration with no
+        # results: the records gathered so far are a partial census
+        # of the desktop, and a window the census never reached
+        # would read as "not there" on evidence that was never
+        # complete. The Win32 error is read first, before any later
+        # call can overwrite it; this read's contract carries the
+        # failure as None -- its declared unevidenced answer.
+        ctypes.get_last_error()
+        return None
     return records
 
 
@@ -1439,9 +1449,18 @@ def child_controls(window):
     several full-identity matches are ``None``: an ambiguous parent
     is unprovable, never a guess. Windows-only today, like the reads
     it extends; ``None`` everywhere else and whenever the window
-    cannot be evidenced. An empty list is a different fact than
-    ``None``: the window was evidenced and has no child controls the
-    enumeration can see.
+    cannot be evidenced.
+
+    An empty list is a different fact than ``None``, but it is a
+    weaker fact than "no children": it means no child window was
+    enumerated. ``EnumChildWindows``' BOOL return is not consumed by
+    this read as a failure signal -- the read's claim is the records
+    the callback produced, nothing more -- so a refused enumeration
+    and a genuinely childless window are indistinguishable here. The
+    empty list therefore evidences that the enumeration yielded no
+    child windows; it does not evidence that the parent has none,
+    and a caller needing "this window carries no such control" must
+    evidence that some other way.
     """
     if os.name != "nt":
         return None
@@ -1473,12 +1492,15 @@ def child_controls(window):
                 parents.append((hwnd, record))
         return True
 
+    ctypes.set_last_error(0)
     if not user32.EnumWindows(enum_proc_type(visit), 0):
         # A failed enumeration is not an enumeration with no results:
         # the parent selection below would run on a partial census
         # and could bind -- or refuse -- on evidence that was never
-        # complete (hardening item 7). The read is None, like every
-        # other unevidenced read in this function.
+        # complete (hardening item 7). The Win32 error is read first,
+        # before any later call can overwrite it; the read is None,
+        # like every other unevidenced read in this function.
+        ctypes.get_last_error()
         return None
     selected = _select_parent(parents, window)
     if selected is None:
@@ -1534,6 +1556,15 @@ def child_controls(window):
             "identity": parent["identity"]})
         return True
 
+    # The child enumeration's return value is deliberately not read.
+    # ``EnumChildWindows``' BOOL is not consumed here as a failure
+    # signal: what the callback appended is what was enumerated, and
+    # nothing in this path rebuilds a failed enumeration out of that
+    # return. So a refusal is indistinguishable from a childless
+    # window through this read, and the empty list it returns claims
+    # only that nothing was enumerated -- never that the parent has
+    # no child controls (the narrowed claim of #1030's hold,
+    # #995 c.7475915890).
     user32.EnumChildWindows(parent_hwnd, enum_proc_type(visit_child), 0)
     return controls
 
