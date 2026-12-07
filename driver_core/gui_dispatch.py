@@ -362,6 +362,19 @@ SYSTEM_PICKER_HOSTS = frozenset({
     "searchhost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
     "sihost.exe", "taskhostw.exe", "systemhost.exe", "pickerhost.exe"})
 
+#: Sentinel returned by :meth:`OsalGuiHand._snapshot_system_save_dialogs`
+#: when the window enumeration is unusable (it returned ``None``, raised,
+#: or was not a list/tuple). It is a *distinct* state from ``None`` (no
+#: snapshot taken) and from a :class:`frozenset` (a snapshot that was
+#: actually taken and is readable). Any non-:class:`frozenset` snapshot
+#: is unusable and makes the system-hosted branch refuse: missing,
+#: ambiguous or unreadable evidence never admits a candidate. Only a
+#: snapshot that was actually taken and is readable can exclude one.
+UNUSABLE_SNAPSHOT = object()
+_UNUSABLE_SNAPSHOT = UNUSABLE_SNAPSHOT
+ENUMERATION_FAILED = UNUSABLE_SNAPSHOT
+UNUSABLE = UNUSABLE_SNAPSHOT
+
 
 def _is_system_picker_host(window):
     """True when ``window``'s owner is a known system-hosted picker host.
@@ -622,17 +635,21 @@ class OsalGuiHand:
     def _snapshot_system_save_dialogs(self):
         """Capture the keys of system-hosted Save As dialogs currently
         visible, so a pre-existing unrelated one can be refused later.
-        Returns a frozenset of identity keys on success, or None when
-        the window enumeration is unavailable or unreadable (fail
-        closed: a missing/ambiguous baseline refuses the
-        system-hosted branch rather than admitting it).
+
+        Returns a :class:`frozenset` of identity keys on success (an
+        empty frozenset means "enumerated successfully, none present"),
+        or :data:`UNUSABLE_SNAPSHOT` when the enumeration is unusable
+        (it returned ``None``, raised, or was not a list/tuple). The
+        unusable case is a *distinct* state, not an empty baseline: it
+        makes the system-hosted branch refuse rather than compare
+        against nothing.
         """
         try:
             windows = osal.visible_windows()
         except Exception:
-            return None
-        if not isinstance(windows, (list, tuple)):
-            return None
+            return UNUSABLE_SNAPSHOT
+        if windows is None or not isinstance(windows, (list, tuple)):
+            return UNUSABLE_SNAPSHOT
         keys = set()
         for window in windows:
             if not isinstance(window, dict):
@@ -659,11 +676,13 @@ class OsalGuiHand:
         gesture (i.e. it is a pre-existing unrelated system-hosted
         Save As, not one produced by this operation).
 
-        Fail closed: when no usable snapshot exists (None, or any
-        value that is not a frozenset produced by a successful
-        enumeration), the evidence is unavailable or ambiguous, so
-        the dialog is treated as pre-existing and the system-hosted
-        branch is refused rather than admitted on missing evidence.
+        Fail closed: ``None`` (no snapshot taken) and
+        :data:`UNUSABLE_SNAPSHOT` (enumeration failed / ambiguous /
+        unreadable) are both *unusable* snapshots, distinct states, and
+        both make this return ``True`` so the system-hosted branch
+        refuses rather than admits on missing evidence. Only a
+        :class:`frozenset` that was actually produced by a successful
+        enumeration can exclude a candidate.
         """
         snapshot = self._pre_save_system_dialogs
         if not isinstance(snapshot, frozenset):
@@ -698,6 +717,7 @@ class OsalGuiHand:
                           "the save dialog cannot be located by "
                           "evidence")
         candidates = []
+        saw_preexisting = False
         for window in windows:
             if (str(window.get("title") or "").strip().casefold()
                     not in SAVE_DIALOG_TITLES):
@@ -717,13 +737,34 @@ class OsalGuiHand:
             target_owner = (target.get("pid"), target.get("identity"))
             if window_owner == target_owner:
                 pass  # process-owned dialog: the original triple
-            elif (_is_system_picker_host(window)
-                  and target is not None
-                  and not self._is_preexisting_system_dialog(window)):
+            elif (_is_system_picker_host(window) and target is not None):
+                # System-hosted picker: compensating proof is the
+                # target bound before the gesture plus a snapshot that
+                # was actually taken and is readable. Missing,
+                # ambiguous or unreadable evidence refuses (it never
+                # admits); a readable snapshot excludes only candidates
+                # that were already on screen before the gesture.
+                snapshot = self._pre_save_system_dialogs
+                if not isinstance(snapshot, frozenset):
+                    return None, ("the save dialog is a system-hosted "
+                                  "picker, but its pre-gesture "
+                                  "snapshot is unusable (missing, "
+                                  "ambiguous, or unreadable), so the "
+                                  "system-hosted branch refuses")
+                if self._system_dialog_key(window) in snapshot:
+                    # Pre-existing unrelated system-hosted Save As:
+                    # refuse this candidate (do not bind it).
+                    saw_preexisting = True
+                    continue
                 pass  # system-hosted picker: compensating proof
             else:
                 continue
             candidates.append(window)
+        if not candidates and saw_preexisting:
+            return None, ("no visible window can be bound: every "
+                          "system-hosted candidate was a pre-existing "
+                          "unrelated Save As already on screen before "
+                          "the gesture")
         if len(candidates) == 1:
             return candidates[0], ""
         if len(candidates) > 1:
