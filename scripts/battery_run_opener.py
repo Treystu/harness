@@ -88,7 +88,7 @@ def main(argv=None) -> int:
     processes = _armer._list_processes()
     if processes and "_error" in processes[0]:
         return _refuse("cannot enumerate host processes: " + processes[0]["_error"])
-    chosen, _, armed, output_path, vrec, join_error = _armer._discover_sampler(processes)
+    chosen, _, vrec, armed, output_path, join_error = _armer._discover_sampler(processes)
     if chosen is None:
         return _refuse("sampler process not joined to Verification's arming record at open: "
                        + (join_error or "unknown"))
