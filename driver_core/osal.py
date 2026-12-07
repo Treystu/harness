@@ -1275,7 +1275,19 @@ def visible_windows():
                 records.append(record)
         return True
 
-    user32.EnumWindows(enum_proc_type(visit), 0)
+    ctypes.set_last_error(0)
+    if not user32.EnumWindows(enum_proc_type(visit), 0):
+        # A failed enumeration is not an enumeration with no
+        # results: the records gathered so far are a partial census
+        # of the desktop, and a window the census never reached
+        # would read as "not there" on evidence that was never
+        # complete. The Win32 error is read first, before any later
+        # call can overwrite it; this read's contract carries the
+        # failure as None -- its declared unevidenced answer above --
+        # never as the partial list (the EnumChildWindows cure,
+        # #995).
+        ctypes.get_last_error()
+        return None
     return records
 
 
@@ -1336,7 +1348,8 @@ def child_controls(window):
     it extends; ``None`` everywhere else and whenever the window
     cannot be evidenced. An empty list is a different fact than
     ``None``: the window was evidenced and has no child controls the
-    enumeration can see.
+    enumeration can see. A failed enumeration is ``None`` too, never
+    a partial list wearing the empty list's meaning.
     """
     if os.name != "nt":
         return None
@@ -1363,12 +1376,15 @@ def child_controls(window):
                 parents.append((hwnd, record))
         return True
 
+    ctypes.set_last_error(0)
     if not user32.EnumWindows(enum_proc_type(visit), 0):
         # A failed enumeration is not an enumeration with no results:
         # the parent selection below would run on a partial census
         # and could bind -- or refuse -- on evidence that was never
-        # complete (hardening item 7). The read is None, like every
-        # other unevidenced read in this function.
+        # complete (hardening item 7). The Win32 error is read first,
+        # before any later call can overwrite it; the read is None,
+        # like every other unevidenced read in this function.
+        ctypes.get_last_error()
         return None
     selected = _select_parent(parents, window)
     if selected is None:
@@ -1405,7 +1421,20 @@ def child_controls(window):
             "identity": parent["identity"]})
         return True
 
-    user32.EnumChildWindows(parent_hwnd, enum_proc_type(visit_child), 0)
+    ctypes.set_last_error(0)
+    if not user32.EnumChildWindows(parent_hwnd, enum_proc_type(visit_child), 0):
+        # A failed enumeration is not an enumeration with no
+        # children: the controls gathered so far are a partial
+        # census, and the empty list is this read's evidenced "the
+        # window has no child controls the enumeration can see" --
+        # a failed read must never wear it, because a caller holding
+        # the empty list acts on a childless window that was never
+        # evidenced. The Win32 error is read first, before any later
+        # call can overwrite it; the failure is carried as None,
+        # like every other unevidenced read in this function (the
+        # EnumChildWindows cure, #995).
+        ctypes.get_last_error()
+        return None
     return controls
 
 
