@@ -442,8 +442,9 @@ class OsalGuiHand:
         # system-hosted Save As that was not produced by this save
         # operation: the compensating proof for a system-hosted picker
         # is that the dialog appeared after the gesture, not that it
-        # was already on screen. None means no snapshot was taken
-        # (backward compatible: no filtering).
+        # was already on screen. None means no snapshot was taken;
+        # with no snapshot the system-hosted branch is refused
+        # (fail closed on missing evidence).
         self._pre_save_system_dialogs = None
         # The filename type_save_filename() last typed in full, or
         # None when this hand has typed none (or its last typing was
@@ -499,6 +500,8 @@ class OsalGuiHand:
             self._target = osal.foreground_window_process()
             # A new locate() starts a new task: discard any stale snapshot
             # of pre-existing system-hosted dialogs from a prior run.
+            # (No snapshot => system-hosted branch refused until
+            # open_save_dialog takes a fresh one.)
             self._pre_save_system_dialogs = None
             return fields, ""
         return None, (f"the foreground window is "
@@ -619,13 +622,21 @@ class OsalGuiHand:
     def _snapshot_system_save_dialogs(self):
         """Capture the keys of system-hosted Save As dialogs currently
         visible, so a pre-existing unrelated one can be refused later.
-        Returns a frozenset of identity keys (or None on failure).
+        Returns a frozenset of identity keys on success, or None when
+        the window enumeration is unavailable or unreadable (fail
+        closed: a missing/ambiguous baseline refuses the
+        system-hosted branch rather than admitting it).
         """
-        windows = osal.visible_windows()
-        if windows is None:
-            return frozenset()
+        try:
+            windows = osal.visible_windows()
+        except Exception:
+            return None
+        if not isinstance(windows, (list, tuple)):
+            return None
         keys = set()
         for window in windows:
+            if not isinstance(window, dict):
+                continue
             if (str(window.get("title") or "").strip().casefold()
                     not in SAVE_DIALOG_TITLES):
                 continue
@@ -646,13 +657,19 @@ class OsalGuiHand:
     def _is_preexisting_system_dialog(self, window):
         """True when ``window`` was already visible before the save
         gesture (i.e. it is a pre-existing unrelated system-hosted
-        Save As, not one produced by this operation). Returns False
-        when no snapshot was taken (backward compatible).
+        Save As, not one produced by this operation).
+
+        Fail closed: when no usable snapshot exists (None, or any
+        value that is not a frozenset produced by a successful
+        enumeration), the evidence is unavailable or ambiguous, so
+        the dialog is treated as pre-existing and the system-hosted
+        branch is refused rather than admitted on missing evidence.
         """
-        if self._pre_save_system_dialogs is None:
-            return False
+        snapshot = self._pre_save_system_dialogs
+        if not isinstance(snapshot, frozenset):
+            return True
         return (self._system_dialog_key(window)
-                in self._pre_save_system_dialogs)
+                in snapshot)
 
     def _locate_save_dialog(self, target):
         """``(dialog, detail)``: the target's save dialog, if visible.
