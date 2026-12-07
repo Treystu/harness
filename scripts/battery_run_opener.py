@@ -2,15 +2,11 @@
 """Open a battery run — gate on a fresh, valid arming receipt.
 
 The opener RE-PROVES; it does not trust. At open it re-reads the live
-state: sampler still the same PID with samples still advancing; readiness
-client re-invoked with a recorded response; pin still the host's pin;
+state: sampler still the same PID joined to its armed record with samples
+still advancing in the sampler's own output; readiness client re-invoked
+with a recorded response; pin still the host's launcher-selected pin;
 receipt not expired. Any of these failing -> refuse with a named reason,
 exit non-zero. No launch is performed.
-
-Usage:
-    python scripts/battery_run_opener.py
-    python scripts/battery_run_opener.py --receipt PATH
-    python scripts/battery_run_opener.py --transcript PATH
 """
 
 from __future__ import annotations
@@ -18,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,7 +25,6 @@ if str(ROOT) not in sys.path:
 DEFAULT_RECEIPT = Path("artifacts") / "battery" / "arming-receipt.json"
 DEFAULT_TRANSCRIPT = Path("artifacts") / "battery" / "transcript.json"
 
-# import armer helpers
 import importlib.util
 
 _spec = importlib.util.spec_from_file_location(
@@ -76,7 +72,7 @@ def main(argv=None) -> int:
     if not (sampler.get("ok") is True and readiness.get("ok") is True):
         return _refuse("arming receipt records an unproven instrument")
 
-    # 2. pin still the host's pin
+    # 2. pin still the host's launcher-selected pin
     if host_pin.get("canonical_pin") is not None:
         if receipt.get("pin") != host_pin.get("canonical_pin"):
             return _refuse(
@@ -85,13 +81,13 @@ def main(argv=None) -> int:
     if host_pin.get("discrepancy"):
         return _refuse("host pin discrepancy: " + host_pin["discrepancy"])
 
-    # 3. re-discover sampler: same PID + creation time
+    # 3. re-discover sampler: identity join must still hold
     processes = _armer._list_processes()
     if processes and "_error" in processes[0]:
         return _refuse("cannot enumerate host processes: " + processes[0]["_error"])
-    chosen, _ = _armer._discover_sampler(processes)
+    chosen, _, armed, output_path = _armer._discover_sampler(processes)
     if chosen is None:
-        return _refuse("sampler process not found on host at open")
+        return _refuse("sampler process not joined to armed record at open")
     if chosen.get("pid") != sampler.get("pid"):
         return _refuse(
             f"sampler pid changed: receipt {sampler.get('pid')} vs live {chosen.get('pid')}")
@@ -99,21 +95,28 @@ def main(argv=None) -> int:
         return _refuse(
             f"sampler creation time changed: receipt {sampler.get('creation_time')} "
             f"vs live {chosen.get('creation_date')}")
+    # armed record pid must match
+    receipt_armed_pid = (sampler.get("armed_pid") if isinstance(sampler.get("armed_pid"), int)
+                         else (sampler.get("chosen") or {}).get("armed_pid"))
+    if armed is not None and armed.get("pid") != sampler.get("pid"):
+        return _refuse("armed record pid does not match receipt sampler pid")
 
-    # 4. re-read samples twice, prove progression
-    read1 = _armer._read_sampler_sample(chosen)
-    import time
+    # 4. re-read samples from sampler's own output, prove progression
+    read1 = _armer._read_sampler_sample(chosen, armed, output_path)
     time.sleep(_armer.SAMPLER_INTERVAL_SECONDS)
-    read2 = _armer._read_sampler_sample(chosen)
+    read2 = _armer._read_sampler_sample(chosen, armed, output_path)
     if not (read1.get("alive") and read2.get("alive")):
         return _refuse("sampler not alive across both reads at open")
-    if read1 == read2:
-        return _refuse("sampler samples identical across both reads at open (no progression)")
+    seq1 = read1.get("sequence")
+    seq2 = read2.get("sequence")
+    if seq1 is None or seq2 is None or not (seq2 > seq1):
+        return _refuse("sampler sequence did not advance at open "
+                       f"(read1={seq1} read2={seq2})")
 
     # 5. re-invoke readiness client, record response
     try:
         live_readiness = _armer.probe_readiness()
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:
         live_readiness = (False, {"exception_type": type(exc).__name__,
                                  "exception_message": str(exc)})
     readiness_ok, readiness_detail = live_readiness
@@ -123,21 +126,26 @@ def main(argv=None) -> int:
             + (readiness_detail.get("exception_type")
                or readiness_detail.get("error", "unknown")))
 
-    # 6. arming pid must not equal sampler pid (no self-measurement)
+    # 6. arming pid must not equal sampler pid
     if sampler.get("pid") == receipt.get("arming_pid"):
         return _refuse("arming receipt sampler pid equals armer pid (self-measurement)")
 
     # 7. progression recorded in receipt
-    if sampler.get("progression") is not True:
+    r_read1 = sampler.get("read1") or {}
+    r_read2 = sampler.get("read2") or {}
+    r_seq1 = r_read1.get("sequence")
+    r_seq2 = r_read2.get("sequence")
+    if r_seq1 is None or r_seq2 is None or not (r_seq2 > r_seq1):
         return _refuse("arming receipt does not record sampler progression")
-    if not (isinstance(sampler.get("read1_timestamp"), str)
-            and isinstance(sampler.get("read2_timestamp"), str)):
+    if not (isinstance(r_read1.get("timestamp"), str)
+            and isinstance(r_read2.get("timestamp"), str)):
         return _refuse("arming receipt missing sampler read timestamps")
 
     print("OPEN: arming receipt fresh and valid; run may be opened by the owner.")
     print(f"receipt: {args.receipt}")
     print(f"sampler pid: {sampler.get('pid')} (creation {sampler.get('creation_time')})")
-    print(f"read1: {read1['timestamp']}  read2: {read2['timestamp']} (progression proven)")
+    print(f"read1: seq={seq1} ts={read1.get('timestamp')}  "
+          f"read2: seq={seq2} ts={read2.get('timestamp')} (progression proven)")
     print(f"readiness re-invoked: {readiness_detail.get('invoked_at')} -> "
           f"{readiness_detail.get('return_value') or readiness_detail.get('exception_type')}")
     print(f"pin: {receipt.get('pin')} (host: {host_pin.get('canonical_pin')})")
