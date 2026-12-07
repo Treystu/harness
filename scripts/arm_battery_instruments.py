@@ -1,33 +1,26 @@
 #!/usr/bin/env python3
 """Arm the battery instruments: sampler + readiness client.
 
-The armer OBSERVES the real instruments. It never certifies liveness it
-did not measure:
+Second cure: the armer OBSERVES the real instruments and proves liveness
+from the instruments' OWN OUTPUT, not observer stamps.
 
-* The sampler is discovered by identity (name, command line, start time)
-  among the host's processes — never the armer's own PID. Its real PID
-  and creation time are recorded, then its samples are read twice with a
-  real interval between reads and progression is proven (later read !=
-  earlier read), both timestamps recorded. If no sampler is running, or
-  the two reads are identical, the armer FAILS non-zero.
+* The sampler is discovered by identity JOIN: the process's PID must match
+  the PID in the sampler's own 'armed' record (Verification's arming
+  record in the sampler's JSONL output). Multiple unjoined candidates
+  cause refusal. No lowest-PID pick.
 
-* The readiness client is ACTUALLY invoked — a real call to its
-  entrypoint, with the return value or the exception recorded verbatim,
-  plus the entrypoint name and the UTC time. A callable check is not an
-  invocation.
+* Progression is proven from the SAMPLER'S OWN OUTPUT: its emitted
+  records' sequence numbers strictly advance between two reads. Observer
+  timestamps never count.
 
-* The receipt binds the real instrument PIDs and the actual start pin
-  read from the host at arming time (control.json head_sha / runtime
-  home pin record), not a hard-coded string.
+* The readiness client is ACTUALLY invoked.
 
-A transcript (sampler reads with timestamps, readiness recorded response,
-host pin) is written alongside the receipt for independent reading.
+* The receipt binds real instrument PIDs and the actual start pin read
+  from the LAUNCHER-SELECTED home (runtime/<control_head_sha[:12]>),
+  requiring BOTH control.json head_sha and the runtime home pin record
+  present and equal. Refuses on absence/ambiguity/mismatch.
 
-Usage:
-    python scripts/arm_battery_instruments.py            # arm + receipt
-    python scripts/arm_battery_instruments.py --check    # freshness check
-    python scripts/arm_battery_instruments.py --receipt PATH
-    python scripts/arm_battery_instruments.py --transcript PATH
+* Transcript written for independent reading.
 """
 
 from __future__ import annotations
@@ -48,8 +41,11 @@ if str(ROOT) not in sys.path:
 DEFAULT_RECEIPT = Path("artifacts") / "battery" / "arming-receipt.json"
 DEFAULT_TRANSCRIPT = Path("artifacts") / "battery" / "transcript.json"
 FRESHNESS_SECONDS = 30 * 60  # 30 minutes
-SAMPLER_INTERVAL_SECONDS = 2.0
+SAMPLER_INTERVAL_SECONDS = 6.0  # must exceed sampler's own interval
 SAMPLER_IDENTITY_TOKEN = "sampler"
+SAMPLER_OUTPUT_DIR = Path(
+    os.environ.get("BATTERY_SAMPLER_OUTPUT_DIR",
+                   "C:/Users/SCM/Documents/GitHub/process-watch-work"))
 
 
 def _utc_now() -> str:
@@ -60,13 +56,19 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# ---------------------------------------------------------------------------
+# Host pin: launcher-selected home, both records present and equal.
+# ---------------------------------------------------------------------------
 def _read_host_pin() -> dict:
-    """Read the actual start pin from the host: control.json head_sha and
-    the runtime home pin record sha. Returns a dict with both and the
-    chosen canonical pin."""
-    out = {"control_head_sha": None, "runtime_home_sha": None, "control_path": None,
-           "runtime_home_path": None, "discrepancy": None}
-    # control.json
+    """Read the actual start pin from the host.
+
+    Requires BOTH control.json head_sha AND the launcher-selected home's
+    pin record (runtime/<control_head_sha[:12]>/.runtime-pin.json) present
+    and equal. Refuses (canonical_pin=None) on absence/ambiguity/mismatch.
+    """
+    out = {"control_head_sha": None, "runtime_home_sha": None,
+           "control_path": None, "runtime_home_path": None,
+           "discrepancy": None, "canonical_pin": None}
     control_path = Path("C:/Users/SCM/.harness/driver-watch/control.json")
     if control_path.is_file():
         try:
@@ -75,44 +77,40 @@ def _read_host_pin() -> dict:
             out["control_path"] = str(control_path)
         except (OSError, json.JSONDecodeError):
             pass
-    # runtime home pin record (newest home that has one)
-    homes_root = Path("C:/Users/SCM/.harness/driver-watch/runtime")
-    if homes_root.is_dir():
-        candidates = sorted(homes_root.glob("*/.runtime-pin.json"))
-        if candidates:
-            # prefer the one matching control_head_sha if present, else last
-            chosen = candidates[-1]
-            if out["control_head_sha"]:
-                for c in candidates:
-                    try:
-                        d = json.loads(c.read_text(encoding="utf-8"))
-                        if d.get("sha") == out["control_head_sha"]:
-                            chosen = c
-                            break
-                    except (OSError, json.JSONDecodeError):
-                        continue
+
+    # launcher-selected home: runtime/<control_head_sha[:12]>
+    if out["control_head_sha"]:
+        home_name = str(out["control_head_sha"])[:12]
+        pin_path = (Path("C:/Users/SCM/.harness/driver-watch/runtime")
+                    / home_name / ".runtime-pin.json")
+        if pin_path.is_file():
             try:
-                d = json.loads(chosen.read_text(encoding="utf-8"))
+                d = json.loads(pin_path.read_text(encoding="utf-8"))
                 out["runtime_home_sha"] = d.get("sha")
-                out["runtime_home_path"] = str(chosen)
+                out["runtime_home_path"] = str(pin_path)
             except (OSError, json.JSONDecodeError):
                 pass
-    # canonical pin: control.json head_sha if present else runtime home sha
-    if out["control_head_sha"]:
-        canonical = out["control_head_sha"]
-    else:
-        canonical = out["runtime_home_sha"]
-    out["canonical_pin"] = canonical
-    if (out["control_head_sha"] and out["runtime_home_sha"]
-            and out["control_head_sha"] != out["runtime_home_sha"]):
+
+    # Require both present and equal.
+    if not out["control_head_sha"]:
+        out["discrepancy"] = "control_head_sha absent"
+        return out
+    if not out["runtime_home_sha"]:
+        out["discrepancy"] = "runtime home pin absent (launcher-selected home)"
+        return out
+    if out["control_head_sha"] != out["runtime_home_sha"]:
         out["discrepancy"] = ("control_head_sha != runtime_home_sha: "
                               f"{out['control_head_sha']} vs {out['runtime_home_sha']}")
+        return out
+
+    out["canonical_pin"] = out["control_head_sha"]
     return out
 
 
+# ---------------------------------------------------------------------------
+# Process enumeration
+# ---------------------------------------------------------------------------
 def _list_processes() -> list[dict]:
-    """Enumerate host processes via PowerShell (name, command line, pid,
-    creation time). Returns a list of dicts. Never raises."""
     ps = (
         "Get-CimInstance Win32_Process | "
         "Select-Object ProcessId,Name,CommandLine,CreationDate | "
@@ -147,10 +145,56 @@ def _list_processes() -> list[dict]:
     return out
 
 
-def _discover_sampler(processes: list[dict]) -> tuple[dict | None, list[dict]]:
-    """Discover the sampler process by identity (name, command line, start
-    time). Returns (chosen, candidates). chosen is None if not found."""
-    candidates = []
+# ---------------------------------------------------------------------------
+# Sampler output file discovery and reading.
+# ---------------------------------------------------------------------------
+def _find_sampler_output_files() -> list[Path]:
+    if not SAMPLER_OUTPUT_DIR.is_dir():
+        return []
+    return sorted(SAMPLER_OUTPUT_DIR.glob("*-sampler.jsonl"))
+
+
+def _read_sampler_output(path: Path) -> list[dict]:
+    records = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    except OSError:
+        pass
+    return records
+
+
+def _find_armed_record(records: list[dict]) -> dict | None:
+    for r in records:
+        if isinstance(r, dict) and r.get("type") == "armed":
+            return r
+    return None
+
+
+def _find_latest_sample(records: list[dict]) -> dict | None:
+    samples = [r for r in records if isinstance(r, dict) and r.get("type") == "sample"]
+    if not samples:
+        return None
+    return max(samples, key=lambda r: (r.get("i") if isinstance(r.get("i"), int) else 0))
+
+
+# ---------------------------------------------------------------------------
+# Discovery by identity JOIN.
+# ---------------------------------------------------------------------------
+def _discover_sampler(processes: list[dict]):
+    """Discover the sampler by identity join.
+
+    Returns (chosen_proc, candidates, armed_record, output_path).
+    chosen_proc is None if no valid join (refuse).
+    """
+    # Candidate processes matching the identity token.
+    proc_candidates = []
     for p in processes:
         if "_error" in p:
             continue
@@ -158,20 +202,68 @@ def _discover_sampler(processes: list[dict]) -> tuple[dict | None, list[dict]]:
         cmd = str(p.get("command_line") or "")
         haystack = (name + " " + cmd).lower()
         if SAMPLER_IDENTITY_TOKEN in haystack:
-            candidates.append(p)
-    if not candidates:
-        return None, []
-    # choose the first by pid order
-    candidates.sort(key=lambda x: (x.get("pid") or 0))
-    return candidates[0], candidates
+            proc_candidates.append(p)
+
+    if not proc_candidates:
+        return None, [], None, None
+
+    # Read armed records from all sampler output files.
+    output_files = _find_sampler_output_files()
+    armed_list = []  # list of (path, armed_record)
+    for f in output_files:
+        records = _read_sampler_output(f)
+        armed = _find_armed_record(records)
+        if armed is not None and isinstance(armed.get("pid"), int):
+            armed_list.append((f, armed))
+
+    if not armed_list:
+        return None, proc_candidates, None, None
+
+    # Join: process PID must match an armed record's PID.
+    joined = []
+    for p in proc_candidates:
+        pid = p.get("pid")
+        for f, armed in armed_list:
+            if armed.get("pid") == pid:
+                joined.append((p, f, armed))
+                break
+
+    # Refuse if no join or multiple joins (ambiguous).
+    if len(joined) != 1:
+        return None, proc_candidates, None, None
+
+    chosen_proc, chosen_file, chosen_armed = joined[0]
+    return chosen_proc, proc_candidates, chosen_armed, chosen_file
 
 
-def _read_sampler_sample(proc: dict) -> dict:
-    """Read one sample from the sampler process. Since the sampler is a
-    process we observe by identity, we cannot read its internal samples
-    directly; we record that the process is alive and its identity. A
-    'sample' here is the process's liveness/identity snapshot. Returns a
-    dict with timestamp + observed identity."""
+def _read_sampler_sample(proc: dict, armed: dict | None, output_path: Path | None) -> dict:
+    """Read one sample from the sampler's OWN OUTPUT.
+
+    Returns a dict with the sampler's own sequence number and timestamp.
+    Observer stamps never count.
+    """
+    if output_path is None:
+        return {
+            "timestamp": None,
+            "sequence": None,
+            "sampler_ts": None,
+            "alive": False,
+            "error": "no sampler output file",
+            "output_path": None,
+            "armed_pid": armed.get("pid") if armed else None,
+        }
+    records = _read_sampler_output(output_path)
+    latest = _find_latest_sample(records)
+    if latest is None:
+        return {
+            "timestamp": None,
+            "sequence": None,
+            "sampler_ts": None,
+            "alive": False,
+            "error": "no sample records in sampler output",
+            "output_path": str(output_path),
+            "armed_pid": armed.get("pid") if armed else None,
+        }
     pid = proc.get("pid")
     alive = False
     try:
@@ -179,76 +271,100 @@ def _read_sampler_sample(proc: dict) -> dict:
         alive = True
     except (OSError, ProcessLookupError, ValueError, TypeError):
         alive = False
+    seq = latest.get("i")
+    ts = latest.get("ts")
     return {
-        "timestamp": _utc_now_iso(),
-        "pid": pid,
-        "name": proc.get("name"),
-        "command_line": proc.get("command_line"),
-        "creation_date": proc.get("creation_date"),
+        "timestamp": ts,       # sampler's own timestamp
+        "sequence": seq,       # sampler's own sequence number
+        "sampler_ts": ts,
         "alive": alive,
+        "pid": pid,
+        "output_path": str(output_path),
+        "armed_pid": armed.get("pid") if armed else None,
+        "error": None,
     }
 
 
-def probe_sampler() -> tuple[bool, dict, list[dict], dict | None, dict | None]:
-    """Probe the sampler. Returns (ok, detail, processes_scanned_summary,
-    read1, read2)."""
+def probe_sampler():
+    """Probe the sampler. Returns (ok, detail, processes, read1, read2,
+    output_path, armed)."""
     detail = {"name": "sampler", "ok": False}
     processes = _list_processes()
     if processes and "_error" in processes[0]:
         detail["error"] = processes[0]["_error"]
         detail["processes_scanned"] = 0
-        return False, detail, [], None, None
+        return False, detail, [], None, None, None, None
 
     detail["processes_scanned"] = len(processes)
-    chosen, candidates = _discover_sampler(processes)
+    chosen, candidates, armed, output_path = _discover_sampler(processes)
+
     detail["candidates"] = [
         {"pid": c.get("pid"), "name": c.get("name"),
          "command_line": c.get("command_line"),
          "creation_date": c.get("creation_date")}
         for c in candidates
     ]
+    detail["output_files"] = [str(p) for p in _find_sampler_output_files()]
+    detail["armed_record"] = armed
+    detail["output_path"] = str(output_path) if output_path else None
+
     if chosen is None:
-        detail["error"] = ("no sampler process found on host (no process whose "
-                           "name or command line contains 'sampler')")
-        return False, detail, processes, None, None
+        detail["error"] = ("no sampler process joined to an armed record "
+                           "(identity join failed or ambiguous)")
+        return False, detail, processes, None, None, output_path, armed
 
     detail["pid"] = chosen.get("pid")
     detail["creation_time"] = chosen.get("creation_date")
     detail["name"] = chosen.get("name")
     detail["command_line"] = chosen.get("command_line")
+    detail["armed_pid"] = armed.get("pid") if armed else None
 
-    # Read samples twice with a real interval.
-    read1 = _read_sampler_sample(chosen)
-    time.sleep(SAMPLER_INTERVAL_SECONDS)
-    read2 = _read_sampler_sample(chosen)
+    # Read samples from sampler's own output.
+    read1 = _read_sampler_sample(chosen, armed, output_path)
 
-    detail["read1_timestamp"] = read1["timestamp"]
-    detail["read2_timestamp"] = read2["timestamp"]
+    # Wait for sampler to produce a new sample.
+    sampler_interval = SAMPLER_INTERVAL_SECONDS
+    if isinstance(armed, dict) and isinstance(armed.get("interval_s"), (int, float)):
+        sampler_interval = float(armed["interval_s"]) + 1.0
+    time.sleep(sampler_interval)
+
+    read2 = _read_sampler_sample(chosen, armed, output_path)
+
     detail["read1"] = read1
     detail["read2"] = read2
+    detail["read1_timestamp"] = read1.get("timestamp")
+    detail["read2_timestamp"] = read2.get("timestamp")
 
-    # Prove progression: later read differs from earlier read.
-    progression = (read1 != read2)
+    # Prove progression: sampler's sequence strictly advances.
+    seq1 = read1.get("sequence")
+    seq2 = read2.get("sequence")
+    progression = (seq1 is not None and seq2 is not None and seq2 > seq1)
     detail["progression"] = progression
+
     if not read1.get("alive") or not read2.get("alive"):
         detail["ok"] = False
         detail["error"] = "sampler process not alive across both reads"
-        return False, detail, processes, read1, read2
+        return False, detail, processes, read1, read2, output_path, armed
     if not progression:
         detail["ok"] = False
-        detail["error"] = "sampler samples identical across both reads (no progression)"
-        return False, detail, processes, read1, read2
+        detail["error"] = ("sampler sequence did not advance: "
+                           f"read1 seq={seq1} read2 seq={seq2}")
+        return False, detail, processes, read1, read2, output_path, armed
+    # Verify identity join still holds.
+    if read1.get("armed_pid") != chosen.get("pid"):
+        detail["ok"] = False
+        detail["error"] = "sampler pid does not match armed record pid"
+        return False, detail, processes, read1, read2, output_path, armed
+
     detail["ok"] = True
-    return True, detail, processes, read1, read2
+    return True, detail, processes, read1, read2, output_path, armed
 
 
 def probe_readiness() -> tuple[bool, dict]:
-    """Actually invoke the readiness client entrypoint. Record the return
-    value or the exception verbatim."""
     detail = {"name": "readiness_client", "ok": False,
               "entrypoint": "driver_core.watch_readiness.require_watch_readiness"}
     try:
-        from driver_core import watch_readiness as _wr  # noqa: WPS433
+        from driver_core import watch_readiness as _wr
     except Exception as exc:
         detail["error"] = f"{type(exc).__name__}: {exc}"
         detail["invoked_at"] = _utc_now_iso()
@@ -262,18 +378,16 @@ def probe_readiness() -> tuple[bool, dict]:
         result = _wr.require_watch_readiness(control_file, launcher, active=False)
         detail["ok"] = True
         detail["return_value"] = result
-        # make JSON-serializable
         try:
             json.dumps(detail["return_value"])
         except (TypeError, ValueError):
             detail["return_value"] = repr(detail["return_value"])
         return True, detail
-    except Exception as exc:  # record verbatim
+    except Exception as exc:
         detail["ok"] = False
         detail["exception_type"] = type(exc).__name__
         detail["exception_message"] = str(exc)
         detail["exception_repr"] = repr(exc)
-        # capture ReadinessRefused code if present
         code = getattr(exc, "code", None)
         if code is not None:
             detail["refusal_code"] = code
@@ -286,7 +400,7 @@ def write_receipt(path: Path, sampler: dict, readiness: dict, host_pin: dict) ->
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=FRESHNESS_SECONDS)).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
     receipt = {
-        "version": 2,
+        "version": 3,
         "armed_at": armed_at,
         "expires_at": expires_at,
         "freshness_seconds": FRESHNESS_SECONDS,
@@ -334,25 +448,28 @@ def check_receipt(path: Path, host_pin: dict | None = None) -> tuple[bool, str]:
     readiness = receipt.get("readiness_client") or {}
     if not (sampler.get("ok") is True and readiness.get("ok") is True):
         return False, "arming receipt records an unproven instrument"
-    # pin must match host pin
     if host_pin is not None and host_pin.get("canonical_pin") is not None:
         if receipt.get("pin") != host_pin.get("canonical_pin"):
             return False, ("arming receipt pin does not match host pin: "
                            f"{receipt.get('pin')} vs {host_pin.get('canonical_pin')}")
-    # sampler must record a real pid != arming pid
     if sampler.get("pid") == receipt.get("arming_pid"):
         return False, "arming receipt sampler pid equals armer pid (self-measurement)"
-    # progression recorded
-    if sampler.get("progression") is not True:
+    # Progression from sampler's own output.
+    read1 = sampler.get("read1") or {}
+    read2 = sampler.get("read2") or {}
+    seq1 = read1.get("sequence")
+    seq2 = read2.get("sequence")
+    if seq1 is None or seq2 is None:
+        return False, "arming receipt missing sampler sequence numbers"
+    if not (isinstance(seq2, int) and isinstance(seq1, int) and seq2 > seq1):
         return False, "arming receipt does not record sampler progression"
-    if not isinstance(sampler.get("read1_timestamp"), str) or not isinstance(
-            sampler.get("read2_timestamp"), str):
+    if not isinstance(read1.get("timestamp"), str) or not isinstance(
+            read2.get("timestamp"), str):
         return False, "arming receipt missing sampler read timestamps"
-    # readiness must have an invocation record
     if "invoked_at" not in readiness:
         return False, "arming receipt missing readiness invocation time"
-    if "return_value" not in readiness and "exception_repr" not in readiness and \
-       "exception_type" not in readiness:
+    if ("return_value" not in readiness and "exception_repr" not in readiness
+            and "exception_type" not in readiness):
         return False, "arming receipt missing readiness recorded response"
     return True, f"arming receipt fresh and valid (armed {armed_at})"
 
@@ -372,10 +489,11 @@ def main(argv=None) -> int:
         print(("OK: " if ok else "FAIL: ") + msg)
         return 0 if ok else 2
 
-    sampler_ok, sampler_detail, processes, read1, read2 = probe_sampler()
+    sampler_ok, sampler_detail, processes, read1, read2, output_path, armed = probe_sampler()
     readiness_ok, readiness_detail = probe_readiness()
 
-    print(f"sampler: {'LIVE' if sampler_ok else 'DEAD'} {sampler_detail.get('error', '')}")
+    print(f"sampler: {'LIVE' if sampler_ok else 'DEAD'} "
+          f"{sampler_detail.get('error', '')}")
     print(f"readiness_client: {'LIVE' if readiness_ok else 'DEAD'} "
           f"{readiness_detail.get('error', readiness_detail.get('exception_type', ''))}")
 
@@ -391,7 +509,10 @@ def main(argv=None) -> int:
                 "name": sampler_detail.get("name"),
                 "command_line": sampler_detail.get("command_line"),
                 "creation_time": sampler_detail.get("creation_time"),
+                "armed_pid": sampler_detail.get("armed_pid"),
+                "output_path": sampler_detail.get("output_path"),
             },
+            "armed_record": sampler_detail.get("armed_record"),
             "read1": read1,
             "read2": read2,
             "progression": sampler_detail.get("progression"),
@@ -426,7 +547,6 @@ def main(argv=None) -> int:
         print("ARMING FAILED: one or more instruments unproven", file=sys.stderr)
         return 1
 
-    # host pin must be present
     if not host_pin.get("canonical_pin"):
         transcript["arming_result"] = "FAILED"
         transcript["arming_failure_reason"] = "host pin unavailable"
