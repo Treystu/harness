@@ -29,6 +29,7 @@ desktop is touched, and nothing here claims what the native call
 does on the host.
 """
 
+import contextlib
 import ctypes
 import os
 import unittest
@@ -69,7 +70,8 @@ class _FakeUser32:
     the read's answer, whatever the return says.
     """
 
-    def __init__(self, children=(), enumeration_returns=True):
+    def __init__(self, children=(), enumeration_returns=True,
+                 enumeration_fails=False):
         self.classes = {PARENT_HWND: "#32770"}
         self.captions = {PARENT_HWND: "Save As"}
         self.children = tuple(children)
@@ -77,6 +79,7 @@ class _FakeUser32:
             self.classes[hwnd] = "Button"
             self.captions[hwnd] = "&Save"
         self.enumeration_returns = enumeration_returns
+        self.enumeration_fails = enumeration_fails
         self.child_enumeration_calls = 0
         for name in ("EnumWindows", "EnumChildWindows",
                      "IsWindowVisible", "IsWindowEnabled",
@@ -89,7 +92,7 @@ class _FakeUser32:
     # -- enumeration ------------------------------------------------
     def _EnumWindows(self, proc, _lparam):
         proc(PARENT_HWND, 0)
-        return True
+        return not self.enumeration_fails
 
     def _EnumChildWindows(self, _parent, proc, _lparam):
         self.child_enumeration_calls += 1
@@ -141,7 +144,8 @@ class _FakeUser32:
 
 
 class _ChildControlsCase(unittest.TestCase):
-    def _run(self, user32, value):
+    @contextlib.contextmanager
+    def _windows_path(self, user32):
         with mock.patch.object(os, "name", "nt"), \
                 mock.patch.object(ctypes, "WinDLL",
                                   lambda *a, **k: user32, create=True), \
@@ -150,7 +154,15 @@ class _ChildControlsCase(unittest.TestCase):
                                   create=True), \
                 mock.patch.object(osal, "process_evidence",
                                   return_value=dict(EVIDENCE)):
+            yield
+
+    def _run(self, user32, value):
+        with self._windows_path(user32):
             return osal.child_controls(value)
+
+    def _visible(self, user32):
+        with self._windows_path(user32):
+            return osal.visible_windows()
 
     def _controls(self, user32, window=None):
         return self._run(user32, dict(window or DIALOG))
@@ -207,6 +219,91 @@ class NoneStaysReservedTests(_ChildControlsCase):
 
     def test_a_window_that_is_not_a_record_is_none(self):
         self.assertIsNone(self._run(_FakeUser32(), "not a record"))
+
+
+class _AbsentLastErrorApi:
+    """``ctypes`` as a POSIX runner has it: no Win32 last-error pair.
+
+    CircleCI's POSIX runners reach the Windows path through a
+    scripted ``user32``, so the enumeration above runs there against a
+    ``ctypes`` that never carried ``set_last_error`` or
+    ``get_last_error``. Removing the attributes for the duration of
+    one call reproduces that shape on any host; the originals are put
+    back afterwards.
+    """
+
+    _NAMES = ("set_last_error", "get_last_error")
+
+    def __enter__(self):
+        self._saved = {}
+        for name in self._NAMES:
+            if name in ctypes.__dict__:
+                self._saved[name] = ctypes.__dict__[name]
+                delattr(ctypes, name)
+        return self
+
+    def __exit__(self, *_exc):
+        for name, value in self._saved.items():
+            setattr(ctypes, name, value)
+        return False
+
+
+class LastErrorWithoutTheWindowsApiTests(_ChildControlsCase):
+    """The enumeration paths stay inert where the API does not exist.
+
+    A ``ctypes`` without the Win32 last-error pair must not turn a
+    scripted enumeration into an ``AttributeError``: the clear is a
+    no-op and the read is the unevidenced ``None``, so each read keeps
+    the contract it declares -- records on a completed enumeration, an
+    empty list for a parent with no children, ``None`` for a failed
+    one.
+    """
+
+    def test_child_controls_does_not_raise_where_the_api_is_absent(self):
+        user32 = _FakeUser32(children=(201, 202))
+        with _AbsentLastErrorApi():
+            controls = self._controls(user32)
+        self.assertEqual([r["title"] for r in controls], ["&Save", "&Save"])
+
+    def test_a_childless_parent_is_still_an_empty_list_there(self):
+        user32 = _FakeUser32(children=())
+        with _AbsentLastErrorApi():
+            controls = self._controls(user32)
+        self.assertEqual(controls, [])
+
+    def test_a_failed_enumeration_is_none_there(self):
+        user32 = _FakeUser32(children=(201,), enumeration_fails=True)
+        with _AbsentLastErrorApi():
+            controls = self._controls(user32)
+        self.assertIsNone(controls)
+
+    def test_visible_windows_does_not_raise_where_the_api_is_absent(self):
+        user32 = _FakeUser32(children=())
+        with _AbsentLastErrorApi():
+            windows = self._visible(user32)
+        self.assertEqual([w["title"] for w in windows], ["Save As"])
+
+    def test_visible_windows_reads_none_for_a_failed_enumeration_there(self):
+        user32 = _FakeUser32(children=(), enumeration_fails=True)
+        with _AbsentLastErrorApi():
+            windows = self._visible(user32)
+        self.assertIsNone(windows)
+
+
+class LastErrorWithTheWindowsApiTests(_ChildControlsCase):
+    """Where the pair exists, the error is still cleared and then read."""
+
+    def test_the_error_is_cleared_before_and_read_on_a_failed_enumeration(self):
+        calls = []
+        with mock.patch.object(ctypes, "set_last_error",
+                               lambda value: calls.append(("set", value)),
+                               create=True), \
+                mock.patch.object(ctypes, "get_last_error",
+                                  lambda: calls.append(("get", None)) or 5,
+                                  create=True):
+            user32 = _FakeUser32(children=(), enumeration_fails=True)
+            self.assertIsNone(self._controls(user32))
+        self.assertEqual(calls, [("set", 0), ("get", None)])
 
 
 if __name__ == "__main__":

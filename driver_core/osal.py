@@ -1243,6 +1243,36 @@ def foreground_window():
     return _windows_window_record(user32, hwnd)
 
 
+def _windows_set_last_error(value):
+    """Clear the thread's Win32 last-error, where the platform has one.
+
+    ``ctypes.set_last_error`` is imported from ``_ctypes`` only where
+    CPython carries the Win32 thread error, so it does not exist at
+    all on a POSIX runner -- and the enumeration reads below still run
+    there, against a scripted ``user32``, in the tests that exercise
+    the Windows path without a Windows host. The clear-and-read pair
+    is declared so a failed call is distinguishable from one that
+    returned nothing; where the pair is absent the clear is inert
+    rather than an ``AttributeError``, and :func:
+    `_windows_last_error` answers ``None`` -- its unevidenced value.
+    """
+    import ctypes
+
+    clear = getattr(ctypes, "set_last_error", None)
+    if clear is not None:
+        clear(value)
+
+
+def _windows_last_error():
+    """The thread's Win32 last-error, or ``None`` where there is none."""
+    import ctypes
+
+    read = getattr(ctypes, "get_last_error", None)
+    if read is None:
+        return None
+    return read()
+
+
 def visible_windows():
     """Every visible titled top-level window's identity record.
 
@@ -1275,7 +1305,7 @@ def visible_windows():
                 records.append(record)
         return True
 
-    ctypes.set_last_error(0)
+    _windows_set_last_error(0)
     if not user32.EnumWindows(enum_proc_type(visit), 0):
         # A failed enumeration is not an enumeration with no
         # results: the records gathered so far are a partial census
@@ -1284,7 +1314,7 @@ def visible_windows():
         # complete. The Win32 error is read first, before any later
         # call can overwrite it; this read's contract carries the
         # failure as None -- its declared unevidenced answer.
-        ctypes.get_last_error()
+        _windows_last_error()
         return None
     return records
 
@@ -1492,7 +1522,7 @@ def child_controls(window):
                 parents.append((hwnd, record))
         return True
 
-    ctypes.set_last_error(0)
+    _windows_set_last_error(0)
     if not user32.EnumWindows(enum_proc_type(visit), 0):
         # A failed enumeration is not an enumeration with no results:
         # the parent selection below would run on a partial census
@@ -1500,7 +1530,7 @@ def child_controls(window):
         # complete (hardening item 7). The Win32 error is read first,
         # before any later call can overwrite it; the read is None,
         # like every other unevidenced read in this function.
-        ctypes.get_last_error()
+        _windows_last_error()
         return None
     selected = _select_parent(parents, window)
     if selected is None:
