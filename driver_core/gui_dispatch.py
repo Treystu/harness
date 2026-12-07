@@ -366,11 +366,13 @@ SYSTEM_PICKER_HOSTS = frozenset({
 def _is_system_picker_host(window):
     """True when ``window``'s owner is a known system-hosted picker host.
 
-    The image name is the primary check; the image path (a process
-    living under System32 / WindowsApps / SystemApps) is the
-    compensating heuristic for hosts not in the explicit set. A
-    window with no readable owner evidences nothing and returns
-    False: unprovable is not system-hosted.
+    The image name is the check: it must appear (with or without the
+    ``.exe`` suffix) in :data:`SYSTEM_PICKER_HOSTS`. A window with no
+    readable owner evidences nothing and returns False: unprovable is
+    not system-hosted. The image path is not consulted -- the
+    compensating proof for a system-hosted picker is the target being
+    bound before the gesture plus the owner being a verified system
+    host, not a path heuristic.
     """
     if not isinstance(window, dict):
         return False
@@ -434,6 +436,15 @@ class OsalGuiHand:
         # clicks must be a control of *this* window, evidenced against
         # this record, not of any window that happens to be open.
         self._save_dialog = None
+        # Snapshot of system-hosted Save As dialogs that existed BEFORE
+        # the save gesture (open_save_dialog). Used by
+        # _locate_save_dialog to refuse a pre-existing unrelated
+        # system-hosted Save As that was not produced by this save
+        # operation: the compensating proof for a system-hosted picker
+        # is that the dialog appeared after the gesture, not that it
+        # was already on screen. None means no snapshot was taken
+        # (backward compatible: no filtering).
+        self._pre_save_system_dialogs = None
         # The filename type_save_filename() last typed in full, or
         # None when this hand has typed none (or its last typing was
         # refused part-way). The re-bind reads it: a fresh dialog
@@ -486,6 +497,9 @@ class OsalGuiHand:
             # with no evidence reader leaves the target unbound, and
             # focus_check() then refuses: unprovable is not on-target.
             self._target = osal.foreground_window_process()
+            # A new locate() starts a new task: discard any stale snapshot
+            # of pre-existing system-hosted dialogs from a prior run.
+            self._pre_save_system_dialogs = None
             return fields, ""
         return None, (f"the foreground window is "
                       f"{fields.get('foreground_app')!r} "
@@ -539,6 +553,14 @@ class OsalGuiHand:
         foreground, and input sent on the assumption that it does lands
         in the document window.
         """
+        # Snapshot the system-hosted Save As dialogs that already exist
+        # before the gesture, so _locate_save_dialog can refuse a
+        # pre-existing unrelated one (Codex P1: a pre-existing
+        # system-hosted Save As must not bind as this operation's
+        # dialog). The snapshot is taken at the osal boundary, before
+        # the gesture lands, so a dialog that appears in response to
+        # Ctrl+S is never in it.
+        self._pre_save_system_dialogs = self._snapshot_system_save_dialogs()
         ok, detail = osal.send_input("key", value="ctrl+s")
         if not ok:
             return False, f"save gesture refused at 'key': {detail}"
@@ -594,6 +616,44 @@ class OsalGuiHand:
                        f"could not be evidenced as the dialog "
                        f"afterwards")
 
+    def _snapshot_system_save_dialogs(self):
+        """Capture the keys of system-hosted Save As dialogs currently
+        visible, so a pre-existing unrelated one can be refused later.
+        Returns a frozenset of identity keys (or None on failure).
+        """
+        windows = osal.visible_windows()
+        if windows is None:
+            return frozenset()
+        keys = set()
+        for window in windows:
+            if (str(window.get("title") or "").strip().casefold()
+                    not in SAVE_DIALOG_TITLES):
+                continue
+            if window.get("window_class") not in SAVE_DIALOG_WINDOW_CLASSES:
+                continue
+            if not _is_system_picker_host(window):
+                continue
+            keys.add(self._system_dialog_key(window))
+        return frozenset(keys)
+
+    def _system_dialog_key(self, window):
+        """A hashable identity key for a system-hosted Save As dialog."""
+        return (str(window.get("title") or "").strip().casefold(),
+                window.get("window_class"),
+                window.get("pid"),
+                window.get("identity"))
+
+    def _is_preexisting_system_dialog(self, window):
+        """True when ``window`` was already visible before the save
+        gesture (i.e. it is a pre-existing unrelated system-hosted
+        Save As, not one produced by this operation). Returns False
+        when no snapshot was taken (backward compatible).
+        """
+        if self._pre_save_system_dialogs is None:
+            return False
+        return (self._system_dialog_key(window)
+                in self._pre_save_system_dialogs)
+
     def _locate_save_dialog(self, target):
         """``(dialog, detail)``: the target's save dialog, if visible.
 
@@ -641,7 +701,8 @@ class OsalGuiHand:
             if window_owner == target_owner:
                 pass  # process-owned dialog: the original triple
             elif (_is_system_picker_host(window)
-                  and target is not None):
+                  and target is not None
+                  and not self._is_preexisting_system_dialog(window)):
                 pass  # system-hosted picker: compensating proof
             else:
                 continue
@@ -958,7 +1019,6 @@ class OsalGuiHand:
         stripped before the casefold comparison against the declared
         vocabulary.
         """
-        target = self._target
         controls = osal.child_controls(dialog)
         if controls is None:
             return None, (f"the save dialog {dialog['title']!r}'s "
