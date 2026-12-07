@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T22:01:07.799576+00:00",
+  "generated_at": "2026-12-07T22:37:40.921221+00:00",
   "host_pin": {
     "control_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
     "runtime_home_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
@@ -10,15 +10,22 @@
   },
   "sampler": {
     "discovery_token": "sampler",
-    "processes_scanned": 323,
+    "processes_scanned": 316,
     "candidates": [],
+    "verification_records": [],
+    "verification_record_path": null,
+    "join_error": "no sampler process candidates",
     "chosen": null,
     "armed_record": null,
+    "verification_record": null,
     "read1": null,
     "read2": null,
     "progression": null,
+    "sampler_artifact": null,
+    "record_format": null,
+    "instrument_head_sha": null,
     "ok": false,
-    "error": "no sampler process joined to an armed record (identity join failed or ambiguous)"
+    "error": "no sampler process joined to Verification's arming record: no sampler process candidates"
   },
   "readiness_client": {
     "entrypoint": "driver_core.watch_readiness.require_watch_readiness",
@@ -26,7 +33,7 @@
       "control_file": "C:/Users/SCM/.harness/driver-watch/control.json",
       "launcher": "C:/Users/SCM/.harness/driver-watch/watch-hidden.vbs"
     },
-    "invoked_at": "2026-12-07T22:01:03.194767+00:00",
+    "invoked_at": "2026-12-07T22:37:36.691377+00:00",
     "ok": false,
     "return_value": null,
     "exception_type": "ReadinessRefused",
@@ -35,5 +42,5 @@
     "refusal_code": "TIMEOUT"
   },
   "arming_result": "FAILED",
-  "arming_failure_reason": "sampler: no sampler process joined to an armed record (identity join failed or ambiguous); readiness: ReadinessRefused"
+  "arming_failure_reason": "sampler: no sampler process joined to Verification's arming record: no sampler process candidates; readiness: ReadinessRefused"
 }
