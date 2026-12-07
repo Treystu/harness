@@ -1655,12 +1655,20 @@ def _recorded_tick_identity(tick: dict, lifetime, heartbeat: dict) -> str:
 
 
 def _stop_proof_for_same_tick(proof: dict, stop_record: dict) -> bool:
-    """Whether a persisted stop proof names the tick the stop record stopped."""
+    """Whether a persisted stop proof names the tick the stop record stopped.
+
+    Both sides must name a creation token. Two empty identities are string-
+    equal while saying nothing at all, and a record that could not establish
+    the tick's identity cannot be cleared by a proof that also could not
+    (gate ruling c.7472718958).
+    """
     if not proof or not stop_record or stop_record.get("tick_pid") is None:
         return False
+    identity = str(stop_record.get("tick_identity") or "")
+    if not identity:
+        return False
     return (proof.get("tick_pid") == stop_record.get("tick_pid")
-            and str(proof.get("tick_identity") or "")
-            == str(stop_record.get("tick_identity") or ""))
+            and identity == str(proof.get("tick_identity") or ""))
 
 
 def _stop_proof_is_newer(proof: dict, stop_record: dict) -> bool:
@@ -1675,6 +1683,21 @@ def _stop_proof_is_newer(proof: dict, stop_record: dict) -> bool:
     return bool(requested and recorded and requested > recorded)
 
 
+def _stop_proof_carries_exit_evidence(proof: dict) -> bool:
+    """Whether a proof's payload establishes an exit, not just a header.
+
+    The two payloads this reader already treats as proof: verified job
+    evidence for the recorded job, and captured members with their own creation
+    tokens. A matching ``tick_pid`` / ``tick_identity`` header alone is
+    metadata agreement, and metadata agreement is not evidence that anything
+    exited (c.7472718958).
+    """
+    if proof.get("job_verified") is True:
+        return bool(str(proof.get("job_name") or ""))
+    members = proof.get("members")
+    return isinstance(members, list) and bool(members)
+
+
 def _persisted_stop_uncertainty(stop_record: dict, proof: dict) -> str:
     """The uncertainty a persisted stop record leaves, or ``""`` when it proved.
 
@@ -1683,13 +1706,17 @@ def _persisted_stop_uncertainty(stop_record: dict, proof: dict) -> str:
     persisted uncertainty into a clean stop, which is the failure class the
     status-integrity bar exists to kill (c.7472213244: an ``identity-unavailable``
     stop read back as ``stopped`` and the STOP response claimed ``child_gone``).
-    Only newer positive proof naming the same tick supersedes it; older proof
-    is the evidence that record already judged.
+    Only newer proof naming the same nonempty tick identity, and carrying exit
+    evidence of its own, supersedes it; older proof is the evidence that record
+    already judged, and a proof whose payload is empty proves nothing however
+    well its header matches (c.7472718958).
     """
     outcome = str(stop_record.get("outcome") or "")
     if outcome not in UNVERIFIED_STOP_OUTCOMES:
         return ""
-    if _stop_proof_for_same_tick(proof, stop_record) and _stop_proof_is_newer(proof, stop_record):
+    if (_stop_proof_for_same_tick(proof, stop_record)
+            and _stop_proof_is_newer(proof, stop_record)
+            and _stop_proof_carries_exit_evidence(proof)):
         return ""
     return (str(stop_record.get("detail") or "")
             or f"the recorded stop outcome {outcome} did not prove the tick exited")

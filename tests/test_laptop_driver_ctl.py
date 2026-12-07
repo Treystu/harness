@@ -1620,6 +1620,32 @@ class WatchStopIntegrityTests(unittest.TestCase):
         self.assertIn("could not establish the creation identity",
                       refreshed["status_detail"])
 
+    def test_metadata_agreement_alone_never_clears_the_uncertainty(self):
+        """Gate ruling c.7472718958: two empty identities are string-equal and
+        say nothing. A newer same-pid proof that carries neither verified job
+        evidence nor captured members must leave the persisted stop-unverified
+        record reading as unverified.
+        """
+        self._write("control.json", {"enabled": False, "paused": False})
+        self._write("status.json", {
+            "state": "stop-unverified", "pid": 4242, "process_identity": "",
+            "exit_code": None, "last_run": "2026-12-07T01:28:00Z",
+            "stopped_at": "2026-12-07T02:00:00Z",
+            "stop": {"at": "2026-12-07T02:00:00Z", "tick_pid": 4242,
+                     "tick_identity": "", "outcome": "identity-unavailable",
+                     "detail": "the stop could not establish the creation identity "
+                               "of the tick it was stopping"}})
+        # Header matches the record and is newer than it, but the payload is
+        # empty: no job evidence, no captured members.
+        self._write("stop-proof.json", {"tick_pid": 4242, "tick_identity": "",
+                                        "requested_at": "2026-12-07T02:05:00Z"})
+        with patch.object(laptop_driver_ctl, "_pid_alive", return_value=False):
+            refreshed = laptop_driver_ctl.driver_watch_status()
+        self.assertEqual(refreshed["state"], "stop-unverified")
+        self.assertEqual(refreshed["status_detail"],
+                         "the stop could not establish the creation identity "
+                         "of the tick it was stopping")
+
     def test_only_newer_positive_proof_for_the_same_tick_clears_the_uncertainty(self):
         """A persisted unverified stop stays unverified unless proof written
         after it names the same tick and shows its processes gone.
