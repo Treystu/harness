@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-12-07T21:29:35.250208+00:00",
+  "host_pin": {
+    "control_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "runtime_home_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "control_path": "C:\\Users\\SCM\\.harness\\driver-watch\\control.json",
+    "runtime_home_path": "C:\\Users\\SCM\\.harness\\driver-watch\\runtime\\22132f80\\.runtime-pin.json",
+    "discrepancy": null,
+    "canonical_pin": "22132f80a70ce4afcb79d8da1b5384803158b292"
+  },
+  "sampler": {
+    "discovery_token": "sampler",
+    "processes_scanned": 314,
+    "candidates": [],
+    "chosen": null,
+    "read1": null,
+    "read2": null,
+    "progression": null,
+    "ok": false,
+    "error": "no sampler process found on host (no process whose name or command line contains 'sampler')"
+  },
+  "readiness_client": {
+    "entrypoint": "driver_core.watch_readiness.require_watch_readiness",
+    "arguments": {
+      "control_file": "C:/Users/SCM/.harness/driver-watch/control.json",
+      "launcher": "C:/Users/SCM/.harness/driver-watch/watch-hidden.vbs"
+    },
+    "invoked_at": "2026-12-07T21:29:30.828922+00:00",
+    "ok": false,
+    "return_value": null,
+    "exception_type": "ReadinessRefused",
+    "exception_message": "TIMEOUT",
+    "exception_repr": "ReadinessRefused('TIMEOUT')",
+    "refusal_code": "TIMEOUT"
+  },
+  "arming_result": "FAILED",
+  "arming_failure_reason": "sampler: no sampler process found on host (no process whose name or command line contains 'sampler'); readiness: ReadinessRefused"
+}
