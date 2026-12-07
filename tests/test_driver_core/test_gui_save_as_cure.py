@@ -303,6 +303,13 @@ DOCUMENT = {"title": "Untitled - Notepad",
             "rect": [40, 40, 900, 700], **NOTEPAD_EVIDENCE}
 OTHER_DIALOG = {"title": "Save As", "window_class": "#32770",
                 "rect": [100, 100, 700, 500], **CMD_EVIDENCE}
+SYSTEM_HOST = {"pid": 9999, "image": "explorer.exe",
+               "image_path": "C:\\Windows\\explorer.exe",
+               "command_line": "explorer.exe",
+               "identity": "windows:9999"}
+SYSTEM_DIALOG = {"title": "Save As", "window_class": "#32770",
+                 "rect": [200, 200, 700, 500], "visible": True,
+                 "enabled": True, **SYSTEM_HOST}
 
 
 class OsalSaveDialogTests(unittest.TestCase):
@@ -379,6 +386,84 @@ class OsalSaveDialogTests(unittest.TestCase):
         ok, detail = self.hand.save_dialog_check()
         self.assertFalse(ok)
         self.assertIn("never identified", detail)
+
+
+class OsalSystemHostedSnapshotTests(unittest.TestCase):
+    """System-hosted picker snapshot discipline (PR #1046 blocker cure).
+
+    Missing, ambiguous or unreadable evidence must REFUSE the
+    system-hosted branch; only a snapshot that was actually taken and
+    is readable can exclude a candidate.
+    """
+
+    def setUp(self):
+        self.hand = gd.OsalGuiHand(sleep=lambda seconds: None)
+        self.sent = []
+
+    def _send_input(self, kind, value=None, target=None):
+        self.sent.append((kind, value, target))
+        return True, ""
+
+    def _locate_notepad(self):
+        with mock.patch.object(gd.osal, "describe_screen",
+                               return_value=(dict(LOCATED), "")), \
+                mock.patch.object(gd.osal, "platform_name",
+                                  return_value="windows"), \
+                mock.patch.object(gd.osal, "foreground_window_process",
+                                  return_value=dict(NOTEPAD_EVIDENCE)):
+            fields, detail = self.hand.locate("notepad")
+        self.assertIsNotNone(fields, detail)
+
+    def _check(self, windows, foreground_reads):
+        with mock.patch.object(gd.osal, "visible_windows",
+                               return_value=windows), \
+                mock.patch.object(gd.osal, "foreground_window",
+                                  side_effect=foreground_reads), \
+                mock.patch.object(gd.osal, "send_input",
+                                  side_effect=self._send_input):
+            return self.hand.save_dialog_check()
+
+    def test_enumeration_failure_at_snapshot_refuses_system_hosted(self):
+        self._locate_notepad()
+        # Enumeration failed when the snapshot was taken: unusable snapshot.
+        self.hand._pre_save_system_dialogs = gd.UNUSABLE_SNAPSHOT
+        ok, detail = self._check(
+            [dict(DOCUMENT), dict(SYSTEM_DIALOG)],
+            [dict(SYSTEM_DIALOG)])
+        self.assertFalse(ok, detail)
+        self.assertIn("unusable", detail)
+        self.assertIn("snapshot", detail)
+
+    def test_no_snapshot_taken_refuses_system_hosted(self):
+        self._locate_notepad()
+        # No snapshot taken at all.
+        self.hand._pre_save_system_dialogs = None
+        ok, detail = self._check(
+            [dict(DOCUMENT), dict(SYSTEM_DIALOG)],
+            [dict(SYSTEM_DIALOG)])
+        self.assertFalse(ok, detail)
+        self.assertIn("unusable", detail)
+        self.assertIn("snapshot", detail)
+
+    def test_readable_snapshot_without_candidate_admits(self):
+        self._locate_notepad()
+        # Readable snapshot that does not contain the candidate.
+        self.hand._pre_save_system_dialogs = frozenset()
+        ok, detail = self._check(
+            [dict(DOCUMENT), dict(SYSTEM_DIALOG)],
+            [dict(SYSTEM_DIALOG)])
+        self.assertTrue(ok, detail)
+
+    def test_readable_snapshot_containing_candidate_refuses_preexisting(self):
+        self._locate_notepad()
+        # Readable snapshot that contains the candidate (pre-existing).
+        key = self.hand._system_dialog_key(dict(SYSTEM_DIALOG))
+        self.hand._pre_save_system_dialogs = frozenset([key])
+        ok, detail = self._check(
+            [dict(DOCUMENT), dict(SYSTEM_DIALOG)],
+            [dict(SYSTEM_DIALOG)])
+        self.assertFalse(ok, detail)
+        self.assertIn("pre-existing", detail)
 
 
 class OsalSaveGestureTests(unittest.TestCase):
