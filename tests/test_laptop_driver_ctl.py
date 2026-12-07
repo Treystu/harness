@@ -699,6 +699,12 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             init.write_text("", encoding="utf-8")
         shutil.copyfile(Path(laptop_driver_ctl.__file__).parent.parent / "scripts" /
                         "driver_scheduler.py", scripts / "driver_scheduler.py")
+        # K7 sentinel cure: a valid checkout must carry its own driver_core.
+        driver_core_src = Path(laptop_driver_ctl.__file__).parent.parent / "driver_core"
+        driver_core_dst = Path(self.tmp) / "driver_core"
+        if driver_core_dst.exists():
+            shutil.rmtree(driver_core_dst)
+        shutil.copytree(driver_core_src, driver_core_dst)
 
     def test_a_checkout_without_the_producer_is_refused_and_runs_nothing(self):
         # Step 5 follow-on cure (gate hold #995 c.7467442883): this test
