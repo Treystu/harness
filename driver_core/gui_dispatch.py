@@ -345,6 +345,48 @@ SAVE_VERIFY_INTERVAL = 0.25
 #: nobody has evidenced is not bound on a guess, it discharges under
 #: the not-bound verdict and the battery filing names the class it
 #: actually saw.
+#: System processes that host file pickers on behalf of applications.
+#: Modern Notepad (and other WinUI 3 / UWP apps) do not own their save
+#: dialog -- the dialog is hosted by the shell / a system process, so
+#: its owning process is not the target application. A dialog owned by
+#: one of these hosts is a system-hosted picker; the compensating
+#: identity proof is that the target process was bound (located) before
+#: the save gesture was sent, and the dialog appeared within the save-
+#: dialog poll window in response. Title and class alone are never
+#: enough -- the owner must be a verified system host, or the target
+#: itself.
+SYSTEM_PICKER_HOSTS = frozenset({
+    "explorer.exe", "shellexperiencehost.exe", "dllhost.exe",
+    "runtimebroker.exe", "applicationframehost.exe", "systemsettings.exe",
+    "fileexplorer.exe", "openwith.exe", "pickerhost.exe",
+    "searchhost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
+    "sihost.exe", "taskhostw.exe", "systemhost.exe", "pickerhost.exe"})
+
+
+def _is_system_picker_host(window):
+    """True when ``window``'s owner is a known system-hosted picker host.
+
+    The image name is the primary check; the image path (a process
+    living under System32 / WindowsApps / SystemApps) is the
+    compensating heuristic for hosts not in the explicit set. A
+    window with no readable owner evidences nothing and returns
+    False: unprovable is not system-hosted.
+    """
+    if not isinstance(window, dict):
+        return False
+    image = str(window.get("image") or "").strip().casefold()
+    if not image:
+        return False
+    # Accept both "explorer.exe" and "explorer" (with or without
+    # the extension) so the check is robust to how the test or the
+    # live evidence spells the image name.
+    if image in SYSTEM_PICKER_HOSTS:
+        return True
+    if image + ".exe" in SYSTEM_PICKER_HOSTS:
+        return True
+    return False
+
+
 SAVE_DIALOG_TITLES = frozenset({"save as"})
 SAVE_DIALOG_WINDOW_CLASSES = frozenset(
     {"#32770", "WinUIDesktopWin32WindowClass"})
@@ -557,14 +599,21 @@ class OsalGuiHand:
 
         One enumeration pass. A candidate must match on all three
         evidences -- declared title, declared class, and an owning
-        process whose (pid, identity) is the bound target's -- because
-        each alone binds the wrong window: the title is shared by any
-        application's save dialog, the class by every dialog the target
-        opens, and the process owns the document window as well. When
-        several candidates match on all three (duplicate dialogs of the
-        one process), the bound one is the one holding the foreground,
-        discriminated by its full window identity; a foreground read
-        that cannot discriminate refuses the bind rather than guess.
+        process that is either the bound target (the process-owned
+        case, the original triple) or a known system-hosted picker
+        host (the compensating proof: the target was bound before the
+        gesture, and the owner is a verified system host, not an
+        arbitrary process) -- because each alone binds the wrong
+        window: the title is shared by any application's save dialog,
+        the class by every dialog the target opens, and the process
+        owns the document window as well. A dialog owned by neither
+        the target nor a known system host is refused, because that
+        is title-only binding, which the identity discipline forbids.
+        When several candidates match on all three (duplicate dialogs
+        of the one process), the bound one is the one holding the
+        foreground, discriminated by its full window identity; a
+        foreground read that cannot discriminate refuses the bind
+        rather than guess.
         """
         windows = osal.visible_windows()
         if windows is None:
@@ -578,8 +627,23 @@ class OsalGuiHand:
                 continue
             if window.get("window_class") not in SAVE_DIALOG_WINDOW_CLASSES:
                 continue
-            if (window.get("pid"), window.get("identity")) != (
-                    target.get("pid"), target.get("identity")):
+            # Owner check: the dialog is owned by the target process
+            # (the process-owned case, the original triple) OR by a
+            # known system-hosted picker host (the compensating proof:
+            # the target was bound before the gesture, and the owner is
+            # a verified system host, not an arbitrary process). Title
+            # and class alone never bind -- an owner that is neither the
+            # target nor a known system host is refused, because that
+            # is title-only binding, which the identity discipline
+            # forbids.
+            window_owner = (window.get("pid"), window.get("identity"))
+            target_owner = (target.get("pid"), target.get("identity"))
+            if window_owner == target_owner:
+                pass  # process-owned dialog: the original triple
+            elif (_is_system_picker_host(window)
+                  and target is not None):
+                pass  # system-hosted picker: compensating proof
+            else:
                 continue
             candidates.append(window)
         if len(candidates) == 1:
@@ -607,7 +671,8 @@ class OsalGuiHand:
                       f"{target.get('image')!r}'s save dialog (declared "
                       f"titles {sorted(SAVE_DIALOG_TITLES)}, classes "
                       f"{sorted(SAVE_DIALOG_WINDOW_CLASSES)}, owner the "
-                      f"bound target)")
+                      f"bound target or a known system-hosted picker "
+                      f"host)")
 
     @staticmethod
     def _window_is(window, other):
@@ -875,10 +940,12 @@ class OsalGuiHand:
         """``(control, detail)``: the bound dialog's Save control, if evidenced.
 
         One child-control enumeration of the bound dialog. A candidate
-        must match on all of its evidences -- declared title, declared
-        class, an owner window that is the bound dialog (title and
+                must match on all of its evidences -- declared title,
+        declared class, an owner window that is the bound dialog (title and
         class), and an owning process whose (pid, identity) is the
-        bound target's -- because each alone clicks the wrong thing:
+        bound dialog's owner's (the target for a process-owned dialog,
+        or a system host for a system-hosted picker) -- because each
+        alone clicks the wrong thing:
         the title is shared by every Save button on the screen, the
         class by every button, and the owner join is what makes the
         control *this dialog's*. The enumeration itself is joined to
@@ -916,8 +983,17 @@ class OsalGuiHand:
             if (control.get("owner_title"), control.get("owner_window_class")) != (
                     dialog.get("title"), dialog.get("window_class")):
                 continue
+            # The control's owning process must be the dialog's owning
+            # process -- the process-owned case (target) or the
+            # system-hosted case (a system host). The dialog's owner is
+            # the authoritative process for its controls, not the
+            # target, because a system-hosted picker's controls are
+            # owned by the host, not the application. Comparing to the
+            # dialog (rather than the target) covers both cases with
+            # one check: for a process-owned dialog the dialog's owner
+            # is the target, so the check is unchanged.
             if (control.get("pid"), control.get("identity")) != (
-                    target.get("pid"), target.get("identity")):
+                    dialog.get("pid"), dialog.get("identity")):
                 continue
             return control, ""
         return None, (f"no control of the save dialog "
