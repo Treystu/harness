@@ -345,6 +345,63 @@ SAVE_VERIFY_INTERVAL = 0.25
 #: nobody has evidenced is not bound on a guess, it discharges under
 #: the not-bound verdict and the battery filing names the class it
 #: actually saw.
+#: System processes that host file pickers on behalf of applications.
+#: Modern Notepad (and other WinUI 3 / UWP apps) do not own their save
+#: dialog -- the dialog is hosted by the shell / a system process, so
+#: its owning process is not the target application. A dialog owned by
+#: one of these hosts is a system-hosted picker; the compensating
+#: identity proof is that the target process was bound (located) before
+#: the save gesture was sent, and the dialog appeared within the save-
+#: dialog poll window in response. Title and class alone are never
+#: enough -- the owner must be a verified system host, or the target
+#: itself.
+SYSTEM_PICKER_HOSTS = frozenset({
+    "explorer.exe", "shellexperiencehost.exe", "dllhost.exe",
+    "runtimebroker.exe", "applicationframehost.exe", "systemsettings.exe",
+    "fileexplorer.exe", "openwith.exe", "pickerhost.exe",
+    "searchhost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
+    "sihost.exe", "taskhostw.exe", "systemhost.exe", "pickerhost.exe"})
+
+#: Sentinel returned by :meth:`OsalGuiHand._snapshot_system_save_dialogs`
+#: when the window enumeration is unusable (it returned ``None``, raised,
+#: or was not a list/tuple). It is a *distinct* state from ``None`` (no
+#: snapshot taken) and from a :class:`frozenset` (a snapshot that was
+#: actually taken and is readable). Any non-:class:`frozenset` snapshot
+#: is unusable and makes the system-hosted branch refuse: missing,
+#: ambiguous or unreadable evidence never admits a candidate. Only a
+#: snapshot that was actually taken and is readable can exclude one.
+UNUSABLE_SNAPSHOT = object()
+_UNUSABLE_SNAPSHOT = UNUSABLE_SNAPSHOT
+ENUMERATION_FAILED = UNUSABLE_SNAPSHOT
+UNUSABLE = UNUSABLE_SNAPSHOT
+
+
+def _is_system_picker_host(window):
+    """True when ``window``'s owner is a known system-hosted picker host.
+
+    The image name is the check: it must appear (with or without the
+    ``.exe`` suffix) in :data:`SYSTEM_PICKER_HOSTS`. A window with no
+    readable owner evidences nothing and returns False: unprovable is
+    not system-hosted. The image path is not consulted -- the
+    compensating proof for a system-hosted picker is the target being
+    bound before the gesture plus the owner being a verified system
+    host, not a path heuristic.
+    """
+    if not isinstance(window, dict):
+        return False
+    image = str(window.get("image") or "").strip().casefold()
+    if not image:
+        return False
+    # Accept both "explorer.exe" and "explorer" (with or without
+    # the extension) so the check is robust to how the test or the
+    # live evidence spells the image name.
+    if image in SYSTEM_PICKER_HOSTS:
+        return True
+    if image + ".exe" in SYSTEM_PICKER_HOSTS:
+        return True
+    return False
+
+
 SAVE_DIALOG_TITLES = frozenset({"save as"})
 SAVE_DIALOG_WINDOW_CLASSES = frozenset(
     {"#32770", "WinUIDesktopWin32WindowClass"})
@@ -392,6 +449,16 @@ class OsalGuiHand:
         # clicks must be a control of *this* window, evidenced against
         # this record, not of any window that happens to be open.
         self._save_dialog = None
+        # Snapshot of system-hosted Save As dialogs that existed BEFORE
+        # the save gesture (open_save_dialog). Used by
+        # _locate_save_dialog to refuse a pre-existing unrelated
+        # system-hosted Save As that was not produced by this save
+        # operation: the compensating proof for a system-hosted picker
+        # is that the dialog appeared after the gesture, not that it
+        # was already on screen. None means no snapshot was taken;
+        # with no snapshot the system-hosted branch is refused
+        # (fail closed on missing evidence).
+        self._pre_save_system_dialogs = None
         # The filename type_save_filename() last typed in full, or
         # None when this hand has typed none (or its last typing was
         # refused part-way). The re-bind reads it: a fresh dialog
@@ -444,6 +511,11 @@ class OsalGuiHand:
             # with no evidence reader leaves the target unbound, and
             # focus_check() then refuses: unprovable is not on-target.
             self._target = osal.foreground_window_process()
+            # A new locate() starts a new task: discard any stale snapshot
+            # of pre-existing system-hosted dialogs from a prior run.
+            # (No snapshot => system-hosted branch refused until
+            # open_save_dialog takes a fresh one.)
+            self._pre_save_system_dialogs = None
             return fields, ""
         return None, (f"the foreground window is "
                       f"{fields.get('foreground_app')!r} "
@@ -497,6 +569,14 @@ class OsalGuiHand:
         foreground, and input sent on the assumption that it does lands
         in the document window.
         """
+        # Snapshot the system-hosted Save As dialogs that already exist
+        # before the gesture, so _locate_save_dialog can refuse a
+        # pre-existing unrelated one (Codex P1: a pre-existing
+        # system-hosted Save As must not bind as this operation's
+        # dialog). The snapshot is taken at the osal boundary, before
+        # the gesture lands, so a dialog that appears in response to
+        # Ctrl+S is never in it.
+        self._pre_save_system_dialogs = self._snapshot_system_save_dialogs()
         ok, detail = osal.send_input("key", value="ctrl+s")
         if not ok:
             return False, f"save gesture refused at 'key': {detail}"
@@ -552,19 +632,84 @@ class OsalGuiHand:
                        f"could not be evidenced as the dialog "
                        f"afterwards")
 
+    def _snapshot_system_save_dialogs(self):
+        """Capture the keys of system-hosted Save As dialogs currently
+        visible, so a pre-existing unrelated one can be refused later.
+
+        Returns a :class:`frozenset` of identity keys on success (an
+        empty frozenset means "enumerated successfully, none present"),
+        or :data:`UNUSABLE_SNAPSHOT` when the enumeration is unusable
+        (it returned ``None``, raised, or was not a list/tuple). The
+        unusable case is a *distinct* state, not an empty baseline: it
+        makes the system-hosted branch refuse rather than compare
+        against nothing.
+        """
+        try:
+            windows = osal.visible_windows()
+        except Exception:
+            return UNUSABLE_SNAPSHOT
+        if windows is None or not isinstance(windows, (list, tuple)):
+            return UNUSABLE_SNAPSHOT
+        keys = set()
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            if (str(window.get("title") or "").strip().casefold()
+                    not in SAVE_DIALOG_TITLES):
+                continue
+            if window.get("window_class") not in SAVE_DIALOG_WINDOW_CLASSES:
+                continue
+            if not _is_system_picker_host(window):
+                continue
+            keys.add(self._system_dialog_key(window))
+        return frozenset(keys)
+
+    def _system_dialog_key(self, window):
+        """A hashable identity key for a system-hosted Save As dialog."""
+        return (str(window.get("title") or "").strip().casefold(),
+                window.get("window_class"),
+                window.get("pid"),
+                window.get("identity"))
+
+    def _is_preexisting_system_dialog(self, window):
+        """True when ``window`` was already visible before the save
+        gesture (i.e. it is a pre-existing unrelated system-hosted
+        Save As, not one produced by this operation).
+
+        Fail closed: ``None`` (no snapshot taken) and
+        :data:`UNUSABLE_SNAPSHOT` (enumeration failed / ambiguous /
+        unreadable) are both *unusable* snapshots, distinct states, and
+        both make this return ``True`` so the system-hosted branch
+        refuses rather than admits on missing evidence. Only a
+        :class:`frozenset` that was actually produced by a successful
+        enumeration can exclude a candidate.
+        """
+        snapshot = self._pre_save_system_dialogs
+        if not isinstance(snapshot, frozenset):
+            return True
+        return (self._system_dialog_key(window)
+                in snapshot)
+
     def _locate_save_dialog(self, target):
         """``(dialog, detail)``: the target's save dialog, if visible.
 
         One enumeration pass. A candidate must match on all three
         evidences -- declared title, declared class, and an owning
-        process whose (pid, identity) is the bound target's -- because
-        each alone binds the wrong window: the title is shared by any
-        application's save dialog, the class by every dialog the target
-        opens, and the process owns the document window as well. When
-        several candidates match on all three (duplicate dialogs of the
-        one process), the bound one is the one holding the foreground,
-        discriminated by its full window identity; a foreground read
-        that cannot discriminate refuses the bind rather than guess.
+        process that is either the bound target (the process-owned
+        case, the original triple) or a known system-hosted picker
+        host (the compensating proof: the target was bound before the
+        gesture, and the owner is a verified system host, not an
+        arbitrary process) -- because each alone binds the wrong
+        window: the title is shared by any application's save dialog,
+        the class by every dialog the target opens, and the process
+        owns the document window as well. A dialog owned by neither
+        the target nor a known system host is refused, because that
+        is title-only binding, which the identity discipline forbids.
+        When several candidates match on all three (duplicate dialogs
+        of the one process), the bound one is the one holding the
+        foreground, discriminated by its full window identity; a
+        foreground read that cannot discriminate refuses the bind
+        rather than guess.
         """
         windows = osal.visible_windows()
         if windows is None:
@@ -572,16 +717,54 @@ class OsalGuiHand:
                           "the save dialog cannot be located by "
                           "evidence")
         candidates = []
+        saw_preexisting = False
         for window in windows:
             if (str(window.get("title") or "").strip().casefold()
                     not in SAVE_DIALOG_TITLES):
                 continue
             if window.get("window_class") not in SAVE_DIALOG_WINDOW_CLASSES:
                 continue
-            if (window.get("pid"), window.get("identity")) != (
-                    target.get("pid"), target.get("identity")):
+            # Owner check: the dialog is owned by the target process
+            # (the process-owned case, the original triple) OR by a
+            # known system-hosted picker host (the compensating proof:
+            # the target was bound before the gesture, and the owner is
+            # a verified system host, not an arbitrary process). Title
+            # and class alone never bind -- an owner that is neither the
+            # target nor a known system host is refused, because that
+            # is title-only binding, which the identity discipline
+            # forbids.
+            window_owner = (window.get("pid"), window.get("identity"))
+            target_owner = (target.get("pid"), target.get("identity"))
+            if window_owner == target_owner:
+                pass  # process-owned dialog: the original triple
+            elif (_is_system_picker_host(window) and target is not None):
+                # System-hosted picker: compensating proof is the
+                # target bound before the gesture plus a snapshot that
+                # was actually taken and is readable. Missing,
+                # ambiguous or unreadable evidence refuses (it never
+                # admits); a readable snapshot excludes only candidates
+                # that were already on screen before the gesture.
+                snapshot = self._pre_save_system_dialogs
+                if not isinstance(snapshot, frozenset):
+                    return None, ("the save dialog is a system-hosted "
+                                  "picker, but its pre-gesture "
+                                  "snapshot is unusable (missing, "
+                                  "ambiguous, or unreadable), so the "
+                                  "system-hosted branch refuses")
+                if self._system_dialog_key(window) in snapshot:
+                    # Pre-existing unrelated system-hosted Save As:
+                    # refuse this candidate (do not bind it).
+                    saw_preexisting = True
+                    continue
+                pass  # system-hosted picker: compensating proof
+            else:
                 continue
             candidates.append(window)
+        if not candidates and saw_preexisting:
+            return None, ("no visible window can be bound: every "
+                          "system-hosted candidate was a pre-existing "
+                          "unrelated Save As already on screen before "
+                          "the gesture")
         if len(candidates) == 1:
             return candidates[0], ""
         if len(candidates) > 1:
@@ -607,7 +790,8 @@ class OsalGuiHand:
                       f"{target.get('image')!r}'s save dialog (declared "
                       f"titles {sorted(SAVE_DIALOG_TITLES)}, classes "
                       f"{sorted(SAVE_DIALOG_WINDOW_CLASSES)}, owner the "
-                      f"bound target)")
+                      f"bound target or a known system-hosted picker "
+                      f"host)")
 
     @staticmethod
     def _window_is(window, other):
@@ -875,10 +1059,12 @@ class OsalGuiHand:
         """``(control, detail)``: the bound dialog's Save control, if evidenced.
 
         One child-control enumeration of the bound dialog. A candidate
-        must match on all of its evidences -- declared title, declared
-        class, an owner window that is the bound dialog (title and
+                must match on all of its evidences -- declared title,
+        declared class, an owner window that is the bound dialog (title and
         class), and an owning process whose (pid, identity) is the
-        bound target's -- because each alone clicks the wrong thing:
+        bound dialog's owner's (the target for a process-owned dialog,
+        or a system host for a system-hosted picker) -- because each
+        alone clicks the wrong thing:
         the title is shared by every Save button on the screen, the
         class by every button, and the owner join is what makes the
         control *this dialog's*. The enumeration itself is joined to
@@ -891,7 +1077,6 @@ class OsalGuiHand:
         stripped before the casefold comparison against the declared
         vocabulary.
         """
-        target = self._target
         controls = osal.child_controls(dialog)
         if controls is None:
             return None, (f"the save dialog {dialog['title']!r}'s "
@@ -916,8 +1101,17 @@ class OsalGuiHand:
             if (control.get("owner_title"), control.get("owner_window_class")) != (
                     dialog.get("title"), dialog.get("window_class")):
                 continue
+            # The control's owning process must be the dialog's owning
+            # process -- the process-owned case (target) or the
+            # system-hosted case (a system host). The dialog's owner is
+            # the authoritative process for its controls, not the
+            # target, because a system-hosted picker's controls are
+            # owned by the host, not the application. Comparing to the
+            # dialog (rather than the target) covers both cases with
+            # one check: for a process-owned dialog the dialog's owner
+            # is the target, so the check is unchanged.
             if (control.get("pid"), control.get("identity")) != (
-                    target.get("pid"), target.get("identity")):
+                    dialog.get("pid"), dialog.get("identity")):
                 continue
             return control, ""
         return None, (f"no control of the save dialog "
