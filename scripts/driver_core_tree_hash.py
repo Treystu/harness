@@ -15,9 +15,13 @@ The pin record (``.runtime-pin.json``, written by
 of the pin's own manifest entries for ``driver_core/``, computed by
 :func:`fold` at pin-write time, so the two representations in the record
 are one truth stated two ways, never two truths that can drift apart
-silently: the launch check recomputes the fold from the installed bytes
-and from the record's manifest, and any disagreement among the three is
-the named defect ``install_tree_hash_mismatch``.
+silently. The launch check anchors that truth outside the destination:
+it folds the pinned archive byte set (the ``git archive`` of the pin's
+commit, the installer's own copy source) and requires the record's
+field, the record's manifest, and the installed bytes to EACH agree
+with the archive's fold - any disagreement is the named defect
+``install_tree_hash_mismatch``, and an archive that cannot be read is
+reported as an unavailable expectation, never as a pass.
 
 CLI: ``python scripts/driver_core_tree_hash.py [ROOT] [--json]`` prints the
 folded hash of ``ROOT/driver_core/``.

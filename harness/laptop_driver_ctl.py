@@ -614,9 +614,10 @@ def _held_home(module):
 def _runtime_home_module(driver_root: str):
     """The G4 producer from the driver checkout, or ``None`` when absent.
 
-    The producer lives on the driver branch, so a checkout that predates it
-    must keep working: the tick then runs from the driver root exactly as it
-    did before and the status names why the pinned home was not built.
+    The producer lives on the driver branch. When it is absent (or fails
+    to load), the Step 5 verifier is missing, and ``pinned_runtime_root``
+    refuses by name in enforced mode - the pre-cure fallback of running
+    the tick from the driver root's unverified bytes is closed.
     """
     path = Path(driver_root) / "scripts" / "driver_runtime_home.py"
     if not path.is_file():
@@ -649,20 +650,43 @@ def _record_tree_hash_check(check: dict | None, pin: dict | None = None) -> dict
             "state": "unchecked",
             "pin": str((pin or {}).get("sha") or ""),
             "expected": "", "computed": "", "defect": "",
-            "differing_files": [],
-            "detail": "the runtime-home producer predates the Step 5 tree-hash check",
+            "differing_files": [], "anchor": "",
+            "detail": ("the runtime-home producer predates the Step 5 "
+                       "tree-hash check; this launch is not Step 5-verified "
+                       "(the retained legacy path, outside Step 5 credit)"),
         }
     else:
+        if check.get("unavailable"):
+            state = "unavailable"
+        elif check.get("ok"):
+            state = "match"
+        else:
+            state = "mismatch"
         _LAST_TREE_HASH_CHECK = {
-            "state": "match" if check.get("ok") else "mismatch",
+            "state": state,
             "pin": check.get("pin", ""),
             "expected": check.get("expected", ""),
             "computed": check.get("computed", ""),
             "defect": check.get("defect", ""),
             "differing_files": check.get("differing_files", []),
+            "anchor": check.get("anchor", ""),
             "detail": check.get("detail", ""),
         }
     return _LAST_TREE_HASH_CHECK
+
+
+def _record_verifier_unavailable(detail: str, pin: str = "") -> dict:
+    """Record a Step 5 comparison that could not be made at all.
+
+    The verifier was missing, raised, or could not anchor its expectation
+    to the pinned archive: no comparison exists, and Step-5-enforced
+    launches refuse on this record by name - never by falling back to
+    executing the checkout's unverified bytes.
+    """
+    return _record_tree_hash_check({
+        "pin": pin, "expected": "", "computed": "", "ok": False,
+        "defect": "", "differing_files": [], "unavailable": True,
+        "detail": detail})
 
 
 def _tree_hash_gate(module, home, pin) -> dict:
@@ -670,12 +694,28 @@ def _tree_hash_gate(module, home, pin) -> dict:
 
     A producer module that predates Step 5 carries no ``verify_tree_hash``;
     the gate then records "unchecked" and the launch proceeds exactly as it
-    did before - named on the record, never silently assumed.
+    did before - named on the record, never silently assumed. That is the
+    retained legacy path, and it is OUTSIDE Step 5 credit: an unchecked
+    launch is not a verified one.
+
+    A verifier that raises, or that reports its expectation unavailable,
+    records "unavailable" instead: Step-5-enforced launches refuse on it
+    by name (see ``pinned_runtime_root``), with no checkout fallback -
+    an exception inside the check is evidence about the check, never a
+    pass for the tree it failed to examine.
     """
     check_fn = getattr(module, "verify_tree_hash", None)
     if check_fn is None:
         return _record_tree_hash_check(None, pin)
-    return _record_tree_hash_check(check_fn(home, pin), pin)
+    try:
+        check = check_fn(home, pin)
+    except Exception as exc:
+        check = {"pin": str((pin or {}).get("sha") or ""), "expected": "",
+                 "computed": "", "ok": False, "defect": "",
+                 "differing_files": [], "unavailable": True,
+                 "detail": (f"the Step 5 verifier raised "
+                            f"{type(exc).__name__}: {exc}")}
+    return _record_tree_hash_check(check, pin)
 
 
 def _tree_hash_fields() -> dict:
@@ -686,6 +726,7 @@ def _tree_hash_fields() -> dict:
         "tree_hash_pin": check.get("pin", ""),
         "tree_hash_expected": check.get("expected", ""),
         "tree_hash_computed": check.get("computed", ""),
+        "tree_hash_anchor": check.get("anchor", ""),
     }
     if check.get("defect"):
         fields["tree_hash_defect"] = check["defect"]
@@ -700,17 +741,33 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     the dev tree, so an uncommitted edit there is never its input - the twelve
     refusals of 2026-11-27 were exactly that input. A home that already carries
     a verified pin at this HEAD is reused instead of rebuilt.
+
+    States that proceed: "pinned" and "held". States that refuse:
+    "unpublished" (R13), "tree-hash-mismatch" (Step 5), and
+    "verifier-unavailable" (the Step 5 follow-on: the verifier was
+    missing, raised, or could not anchor its expectation - in enforced
+    mode every launch path routes there instead of executing the
+    checkout, across reuse, fresh install, held home, and missing
+    verifier alike).
     """
     _record_tree_hash_check(None)
     raw_home = os.environ.get("HARNESS_DRIVER_RUNTIME_HOME", "").strip()
     home_root = Path(raw_home) if raw_home else (WATCH_DIR / "runtime")
     sha = _git_head(driver_root)
     if not sha:
-        return driver_root, "unavailable", "driver_root has no readable HEAD", ""
+        _record_verifier_unavailable(
+            "driver_root has no readable HEAD, so no pin can be established")
+        return (driver_root, "verifier-unavailable",
+                "driver_root has no readable HEAD, so no pin can be "
+                "established or verified", "")
     module = _runtime_home_module(driver_root)
     if module is None:
-        return (driver_root, "unavailable",
-                "driver checkout carries no scripts/driver_runtime_home.py", sha)
+        _record_verifier_unavailable(
+            "the checkout carries no readable scripts/driver_runtime_home.py, "
+            "so the Step 5 verifier is missing", sha)
+        return (driver_root, "verifier-unavailable",
+                "the Step 5 verifier is missing: driver checkout carries no "
+                "readable scripts/driver_runtime_home.py", sha)
     # G13: the standing-prompt registry is pinned INTO the home, so the claim
     # path reads a lane's continuation from these bytes and a registration
     # change takes effect without a new driver commit.
@@ -724,11 +781,26 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
         held = _held_home(module)
         if held is not None:
             covered, pin_sha = held
-            gate = _tree_hash_gate(module, covered, module.read_pin(covered))
+            try:
+                held_pin = module.read_pin(covered)
+            except Exception as exc:
+                _record_verifier_unavailable(
+                    f"the held home's pin cannot be read: "
+                    f"{type(exc).__name__}: {exc}", pin_sha)
+                return (driver_root, "verifier-unavailable",
+                        f"{detail}; the held home's Step 5 verification is "
+                        f"unavailable ({type(exc).__name__}: {exc}); no "
+                        "launch from an unverified tree", sha)
+            gate = _tree_hash_gate(module, covered, held_pin)
             if gate["state"] == "mismatch":
                 return (driver_root, "unpublished",
                         f"{detail}; the held home fails the Step 5 tree-hash "
                         f"check ({gate['detail']}); no verified home to hold", sha)
+            if gate["state"] == "unavailable":
+                return (driver_root, "verifier-unavailable",
+                        f"{detail}; the held home's Step 5 verification is "
+                        f"unavailable ({gate['detail']}); no launch from an "
+                        "unverified tree", sha)
             return (str(covered), "held",
                     f"{detail}; holding the verified home {covered.name}",
                     pin_sha or sha)
@@ -744,6 +816,13 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
                 # is a separate install act and the launch is retried.
                 return (driver_root, "tree-hash-mismatch",
                         f"install_tree_hash_mismatch: {gate['detail']}", sha)
+            if gate["state"] == "unavailable":
+                # Step 5 follow-on: the verifier could not anchor its
+                # expectation, so this home is unverified whatever its
+                # record says. Refuse by name - no checkout fallback.
+                return (driver_root, "verifier-unavailable",
+                        f"the Step 5 verification is unavailable: "
+                        f"{gate['detail']}", sha)
             if registry_arg is not None:
                 pin = module.refresh_registry(home, registry_arg)
             return str(home), "pinned", "", str(pin.get("sha") or sha)
@@ -752,8 +831,15 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
         if gate["state"] == "mismatch":
             return (driver_root, "tree-hash-mismatch",
                     f"install_tree_hash_mismatch: {gate['detail']}", sha)
+        if gate["state"] == "unavailable":
+            return (driver_root, "verifier-unavailable",
+                    f"the Step 5 verification is unavailable: "
+                    f"{gate['detail']}", sha)
     except Exception as exc:
-        return driver_root, "unavailable", f"{type(exc).__name__}: {exc}", sha
+        _record_verifier_unavailable(f"{type(exc).__name__}: {exc}", sha)
+        return (driver_root, "verifier-unavailable",
+                f"the pinned home could not be established or verified: "
+                f"{type(exc).__name__}: {exc}", sha)
     return str(home), "pinned", "", str(pin.get("sha") or sha)
 
 
@@ -1099,6 +1185,39 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 if echo:
                     print(err, file=sys.stderr)
                 return 6
+            if runtime_state == "verifier-unavailable":
+                # Step 5 follow-on: the verifier was missing, raised, or
+                # could not anchor its expectation to the pinned archive,
+                # so no comparison exists and nothing here is verified.
+                # In enforced mode that is a named no-launch refusal -
+                # zero worker start, and no fallback to executing the
+                # checkout's unverified bytes (the pre-cure "unavailable"
+                # proceed path is closed).
+                err = "verifier-unavailable: " + (runtime_detail or
+                        "the Step 5 verifier is unavailable")
+                failures = int(prior.get("consecutive_failures") or 0) + 1
+                alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(
+                    control, 7, err, failures)
+                _append_log(f"[{now}] ERROR {err}")
+                _write_status({
+                    "state": "error",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": 7,
+                    "last_error": err,
+                    "consecutive_failures": failures,
+                    "alerted_failure": alerted,
+                })
+                if echo:
+                    print(err, file=sys.stderr)
+                return 7
             if runtime_state == "held":
                 _append_log(f"[{now}] pin-held {head_sha[:12]}: {runtime_detail}")
             # R10: the pin is not deployed until the scheduler runs it. Measured

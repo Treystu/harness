@@ -480,6 +480,14 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 "def main():\n    print('mock watch tick')\n    return 0\n",
                 encoding="utf-8",
             )
+            # Step 5 follow-on: an active tick now needs a pin path that
+            # proceeds - the pre-cure "unavailable" checkout fallback this
+            # step silently rode is closed. The fixture producer is the
+            # file's legacy fake (no tree-hash verifier): the tick
+            # proceeds recorded "unchecked", outside Step 5 credit, which
+            # is not what this test is about.
+            (scripts_dir / "driver_runtime_home.py").write_text(
+                FAKE_PRODUCER, encoding="utf-8")
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             self.log_path.write_bytes(b"x" * (mod.MAX_LOG_BYTES + 10))
             (self.watch_dir / "control.json").write_text(
@@ -490,7 +498,9 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 for key in list(sys.modules):
                     if key == "scripts" or key.startswith("scripts."):
                         del sys.modules[key]
-                self.assertEqual(mod.run_tick(force=True, echo=True), 0)
+                with patch.object(mod, "_git_head", return_value="c" * 40), \
+                        patch.object(mod, "_head_published", return_value=True):
+                    self.assertEqual(mod.run_tick(force=True, echo=True), 0)
             st_ok = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
             self.assertEqual(st_ok["state"], "idle_watching")
             self.assertEqual(st_ok["consecutive_failures"], 0)
@@ -522,13 +532,23 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
             "def main():\n    raise SystemExit('the driver must not start after a refusal')\n",
             encoding="utf-8",
         )
+        # Step 5 follow-on: the tick must pass the pin path to reach the
+        # readiness gate - the pre-cure "unavailable" checkout fallback
+        # is closed, so the fixture carries the file's legacy fake
+        # producer (recorded "unchecked", outside Step 5 credit; the
+        # readiness gate, not the pin, is this test's subject).
+        (scripts_dir / "driver_runtime_home.py").write_text(
+            FAKE_PRODUCER, encoding="utf-8")
         with patch.dict(os.environ, {
             "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
             "HARNESS_DRIVER_LOG_PATH": str(self.log_path),
-        }), patch.object(watch_readiness, "require_watch_readiness",
-                         side_effect=watch_readiness.ReadinessRefused("CONTROL_FILE_ABSENT")):
+        }):
             self._load_runner(spec, mod)
-            exit_code = mod.run_tick(force=True, echo=False)
+            with patch.object(watch_readiness, "require_watch_readiness",
+                              side_effect=watch_readiness.ReadinessRefused("CONTROL_FILE_ABSENT")), \
+                    patch.object(mod, "_git_head", return_value="c" * 40), \
+                    patch.object(mod, "_head_published", return_value=True):
+                exit_code = mod.run_tick(force=True, echo=False)
 
         self.assertEqual(exit_code, 5)
         status = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
@@ -680,7 +700,14 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         shutil.copyfile(Path(laptop_driver_ctl.__file__).parent.parent / "scripts" /
                         "driver_scheduler.py", scripts / "driver_scheduler.py")
 
-    def test_a_checkout_without_the_producer_reports_unavailable_and_keeps_working(self):
+    def test_a_checkout_without_the_producer_is_refused_and_runs_nothing(self):
+        # Step 5 follow-on cure (gate hold #995 c.7467442883): this test
+        # previously pinned the fail-open fallback - a checkout with no
+        # producer reported "unavailable" and the tick executed the dev
+        # tree anyway. That is the missing-verifier shape Dot's second
+        # check named: in enforced mode it routes to the named
+        # verifier-unavailable refusal, zero worker start, no checkout
+        # fallback. The pin below is the reversed expectation.
         import importlib.util
 
         res = laptop_driver_ctl.install_laptop_watch(driver_root=self.tmp)
@@ -705,11 +732,15 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
                 del sys.modules[key]
             with patch.object(mod, "_git_head", return_value="c" * 40), \
                     patch.object(mod, "_head_published", return_value=True):
-                self.assertEqual(mod.run_tick(force=True), 0)
+                self.assertEqual(mod.run_tick(force=True), 7)
         status_json = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
-        self.assertEqual(status_json["runtime_state"], "unavailable")
+        self.assertEqual(status_json["runtime_state"], "verifier-unavailable")
+        self.assertEqual(status_json["exit_code"], 7)
         self.assertIn("driver_runtime_home.py", status_json["runtime_detail"])
-        self.assertIn("DEV TREE RAN", self.log_path.read_text(encoding="utf-8"))
+        self.assertIn("verifier-unavailable", status_json["last_error"])
+        log = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("verifier-unavailable", log)
+        self.assertNotIn("DEV TREE RAN", log)
 
 
 class UnpublishedHeadTests(unittest.TestCase):

@@ -31,6 +31,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -121,22 +122,73 @@ def manifest(root: Path) -> dict[str, str]:
     return entries
 
 
-def write_pin(home: Path, sha: str, *, source: str = "") -> dict:
-    """Record the current bytes of ``home`` as pinned at ``sha``."""
+def _record_pin(home: Path, sha: str, *, source: str,
+                entries: dict[str, str]) -> dict:
+    """Write the pin record over ``entries`` (the record's one writer)."""
     home = Path(home)
-    code = manifest(home)
-    if not any(rel.endswith("windows_freebuff_watch.py") for rel in code):
+    if not any(rel.endswith("windows_freebuff_watch.py") for rel in entries):
         raise RuntimeError(f"{home} does not carry scripts/windows_freebuff_watch.py")
     tool = _tree_hash_tool()
     pin = {"sha": sha, "source": source, "installed_at": _utc_now(),
-           "paths": list(RUNTIME_PATHS), "manifest": code,
+           "paths": list(RUNTIME_PATHS), "manifest": entries,
            # Step 5: the folded driver_core tree hash, derived here from the
            # very manifest this write records - one field, one home, and a
            # value that is a pure function of the record's own per-file truth.
-           tool.PIN_FIELD: tool.fold(tool.manifest_subset(code))}
+           tool.PIN_FIELD: tool.fold(tool.manifest_subset(entries))}
     (home / PIN_NAME).write_text(json.dumps(pin, indent=2, sort_keys=True) + "\n",
                                  encoding="utf-8")
     return pin
+
+
+def write_pin(home: Path, sha: str, *, source: str = "") -> dict:
+    """Record the current bytes of ``home`` as pinned at ``sha``."""
+    return _record_pin(Path(home), sha, source=source, entries=manifest(home))
+
+
+def archive_manifest(source: Path, sha: str) -> dict[str, str]:
+    """``{relative path: sha256}`` for the code paths at ``sha`` in ``source``.
+
+    Read from the ``git archive`` byte set - the same bytes ``install``
+    copies - never from a destination home. This is the independent
+    expectation the Step 5 launch comparison anchors to (the follow-on
+    cure for the self-referential check): a destination-side record,
+    however consistent, cannot rederive it, because nothing here reads
+    the destination.
+    """
+    source = Path(source)
+    resolved = resolve_sha(source, sha)
+    archive = _git(source, "archive", "--format=tar", resolved, *CODE_PATHS,
+                   binary=True)
+    if archive.returncode != 0:
+        raise RuntimeError(f"git archive {resolved[:8]} failed: "
+                           f"{(archive.stderr or b'').decode('utf-8', 'replace').strip()}")
+    entries: dict[str, str] = {}
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            name = member.name.replace("\\", "/")
+            parts = name.split("/")
+            if any(part == ".." for part in parts) or "__pycache__" in parts:
+                continue
+            extracted = tar.extractfile(member)
+            if extracted is None:
+                continue
+            entries[name] = hashlib.sha256(extracted.read()).hexdigest()
+    return entries
+
+
+def archive_tree_hash(source: Path, sha: str) -> tuple[str, dict[str, str]]:
+    """The folded tree hash of the pinned archive byte set at ``sha``.
+
+    Returns ``(fold, per-file driver_core hashes)``: the fold is the
+    independent expectation, and the per-file set is the independent
+    record a refusal names differing files against - it survives even
+    when the destination's own record was regenerated over the drift.
+    """
+    tool = _tree_hash_tool()
+    subset = tool.manifest_subset(archive_manifest(source, sha))
+    return tool.fold(subset), subset
 
 
 def read_pin(home: Path) -> dict | None:
@@ -181,60 +233,113 @@ def verify(home: Path, pin: dict | None = None) -> tuple[bool, str]:
     return False, "; ".join(parts)
 
 
-def verify_tree_hash(home: Path, pin: dict | None = None) -> dict:
+def verify_tree_hash(home: Path, pin: dict | None = None, *,
+                     source: Path | None = None) -> dict:
     """The Step 5 launch comparison for the home at ``home``.
 
     Returns the comparison record the launch writes either way::
 
-        {"pin": <pin sha>, "expected": <the pin record's folded hash>,
+        {"pin": <pin sha>, "expected": <the pinned archive's folded hash>,
          "computed": <the fold of the installed bytes>, "ok": bool,
          "defect": "" or "install_tree_hash_mismatch",
          "differing_files": [repo-relative paths, capped],
-         "detail": <the named reason>}
+         "detail": <the named reason>,
+         "anchor": <the pinned archive's folded hash, "" if unread>,
+         "unavailable": <True when no independent expectation exists>}
 
-    Three values must agree: the record's ``driver_core_tree_hash`` field,
-    the fold of the record's own manifest entries for ``driver_core/``,
-    and the fold of the bytes actually installed. Any disagreement is the
-    named defect - including a record that carries no field (a stale pin,
-    written before Step 5) and a record whose field disagrees with its own
-    manifest, so the record's two representations can never drift apart
-    silently. This is a read: it writes nothing, and a mismatch never
-    triggers a re-copy - repair is a separate, evidenced install act, and
-    the launch is then retried.
+    The expectation is ANCHORED to the pinned archive byte set: the fold
+    of the ``driver_core/`` bytes in the ``git archive`` of the pin's
+    commit, read from the source the pin names (or ``source`` when the
+    caller passes one) - never from the destination's own record or
+    bytes. The record's folded field, the record's manifest, and the
+    installed bytes must EACH agree with that anchor; any disagreement
+    is the named defect, including a record that carries no field (a
+    stale pin, written before Step 5) and a wholesale-consistent local
+    rewrite (record, manifest, and field all regenerated over changed
+    bytes), which the anchor refuses because the archive did not move.
+
+    When the archive cannot be read - the pin names no source, or the
+    source cannot produce the pinned commit's archive - there is no
+    independent expectation to compare against, and the record says so:
+    ``ok`` is False with ``unavailable`` set and no defect named, and
+    enforced launch paths refuse on it by name rather than falling back
+    to the destination's own say-so. This is a read: it writes nothing,
+    and a mismatch never triggers a re-copy - repair is a separate,
+    evidenced install act, and the launch is then retried.
     """
     home = Path(home)
     tool = _tree_hash_tool()
     pin = pin if pin is not None else read_pin(home)
     record = {"pin": "", "expected": "", "computed": "", "ok": False,
-              "defect": tool.DEFECT, "differing_files": [], "detail": ""}
+              "defect": tool.DEFECT, "differing_files": [], "detail": "",
+              "anchor": "", "unavailable": False}
     if not pin:
         record["detail"] = f"{home} carries no pin record"
         return record
     record["pin"] = str(pin.get("sha") or "")
-    expected = str(pin.get(tool.PIN_FIELD) or "")
-    record["expected"] = expected
     actual = tool.file_hashes(home)
     record["computed"] = tool.fold(actual)
-    if not expected:
+    # The independent expectation: the pinned archive byte set at the
+    # pin's commit, from the source the pin names (the installer's own
+    # copy source) unless the caller passes one explicitly.
+    if source is not None:
+        anchor_source: Path | None = Path(source)
+    elif str(pin.get("source") or ""):
+        anchor_source = Path(str(pin.get("source")))
+    else:
+        anchor_source = None
+    anchor_fold = ""
+    anchor_hashes: dict[str, str] = {}
+    unavailable = ""
+    if anchor_source is None:
+        unavailable = ("the pin record names no source archive to anchor "
+                       "the expectation to")
+    elif not record["pin"]:
+        unavailable = "the pin record names no commit to anchor the expectation to"
+    else:
+        try:
+            anchor_fold, anchor_hashes = archive_tree_hash(anchor_source,
+                                                           record["pin"])
+        except Exception as exc:
+            unavailable = (f"the pinned archive at {anchor_source} "
+                           f"({record['pin'][:12]}) cannot be read: "
+                           f"{type(exc).__name__}: {exc}")
+    if unavailable:
+        record["defect"] = ""
+        record["unavailable"] = True
+        record["detail"] = f"the Step 5 expectation is unavailable: {unavailable}"
+        return record
+    record["anchor"] = anchor_fold
+    record["expected"] = anchor_fold
+    field = str(pin.get(tool.PIN_FIELD) or "")
+    if not field:
         record["detail"] = ("the pin record carries no "
                             f"{tool.PIN_FIELD} (a stale pin; repair is a "
                             "fresh install, then the launch is retried)")
         return record
-    recorded = tool.manifest_subset(pin.get("manifest") or {})
-    if tool.fold(recorded) != expected:
-        record["differing_files"] = tool.differing_files(recorded, actual)
+    if field != anchor_fold:
+        record["differing_files"] = tool.differing_files(anchor_hashes, actual)
         record["detail"] = (f"the pin record's {tool.PIN_FIELD} disagrees "
-                            "with its own manifest")
+                            "with the pinned archive (the record's folded "
+                            "value was rewritten or carried from another tree)")
         return record
-    if record["computed"] != expected:
-        record["differing_files"] = tool.differing_files(recorded, actual)
+    recorded = tool.manifest_subset(pin.get("manifest") or {})
+    if tool.fold(recorded) != anchor_fold:
+        record["differing_files"] = tool.differing_files(anchor_hashes, actual)
+        record["detail"] = ("the pin record's manifest disagrees with the "
+                            "pinned archive (the manifest was regenerated "
+                            "over different bytes)")
+        return record
+    if record["computed"] != anchor_fold:
+        record["differing_files"] = tool.differing_files(anchor_hashes, actual)
         named = ", ".join(record["differing_files"]) or "none isolated"
         record["detail"] = (f"the installed driver_core tree differs from "
-                            f"the pin (first differing: {named})")
+                            f"the pinned archive (first differing: {named})")
         return record
     record["ok"] = True
     record["defect"] = ""
-    record["detail"] = "the installed driver_core tree matches the pin's tree hash"
+    record["detail"] = ("the installed driver_core tree matches the "
+                        "pinned archive's tree hash")
     return record
 
 
@@ -257,6 +362,16 @@ def install(source: Path, home: Path, *, sha: str | None = None,
         raise RuntimeError(f"git archive {resolved[:8]} failed: "
                            f"{(archive.stderr or b'').decode('utf-8', 'replace').strip()}")
     home.mkdir(parents=True, exist_ok=True)
+    # The home is the installer's own artifact, and extraction alone
+    # cannot establish the absence of a destination-only stale file: a
+    # code tree left behind by an earlier install is not part of the
+    # pinned byte set, so the managed code trees are removed before the
+    # archive is laid down. The installed tree then IS the archive byte
+    # set, not the archive plus whatever was already there.
+    for name in CODE_PATHS:
+        stale = home / name
+        if stale.is_dir():
+            shutil.rmtree(stale)
     with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
         for member in tar.getmembers():
             if not member.isfile():
@@ -308,13 +423,38 @@ def refresh_registry(home: Path, source: Path) -> dict:
     added or removed in the ledger must take effect without waiting for the
     driver's own HEAD to move. The code bytes are untouched - only the registry
     files and the pin's manifest are rewritten.
+
+    The re-pin is ANCHORED: the code entries and the folded field are
+    re-derived from the pinned archive byte set at the recorded commit,
+    never from the destination's bytes. A refresh over drifted code
+    bytes refuses instead - re-pinning the drift as the pin would
+    launder it into a record the launch comparison trusts.
     """
     home = Path(home)
     pin = read_pin(home)
     if not pin:
         raise RuntimeError(f"{home} carries no pin; install the home before refreshing it")
+    sha = str(pin.get("sha") or "")
+    recorded_source = str(pin.get("source") or "")
+    if not sha or not recorded_source:
+        raise RuntimeError(
+            f"{home}'s pin names no source archive; a refresh cannot "
+            "re-derive the expectation independently of the destination - "
+            "repair is a fresh install, then the launch is retried")
+    anchor = archive_manifest(Path(recorded_source), sha)
+    actual = manifest(home)
+    code_actual = {rel: digest for rel, digest in actual.items()
+                   if rel.split("/", 1)[0] in CODE_PATHS}
+    if code_actual != anchor:
+        raise RuntimeError(
+            f"refresh refused: the code bytes in {home} differ from the "
+            f"pinned archive at {sha[:12]} - re-pinning them would launder "
+            "the drift into the pin; repair is a fresh install")
     copy_registry(Path(source), home)
-    return write_pin(home, str(pin.get("sha") or ""), source=str(pin.get("source") or ""))
+    entries = dict(anchor)
+    entries.update({rel: digest for rel, digest in manifest(home).items()
+                    if rel.startswith(REGISTRY_DIR + "/")})
+    return _record_pin(home, sha, source=recorded_source, entries=entries)
 
 
 def _main(argv: list[str] | None = None) -> int:
