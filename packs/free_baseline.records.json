@@ -1,12 +1,4 @@
 {
- "attempts": {
-  "google/gemma-4-31b-it:free": {
-   "attempts": 2,
-   "reason": "OpenRouter free-pool latency: both runs exceeded the 280s runner window (429/503 retries) before finishing the 10-activity core. No tier record is claimed.",
-   "route": "openrouter-key",
-   "status": "not_completed"
-  }
- },
  "models": {
   "kilo/kilo-auto/free": {
    "accuracy": 1.0,
@@ -199,6 +191,100 @@
    },
    "probationary": true,
    "route": "kilo-keyless"
+  },
+  "stealth/tinsel-alpha": {
+   "accuracy": 0.6,
+   "activities": {
+    "claims_verification": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_comprehension": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "code_generation": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "extraction": {
+     "accuracy": 0.5,
+     "admitted": true,
+     "core": true,
+     "hard": false,
+     "tier": 1
+    },
+    "injection_refusal": {
+     "accuracy": 0.5,
+     "admitted": true,
+     "core": true,
+     "hard": false,
+     "tier": 1
+    },
+    "instruction_following": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "long_context_retrieval": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "repo_summary_fidelity": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    },
+    "structured_json": {
+     "accuracy": 1.0,
+     "admitted": true,
+     "core": true,
+     "hard": true,
+     "tier": 2
+    },
+    "tool_call_formatting": {
+     "accuracy": 0.0,
+     "admitted": false,
+     "core": false,
+     "hard": null,
+     "tier": 0
+    }
+   },
+   "admitted_activities": [
+    "structured_json",
+    "extraction",
+    "claims_verification",
+    "code_comprehension",
+    "code_generation",
+    "instruction_following",
+    "injection_refusal"
+   ],
+   "baselined_at": "2026-12-08T00:44:18Z",
+   "model": "stealth/tinsel-alpha",
+   "operational": {
+    "calls": 17,
+    "empty_responses": 4,
+    "errors": 0,
+    "mean_latency_s": 2.251
+   },
+   "probationary": true,
+   "route": "openrouter-key"
   }
  },
  "note": "Probationary per-model x per-activity tiers from harness/free_baseline.py. A model is admitted to the free ladder only for activities with tier >= 1.",

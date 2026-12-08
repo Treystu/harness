@@ -755,6 +755,16 @@ class JevPolicy:
         if self.governor is None:
             raise HarnessError(
                 "keyed Jev evaluation requires the shared spend governor")
+        from .config import free_preset_active, stealth_preset_active
+        if stealth_preset_active() or free_preset_active():
+            # Zero-spend preset: the governor's ceiling is the MODEL-spend
+            # ceiling, hard-zeroed by the preset. Reserving the Jev worst
+            # case against it refuses every keyed evaluation, so the
+            # verifier can never run alongside the zero-cost models the
+            # preset serves. Jev spend is verifier spend on its own
+            # account; the evaluator still records each call's real cost
+            # in the ledger. Other configurations reserve as before.
+            return None
         label = "jev:" + site
         worst = jev_cost(max_input_tokens)
         reserve = getattr(self.governor, "reserve", None)

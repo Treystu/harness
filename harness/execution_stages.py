@@ -9,6 +9,7 @@ from .events import emit
 from .history import save_chat_turn
 from .jev_packs import (
     HOURGLASS_STAGE_DIMENSIONS,
+    HOURGLASS_STAGE_ORDER,
     HOURGLASS_STAGE_SITE,
     declared_restart_targets,
     validate_restart_request,
@@ -223,6 +224,17 @@ class ExecutionStageMixin:
             # vocabulary is discarded here rather than handed to the guard as
             # something it would have to reject.
             recommendation, source = None, "undeclared_discarded"
+        if recommendation is not None and (
+                HOURGLASS_STAGE_ORDER.get(recommendation, -1)
+                >= HOURGLASS_STAGE_ORDER[STAGE_EXECUTION]):
+            # A "restart" to the current stage (or a later one) is not a
+            # walk-back at all -- in the judge's vocabulary it is a vote to
+            # continue where the run already is. Handing it to the guard
+            # refuses a healthy run outright (the guard has no resumable
+            # runner for it), so discard it like an undeclared target and
+            # let the derived path below speak only when the execution
+            # signals genuinely warrant a walk-back.
+            recommendation, source = None, "not_earlier_discarded"
 
         consent_fresh = None
         if jev_policy is not None:
@@ -380,6 +392,10 @@ class ExecutionStageMixin:
             execute=True,
             allow_escalation=bool(getattr(self.settings, "allow_escalation", False)),
             jev_policy=jev_policy,
+            # Greenfield: when triage implicates no existing file, the
+            # request itself may stand as the planning source (waist pins
+            # its sha); with candidate files present the flag is inert.
+            request_source=True,
             # HV-4/HV-2-use: the GUI lane composes through the same owner the
             # CLI and MCP lanes use, so "which stages ran, what each was
             # allowed, and what evidence it started from" is answerable from

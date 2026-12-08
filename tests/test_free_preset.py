@@ -5,7 +5,9 @@ response; no network, no provider key. The preset tests mirror the
 stealth gate tests in test_direct_compat.py; the baseline tests drive
 harness.free_baseline with completers that answer from ground truth.
 """
+import json
 import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -199,6 +201,101 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(record["operational"]["errors"], len(ACTIVITIES))
         self.assertTrue(all(r["tier"] == 0
                             for r in record["activities"].values()))
+
+
+class CatalogSnapshotPriceTests(_IsolatedHome):
+    """The committed OpenRouter catalog snapshot as a price source.
+
+    Hermetic: each test points OPENROUTER_CATALOG_SNAPSHOT_PATH at a
+    fixture file in a temp dir and resets the loader cache, so the
+    shipped snapshot is consulted only by the one test that names it.
+    """
+
+    ZERO_ID = "acme/alpha-zero"      # stealth identity, snapshot $0/$0
+    PAID_ID = "acme/alpha-paid"      # stealth identity, snapshot nonzero
+    DYNAMIC_ID = "acme/alpha-dynamic"  # stealth identity, snapshot -1
+    BROKEN_ID = "acme/alpha-broken"  # stealth identity, malformed price
+
+    def _point_at(self, payload):
+        """Patch the snapshot path at a fixture; payload None = no file,
+        a str payload is written raw (malformed-JSON cases)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "snapshot.json")
+        if payload is not None:
+            with open(path, "w", encoding="utf-8") as fh:
+                if isinstance(payload, str):
+                    fh.write(payload)
+                else:
+                    json.dump(payload, fh)
+        patcher = mock.patch.object(
+            config, "OPENROUTER_CATALOG_SNAPSHOT_PATH", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        config._openrouter_catalog_snapshot = None
+        self.addCleanup(setattr, config,
+                        "_openrouter_catalog_snapshot", None)
+
+    def test_snapshot_zero_price_admits(self):
+        self._point_at({"models": {
+            self.ZERO_ID: {"prompt_per_token": 0,
+                           "completion_per_token": 0}}})
+        self.assertEqual(
+            config._stealth_committed_price(self.ZERO_ID), (0.0, 0.0))
+        self.assertTrue(config.stealth_qualifies(self.ZERO_ID))
+        self.assertTrue(free_qualifies(self.ZERO_ID))
+
+    def test_snapshot_absent_id_refuses(self):
+        self._point_at({"models": {
+            "acme/other": {"prompt_per_token": 0,
+                           "completion_per_token": 0}}})
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self.assertFalse(config.stealth_qualifies(self.ZERO_ID))
+        self.assertFalse(free_qualifies(self.ZERO_ID))
+
+    def test_snapshot_nonzero_price_refuses(self):
+        self._point_at({"models": {
+            self.PAID_ID: {"prompt_per_token": 0,
+                           "completion_per_token": 0.000001},
+            self.DYNAMIC_ID: {"prompt_per_token": -1,
+                              "completion_per_token": -1}}})
+        for model in (self.PAID_ID, self.DYNAMIC_ID):
+            self.assertFalse(config.stealth_qualifies(model), model)
+            self.assertFalse(free_qualifies(model), model)
+
+    def test_snapshot_malformed_pricing_refuses(self):
+        self._point_at({"models": {
+            self.BROKEN_ID: {"prompt_per_token": "free",
+                             "completion_per_token": 0},
+            "acme/alpha-missing": {"prompt_per_token": 0},
+            "acme/alpha-null": {"prompt_per_token": None,
+                                "completion_per_token": 0},
+            "acme/alpha-string-entry": "zero"}})
+        for model in (self.BROKEN_ID, "acme/alpha-missing",
+                      "acme/alpha-null", "acme/alpha-string-entry"):
+            self.assertIsNone(
+                config._stealth_committed_price(model), model)
+            self.assertFalse(free_qualifies(model), model)
+
+    def test_snapshot_file_missing_or_malformed_refuses(self):
+        self._point_at(None)
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self._point_at("{not json")
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self._point_at({"models": ["not", "a", "table"]})
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self.assertFalse(config.stealth_qualifies(self.ZERO_ID))
+
+    def test_shipped_snapshot_prices_tinsel_alpha(self):
+        # The committed snapshot itself: the suffix-less stealth drop it
+        # was captured for prices at exactly $0/$0 and admits under both
+        # presets; a paid catalog id still refuses.
+        self.assertEqual(
+            config._stealth_committed_price("stealth/tinsel-alpha"),
+            (0.0, 0.0))
+        self.assertTrue(config.stealth_qualifies("stealth/tinsel-alpha"))
+        self.assertTrue(free_qualifies("stealth/tinsel-alpha"))
+        self.assertFalse(free_qualifies("openai/gpt-4o-mini"))
 
 
 if __name__ == "__main__":

@@ -437,6 +437,7 @@ class ApplyEngine(ApplyEngineMixin):
             require_diff_authorization=require_auth,
             attest_model=attest_model, min_confidence=self.min_confidence,
             token_budget=kwargs.get("token_budget"),
+            consent_token_budget=kwargs.get("consent_token_budget"),
             assignment_context=kwargs.get("assignment_context"))
 
     def apply_batch(self, files, **kwargs):
