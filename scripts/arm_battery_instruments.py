@@ -47,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from driver_core.process import pid_alive
+
 DEFAULT_RECEIPT = Path("artifacts") / "battery" / "arming-receipt.json"
 DEFAULT_TRANSCRIPT = Path("artifacts") / "battery" / "transcript.json"
 FRESHNESS_SECONDS = 30 * 60  # 30 minutes
@@ -415,12 +417,7 @@ def _read_sampler_sample(proc: dict, armed: dict | None, output_path: Path | Non
             "armed_pid": armed.get("pid") if armed else None,
         }
     pid = proc.get("pid")
-    alive = False
-    try:
-        os.kill(int(pid), 0)
-        alive = True
-    except (OSError, ProcessLookupError, ValueError, TypeError):
-        alive = False
+    alive = pid_alive(pid)
     seq = latest.get("i")
     ts = latest.get("ts")
     return {
