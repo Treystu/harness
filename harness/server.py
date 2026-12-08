@@ -1204,13 +1204,24 @@ def run_driver_task(task_id, args, cancel_check, *, lifecycle=None,
             completed = True
             break
 
-        # Progress pipeline across perception tiers if initial tier stopped
-        if current_schema == "cli":
-            current_schema = "mcp"
-        elif current_schema == "mcp":
-            current_schema = "dom"
-        elif current_schema == "dom":
-            current_schema = "screen"
+        # Progress across perception tiers only when the tier itself is
+        # what stopped. The wire schema name is the target's class binding
+        # (driver_core's WIRE_TARGETS resolves the one name to a target
+        # class and its schema together), so rotating after a step that
+        # DID capture re-declares the target as a class the configured
+        # sources may not serve at all: a CLI-only driver whose first
+        # step captured and then stalled downstream -- at the decision
+        # tier, say -- would refuse every later step at capture, and the
+        # run could never progress. A step that captured and stalled
+        # downstream retries the same tier; a step that stopped at
+        # capture advances to the next tier, as before.
+        if env.get("stopped_at") == "capture":
+            if current_schema == "cli":
+                current_schema = "mcp"
+            elif current_schema == "mcp":
+                current_schema = "dom"
+            elif current_schema == "dom":
+                current_schema = "screen"
 
     audit_status = None
     try:
