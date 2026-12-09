@@ -1,0 +1,44 @@
+{
+  "apps": {
+    "harness-gui": {
+      "expires_at_utc": "2026-12-09T07:31:37Z",
+      "label": "Harness GUI",
+      "path": "observer/standing/harness-gui/latest.json",
+      "payload_sha256": "ec0fe2157b74f0f8918a5cad6cf5ac1be57923d26524395c7cc6e9957b25aacc",
+      "port": 8767,
+      "published_at_utc": "2026-12-09T07:26:37Z",
+      "state": "CURRENT"
+    },
+    "kalshi-gui": {
+      "expires_at_utc": "2026-12-09T07:31:37Z",
+      "label": "Kalshi GUI (single-run)",
+      "path": "observer/standing/kalshi-gui/latest.json",
+      "payload_sha256": "ab3ee4a73ae1b140587f1799e49535c9fc28bcbee3d3acf23eeebc61e53ba167",
+      "port": 5001,
+      "published_at_utc": "2026-12-09T07:26:37Z",
+      "state": "CURRENT"
+    }
+  },
+  "branch": "evidence/live-observer",
+  "cadence_s": 60,
+  "freshness_bound_s": 300,
+  "paths": {
+    "runs": "observer/runs/<app>/<run_id>.json",
+    "selftest": "observer/selftest/<name>.json",
+    "standing": "observer/standing/<app>/latest.json"
+  },
+  "publish_interval_s": 120,
+  "publisher": {
+    "identity": {
+      "host": "Adam",
+      "platform": "Windows-11-10.0.26200-SP0",
+      "python": "3.14.6",
+      "user": "SCM"
+    },
+    "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+    "version": "1.0.0"
+  },
+  "repo": "treystu/harness",
+  "rule": "A reader labels a standing record CURRENT only while now <= deadman.expires_at_utc AND state == CURRENT; otherwise STALE. A record past expires_at means the publisher or host died, not that the app is current.",
+  "schema": "harness.evidence.index/v1"
+}
