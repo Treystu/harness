@@ -65,3 +65,8 @@ See GAPS.json. In one line: the exact launcher bytes are gone, and no artifact b
 - Current disk: C: 15.18 GiB free of 236.25 GiB, read at 2026-12-09T10:06:04Z. See OBSERVATION-2026-12-09T100604Z.json.
 - Current writer: the largest standing file is `C:\Users\SCM\Documents\GitHub\_reload_watch_events.jsonl`, 4.185 GiB, last written 2026-12-08 15:19:32 HST. The newest writes in the GitHub folder were git objects in Kalshi-Trader at 2026-12-09 00:02 HST.
 - Neither figure is Run 9 evidence.
+
+## Line endings
+
+The recovered files keep their original line endings. The launcher log and several of the JSON files use CRLF.
+A clone that converts line endings will show different bytes. Check the sha256 values in MANIFEST.json, or fetch from the raw route, not from a checked-out file.
