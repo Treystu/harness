@@ -10,11 +10,11 @@
       "launch_stage": "proof",
       "liveness": {
         "executor": {
-          "sample_age_s": 0.0,
+          "sample_age_s": 0.8,
           "state": "live"
         },
         "runner": {
-          "sample_age_s": 2.9,
+          "sample_age_s": 2.4,
           "state": "live"
         }
       },
@@ -26,15 +26,15 @@
     "source": {
       "http_status": 200,
       "server": "Werkzeug/3.1.9 Python/3.14.6",
-      "source_ts": "2026-12-09T07:26:38.421199+00:00",
+      "source_ts": "2026-12-09T07:31:25.224571+00:00",
       "url": "http://127.0.0.1:5001/api/status"
     },
     "state": "CURRENT"
   },
-  "last_seen_utc": "2026-12-09T07:26:37Z",
+  "last_seen_utc": "2026-12-09T07:31:24Z",
   "last_status": "running",
   "note": "per-run state, kept apart from the standing record on purpose",
   "run_id": "gui-20261209T072455Z",
-  "samples": 1,
+  "samples": 5,
   "schema": "harness.evidence.run/v1"
 }
