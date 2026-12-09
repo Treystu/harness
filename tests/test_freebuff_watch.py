@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -436,6 +437,16 @@ class CaptureBudgetTests(unittest.TestCase):
 
 
 class FreebuffWatchTests(unittest.TestCase):
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
+
     def test_legacy_census_pause_does_not_block_queue(self):
         known = {"paused.json", "armed.json"}
         receipts = {}
@@ -1615,6 +1626,16 @@ class FreebuffWatchTests(unittest.TestCase):
 class SelfRelianceAndComposerCureTests(unittest.TestCase):
     """#684 7151843755 + 7153690483 + 7154645137 cures."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
+
     @staticmethod
     def _rgb_crop(rects, width=920, height=192):
         buf = bytearray(width * height * 3)
@@ -1949,6 +1970,16 @@ class ParkedDispatchIsTerminalTests(unittest.TestCase):
 
 class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
     """Ask 2 incremental ETag 304 polling, back-to-back drain, 3-timestamp SLA, and staged carriers."""
+
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
 
     def test_monitor_state_maps_ignore_corrupt_non_dictionary_values(self):
         for value in ("not-a-map", ["also-not-a-map"], 1):
@@ -2460,6 +2491,16 @@ class LiveNavigationCureTests(unittest.TestCase):
 class Step3OvernightAndStandingTests(unittest.TestCase):
     """Step 3 fixes: 7176494509 L1-STOP routing, ghost Tab vs foreign Send-only, HTTP backoff, standing rule, #703."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
+
     def test_7176494509_l1_stop_header_and_subject_routes_to_lane1(self):
         comment = {
             "id": 7176494509,
@@ -2948,6 +2989,16 @@ class PinnedRuntimeHomeTests(unittest.TestCase):
 class StandingPromptRegistryClaimTests(unittest.TestCase):
     """G13's two claim-path obligations, at the seam that decides them."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
+
     def test_an_unregistered_lane_parks_named_and_no_input_is_sent(self):
         now = datetime(2026, 11, 28, 5, 0, tzinfo=timezone.utc)
         comment = {
@@ -3309,6 +3360,14 @@ class LaunchClaimTests(unittest.TestCase):
     UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
 
     def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
         self.state_dir = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.state_dir, ignore_errors=True))
 
@@ -4114,6 +4173,16 @@ class StandingRestartPinTests(unittest.TestCase):
     """
 
     SHA = "a" * 40
+
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
 
     def _pinned_home(self, folder):
         from scripts import driver_runtime_home

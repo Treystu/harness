@@ -650,6 +650,16 @@ class LaneLivenessRestartTests(unittest.TestCase):
     """#295 item 3: repo stillness is not lane liveness. A stopped lane with a
     duty still owed restarts in place, with no dispatch filed."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        watch.TICK_STARTED = time.monotonic()
+        watch.TICK_STEP_MARKS.clear()
+
     def test_pending_duties_are_counted_per_lane_from_durable_markers(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
