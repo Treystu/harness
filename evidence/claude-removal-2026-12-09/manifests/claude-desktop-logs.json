@@ -1,0 +1,110 @@
+﻿{
+    "target":  "C:\\Users\\SCM\\AppData\\Local\\Claude",
+    "label":  "claude-desktop-logs",
+    "kind":  "DIR",
+    "created":  "2026-08-21T21:22:36.2795212-10:00",
+    "modified":  "2026-08-21T21:22:36.2795212-10:00",
+    "fileCount":  14,
+    "totalBytes":  45984560,
+    "restoreVector":  "Claude desktop app log folder; recreated when the Claude desktop app starts.",
+    "files":  [
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\claude.ai-web.log",
+                      "size":  2036422,
+                      "created":  "2026-08-21T21:22:37.5008685-10:00",
+                      "modified":  "2026-10-22T10:58:46.4543681-10:00",
+                      "sha256":  "FA4FDD13969C3EA7D1AF9EFF1490BBAA9C29221B2695CDD1B76216FCD62FEDAE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\cowork_vm_node.log",
+                      "size":  81502,
+                      "created":  "2026-08-21T21:22:40.2094276-10:00",
+                      "modified":  "2026-10-22T10:58:44.0191382-10:00",
+                      "sha256":  "D163961675A6CA44B91263801648B50A9B081C16FB6CD0F073C3A96CB1D417CD"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\find-in-page.log",
+                      "size":  0,
+                      "created":  "2026-08-21T22:40:39.3427029-10:00",
+                      "modified":  "2026-08-21T22:40:39.3427029-10:00",
+                      "sha256":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\in-app-browser.log",
+                      "size":  6194,
+                      "created":  "2026-09-26T22:04:42.7536820-10:00",
+                      "modified":  "2026-09-28T08:39:36.2487582-10:00",
+                      "sha256":  "90C0D685ED722D20D7092D915D48B138B2568413EEC136C655358D46511BB1FE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main-window.log",
+                      "size":  0,
+                      "created":  "2026-08-21T21:22:37.4997060-10:00",
+                      "modified":  "2026-08-21T21:22:37.4997060-10:00",
+                      "sha256":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main.log",
+                      "size":  1537174,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-22T16:26:36.7498682-10:00",
+                      "sha256":  "F1767186468E41E9CAA2AA85CC18C0AF5040395CD31694A009044D0F500C2425"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main1.log",
+                      "size":  10486412,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-21T13:34:35.2315985-10:00",
+                      "sha256":  "0C38447DBB3AC278BEBC426B800800AA815709F41FD51BB703472011D2749605"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main2.log",
+                      "size":  10488125,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-11T23:22:06.3367400-10:00",
+                      "sha256":  "C4A1BDA534D45877E81267A83A960ABCD02072E37663AFF15B60090C3C8A3091"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main3.log",
+                      "size":  10486287,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-08T22:54:19.4801887-10:00",
+                      "sha256":  "2FA58206BD2A8AD73CC94B134426972030EE6159EF48C83EB6650EDCD616F563"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\main4.log",
+                      "size":  10488118,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-04T09:36:24.4878994-10:00",
+                      "sha256":  "28178B33DBAAB2CE1D5CE31B6A17DE0EC2BF01C08F8F5838D826CEEA47765864"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\mcp.log",
+                      "size":  0,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-08-21T21:22:37.1007141-10:00",
+                      "sha256":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\remote-control.log",
+                      "size":  362049,
+                      "created":  "2026-10-02T10:02:43.6203468-10:00",
+                      "modified":  "2026-10-22T10:58:32.3695971-10:00",
+                      "sha256":  "70C1195A7BCEF79F1A65A7515C210D75C6DE8CB814BA849FFBDCB87F90D67249"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\ssh.log",
+                      "size":  8133,
+                      "created":  "2026-08-21T21:22:37.1007141-10:00",
+                      "modified":  "2026-10-22T10:58:43.5079159-10:00",
+                      "sha256":  "62DCB85EB65D583B3DE4B68439F3FB7D8873442765695C8BB1E3933592233F52"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude\\logs\\unknown-window.log",
+                      "size":  4144,
+                      "created":  "2026-08-21T21:22:44.4843214-10:00",
+                      "modified":  "2026-08-31T06:50:30.1169846-10:00",
+                      "sha256":  "489192555D1417DD3A45FE7B3CFAD3A190294A3D6C5EF515F4A8A5D5861EE5E2"
+                  }
+              ]
+}

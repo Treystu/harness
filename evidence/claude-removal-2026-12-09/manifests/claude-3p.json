@@ -1,0 +1,13 @@
+﻿{
+    "target":  "C:\\Users\\SCM\\AppData\\Local\\Claude-3p",
+    "label":  "claude-3p",
+    "kind":  "DIR",
+    "created":  "2026-07-01T10:08:19.4861281-10:00",
+    "modified":  "2026-07-01T10:08:19.4861281-10:00",
+    "fileCount":  0,
+    "totalBytes":  0,
+    "restoreVector":  "Empty shell of a Claude third-party profile; recreated when a Claude client starts.",
+    "files":  [
+
+              ]
+}

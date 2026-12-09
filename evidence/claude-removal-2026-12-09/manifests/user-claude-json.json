@@ -1,0 +1,19 @@
+﻿{
+    "target":  "C:\\Users\\SCM\\.claude.json",
+    "label":  "user-claude-json",
+    "kind":  "FILE",
+    "created":  "2026-10-22T06:58:14.7008479-10:00",
+    "modified":  "2026-10-22T06:58:14.7028610-10:00",
+    "fileCount":  1,
+    "totalBytes":  90209,
+    "restoreVector":  "Claude Code CLI writes it on first run.",
+    "files":  [
+                  {
+                      "path":  "C:\\Users\\SCM\\.claude.json",
+                      "size":  90209,
+                      "created":  "2026-10-22T06:58:14.7008479-10:00",
+                      "modified":  "2026-10-22T06:58:14.7028610-10:00",
+                      "sha256":  "4006947EACC0ECF5FD52C7E6BAD5C1EF44FC3C9CD582C6F370C54982D99E9E41"
+                  }
+              ]
+}

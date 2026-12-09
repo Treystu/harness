@@ -1,0 +1,117 @@
+﻿CENSUS START 2026-12-08T16:38:06.3276797-10:00  host=ADAM user=SCM
+
+== 1. KNOWN PATH CHECKS ==
+EXISTS DIR  C:\Users\SCM\.claude
+   size=759684169  files=4059  created=2026-07-01T10:09:45.1960696-10:00  modified=2026-11-07T17:40:35.7857065-10:00
+EXISTS FILE C:\Users\SCM\.claude.json
+   size=90209  created=2026-10-22T06:58:14.7008479-10:00  modified=2026-10-22T06:58:14.7028610-10:00
+EXISTS DIR  C:\Users\SCM\AppData\Local\Claude-Data
+   size=227334714  files=1827  created=2026-08-18T14:26:11.8925688-10:00  modified=2026-10-20T18:00:16.6505225-10:00
+EXISTS DIR  C:\Users\SCM\AppData\Local\Claude
+   size=45984560  files=14  created=2026-08-21T21:22:36.2795212-10:00  modified=2026-08-21T21:22:36.2795212-10:00
+EXISTS DIR  C:\Users\SCM\AppData\Local\Claude-3p
+   size=  files=0  created=2026-07-01T10:08:19.4861281-10:00  modified=2026-07-01T10:08:19.4861281-10:00
+EXISTS DIR  C:\Users\SCM\AppData\Local\claude-cli-nodejs
+   size=430941  files=226  created=2026-07-05T12:26:39.2630716-10:00  modified=2026-07-05T12:26:39.2630716-10:00
+ABSENT      C:\Users\SCM\AppData\Roaming\Claude
+ABSENT      C:\Users\SCM\AppData\Roaming\claude-code
+ABSENT      C:\Users\SCM\AppData\Local\Programs\claude
+ABSENT      C:\Users\SCM\.local\bin\claude.exe
+ABSENT      C:\Users\SCM\.local\share\claude
+ABSENT      C:\Users\SCM\.config\freebuff-desktop\runtimes\claude
+ABSENT      C:\Users\SCM\.claude\local
+EXISTS DIR  C:\Users\SCM\.claude\downloads
+   size=  files=0  created=2026-07-05T12:05:47.2291938-10:00  modified=2026-07-09T18:12:37.6774082-10:00
+ABSENT      C:\Users\SCM\.claude\versions
+
+== 2. RUNNING PROCESSES (name/path/cmdline) ==
+PID 9312  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe
+   cmd=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scan.ps1 > scan_out.log 2>&1"
+   parent=18792
+PID 10316  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe
+   cmd="C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scan.ps1 > scan_out.log 2>&1"
+   parent=9312
+PID 19324  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe
+   cmd="C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scan.ps1 > scan_out.log 2>&1"
+   parent=10316
+PID 6888  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe
+   cmd=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File census.ps1 2>&1 | tail -40"
+   parent=18792
+PID 4784  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe
+   cmd="C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File census.ps1 2>&1 | tail -40"
+   parent=6888
+PID 10412  name=bash.exe
+   path=C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe
+   cmd="C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File census.ps1 2>&1 | tail -40"
+   parent=4784
+
+== 3. PROGRAM FILES / DRIVE C SEARCH FOR claude*.exe ==
+drive scan result (from C:\Users\SCM\evidence\claude-removal-2026-12-09\drive_scan.txt):
+  WHOLE-DRIVE SCAN START 2026-12-08T16:38:05.2941153-10:00
+
+== 4. NPM / BUN / PNPM GLOBALS ==
+tool npm -> C:\Program Files\nodejs\npm.ps1
+  root -g: C:\Users\SCM\AppData\Roaming\npm\node_modules
+tool bun -> C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\bun\bun.exe
+  root -g: 
+tool pnpm -> 
+
+== 5. SERVICES / TASKS / RUN KEYS / STARTUP ==
+services with claude in name: listed above (blank = none)
+
+TASKS: none reference claude
+total tasks scanned: 227
+
+KEY HKCU:\Software\Microsoft\Windows\CurrentVersion\Run
+  OneDrive = "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\OneDrive.exe" /background
+  Spotify = "C:\Users\SCM\AppData\Roaming\Spotify\Spotify.exe" --autostart --minimized
+  Mozilla-Firefox-308046B0AF4A39CB = "C:\Program Files\Mozilla Firefox\firefox.exe" -os-autostart
+  Freenet = "C:\Users\SCM\AppData\Local\Freenet\bin\freenet.exe" service run-wrapper
+  MicrosoftEdgeAutoLaunch_906413E01FFAA9F98E64B545C6CDC203 = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --no-startup-window --win-session-start
+KEY HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce
+  Delete Cached Update Binary = C:\WINDOWS\system32\cmd.exe /q /c del /q "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\Update\OneDriveSetup.exe"
+  Delete Cached Standalone Update Binary = C:\WINDOWS\system32\cmd.exe /q /c del /q "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\StandaloneUpdater\OneDriveSetup.exe"
+  Uninstall 26.212.1029.0006 = C:\WINDOWS\system32\cmd.exe /q /c rmdir /s /q "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\26.212.1029.0006"
+KEY HKLM:\Software\Microsoft\Windows\CurrentVersion\Run
+  SecurityHealth = C:\WINDOWS\system32\SecurityHealthSystray.exe
+  iTunesHelper = "C:\Program Files\iTunes\iTunesHelper.exe"
+  egui = "C:\Program Files\ESET\ESET Security\ecmds.exe" /run /hide /proxy
+KEY HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce
+KEY HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run
+
+STARTUP C:\Users\SCM\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup
+  desktop.ini  174 bytes
+  Omada Viz.lnk  966 bytes
+STARTUP C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup
+  desktop.ini  174 bytes
+
+== 6. FREEBUFF DESKTOP PROVIDER / RUNTIME STATE ==
+freebuff config dir: C:\Users\SCM\.config\freebuff-desktop
+  DIR  account-skills  4568417 bytes  created=2026-10-07T01:02:45.7421506-10:00
+  DIR  cloud-projects  755 bytes  created=2026-10-07T01:02:32.1322706-10:00
+  DIR  disabled-account-skills   bytes  created=2026-10-16T19:28:46.4831672-10:00
+  DIR  hosted-runtime-transfers  164 bytes  created=2026-11-02T17:18:55.6820695-10:00
+  DIR  local-chat-imports   bytes  created=2026-10-31T14:13:56.0006928-10:00
+  DIR  local-projects  249759403 bytes  created=2026-10-07T12:23:32.4627140-10:00
+  DIR  projects  2110878106 bytes  created=2026-08-26T20:13:11.0086799-10:00
+  DIR  runtimes  644850765 bytes  created=2026-10-01T08:32:55.1602965-10:00
+  DIR  state.json.device-operations  40037652 bytes  created=2026-10-31T14:13:56.0969382-10:00
+  FILE node-loopback.cjs  1856 bytes  modified=2026-12-04T10:29:39.4781859-10:00
+  FILE state.json  179510 bytes  modified=2026-12-07T08:12:50.9639106-10:00
+  FILE state.json.auth-secrets.json  791 bytes  modified=2026-11-04T21:57:03.9505315-10:00
+  FILE state.json.bak  179510 bytes  modified=2026-12-07T08:11:29.4106198-10:00
+  FILE state.json.build-transition.json  179 bytes  modified=2026-12-06T16:24:50.1947674-10:00
+  FILE state.json.diagnostics.json  2 bytes  modified=2026-12-08T16:37:43.7226271-10:00
+  FILE state.json.orchestrator-lock.sqlite  8192 bytes  modified=2026-08-26T20:11:48.8776640-10:00
+  FILE state.json.session-ends.json  11059 bytes  modified=2026-10-30T17:36:35.7443730-10:00
+  FILE state.json.session-refunds.json  9272 bytes  modified=2026-10-30T17:03:22.8379603-10:00
+  FILE state.json.shell-diagnostics.json  2 bytes  modified=2026-12-08T16:34:05.3087230-10:00
+--- content of state.json ---
+
+
+CENSUS END 2026-12-08T16:38:18.3000650-10:00

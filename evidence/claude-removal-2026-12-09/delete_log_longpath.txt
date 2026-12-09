@@ -1,0 +1,12 @@
+﻿LONG-PATH PURGE 2026-12-08T16:41:59.2503245-10:00
+PURGE C:\Users\SCM\AppData\Local\Claude-Data  files=21  bytes=55158
+  robocopy exit 2
+  stillPresent=False
+PURGE C:\Users\SCM\AppData\Local\claude-cli-nodejs  files=6  bytes=8161
+  robocopy exit 2
+  stillPresent=False
+PURGE C:\Users\SCM\.claude  files=18  bytes=3853196
+  robocopy exit 2
+  stillPresent=False
+SKIP (absent) C:\Users\SCM\AppData\Local\Claude
+END 2026-12-08T16:41:59.4840937-10:00

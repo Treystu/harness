@@ -1,0 +1,53 @@
+﻿READ-BACK t0  2026-12-08T16:44:52.5628603-10:00  host=ADAM user=SCM
+
+== A. EVERY TARGET PATH ==
+False  C:\Users\SCM\.claude
+False  C:\Users\SCM\.claude.json
+False  C:\Users\SCM\.claude.json.backup
+False  C:\Users\SCM\.claude.json.bak-20261022-mcp
+False  C:\Users\SCM\AppData\Local\Claude-Data
+False  C:\Users\SCM\AppData\Local\Claude
+False  C:\Users\SCM\AppData\Local\Claude-3p
+False  C:\Users\SCM\AppData\Local\claude-cli-nodejs
+False  C:\Users\Public\.claude.json
+False  C:\Users\SCM\.local\bin\claude.exe
+False  C:\Users\SCM\.local\share\claude
+False  C:\Users\SCM\.config\freebuff-desktop\runtimes\claude
+
+== B. RESOLUTION ==
+where claude -> exit 1 : INFO: Could not find files for the given pattern(s).
+where claude.exe -> exit 1 : INFO: Could not find files for the given pattern(s).
+claude --version -> exit 1 : 'claude' is not recognized as an internal or external command, | operable program or batch file.
+
+== C. PROCESSES ==
+PID 2324 bash.exe :: C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t0 2>&1 | head -60"
+PID 23040 bash.exe :: "C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t0 2>&1 | head -60"
+PID 448 bash.exe :: "C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "cd /c/Users/SCM/evidence/claude-removal-2026-12-09 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t0 2>&1 | head -60"
+Freebuff.exe running: 8
+
+== D. STARTUP SURFACES ==
+services matching claude: (blank above = none)
+TASKS: none
+run keys with claude: (blank above = none)
+startup shortcuts matching claude: (blank = none)
+
+== E. FREEBUFF RUNTIME DIR ==
+  codex
+  harness-mcp
+
+== F. WHOLE-DRIVE SCAN RESULTS ==
+--- drive_scan.txt ---
+WHOLE-DRIVE SCAN START 2026-12-08T16:38:05.2941153-10:00
+SCAN END 2026-12-08T16:41:40.0086736-10:00 elapsed=3.58 min
+COUNT=432
+NO .exe ROW IN SCAN
+--- drive_scan_after.txt ---
+WHOLE-DRIVE SCAN START 2026-12-08T16:42:15.3151985-10:00
+SCAN END 2026-12-08T16:44:11.7266594-10:00 elapsed=1.94 min
+COUNT=423
+NO .exe ROW IN SCAN
+
+== G. ANY REMAINING claude-DIRECTORY UNDER THE PROFILE ==
+Dir: C:\Users\SCM\Claude
+(blank above = none)
+

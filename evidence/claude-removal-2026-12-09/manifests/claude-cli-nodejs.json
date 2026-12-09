@@ -1,0 +1,1594 @@
+﻿{
+    "target":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs",
+    "label":  "claude-cli-nodejs",
+    "kind":  "DIR",
+    "created":  "2026-07-05T12:26:39.2630716-10:00",
+    "modified":  "2026-07-05T12:26:39.2630716-10:00",
+    "fileCount":  226,
+    "totalBytes":  430941,
+    "restoreVector":  "Node CLI cache for claude, recreated by the npm claude launcher on next run.",
+    "files":  [
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--tmp-p5-4-i18n\\mcp-logs-claude-ai-Claude-Docs\\2026-10-15T23-13-08-276Z.jsonl",
+                      "size":  1934,
+                      "created":  "2026-10-15T13:13:08.9771824-10:00",
+                      "modified":  "2026-10-15T13:13:09.7598978-10:00",
+                      "sha256":  "D120F55668176D32BF99A5542D02D25D69A9940D68E7B462B547E14CA2D7EAB7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM--claude-skills\\mcp-logs-claude-ai-Claude-Docs\\2026-10-05T00-25-16-530Z.jsonl",
+                      "size":  2416,
+                      "created":  "2026-10-04T14:25:17.6020658-10:00",
+                      "modified":  "2026-10-04T14:25:20.8968924-10:00",
+                      "sha256":  "336D08B3B0ABA735B4953D8782F407330A11DDF1F1B6D431E6FD60AD962DBA7F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Local-Claude-Data-claude-pzs8sxrjxfjjc-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-10-22-4f1df9\\mcp-logs-ccd-turn\\2026-10-22T00-45-46-504Z.jsonl",
+                      "size":  3379,
+                      "created":  "2026-10-21T14:45:47.5124406-10:00",
+                      "modified":  "2026-10-21T16:41:41.1021936-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Local-Claude-Data-claude-pzs8sxrjxfjjc-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-10-22-50bc55\\mcp-logs-ccd-turn\\2026-10-22T00-19-05-963Z.jsonl",
+                      "size":  3378,
+                      "created":  "2026-10-21T14:19:07.0810936-10:00",
+                      "modified":  "2026-10-21T14:26:52.9298192-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-09-29-82fd0b\\mcp-logs-scheduled-tasks\\2026-09-29T11-07-05-501Z.jsonl",
+                      "size":  351,
+                      "created":  "2026-09-29T01:07:06.5067978-10:00",
+                      "modified":  "2026-09-29T01:07:06.5067978-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-09-29-82fd0b\\mcp-logs-scheduled-tasks\\2026-10-02T00-25-00-771Z.jsonl",
+                      "size":  351,
+                      "created":  "2026-10-01T14:25:01.7745311-10:00",
+                      "modified":  "2026-10-01T14:25:01.7745311-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-09-29-82fd0b\\mcp-logs-scheduled-tasks\\2026-10-02T00-40-30-027Z.jsonl",
+                      "size":  351,
+                      "created":  "2026-10-01T14:40:31.0319508-10:00",
+                      "modified":  "2026-10-01T14:40:31.0334561-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-09-29-82fd0b\\mcp-logs-terminal\\2026-10-02T00-40-30-027Z.jsonl",
+                      "size":  345,
+                      "created":  "2026-10-01T14:40:31.0360897-10:00",
+                      "modified":  "2026-10-01T14:40:31.0370895-10:00",
+                      "sha256":  "9FFC876FB464878F3031049F20C4127BA3F7FDD11F21AB77C7F4DDD762BA0ED2"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-10-03-27184f\\mcp-logs-scheduled-tasks\\2026-10-03T06-54-06-374Z.jsonl",
+                      "size":  351,
+                      "created":  "2026-10-02T20:54:07.3847101-10:00",
+                      "modified":  "2026-10-02T20:54:07.3847101-10:00",
+                      "sha256":  null
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-AppData-Roaming-Claude-scratch-workspaces-f086bd89-b178-407d-bbe0-3bd5d0c18ce1-5569fb22-682e-4136-9280-65b3c7da44e1-scratch-2026-10-03-27184f\\mcp-logs-terminal\\2026-10-03T06-54-06-374Z.jsonl",
+                      "size":  345,
+                      "created":  "2026-10-02T20:54:07.3866420-10:00",
+                      "modified":  "2026-10-02T20:54:07.3876700-10:00",
+                      "sha256":  "D29FCCA66F75EEB8D40364ECC63C2D52EC8F1B53A884AD92E715350D1F014EAC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-20-25-803Z.jsonl",
+                      "size":  2727,
+                      "created":  "2026-10-04T10:20:26.8397938-10:00",
+                      "modified":  "2026-10-04T15:02:11.4605143-10:00",
+                      "sha256":  "18C940D5BDD631D4B9F78B32FF57C1B9BB6C119583C880570B1EBAF91D4B241F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-40-11-220Z.jsonl",
+                      "size":  2437,
+                      "created":  "2026-10-04T10:40:12.2843938-10:00",
+                      "modified":  "2026-10-04T10:40:58.2162139-10:00",
+                      "sha256":  "F25F3254492046D634CBE97864C0255385C6D35D5A48E8D80D3B1AF6A7688F0E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-40-25-060Z.jsonl",
+                      "size":  2437,
+                      "created":  "2026-10-04T10:40:26.0758786-10:00",
+                      "modified":  "2026-10-04T10:40:56.5727941-10:00",
+                      "sha256":  "8B3807C3936202A4B8882A5A9F336F57B53A72661AE75FB342B5C7F522757068"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub\\mcp-logs-claude-ai-Claude-Docs\\2026-10-05T00-23-36-463Z.jsonl",
+                      "size":  2436,
+                      "created":  "2026-10-04T14:23:37.4708585-10:00",
+                      "modified":  "2026-10-04T14:23:39.2368494-10:00",
+                      "sha256":  "6184A196E64BF042B6CD1B3E78E1529C1DF9FFCA3384AA817E84C17ACCFC8227"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-agensi-skills\\mcp-logs-harness\\2026-11-08T03-40-38-778Z.jsonl",
+                      "size":  427,
+                      "created":  "2026-11-07T17:40:39.7881009-10:00",
+                      "modified":  "2026-11-07T17:40:41.8862655-10:00",
+                      "sha256":  "23E9263684366B090E9D957D19846DD79EB4E974FC669417D70F20D980835AAC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-BigEnergyCo-BigEnergyCo\\mcp-logs-claude-ai-Claude-Docs\\2026-10-19T01-37-20-461Z.jsonl",
+                      "size":  2696,
+                      "created":  "2026-10-18T15:37:21.3523438-10:00",
+                      "modified":  "2026-10-18T15:37:21.8484126-10:00",
+                      "sha256":  "AEF546B9D6CF6EF239523C3C13A4C0A654EEC72F1208A8A22224EE65FEFFC73F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-BigEnergyCo-BigEnergyCo\\mcp-logs-claude-ai-Gmail\\2026-10-19T01-37-20-461Z.jsonl",
+                      "size":  2602,
+                      "created":  "2026-10-18T15:37:21.3523438-10:00",
+                      "modified":  "2026-10-18T15:37:21.8484126-10:00",
+                      "sha256":  "317E6B522F045EB325F6083ABD6D3A50DE46B0F7AA9D7AA4DE0F7E1DC61CFE7B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-BigEnergyCo-BigEnergyCo\\mcp-logs-claude-ai-Google-Calendar\\2026-10-19T01-37-20-461Z.jsonl",
+                      "size":  2602,
+                      "created":  "2026-10-18T15:37:21.3523438-10:00",
+                      "modified":  "2026-10-18T15:37:21.8484126-10:00",
+                      "sha256":  "C13A5CBBCBBFCF0EA9D28DD13F557BB9A29541E2B473EACB4F2D6AA344673BE7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-DanielRealestateRecreate\\mcp-logs-claude-ai-Claude-Docs\\2026-10-17T04-30-16-938Z.jsonl",
+                      "size":  3542,
+                      "created":  "2026-10-16T18:30:17.7005211-10:00",
+                      "modified":  "2026-10-16T18:30:18.4716031-10:00",
+                      "sha256":  "8C76CB8A4C64B0781DAA17BF348ECFC9F69FBB300331BF85BEC015057843B120"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-DanielRealestateRecreate\\mcp-logs-claude-ai-Claude-Docs\\2026-10-17T04-31-01-163Z.jsonl",
+                      "size":  2696,
+                      "created":  "2026-10-16T18:31:02.1969277-10:00",
+                      "modified":  "2026-10-16T18:31:02.7669658-10:00",
+                      "sha256":  "CADFFA58A3F66F37BBEE3F58A18020D7446A1EB4CF0092F974786BFF42B58530"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-DanielRealestateRecreate\\mcp-logs-claude-ai-Claude-Docs\\2026-10-17T04-31-45-739Z.jsonl",
+                      "size":  2696,
+                      "created":  "2026-10-16T18:31:46.7460615-10:00",
+                      "modified":  "2026-10-16T18:31:47.4815301-10:00",
+                      "sha256":  "EA603C51B75BC9FF39590DC8C06559B9835F31FB43484B41835E7E00FF4A909F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-DanielRealestateRecreate\\mcp-logs-claude-ai-Claude-Docs\\2026-10-17T04-36-39-449Z.jsonl",
+                      "size":  2696,
+                      "created":  "2026-10-16T18:36:40.4558795-10:00",
+                      "modified":  "2026-10-16T18:36:41.3843794-10:00",
+                      "sha256":  "415A05FA5E72A914054B2D02F1E789E0157DD803AD6D5FA7164BA80D2950BA0B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-DanielRealestateRecreate\\mcp-logs-claude-ai-Claude-Docs\\2026-10-17T04-37-24-543Z.jsonl",
+                      "size":  2696,
+                      "created":  "2026-10-16T18:37:25.6185670-10:00",
+                      "modified":  "2026-10-16T18:37:26.0664935-10:00",
+                      "sha256":  "8C6950D5B757FB4449F88183A63BD19FF02CD7F51FDB013C38B2D7EECF7ADA52"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-connectors\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  826,
+                      "created":  "2026-10-03T12:38:21.6983009-10:00",
+                      "modified":  "2026-10-03T12:40:45.4804046-10:00",
+                      "sha256":  "440CAD17F5E237DBCCFA2122A6F6DBF9BDB0592F465F7B524199E522AE834F33"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-connectors\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  414,
+                      "created":  "2026-10-04T14:28:47.0666706-10:00",
+                      "modified":  "2026-10-04T14:28:47.0666706-10:00",
+                      "sha256":  "E9E968CDC7525486B9993BC7BF2EBBC6882A8BFC784B9FC71BA5DC1D94FD94C8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-pr\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  384,
+                      "created":  "2026-10-03T10:46:06.9867164-10:00",
+                      "modified":  "2026-10-03T10:46:06.9867164-10:00",
+                      "sha256":  "4EC6E1FC171B95BD52668DC5CDA536B7747C66989E6A063333773ED5D870E0B8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-session\\2026-09-22T21-01-44-815Z.jsonl",
+                      "size":  388,
+                      "created":  "2026-09-22T11:15:44.6215609-10:00",
+                      "modified":  "2026-09-22T11:15:44.6235965-10:00",
+                      "sha256":  "3CC872D1E0EF812208518952681E009BF2F4E0C0055DB46560DCE8F8534A5494"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-session\\2026-09-23T07-39-21-513Z.jsonl",
+                      "size":  1057,
+                      "created":  "2026-09-23T12:45:49.6363983-10:00",
+                      "modified":  "2026-09-23T12:46:04.4582420-10:00",
+                      "sha256":  "C869686A787A782E229B6C83EBDE7A740D1B58534F9D5AF00865A7A18A1F45D5"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-ccd-session-mgmt\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  390,
+                      "created":  "2026-10-04T15:43:40.2628781-10:00",
+                      "modified":  "2026-10-04T15:43:40.2636128-10:00",
+                      "sha256":  "81FAC9ECB156C393D52E90C3B65E9BFB852F0C00C059550A0120D2F326D29FF1"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-22-39-578Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T11:22:42.5049109-10:00",
+                      "modified":  "2026-09-22T11:22:43.7420054-10:00",
+                      "sha256":  "789A63A6E906AAC9D025B999CD9F870BA36131A70F826CE39BE89C5E484D32E0"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-22-59-718Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T11:23:01.3720909-10:00",
+                      "modified":  "2026-09-22T11:23:02.1908790-10:00",
+                      "sha256":  "AA38D238FB915E4C19272F2029DDD60452098400F966D7C3E24C99660C16B35F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-24-50-079Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T11:24:51.8545291-10:00",
+                      "modified":  "2026-09-22T11:24:52.9658234-10:00",
+                      "sha256":  "28A66DDDAC48DB3149AE60B5AF5F2AA527EE62D730BA2D41D0DE577BA918A657"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-25-20-325Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T11:25:22.4863918-10:00",
+                      "modified":  "2026-09-22T11:25:26.8183158-10:00",
+                      "sha256":  "37F8F434A37FCAA4661B1318F41227C533A9F08A50D5689162F9D9C8DE6746FF"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-25-54-879Z.jsonl",
+                      "size":  1925,
+                      "created":  "2026-09-22T11:26:00.2917073-10:00",
+                      "modified":  "2026-09-22T11:26:25.1403632-10:00",
+                      "sha256":  "7DE4683E40E02548D872736D37F9824DF56246A366E4998A3EB1E85C22D33469"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-23T00-47-31-204Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T14:47:32.9510374-10:00",
+                      "modified":  "2026-09-22T14:47:34.3081189-10:00",
+                      "sha256":  "8C76CF121C3264DEBFDD07F176D0691B2D6067651A273F656B6C66B55A24DBD8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-23T00-47-41-477Z.jsonl",
+                      "size":  1924,
+                      "created":  "2026-09-22T14:47:43.1381125-10:00",
+                      "modified":  "2026-09-22T14:47:44.3653702-10:00",
+                      "sha256":  "A887B1F2D56DE6CC15338E576D885FC202D4558ED6E7713EBA9E2B0C6AAF4A7A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-09-23T01-37-34-128Z.jsonl",
+                      "size":  1926,
+                      "created":  "2026-09-22T15:37:36.3492899-10:00",
+                      "modified":  "2026-09-22T15:51:26.4710551-10:00",
+                      "sha256":  "2C4D07B1E584948EFD9250358FB86DEA4CC8867F13F86E58986D038DF40454CB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-10-05T00-13-42-819Z.jsonl",
+                      "size":  2527,
+                      "created":  "2026-10-04T14:13:43.8240915-10:00",
+                      "modified":  "2026-10-04T14:13:47.0637702-10:00",
+                      "sha256":  "8A675E17CDBA1C76453704D8A9E3575ECB62BC7140C2643EE4F81964291643E0"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-10-15T02-35-41-742Z.jsonl",
+                      "size":  2359,
+                      "created":  "2026-10-14T16:35:43.4015536-10:00",
+                      "modified":  "2026-10-14T16:35:44.5446348-10:00",
+                      "sha256":  "9DEEF61C3054F559364E4F6C7046CC275768C5C4EED493785C826D023C83E781"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Claude-Docs\\2026-10-19T01-36-32-331Z.jsonl",
+                      "size":  2527,
+                      "created":  "2026-10-18T15:36:33.3357368-10:00",
+                      "modified":  "2026-10-18T15:37:04.3582411-10:00",
+                      "sha256":  "C7851AECEA5D93C9B5FD70C3331EB59853F0A5F8239B64E7A49AC6F816911419"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-22T21-22-39-578Z.jsonl",
+                      "size":  2154,
+                      "created":  "2026-09-22T11:22:42.5119873-10:00",
+                      "modified":  "2026-09-22T11:22:43.7440191-10:00",
+                      "sha256":  "B10E8786FEB5DA957B42A43C666CA6F8FA8EB7814E8B80BF385C4C5771D3DB4D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-22T21-22-59-718Z.jsonl",
+                      "size":  2154,
+                      "created":  "2026-09-22T11:23:01.3720909-10:00",
+                      "modified":  "2026-09-22T11:23:02.1908790-10:00",
+                      "sha256":  "1BDB9D8D12C4134F1A882F3637E18BF2053D13E5DB704AF9BC676EF9A5438D69"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-22T21-24-50-079Z.jsonl",
+                      "size":  2154,
+                      "created":  "2026-09-22T11:24:51.8589154-10:00",
+                      "modified":  "2026-09-22T11:24:52.9658234-10:00",
+                      "sha256":  "0AAFC5A065347D0A41E27706001D9473249FCD52A66F9B2D2EA5321D0EE3A860"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-22T21-25-20-325Z.jsonl",
+                      "size":  2155,
+                      "created":  "2026-09-22T11:25:22.4863918-10:00",
+                      "modified":  "2026-09-22T11:25:26.8183158-10:00",
+                      "sha256":  "86862C23BB07289C7C1623B7CE35F300F3661612BD52080D1BA94631294FFCE7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-23T00-47-31-204Z.jsonl",
+                      "size":  2154,
+                      "created":  "2026-09-22T14:47:32.9545543-10:00",
+                      "modified":  "2026-09-22T14:47:34.3081189-10:00",
+                      "sha256":  "13601C0A25BCC157EE60220C075EFD684BA588B31B0D9FAE52498380F6267AF3"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-09-23T00-47-41-477Z.jsonl",
+                      "size":  2155,
+                      "created":  "2026-09-22T14:47:43.1391187-10:00",
+                      "modified":  "2026-09-22T14:47:44.3643696-10:00",
+                      "sha256":  "CDBEAEF5B8161530C5AFC597B09C40DD8602A99D398F58CFA90BE5D3895ED1AB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-10-05T00-13-42-819Z.jsonl",
+                      "size":  2433,
+                      "created":  "2026-10-04T14:13:43.8329963-10:00",
+                      "modified":  "2026-10-04T14:13:47.0637702-10:00",
+                      "sha256":  "9525995737526F7E18606D58AEA15BA95A2AC06B5D199C3D5FF8CFC2B29BB1FE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Gmail\\2026-10-19T01-36-32-331Z.jsonl",
+                      "size":  2433,
+                      "created":  "2026-10-18T15:36:33.3357368-10:00",
+                      "modified":  "2026-10-18T15:37:04.3582411-10:00",
+                      "sha256":  "395B7C40C5EF313CC1C3A5CC69FFC516583C3B2F0CACBA2F5A2B65E164C898E8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-22T21-22-39-578Z.jsonl",
+                      "size":  2818,
+                      "created":  "2026-09-22T11:22:42.5363663-10:00",
+                      "modified":  "2026-09-22T11:22:43.7440191-10:00",
+                      "sha256":  "2858F043DF0DFF203944F0C904FC8EC43FA13703AD1DA2B850C77BF5FCF9BF20"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-22T21-22-59-718Z.jsonl",
+                      "size":  2818,
+                      "created":  "2026-09-22T11:23:01.3720909-10:00",
+                      "modified":  "2026-09-22T11:23:02.1908790-10:00",
+                      "sha256":  "E1A994F8B9A79E76164A5A5EB25D72C53E49668B2172A99C17AEA53C7456C5EB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-22T21-24-50-079Z.jsonl",
+                      "size":  2818,
+                      "created":  "2026-09-22T11:24:51.8713244-10:00",
+                      "modified":  "2026-09-22T11:24:52.9658234-10:00",
+                      "sha256":  "691289164943AAC8C983B901E51D5BA97C239D2A0FC7B2F9A2EE9847CD8B52BA"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-22T21-25-20-325Z.jsonl",
+                      "size":  2819,
+                      "created":  "2026-09-22T11:25:22.5125832-10:00",
+                      "modified":  "2026-09-22T11:25:26.8183158-10:00",
+                      "sha256":  "CFDAE44F5682960667CC5E0086625568CF766AF9E8400794491F8089C82517EB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-23T00-47-31-204Z.jsonl",
+                      "size":  2818,
+                      "created":  "2026-09-22T14:47:32.9622634-10:00",
+                      "modified":  "2026-09-22T14:47:34.3081189-10:00",
+                      "sha256":  "F66985751207C113F9CC900D4587C88E41DDD5360CF8B0EE52176928F6F3E6DE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-09-23T00-47-41-477Z.jsonl",
+                      "size":  2819,
+                      "created":  "2026-09-22T14:47:43.1432614-10:00",
+                      "modified":  "2026-09-22T14:47:44.3653702-10:00",
+                      "sha256":  "D013848325AF55CD425F18920539CE4571FAB577C33573B2E7C7B7B939CC48C7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-10-05T00-13-42-819Z.jsonl",
+                      "size":  2433,
+                      "created":  "2026-10-04T14:13:43.8329963-10:00",
+                      "modified":  "2026-10-04T14:13:47.0637702-10:00",
+                      "sha256":  "97D5BCEE93A6016C7B627B8014D556E009FC02CB46B286606C2584FA96F6BE36"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-claude-ai-Google-Calendar\\2026-10-19T01-36-32-331Z.jsonl",
+                      "size":  2433,
+                      "created":  "2026-10-18T15:36:33.3413184-10:00",
+                      "modified":  "2026-10-18T15:37:04.3582411-10:00",
+                      "sha256":  "6EF8E0772232FE741C331FE3DD5FD7E1551DE57F47DCF499011F5613470CB8A7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-Claude-Browser\\2026-09-22T21-01-44-815Z.jsonl",
+                      "size":  7545,
+                      "created":  "2026-09-22T11:17:53.0608211-10:00",
+                      "modified":  "2026-09-22T11:19:11.2581148-10:00",
+                      "sha256":  "62D80A7E56725FE9A9FF5460F20800B20A8A6DF2D54D557C9884D8FE03CEBEE4"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-Claude-Browser\\2026-09-28T08-32-00-787Z.jsonl",
+                      "size":  5539,
+                      "created":  "2026-09-27T23:33:56.4590158-10:00",
+                      "modified":  "2026-09-28T08:39:37.2333730-10:00",
+                      "sha256":  "30B75A0147968C3E0098553D1F5DF79E5D417F49D74D8CDC290AA29E6A972477"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-22T21-22-56-854Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:22:58.5600793-10:00",
+                      "modified":  "2026-09-22T11:22:58.9054489-10:00",
+                      "sha256":  "FF26836D7E6CB7F82ADFD93B2795B5EF92CA8B8537B498697CAFD7711798C852"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-22T21-22-59-718Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:23:01.3720909-10:00",
+                      "modified":  "2026-09-22T11:23:01.9392439-10:00",
+                      "sha256":  "3A72C64708B1AFFD81C2667A367EE83FE75618ADD0593571E37FC61AE7349E07"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-22T21-24-50-079Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:24:51.8841981-10:00",
+                      "modified":  "2026-09-22T11:24:52.6854049-10:00",
+                      "sha256":  "E93D9BDC56534A1CC17B7EAF2E8552669E9D8ED8AA7E2CBAC0895FFAD351A53A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-22T21-25-20-325Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:25:22.5125832-10:00",
+                      "modified":  "2026-09-22T11:25:26.2806608-10:00",
+                      "sha256":  "1212147A47BA73C2413A750FC4C8E2C7EAB9D4DC4156936F562BA42614739A88"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-22T21-25-54-879Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:25:58.7990496-10:00",
+                      "modified":  "2026-09-22T11:26:01.8094582-10:00",
+                      "sha256":  "C7A12B8358A5070B4EDDEB762E834CFFC331D70CDB85F9E1A44F953D33552A19"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-23T00-47-31-204Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-09-22T14:47:32.9707881-10:00",
+                      "modified":  "2026-09-22T14:47:34.3081189-10:00",
+                      "sha256":  "ED3156A0B190D494913D2E728AA123BDB50EB19829948432BD3B86A231C531D2"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-23T00-47-41-477Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-09-22T14:47:43.1459340-10:00",
+                      "modified":  "2026-09-22T14:47:44.3653702-10:00",
+                      "sha256":  "65D36C25239A9059EC721E0C54DFCF9A20BCF0143FC47921E86AFB800FFD0391"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-23T01-37-34-128Z.jsonl",
+                      "size":  1896,
+                      "created":  "2026-09-22T15:37:35.8841619-10:00",
+                      "modified":  "2026-09-22T15:51:26.4710551-10:00",
+                      "sha256":  "E6076E422D24F3D676D2876311E95FDAC400661016B1B6D6E619938C0EDCF4DA"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-23T07-39-21-513Z.jsonl",
+                      "size":  1709,
+                      "created":  "2026-09-22T21:39:22.5225589-10:00",
+                      "modified":  "2026-09-23T09:29:05.5629108-10:00",
+                      "sha256":  "EC0DDCADCD0D177A507335577B33522CCDBD0AA55E1A7A4009648F01482D775E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-25T01-51-30-058Z.jsonl",
+                      "size":  1897,
+                      "created":  "2026-09-24T15:51:31.0710197-10:00",
+                      "modified":  "2026-09-24T17:01:12.4095558-10:00",
+                      "sha256":  "A3870E4F888BBBE6342B88A70F2C95B5E07A8C6CC9E043355E324E0DDDDB3B7A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-27T05-49-03-557Z.jsonl",
+                      "size":  1898,
+                      "created":  "2026-09-26T19:49:04.6095321-10:00",
+                      "modified":  "2026-09-27T20:10:41.1832810-10:00",
+                      "sha256":  "19EEFADEADB7858A1F46719022D076E52A69250FD7938A703D4D876C258E530A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-27T06-20-58-998Z.jsonl",
+                      "size":  1898,
+                      "created":  "2026-09-26T20:21:00.1355072-10:00",
+                      "modified":  "2026-09-27T20:10:41.1709382-10:00",
+                      "sha256":  "0A658F2550192049DE7EB8184FE339C4189E5713CEE9D7FC2D0B781B4CF2ECAE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-27T06-21-29-189Z.jsonl",
+                      "size":  1894,
+                      "created":  "2026-09-26T20:21:31.0062836-10:00",
+                      "modified":  "2026-09-26T20:21:33.2426952-10:00",
+                      "sha256":  "1403CA4BFE8A4D2D759612991FAC5B9B10DC25CE8A3D0A0A0883180B136A0FB9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-28T08-27-30-131Z.jsonl",
+                      "size":  2236,
+                      "created":  "2026-09-27T22:27:31.1444147-10:00",
+                      "modified":  "2026-09-28T09:14:34.8018552-10:00",
+                      "sha256":  "7AD518CC24AF9612868721180D1CF1C270BED2CBF4E409F903D30313077FCD5A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-28T08-27-32-687Z.jsonl",
+                      "size":  2236,
+                      "created":  "2026-09-27T22:27:34.0030188-10:00",
+                      "modified":  "2026-09-28T09:14:34.9063031-10:00",
+                      "sha256":  "D00E4DBD21832D1983B14D523A123017D5A7F8B95161FAA1E8C9C59999A206E8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-09-28T08-32-00-787Z.jsonl",
+                      "size":  2236,
+                      "created":  "2026-09-27T22:32:01.7906623-10:00",
+                      "modified":  "2026-09-28T09:14:34.8211011-10:00",
+                      "sha256":  "4DDE795A6F494E986673DE6F5566D7F33FBA990B2758F886718388C423974D67"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  9469,
+                      "created":  "2026-10-02T21:17:11.5131567-10:00",
+                      "modified":  "2026-10-05T09:04:39.5981200-10:00",
+                      "sha256":  "B7C75E13325CAFF8DCCF06D9B56D4B83CED96E60FBDA11D00A6FAF0E3EC13FD9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-03T22-37-58-750Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-10-03T12:38:00.1374159-10:00",
+                      "modified":  "2026-10-03T12:38:02.8234277-10:00",
+                      "sha256":  "FAA599F30F9E36C69A1A1D458D68CB0C78928B4BBB00A3FD979501D882E8D211"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-03T22-41-04-005Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-10-03T12:41:05.4084676-10:00",
+                      "modified":  "2026-10-03T12:41:08.2883213-10:00",
+                      "sha256":  "6E3D9F0C0B3C4521BBD729BD7695139F745F05F019B3C6927BCEF3E8415D5DFC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  2916,
+                      "created":  "2026-10-04T13:57:35.3137553-10:00",
+                      "modified":  "2026-10-05T09:04:39.0736754-10:00",
+                      "sha256":  "46A6F127ACD5C8A3C07F0A0B3C48077076DFB27D2D4741FD461139186B645A79"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-05T00-13-42-819Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-10-04T14:13:43.8427980-10:00",
+                      "modified":  "2026-10-04T14:13:47.0637702-10:00",
+                      "sha256":  "B1BF8CFD4D2B0CE7C41B3C4B47A37DA8FFDDA734303BFA88696F9E4AEB7AE3C1"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-06T10-16-16-639Z.jsonl",
+                      "size":  2126,
+                      "created":  "2026-10-06T00:16:17.6980901-10:00",
+                      "modified":  "2026-10-06T12:58:17.1261892-10:00",
+                      "sha256":  "8D209EE16518DE0B4F5CEBBFCFDF249052213B2B2D6C35D55DDA835C2468C335"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-15T02-35-41-742Z.jsonl",
+                      "size":  1963,
+                      "created":  "2026-10-14T16:35:42.8154569-10:00",
+                      "modified":  "2026-10-14T16:38:17.1097162-10:00",
+                      "sha256":  "3B1F7B1836C644315369FA67BD81F693AE2486884E7452BD947380F50BEFBF42"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness\\2026-10-19T01-36-32-331Z.jsonl",
+                      "size":  1654,
+                      "created":  "2026-10-18T15:36:34.3647989-10:00",
+                      "modified":  "2026-10-18T15:37:04.3582411-10:00",
+                      "sha256":  "65A7DDEE8757D773730CB01A1927AA621B63D6E1131E9525DA69159393EA3536"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-dev\\2026-09-22T21-24-50-079Z.jsonl",
+                      "size":  968,
+                      "created":  "2026-09-22T11:24:51.8984951-10:00",
+                      "modified":  "2026-09-22T11:24:52.6849084-10:00",
+                      "sha256":  "2CA87F80C09F6F27B82A70B222C728F1093CC6BD5C1FBB1B300AE5E819443E5A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-dev\\2026-09-22T21-25-20-325Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-09-22T11:25:22.5640183-10:00",
+                      "modified":  "2026-09-22T11:25:26.8183158-10:00",
+                      "sha256":  "C4AFB3D9CC8DF8ED5775D69FB59D5ED21B3732C10AA7DE88E6BFBD297525BCDB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-dev\\2026-09-22T21-25-54-879Z.jsonl",
+                      "size":  3849,
+                      "created":  "2026-09-22T11:25:58.7990496-10:00",
+                      "modified":  "2026-09-22T11:26:25.1403632-10:00",
+                      "sha256":  "06CD00471F69F0C0984B978D0452ED21E577ACDD14C9635AA9A7244D1EC7467C"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-dev\\2026-09-23T00-47-31-204Z.jsonl",
+                      "size":  1665,
+                      "created":  "2026-09-22T14:47:32.9890641-10:00",
+                      "modified":  "2026-09-22T14:47:34.3081189-10:00",
+                      "sha256":  "41D9FC031261E89205B64303B484323CB33CF519CF3076B1DF7CE0A2A0A9E16E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-09-27T06-20-58-998Z.jsonl",
+                      "size":  1704,
+                      "created":  "2026-09-26T20:21:00.1727634-10:00",
+                      "modified":  "2026-09-27T10:10:05.1062870-10:00",
+                      "sha256":  "AB18E888121C4DBAC2848EB23C47D3006B105FC20B4822C3406407AA4B267044"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-09-27T06-21-29-189Z.jsonl",
+                      "size":  2119,
+                      "created":  "2026-09-26T20:21:31.0072873-10:00",
+                      "modified":  "2026-09-26T20:21:33.2416923-10:00",
+                      "sha256":  "3CAC632603BE3BEC66CB6A6F39AAE128A0EBEE201296BD23A74D055CB91B51FF"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-09-28T08-27-30-131Z.jsonl",
+                      "size":  1704,
+                      "created":  "2026-09-27T22:27:31.8279617-10:00",
+                      "modified":  "2026-09-28T08:58:06.5378290-10:00",
+                      "sha256":  "9FBB9548B673B4D52BFAE4293C891309871B73FEADB7BB51F8EDA1AF5EB04D0B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-09-28T08-27-32-687Z.jsonl",
+                      "size":  1704,
+                      "created":  "2026-09-27T22:27:34.0030188-10:00",
+                      "modified":  "2026-09-28T08:58:06.6359258-10:00",
+                      "sha256":  "80C35034F942DDD807E5FB7678CEE9365FB8BB2D0A376B07875EA38133695D43"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-09-28T08-32-00-787Z.jsonl",
+                      "size":  1704,
+                      "created":  "2026-09-27T22:32:01.8176763-10:00",
+                      "modified":  "2026-09-28T08:58:06.5449309-10:00",
+                      "sha256":  "17A83B28914A3F9DC397FEE2DABE8997F19F5914A08831104D85F9150F36CE56"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  1705,
+                      "created":  "2026-10-02T21:17:11.5131567-10:00",
+                      "modified":  "2026-10-04T11:01:29.8341004-10:00",
+                      "sha256":  "8A0984390EB722A8776B6C7BA4968772E5FC6DCC666DEC4CF168ADDC90045A5F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-03T22-38-03-344Z.jsonl",
+                      "size":  1890,
+                      "created":  "2026-10-03T12:38:04.5329013-10:00",
+                      "modified":  "2026-10-03T12:38:06.3841167-10:00",
+                      "sha256":  "5A2B23A9848B32928C48B9C9AAC68FB6563D51C6FA8149768ECABEE7D1E71E0B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-03T22-41-04-005Z.jsonl",
+                      "size":  1660,
+                      "created":  "2026-10-03T12:41:05.4305155-10:00",
+                      "modified":  "2026-10-03T12:41:08.2883213-10:00",
+                      "sha256":  "36D4D0F2B742F3B455C3C3F47F3E3A64439684ACE528FB2E238A9BBB2A7FCD63"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  2121,
+                      "created":  "2026-10-04T13:57:35.3532907-10:00",
+                      "modified":  "2026-10-05T09:04:39.0736754-10:00",
+                      "sha256":  "F962B3D5DD1EA452BF494C877CBA6BC5D86FFEF473B97A1EBF5FD61754666C0A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-05T00-13-42-819Z.jsonl",
+                      "size":  1890,
+                      "created":  "2026-10-04T14:13:43.8985776-10:00",
+                      "modified":  "2026-10-04T14:13:47.0637702-10:00",
+                      "sha256":  "96F99180341A8CB68849E817D82461904B4BE3B76A7A195CBB020BB502B2F4F9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-06T10-16-16-639Z.jsonl",
+                      "size":  2121,
+                      "created":  "2026-10-06T00:16:17.6980901-10:00",
+                      "modified":  "2026-10-06T12:58:17.1261892-10:00",
+                      "sha256":  "A1E10E54D6AAB2D9421FA67063BAEAB45BF85C5DBCC3423A9A95BE246DAD049E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-15T02-35-41-742Z.jsonl",
+                      "size":  1959,
+                      "created":  "2026-10-14T16:35:42.8130644-10:00",
+                      "modified":  "2026-10-14T16:38:17.1097162-10:00",
+                      "sha256":  "3C3F30A6A3AF19ED2E9C7A77BDF6CC481B4A4ACC2E99B09B7F618A62B2FA0593"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-harness-oc\\2026-10-19T01-36-32-331Z.jsonl",
+                      "size":  1370,
+                      "created":  "2026-10-18T15:36:34.4371507-10:00",
+                      "modified":  "2026-10-18T15:37:03.4780264-10:00",
+                      "sha256":  "CB4068AF04A254324BE902D0DAEC8FDBCB87033D81B0C1DC89DD2B40BB45D4D6"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-22T21-01-44-815Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-22T11:01:45.8206746-10:00",
+                      "modified":  "2026-09-22T11:01:45.8206746-10:00",
+                      "sha256":  "C360A0596889DF162E9D1150C0D42F6985C362C140C3B347EF5AFD7400F44103"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-23T07-39-21-513Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-22T21:39:24.8815533-10:00",
+                      "modified":  "2026-09-22T21:39:24.8825708-10:00",
+                      "sha256":  "61DCCF40CCAD124DF7C373C1E2336789DA62966A173A03C23AA54F5C2988ECA9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-25T01-51-30-058Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-24T15:51:31.9020709-10:00",
+                      "modified":  "2026-09-24T15:51:31.9033107-10:00",
+                      "sha256":  "9AE5C5E470FD295598EA7ACA53F9986027048A5F873E973E2BA43E06F744949D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-27T05-49-03-557Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-26T19:49:05.5261474-10:00",
+                      "modified":  "2026-09-26T19:49:05.5261474-10:00",
+                      "sha256":  "E8292C13C04DC6D4A606F53AD0DF4008E629049B867F0EE9B723EF35A7AAA1BF"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-27T06-20-58-998Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-26T20:21:00.8334386-10:00",
+                      "modified":  "2026-09-26T20:21:00.8334386-10:00",
+                      "sha256":  "41D82CABEB2C68AB43647ADF2E5AD86E521013A86703A23FEA918040787BA0B9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-28T08-27-30-131Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-27T22:27:32.6196332-10:00",
+                      "modified":  "2026-09-27T22:27:32.6196332-10:00",
+                      "sha256":  "A01FA7C3CB8548B1E795A6825FF68A688CF281E9FEE123ABB3C17D01083212CD"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-28T08-27-32-687Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-27T22:27:34.9774753-10:00",
+                      "modified":  "2026-09-27T22:27:34.9774753-10:00",
+                      "sha256":  "D30A7C0AA2FBF47F9510F6249C7E881E5C7E23723FB9ECF53D935DBBF8C47923"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-09-28T08-32-00-787Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-09-27T22:32:03.1729018-10:00",
+                      "modified":  "2026-09-27T22:32:03.1729018-10:00",
+                      "sha256":  "6C6FF92FCDFF06657B92D2D132F43EC3520A82367BD17E5CB4A049FC9A5A5191"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-10-02T21:17:12.5926556-10:00",
+                      "modified":  "2026-10-02T21:17:12.5946702-10:00",
+                      "sha256":  "C2F8EA42BCAE469107E8D89CF20F4F11E8BB1673E124A06366FCBA0499181D0A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-10-04T13:57:36.6739124-10:00",
+                      "modified":  "2026-10-04T13:57:36.6739124-10:00",
+                      "sha256":  "984174093DEFF22C3A659B1391E69B3B7D24058621BB3F6ADFDB20B7D95E4975"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-scheduled-tasks\\2026-10-06T10-16-16-639Z.jsonl",
+                      "size":  230,
+                      "created":  "2026-10-06T00:16:18.5582164-10:00",
+                      "modified":  "2026-10-06T00:16:18.5582164-10:00",
+                      "sha256":  "9B6BA9A6689E30EC927866B3379F0AADADCB980F8FF048E619F88A19CD24DEAE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-terminal\\2026-10-03T07-17-09-724Z.jsonl",
+                      "size":  224,
+                      "created":  "2026-10-02T21:17:12.6143500-10:00",
+                      "modified":  "2026-10-02T21:17:12.6143500-10:00",
+                      "sha256":  "1BFFEB610AE289B98E7DB2342538D357A88F703582272DC1FBC4678A2DE95493"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-terminal\\2026-10-04T23-57-33-628Z.jsonl",
+                      "size":  224,
+                      "created":  "2026-10-04T13:57:36.6739124-10:00",
+                      "modified":  "2026-10-04T13:57:36.6739124-10:00",
+                      "sha256":  "EDBE86E9717FB2999FFD92B7D02C60249010963224F6694D5E68EE5667288E0A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness\\mcp-logs-terminal\\2026-10-06T10-16-16-639Z.jsonl",
+                      "size":  224,
+                      "created":  "2026-10-06T00:16:18.5599914-10:00",
+                      "modified":  "2026-10-06T00:16:18.5609113-10:00",
+                      "sha256":  "E5770F0CA205DADF296F590571B462D0EBC52152128AA9083048F2CADBDB8540"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-2c3868e7-6451-42f1-a312-a8e0ed49e4b8\\mcp-logs-claude-ai-Claude-Docs\\2026-09-25T17-12-00-908Z.jsonl",
+                      "size":  3704,
+                      "created":  "2026-09-25T07:12:04.3679908-10:00",
+                      "modified":  "2026-09-25T07:12:06.1824994-10:00",
+                      "sha256":  "3E94360558504A4BA559C0AEF56BC99D190C5756706E129359CA0625A4EE8642"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-2c3868e7-6451-42f1-a312-a8e0ed49e4b8\\mcp-logs-claude-ai-Claude-Docs\\2026-09-25T17-12-14-172Z.jsonl",
+                      "size":  2404,
+                      "created":  "2026-09-25T07:12:19.0198120-10:00",
+                      "modified":  "2026-09-25T07:12:20.4198647-10:00",
+                      "sha256":  "939553FFB26C0391144EA55BEDBA7FF40EC7221A94A5201F726268875E30ACCD"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-2c3868e7-6451-42f1-a312-a8e0ed49e4b8\\mcp-logs-harness\\2026-09-25T17-12-00-908Z.jsonl",
+                      "size":  2772,
+                      "created":  "2026-09-25T07:12:02.7525189-10:00",
+                      "modified":  "2026-09-25T07:12:05.6587173-10:00",
+                      "sha256":  "63B97DFC1248673A4DE8CDF66CAF309502775A385677C89F4B8B4BB2F0238C92"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-2c3868e7-6451-42f1-a312-a8e0ed49e4b8\\mcp-logs-harness\\2026-09-25T17-12-14-172Z.jsonl",
+                      "size":  2772,
+                      "created":  "2026-09-25T07:12:18.5860857-10:00",
+                      "modified":  "2026-09-25T07:12:20.4286670-10:00",
+                      "sha256":  "BF8B2C6EB9FF1A5498D8F404EC089D2B91193FE2B70E2E593ABE79B969EBF5EF"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-claude-ai-Claude-Docs\\2026-10-10T21-55-33-521Z.jsonl",
+                      "size":  3128,
+                      "created":  "2026-10-10T11:55:35.7827446-10:00",
+                      "modified":  "2026-10-10T11:57:21.5074403-10:00",
+                      "sha256":  "D4F56864E242EC270ED0A0DADC49815293AF1E39ECF97FCABC80EF3A87ACDF62"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-claude-ai-Claude-Docs\\2026-10-10T22-36-16-298Z.jsonl",
+                      "size":  3127,
+                      "created":  "2026-10-10T12:36:17.8452109-10:00",
+                      "modified":  "2026-10-10T12:37:34.8234310-10:00",
+                      "sha256":  "B0F66836A6EEBB2D084150EEEF8F665492E993A00373DF1A6C671CE04CBF2355"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-harness\\2026-10-10T21-55-33-521Z.jsonl",
+                      "size":  2663,
+                      "created":  "2026-10-10T11:55:34.5288364-10:00",
+                      "modified":  "2026-10-10T11:57:21.5074403-10:00",
+                      "sha256":  "2E5A3F584242906B8AD6D516D2492E8026348E783126B90EC60BF05BB7DFE30F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-harness\\2026-10-10T22-36-16-298Z.jsonl",
+                      "size":  2662,
+                      "created":  "2026-10-10T12:36:17.3026226-10:00",
+                      "modified":  "2026-10-10T12:37:34.8234310-10:00",
+                      "sha256":  "6D16E8AEF0487116F7F5E8603CF6A1583F08C069CE58F997792EF904ABADD554"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-harness-oc\\2026-10-10T21-55-33-521Z.jsonl",
+                      "size":  2889,
+                      "created":  "2026-10-10T11:55:34.5528962-10:00",
+                      "modified":  "2026-10-10T11:57:21.5074403-10:00",
+                      "sha256":  "C9F630AA696543F85AAAF19AA8794730EA5BAB1401187D0EDF5FF9134456F314"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness--freebuff-worktrees-381d470c-21c3-4bce-af87-917e9ebc629d\\mcp-logs-harness-oc\\2026-10-10T22-36-16-298Z.jsonl",
+                      "size":  2888,
+                      "created":  "2026-10-10T12:36:17.3831229-10:00",
+                      "modified":  "2026-10-10T12:37:34.8234310-10:00",
+                      "sha256":  "894597D465A94797DF5B7EFC509A8E68D82FAD6891163F5EB4FFEA5762B81EDE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-26-48-899Z.jsonl",
+                      "size":  2021,
+                      "created":  "2026-09-22T11:26:51.8620415-10:00",
+                      "modified":  "2026-09-22T11:27:08.6647265-10:00",
+                      "sha256":  "621B93572069F1234956BBECCFA4FBCB7D1D8A3AAED4C1C8FCCF15D128E5BAAB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-27-54-453Z.jsonl",
+                      "size":  2020,
+                      "created":  "2026-09-22T11:27:58.5450040-10:00",
+                      "modified":  "2026-09-22T11:28:06.9164381-10:00",
+                      "sha256":  "3FC51741F052EA6DB354B7C604ABC02EB31008C8B261CA4AA28B2AB6C441E30B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-28-23-392Z.jsonl",
+                      "size":  2021,
+                      "created":  "2026-09-22T11:28:27.8179971-10:00",
+                      "modified":  "2026-09-22T11:28:46.2166500-10:00",
+                      "sha256":  "EBF0315FEB0BD18E436328DB3BB89CA2E50850D24E3280B48297C61F036E65AC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-29-40-506Z.jsonl",
+                      "size":  2021,
+                      "created":  "2026-09-22T11:29:45.1136662-10:00",
+                      "modified":  "2026-09-22T11:30:18.6633993-10:00",
+                      "sha256":  "C78768693E540CFB9CDA1CE8D312B287562FC1801B76A820CDF8234F7BC4781F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-30-00-862Z.jsonl",
+                      "size":  2021,
+                      "created":  "2026-09-22T11:30:03.9319026-10:00",
+                      "modified":  "2026-09-22T11:30:14.7600647-10:00",
+                      "sha256":  "5D53BCF1E0E27FD74918D7F5DEB1153B5B836D3CC536841C8DD2458103EE7068"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-31-05-005Z.jsonl",
+                      "size":  2021,
+                      "created":  "2026-09-22T11:31:07.4205209-10:00",
+                      "modified":  "2026-09-22T11:32:12.5186372-10:00",
+                      "sha256":  "07A47239F7E0BEA9D1AE3D5BD55311B0BA9B8268FC19D9F2A30B5FE7B8A9EC3E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-claude-ai-Claude-Docs\\2026-09-22T21-33-12-444Z.jsonl",
+                      "size":  2022,
+                      "created":  "2026-09-22T11:33:17.0797012-10:00",
+                      "modified":  "2026-09-22T11:36:35.6577291-10:00",
+                      "sha256":  "A9A7A924EB128345C96DB3F039BFEBA981A44AD687D8F436464A551BF7A9E7BC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-26-48-899Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:26:50.7976321-10:00",
+                      "modified":  "2026-09-22T11:27:08.6647265-10:00",
+                      "sha256":  "542E6D9849FDDA620CCE46DF9788C8F221D896DEA1929B355D64CF91DE5D0BCA"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-27-54-453Z.jsonl",
+                      "size":  1990,
+                      "created":  "2026-09-22T11:27:56.8324167-10:00",
+                      "modified":  "2026-09-22T11:28:06.9164381-10:00",
+                      "sha256":  "8AE41810F6A60877B14090BA7BE55D83B838BF880DB7D70B09A3299EA7884B7E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-28-23-392Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:28:25.9880982-10:00",
+                      "modified":  "2026-09-22T11:28:46.2166500-10:00",
+                      "sha256":  "F765F65C777DE64B025D87E93F9F4F0302C5AE341B43CA2C294EB5D26A547E84"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-29-40-506Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:29:43.3605523-10:00",
+                      "modified":  "2026-09-22T11:30:18.6633993-10:00",
+                      "sha256":  "5094B73B8A51B11E33F5263FAF9359B59EAB9EFD876A42783C8CABB7B3D200E7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-30-00-862Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:30:02.7623396-10:00",
+                      "modified":  "2026-09-22T11:30:14.7600647-10:00",
+                      "sha256":  "679686D30DC00105C5B2E2D45164932B4C027B59B0DBF2F88EAF2231211E51D7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-31-05-005Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:31:06.5229443-10:00",
+                      "modified":  "2026-09-22T11:32:12.5176351-10:00",
+                      "sha256":  "BC4D97756FE256B9B31AA36B0C39E663F322042C751FBF2219972760C0BE4E85"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness\\2026-09-22T21-33-12-444Z.jsonl",
+                      "size":  1992,
+                      "created":  "2026-09-22T11:33:14.8790739-10:00",
+                      "modified":  "2026-09-22T11:36:35.6577291-10:00",
+                      "sha256":  "129FFCD891EB057A1566075D688DAAD112A3E8F966AC3952DFFB92013573AB23"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-26-48-899Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:26:50.7976321-10:00",
+                      "modified":  "2026-09-22T11:27:08.6635651-10:00",
+                      "sha256":  "6C4F23F234D6181549E68F751B2E1AFA77033BA502ADA0E6B5BBF21035EAA2F4"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-27-54-453Z.jsonl",
+                      "size":  1990,
+                      "created":  "2026-09-22T11:27:56.8324167-10:00",
+                      "modified":  "2026-09-22T11:28:06.9164381-10:00",
+                      "sha256":  "24588C4306CA17CA3E5AF2DB2A5B0A95522D7E7A6DBE0A23044A29B83CC2CD57"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-28-23-392Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:28:26.0661630-10:00",
+                      "modified":  "2026-09-22T11:28:46.2166500-10:00",
+                      "sha256":  "AC5026C1DF2D1CB3894201FA9A1FC62C1751C18F881BE94CCEE61E568DD94415"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-29-40-506Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:29:43.4656057-10:00",
+                      "modified":  "2026-09-22T11:30:18.6633993-10:00",
+                      "sha256":  "8DFC6EFE0E19CA7005B535ADA889DFB89395C2E7E204B33B3C84EF59ACC97ACB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-30-00-862Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:30:02.7623396-10:00",
+                      "modified":  "2026-09-22T11:30:14.7610744-10:00",
+                      "sha256":  "69A9C621238E1A0B1E4457D0B3D9D45EF8F996EFE1A57525B93FFE75A1CACD82"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-31-05-005Z.jsonl",
+                      "size":  1991,
+                      "created":  "2026-09-22T11:31:06.5417427-10:00",
+                      "modified":  "2026-09-22T11:32:12.5176351-10:00",
+                      "sha256":  "9E3A646934B1B51F3FA712562267611E1A7C6CEBD4DAC78005BA61D6C2EB9538"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-claude-lane\\mcp-logs-harness-dev\\2026-09-22T21-33-12-444Z.jsonl",
+                      "size":  1992,
+                      "created":  "2026-09-22T11:33:14.8790739-10:00",
+                      "modified":  "2026-09-22T11:36:35.6577291-10:00",
+                      "sha256":  "5BD5BB4133CA61DA14A5B32546FCA5F292EBFDE595F49107018205F8126E61DC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-41-07-209Z.jsonl",
+                      "size":  2637,
+                      "created":  "2026-10-04T10:41:08.8075186-10:00",
+                      "modified":  "2026-10-04T10:41:28.7316712-10:00",
+                      "sha256":  "4EBAB48D2C0777222ABDD904542538ED6B8E92FB397E9C01FE747A5CAF6DA9D7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-41-40-033Z.jsonl",
+                      "size":  2637,
+                      "created":  "2026-10-04T10:41:42.3669684-10:00",
+                      "modified":  "2026-10-04T10:42:59.0870308-10:00",
+                      "sha256":  "76143779124583D0320EB671970EB322F82AA828CD4EA598BD910F8C61E036CA"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-harness\\2026-10-04T20-41-07-209Z.jsonl",
+                      "size":  2222,
+                      "created":  "2026-10-04T10:41:08.2180308-10:00",
+                      "modified":  "2026-10-04T10:41:28.7311334-10:00",
+                      "sha256":  "DCC12CB4BC9A9AE3CEBF2D7D8237B1F43A926E4AFD5ADB8E0008FF7260A15E67"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-harness\\2026-10-04T20-41-40-033Z.jsonl",
+                      "size":  2222,
+                      "created":  "2026-10-04T10:41:41.2188150-10:00",
+                      "modified":  "2026-10-04T10:42:59.0870308-10:00",
+                      "sha256":  "966F21F76C125DE720D96DF32B010D91A192CC07E25EDC9A28E2D2D6BB67ABEC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-harness-oc\\2026-10-04T20-41-07-209Z.jsonl",
+                      "size":  2208,
+                      "created":  "2026-10-04T10:41:08.2444113-10:00",
+                      "modified":  "2026-10-04T10:41:28.7311334-10:00",
+                      "sha256":  "7AB39C1527FE7384A74E5091762CFF050171382B88CB10DA87D82ABBF3CC8C72"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-Harness-gui-driver\\mcp-logs-harness-oc\\2026-10-04T20-41-40-033Z.jsonl",
+                      "size":  2208,
+                      "created":  "2026-10-04T10:41:41.3960304-10:00",
+                      "modified":  "2026-10-04T10:42:59.0870308-10:00",
+                      "sha256":  "2F8FB05AEE9CD53172D1F793DEA2B2C0A3EC6E8C210B7EB142EB65D6697E9AF5"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-OC\\mcp-logs-ccd-session\\2026-09-28T17-53-21-182Z.jsonl",
+                      "size":  377,
+                      "created":  "2026-09-28T08:02:03.9985594-10:00",
+                      "modified":  "2026-09-28T08:02:03.9985594-10:00",
+                      "sha256":  "FC89257E7EBFFFB8338683EBEDE7096A4293BE8A154AFE6876B4AE1013C6AAE9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-OC\\mcp-logs-ccd-session-mgmt\\2026-09-28T17-53-21-182Z.jsonl",
+                      "size":  766,
+                      "created":  "2026-09-28T07:55:46.7434038-10:00",
+                      "modified":  "2026-09-28T07:56:23.6269196-10:00",
+                      "sha256":  "0FB010603519E320CE75509BDE5E12E60960F39DA0C1809E40CD5CFEB1AFA279"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-OC\\mcp-logs-scheduled-tasks\\2026-09-28T17-53-21-182Z.jsonl",
+                      "size":  225,
+                      "created":  "2026-09-28T07:53:22.1861381-10:00",
+                      "modified":  "2026-09-28T07:53:22.1887018-10:00",
+                      "sha256":  "C0B43F3410D57F32813E2853C148D146CCAB491EFE66C8796A97A17E71455C64"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-OC\\mcp-logs-scheduled-tasks\\2026-09-29T12-29-57-466Z.jsonl",
+                      "size":  225,
+                      "created":  "2026-09-29T02:29:58.4696220-10:00",
+                      "modified":  "2026-09-29T02:29:58.4706298-10:00",
+                      "sha256":  "CDF4353C9375E7974C394930D17A32742DE113E9E7EBEAF0D5BD891659245294"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-connectors\\2026-09-27T08-42-37-901Z.jsonl",
+                      "size":  421,
+                      "created":  "2026-09-26T23:00:25.7785807-10:00",
+                      "modified":  "2026-09-26T23:00:25.7785807-10:00",
+                      "sha256":  "12BD4FD8D5EB4862EF5EE49E6C3FF3A9E78791BC96BD1D290A6A33A053B22108"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-host\\2026-10-09T14-54-38-582Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-09T04:54:48.4260278-10:00",
+                      "modified":  "2026-10-09T04:54:48.4260278-10:00",
+                      "sha256":  "38570CDC80188C85122834342A730DCFC9E12BD220F9FCEFF7D190A52D14D680"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-host\\2026-10-09T16-46-04-992Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-09T06:46:07.7084383-10:00",
+                      "modified":  "2026-10-09T06:46:07.7084383-10:00",
+                      "sha256":  "1AF0844BB3838406923D0509D8ADF39A471467551810DA8E9B213F126716F16A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-host\\2026-10-10T23-46-37-788Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-10T13:46:39.9840738-10:00",
+                      "modified":  "2026-10-10T13:46:39.9840738-10:00",
+                      "sha256":  "7D32C4D329A0F448405ED13F81D2B2F9664FA80ADA940CEF5D96BF7489A4CEA9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-host\\2026-10-11T20-04-10-390Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-11T10:04:14.5926558-10:00",
+                      "modified":  "2026-10-11T10:04:14.5926558-10:00",
+                      "sha256":  "0C5F7BBA55C7B420EA2762E2A0AF0AA3E9C4B8C0E469BCA3712EA26CEC02C0B9"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-host\\2026-10-13T20-17-02-561Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-13T10:17:08.1090016-10:00",
+                      "modified":  "2026-10-13T10:17:08.1098896-10:00",
+                      "sha256":  "479E463DD7D159B9D0A042B9BC279F6236722379D5DE38BB03BB3BD5BF963560"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-pr\\2026-09-27T08-42-37-901Z.jsonl",
+                      "size":  781,
+                      "created":  "2026-09-27T10:35:05.7075087-10:00",
+                      "modified":  "2026-09-27T10:36:50.1875904-10:00",
+                      "sha256":  "077149B21CA16CDEE9CF903735D1C2C0A790F34C80BACDA1720F2EB9A2A4433D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-pr\\2026-09-29T12-25-12-178Z.jsonl",
+                      "size":  1563,
+                      "created":  "2026-09-29T02:50:44.8483083-10:00",
+                      "modified":  "2026-09-29T05:38:18.8230548-10:00",
+                      "sha256":  "A465A695D927BEE2D0F3F191E013D1A2D2C67CE053C9796F105C42E1F365E32A"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-pr\\2026-10-22T04-58-13-725Z.jsonl",
+                      "size":  2460,
+                      "created":  "2026-10-21T19:04:44.9647840-10:00",
+                      "modified":  "2026-10-21T19:04:55.7252466-10:00",
+                      "sha256":  "8A2775995560C0FC81CA3E1D9C07863505E0682FE853F4A1C8FA60CC79613ADB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-session-mgmt\\2026-09-27T08-42-37-901Z.jsonl",
+                      "size":  5744,
+                      "created":  "2026-09-26T23:00:26.4205567-10:00",
+                      "modified":  "2026-09-26T23:33:12.1959917-10:00",
+                      "sha256":  "CB59FF6BBB7B95B373065E5453018BE2FC0892FD83D58C617401AA4345512E3E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-session-mgmt\\2026-09-29T10-03-50-114Z.jsonl",
+                      "size":  398,
+                      "created":  "2026-09-29T00:07:35.6915695-10:00",
+                      "modified":  "2026-09-29T00:07:35.6915695-10:00",
+                      "sha256":  "625247509EEF1FDB4DF44200C19A089340EAE8116973F442E617D503DB1EFC58"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-turn\\2026-10-22T00-03-54-043Z.jsonl",
+                      "size":  1549,
+                      "created":  "2026-10-21T14:04:03.5153690-10:00",
+                      "modified":  "2026-10-21T15:55:02.1249909-10:00",
+                      "sha256":  "7902E800AEF189C30D06A5B0EEDD3A7C9655258E2B8516BDAE7821724CAB926E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-ccd-turn\\2026-10-22T04-58-13-725Z.jsonl",
+                      "size":  3874,
+                      "created":  "2026-10-21T19:00:55.9535635-10:00",
+                      "modified":  "2026-10-21T19:45:24.5426969-10:00",
+                      "sha256":  "EE33BAB5E243F803341C2AA07AFDF13017E5E39B5F1BD9667ED16CA9526E8A73"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-claude-ai-Claude-Docs\\2026-10-15T02-54-31-624Z.jsonl",
+                      "size":  2566,
+                      "created":  "2026-10-14T16:54:32.8339291-10:00",
+                      "modified":  "2026-10-14T16:54:34.4243009-10:00",
+                      "sha256":  "22A0A945DD186E689CF841DBD81B27407084765C268730BCF87B197D1EC5F16F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-claude-ai-Claude-Docs\\2026-10-21T03-26-30-423Z.jsonl",
+                      "size":  2567,
+                      "created":  "2026-10-20T17:26:32.2348174-10:00",
+                      "modified":  "2026-10-20T17:28:02.0183238-10:00",
+                      "sha256":  "37D696DEFCCD324E1D9AFE60FF60B1B38288CB9CB4F188B98555855C54C12E02"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-Claude-Browser\\2026-09-27T07-51-16-476Z.jsonl",
+                      "size":  13415,
+                      "created":  "2026-09-26T21:58:45.2174948-10:00",
+                      "modified":  "2026-09-26T23:43:53.8940579-10:00",
+                      "sha256":  "B951714CE0A5F71B01476828C5818A9F5580DEAB0E373023B2012E26DC6F07F6"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T12-30-58-188Z.jsonl",
+                      "size":  1693,
+                      "created":  "2026-09-29T02:30:59.5371692-10:00",
+                      "modified":  "2026-09-29T02:31:01.0143180-10:00",
+                      "sha256":  "BACCD58A4C8AF2B22E2551C417AFFA33F23CDB200FA1E0901312B7F9CAC4C891"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T12-31-01-570Z.jsonl",
+                      "size":  1693,
+                      "created":  "2026-09-29T02:31:02.7275289-10:00",
+                      "modified":  "2026-09-29T02:31:04.1212354-10:00",
+                      "sha256":  "3E68E04F1CEB5E1A9401083774D1048964507888D6D793C63C09338774F86BC7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T12-35-22-719Z.jsonl",
+                      "size":  1803,
+                      "created":  "2026-09-29T02:35:23.8819128-10:00",
+                      "modified":  "2026-09-29T02:35:25.6692135-10:00",
+                      "sha256":  "0FDA30577D92571027EDE2758F1C04474CE93122D2A48ECC7CD833F7EDD0AC31"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T15-17-13-963Z.jsonl",
+                      "size":  984,
+                      "created":  "2026-09-29T05:17:15.1227369-10:00",
+                      "modified":  "2026-09-29T05:17:15.6942102-10:00",
+                      "sha256":  "1B67A426702507ABF978456355BDFE2BAF03DDC63FD74E9CECCDFA16208A7DF8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T15-17-38-993Z.jsonl",
+                      "size":  1803,
+                      "created":  "2026-09-29T05:17:40.1551316-10:00",
+                      "modified":  "2026-09-29T05:17:42.1153654-10:00",
+                      "sha256":  "CF50A80AD41124825844143851110593B16BE7D9469DDAFA723462F916A0A988"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-09-29T16-28-42-891Z.jsonl",
+                      "size":  3461,
+                      "created":  "2026-09-29T06:28:43.8986465-10:00",
+                      "modified":  "2026-09-29T12:30:52.3702542-10:00",
+                      "sha256":  "7E9265F943CC0ABA34AE35F12795EA35D10601D6C9267BF7705D990703E993BB"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-03T06-53-33-254Z.jsonl",
+                      "size":  3337,
+                      "created":  "2026-10-02T20:53:34.2614694-10:00",
+                      "modified":  "2026-10-02T20:53:34.2614694-10:00",
+                      "sha256":  "868458DF8EE04F972DE2C813E0EEE779D5CDA2465D6834A56D86660500628433"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-06T11-48-38-955Z.jsonl",
+                      "size":  3338,
+                      "created":  "2026-10-06T01:48:40.0186478-10:00",
+                      "modified":  "2026-10-06T01:48:41.6969800-10:00",
+                      "sha256":  "4BEE02601ED75499ADB0106B88A69EC633D0DB5B1E3C674889D24DD357F2EFE3"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-06T22-58-38-739Z.jsonl",
+                      "size":  3338,
+                      "created":  "2026-10-06T12:58:39.7420772-10:00",
+                      "modified":  "2026-10-06T12:58:41.0351546-10:00",
+                      "sha256":  "96EB3D052C40B2EA0C56317B227CA553DAACC75B02A49033A7616C1074993700"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-07T18-10-08-829Z.jsonl",
+                      "size":  3062,
+                      "created":  "2026-10-07T08:10:10.1548752-10:00",
+                      "modified":  "2026-10-07T19:21:56.6563238-10:00",
+                      "sha256":  "09C34B67B525B0B50C780CDDF6D0C9FACAAF22508D20807687C83752A85A5D0D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-09T14-54-38-582Z.jsonl",
+                      "size":  1675,
+                      "created":  "2026-10-09T04:54:39.6276192-10:00",
+                      "modified":  "2026-10-09T04:54:47.7568729-10:00",
+                      "sha256":  "E0FA045EAD4FC37B3794F89BBCEEA301EFFA3631C6955065BE4EC1BA008FF4D7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-09T16-46-04-992Z.jsonl",
+                      "size":  2573,
+                      "created":  "2026-10-09T06:46:06.0002594-10:00",
+                      "modified":  "2026-10-10T13:45:43.2401972-10:00",
+                      "sha256":  "407EDBD691AC000CC76694736CF787129B0CA1C3216C65F6BFF52EE0A5236958"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-10T23-46-37-788Z.jsonl",
+                      "size":  2571,
+                      "created":  "2026-10-10T13:46:39.0469066-10:00",
+                      "modified":  "2026-10-10T16:26:25.2922848-10:00",
+                      "sha256":  "AE074CE963F99EDD87FD75794677E346550D7F9EDF12A5FE7591908E9F71ABF7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-11T20-04-10-390Z.jsonl",
+                      "size":  2573,
+                      "created":  "2026-10-11T10:04:11.4440515-10:00",
+                      "modified":  "2026-10-13T10:15:12.5476440-10:00",
+                      "sha256":  "473CFB5839E1677B549CEC0BE564781AB915C360B03C1E5EA3AEAB62F33FD145"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-13T20-17-02-561Z.jsonl",
+                      "size":  2572,
+                      "created":  "2026-10-13T10:17:03.7500706-10:00",
+                      "modified":  "2026-10-14T00:14:45.3930497-10:00",
+                      "sha256":  "517AEFF3325F571713C46955764C63A7D1912CBE9EA0746F2CCAA0D0F9E22917"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-15T02-54-31-624Z.jsonl",
+                      "size":  2447,
+                      "created":  "2026-10-14T16:54:32.6306343-10:00",
+                      "modified":  "2026-10-14T16:54:34.4255072-10:00",
+                      "sha256":  "3F27E6120B3596BD0FD05444D7D4EB5822DDB83A595C6CEF0BC07FAE341E4E08"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-21T03-02-34-842Z.jsonl",
+                      "size":  1747,
+                      "created":  "2026-10-20T17:02:35.8561452-10:00",
+                      "modified":  "2026-10-20T17:03:00.2607707-10:00",
+                      "sha256":  "6561F40E9BA303F6F4B0DAD93332D9BE70B9E1455658876E34E96FBB24D5837D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-21T03-26-30-423Z.jsonl",
+                      "size":  2448,
+                      "created":  "2026-10-20T17:26:31.4349427-10:00",
+                      "modified":  "2026-10-20T17:28:02.0183238-10:00",
+                      "sha256":  "FFED669F06EF21626307B1E9D6A8CECE2D8CA5034F1E9CAEDE932EDAB9E9C28D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-21T04-02-26-650Z.jsonl",
+                      "size":  3240,
+                      "created":  "2026-10-20T18:02:27.6829568-10:00",
+                      "modified":  "2026-10-21T11:11:42.5903198-10:00",
+                      "sha256":  "2E0A958847DB372A90489D3F03F9767A58BDD5D373F4343CD97F7B26471545A7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-21T23-58-44-992Z.jsonl",
+                      "size":  2447,
+                      "created":  "2026-10-21T13:58:45.9991198-10:00",
+                      "modified":  "2026-10-21T13:58:58.1506770-10:00",
+                      "sha256":  "8A24D668E9B6D7A6F5A87259BAF8B28303492F068E38522086E4699DAC3BFF16"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-22T00-03-54-043Z.jsonl",
+                      "size":  2048,
+                      "created":  "2026-10-21T14:03:55.0609760-10:00",
+                      "modified":  "2026-10-21T14:32:01.6118916-10:00",
+                      "sha256":  "CC5DCCF4125444B6F56B0777813FF49CFF91A1B77CA138ECBC21F2810F3734A8"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-22T00-19-58-789Z.jsonl",
+                      "size":  2450,
+                      "created":  "2026-10-21T14:19:59.8018121-10:00",
+                      "modified":  "2026-10-21T16:04:07.7737219-10:00",
+                      "sha256":  "B2D47EC3D3731E23C385C5926E80CE37E9B7A3F8CF20F1D93FF6A617D8FA7788"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-22T03-21-33-389Z.jsonl",
+                      "size":  2450,
+                      "created":  "2026-10-21T17:21:34.3971130-10:00",
+                      "modified":  "2026-10-21T17:58:38.4800026-10:00",
+                      "sha256":  "BE935890085444F4BF2D6296AAD0FDA652CE5A97C9B8B5A502D05B81815B19E3"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-harness\\2026-10-22T04-58-13-725Z.jsonl",
+                      "size":  7055,
+                      "created":  "2026-10-21T18:58:14.7324320-10:00",
+                      "modified":  "2026-10-22T10:48:33.1904547-10:00",
+                      "sha256":  "BAD1012DC57989A3F976FFF17FB75E6E4F8F4901195956C813C848A25CA793F2"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-mcp-registry\\2026-09-27T07-51-16-476Z.jsonl",
+                      "size":  813,
+                      "created":  "2026-09-26T21:56:42.4416181-10:00",
+                      "modified":  "2026-09-26T22:05:04.5522659-10:00",
+                      "sha256":  "2B3CED60BC04A11109526BBBADFEAD13D16683856DD7CE907031B0FDF52F896C"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-27T07-51-16-476Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-26T21:51:17.4804798-10:00",
+                      "modified":  "2026-09-26T21:51:17.4814857-10:00",
+                      "sha256":  "022537DE15349213E6BA2D726A1B95A2DD94841F4A5E4C5C2D34E451170DCB9D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-27T08-42-37-901Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-26T22:42:38.9047618-10:00",
+                      "modified":  "2026-09-26T22:42:38.9047618-10:00",
+                      "sha256":  "7CBCE8413496D146CAFD517334C7C190632EBF9075D959EB3414F268B78C89C1"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-28T00-46-17-494Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-27T14:46:18.4968328-10:00",
+                      "modified":  "2026-09-27T14:46:18.4968328-10:00",
+                      "sha256":  "1A7C2E9C9291226C97B93F5EE2AA07379A8A4831B317E9EF2082BE289D149787"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-29T10-03-50-114Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-29T00:03:51.1187707-10:00",
+                      "modified":  "2026-09-29T00:03:51.1197701-10:00",
+                      "sha256":  "C13584ED7E2C0661CF9C5CA3EFE3B8C717ED6305CC214633AB0CEEAC6DC5A56F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-29T12-25-12-178Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-29T02:25:13.1814605-10:00",
+                      "modified":  "2026-09-29T02:25:13.1814605-10:00",
+                      "sha256":  "1F0E142ECF1036D634349E82D0A6B1220ADF98530EB9D49F169534F3E51B3B0F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-09-29T16-28-42-891Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-09-29T06:28:46.4120348-10:00",
+                      "modified":  "2026-09-29T06:28:46.4135182-10:00",
+                      "sha256":  "8B60A52B000FB984184B13CB77FB3F52EE61CBBD3BBB7151935218127AB26CAE"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-10-03T06-53-33-254Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-02T20:53:36.9371594-10:00",
+                      "modified":  "2026-10-02T20:53:36.9371594-10:00",
+                      "sha256":  "10F1AE3C3364060641E523549AEDF4B17CE6E3D5738ABE4DE49DF2DB71877B7B"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-10-06T11-48-38-955Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-06T01:48:41.4380777-10:00",
+                      "modified":  "2026-10-06T01:48:41.4380777-10:00",
+                      "sha256":  "1B92A5B5693E860CADB2DDA7348DB5905B3D229C320DC0BB0D2129D9ED21215C"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-10-06T22-58-38-739Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-06T12:58:41.9159077-10:00",
+                      "modified":  "2026-10-06T12:58:41.9159077-10:00",
+                      "sha256":  "F97271601627B81096DA1C01817F8A3B028991256448C992429CC84284AA2F32"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-scheduled-tasks\\2026-10-07T18-10-08-829Z.jsonl",
+                      "size":  234,
+                      "created":  "2026-10-07T08:10:13.2733973-10:00",
+                      "modified":  "2026-10-07T08:10:13.2733973-10:00",
+                      "sha256":  "6C411CD2A828716F1149AD0EDD1E29E550B09001F634BB8A6A196A6BF17C89F7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-03T06-53-33-254Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-02T20:53:36.9371594-10:00",
+                      "modified":  "2026-10-02T20:53:36.9371594-10:00",
+                      "sha256":  "072AEBC98F7A489EEA270B544F74AD4171EC99BB9F7400C07AEBADB157BF0006"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-06T11-48-38-955Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-06T01:48:41.4704997-10:00",
+                      "modified":  "2026-10-06T01:48:41.4704997-10:00",
+                      "sha256":  "5B72661DA7D317FCCDD8EA83FB1E76E2867F9F09FB41E7613E8F6AB5794F1EF7"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-06T22-58-38-739Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-06T12:58:41.9159077-10:00",
+                      "modified":  "2026-10-06T12:58:41.9159077-10:00",
+                      "sha256":  "EDC40A300C5993CA0A0BFEC26477373B32E181D108A7A853FBF894429EF0182E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-07T18-10-08-829Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-07T08:10:13.2733973-10:00",
+                      "modified":  "2026-10-07T08:10:13.2733973-10:00",
+                      "sha256":  "C35C10F70215FC42E73BF07088CBC3FDEB78117EBC95B7D167F113702CC3E7F0"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-09T14-54-38-582Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-09T04:54:48.3692674-10:00",
+                      "modified":  "2026-10-09T04:54:48.3692674-10:00",
+                      "sha256":  "5DD92E73EFC581C02CD73600B7E25C5A4147FAB13F4320639B0CB5FEC5431187"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-09T16-46-04-992Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-09T06:46:07.7131450-10:00",
+                      "modified":  "2026-10-09T06:46:07.7131450-10:00",
+                      "sha256":  "030A8006FDC7043678A02E74AFC0CD5DFC04FC80D4E2CFF6DB7087D4713EE6CC"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-10T23-46-37-788Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-10T13:46:39.9878656-10:00",
+                      "modified":  "2026-10-10T13:46:39.9878656-10:00",
+                      "sha256":  "6562641DA43D365473C8E9E947ACEA6368BCDE7D5BBC61A8E3900F6F6E0C846E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-11T20-04-10-390Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-11T10:04:14.6045594-10:00",
+                      "modified":  "2026-10-11T10:04:14.6045594-10:00",
+                      "sha256":  "97AE24F21254888665F2E4437756EA233C4A52050454F239A97014244420B3BA"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger\\mcp-logs-terminal\\2026-10-13T20-17-02-561Z.jsonl",
+                      "size":  228,
+                      "created":  "2026-10-13T10:17:08.1090016-10:00",
+                      "modified":  "2026-10-13T10:17:08.1090016-10:00",
+                      "sha256":  "4979C4A46D9C9F4055BC411A1DCC175E0148844F376170A4262AB95769D3A2C3"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger--claude-worktrees-e01c-pq-mixing\\mcp-logs-claude-ai-Gmail\\2026-07-18T03-19-01-708Z.jsonl",
+                      "size":  487,
+                      "created":  "2026-07-17T18:05:41.5721506-10:00",
+                      "modified":  "2026-07-17T18:05:41.5721506-10:00",
+                      "sha256":  "7E561F0FDFF97EF0797ADDDD86F8BD2DA32AD14528F56364DAE02C656728DF9D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-SCMessenger--claude-worktrees-e01c-pq-mixing\\mcp-logs-claude-ai-Google-Calendar\\2026-07-18T03-19-01-708Z.jsonl",
+                      "size":  487,
+                      "created":  "2026-07-17T18:05:41.5710721-10:00",
+                      "modified":  "2026-07-17T18:05:41.5721506-10:00",
+                      "sha256":  "3A2EFB7D55B301256AD05D6E98533D451304D85F1610A738C79A59D1E75F1D4F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T21-38-28-233Z.jsonl",
+                      "size":  2516,
+                      "created":  "2026-10-04T11:38:29.6898535-10:00",
+                      "modified":  "2026-10-04T11:38:31.5245870-10:00",
+                      "sha256":  "411E701CEE4B007E26CE5580F970B03319CB89345B2D3BF6677DA97783C2847F"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-claude-ai-Claude-Docs\\2026-10-05T01-26-24-735Z.jsonl",
+                      "size":  2517,
+                      "created":  "2026-10-04T15:26:26.3515138-10:00",
+                      "modified":  "2026-10-04T15:27:26.3580232-10:00",
+                      "sha256":  "147C1D5514BE58956A5C3F54792F3A75BC4A75E8A8BE97E9EBC068F493DF2EAD"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-claude-ai-Claude-Docs\\2026-10-05T02-25-52-343Z.jsonl",
+                      "size":  2518,
+                      "created":  "2026-10-04T16:25:54.0391334-10:00",
+                      "modified":  "2026-10-04T16:29:09.2310166-10:00",
+                      "sha256":  "4938B18247DE604B0B20620AAEF3D92D24F58F668FBA47CF30A801141C8EE95E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-harness\\2026-10-04T21-38-28-233Z.jsonl",
+                      "size":  3308,
+                      "created":  "2026-10-04T11:38:29.2581429-10:00",
+                      "modified":  "2026-10-04T11:38:30.6998007-10:00",
+                      "sha256":  "9F6963F4A6839601EC46F47C11F8FC49988681CDC322423578C5155CB111E741"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-harness\\2026-10-05T01-26-24-735Z.jsonl",
+                      "size":  3308,
+                      "created":  "2026-10-04T15:26:25.7654119-10:00",
+                      "modified":  "2026-10-04T15:26:27.0314508-10:00",
+                      "sha256":  "73014B90925C6C2FE223294313C48147AAD2CF2C603FCCE6CDD7B450096BB127"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int\\mcp-logs-harness\\2026-10-05T02-25-52-343Z.jsonl",
+                      "size":  3308,
+                      "created":  "2026-10-04T16:25:53.3488437-10:00",
+                      "modified":  "2026-10-04T16:25:54.4042158-10:00",
+                      "sha256":  "20480359ABB121E7195C5EEAB7F5417B98930C521F185DBC5FA45E79C35ABB9D"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int-tmp-rule8-audit\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T20-25-22-051Z.jsonl",
+                      "size":  2698,
+                      "created":  "2026-10-04T10:25:23.4736483-10:00",
+                      "modified":  "2026-10-04T10:27:51.5977127-10:00",
+                      "sha256":  "784D873AAC8C2BAFD9A1985549544BEC52E50A2688EF89D31587615682049008"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int-tmp-rule8-audit\\mcp-logs-harness\\2026-10-04T20-25-22-051Z.jsonl",
+                      "size":  3416,
+                      "created":  "2026-10-04T10:25:23.1033636-10:00",
+                      "modified":  "2026-10-04T10:25:23.1033636-10:00",
+                      "sha256":  "0F3035931D995319F5D23E4803CE577DEF1DD81CC062DBB5243074C9C6EEE34E"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int-tmp-rule8-opus\\mcp-logs-claude-ai-Claude-Docs\\2026-10-04T21-39-44-308Z.jsonl",
+                      "size":  2688,
+                      "created":  "2026-10-04T11:39:45.6988258-10:00",
+                      "modified":  "2026-10-04T11:46:02.0849268-10:00",
+                      "sha256":  "F9A30ED787A29E23A38000488EE44AF3C069989DEC24DB711158E77195DCDDA0"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\AppData\\Local\\claude-cli-nodejs\\Cache\\C--Users-SCM-Documents-GitHub-wt-int-tmp-rule8-opus\\mcp-logs-harness\\2026-10-04T21-39-44-308Z.jsonl",
+                      "size":  3409,
+                      "created":  "2026-10-04T11:39:45.3133334-10:00",
+                      "modified":  "2026-10-04T11:39:45.3133334-10:00",
+                      "sha256":  "94A0EA132BC0DAD52C07B222179C350744E680A83C5F1D3ED554ED704AEC8285"
+                  }
+              ]
+}

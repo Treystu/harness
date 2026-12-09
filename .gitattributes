@@ -52,3 +52,4 @@ bench/tasks/** -text
 *.pdf binary
 *.zip binary
 *.whl binary
+evidence/claude-removal-2026-12-09/** -text
