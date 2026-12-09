@@ -1,0 +1,21 @@
+RESPAWN WINDOW
+==============
+Source: C:\Users\SCM\Documents\GitHub\process-watch-work\spawn-log.jsonl (live WMI process-creation watcher,
+        watcher4.ps1 / watcher5.ps1, logging continuously since 2026-12-04 17:38 HST; 61,426 rows at read time)
+Counting rule: a row whose parent_image is claude.exe (the watcher records the parent of each child spawn,
+        and does not log claude.exe itself as an image).
+
+Window start (last deletion completed): 2026-12-08T12:55:52-10:00
+Window end (read back)                : 2026-12-08T13:08:53-10:00
+Window length                         : 13 min 01 s
+Rows with parent_image = claude.exe in the window: 0
+
+Last row with parent claude.exe before the window: 2026-12-08T12:48:15-10:00
+  (36 s before the first four binaries were removed at 12:49:08)
+
+No new claude.exe appeared in the window. No re-download landed at
+C:\Users\SCM\.config\freebuff-desktop\runtimes\claude\2.1.300\win32-x64\claude.exe
+(that whole tree no longer exists).
+
+Command that produced this: python load of spawn-log.jsonl, filter parent_image == 'claude.exe' and ts > 12:55:52.
+Exit code 0.

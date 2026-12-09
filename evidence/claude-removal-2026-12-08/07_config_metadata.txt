@@ -1,0 +1,31 @@
+﻿CONFIG / CREDENTIAL METADATA  captured 2026-12-08T12:48:27.4536226-10:00
+Contents are NOT recorded. Only path, size and timestamps. No secret value was read out.
+
+C:\Users\SCM\.claude\.credentials.json | exists=True | isDir=False | size=291 | modified_utc=2026-11-08T03:40:35.7812419Z | created_utc=2026-11-08T03:40:35.7793748Z
+C:\Users\SCM\.claude\.claude.json | exists=True | isDir=False | size=883 | modified_utc=2026-10-07T16:26:05.6871439Z | created_utc=2026-10-07T16:26:05.6538820Z
+C:\Users\SCM\.claude\settings.json | exists=True | isDir=False | size=434 | modified_utc=2026-10-05T00:32:29.7942612Z | created_utc=2026-10-05T00:32:29.7779736Z
+C:\Users\SCM\.claude\settings.local.json | exists=True | isDir=False | size=704 | modified_utc=2026-10-03T02:07:04.1145027Z | created_utc=2026-08-04T19:37:16.4974614Z
+C:\Users\SCM\.claude\.last-update-result.json | exists=True | isDir=False | size=161 | modified_utc=2026-10-15T02:35:54.8632634Z | created_utc=2026-10-15T02:35:54.8632634Z
+C:\Users\SCM\.claude\history.jsonl | exists=True | isDir=False | size=88690 | modified_utc=2026-10-15T02:35:47.9156389Z | created_utc=2026-07-05T22:33:36.7106734Z
+C:\Users\SCM\.claude.json | exists=True | isDir=False | size=90209 | modified_utc=2026-10-22T16:58:14.7028610Z | created_utc=2026-10-22T16:58:14.7008479Z
+C:\Users\SCM\.claude.json.backup | exists=True | isDir=False | size=90610 | modified_utc=2026-10-22T04:58:13.1867975Z | created_utc=2026-07-01T20:40:54.8683684Z
+C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\ant-device-registry.json | exists=True | isDir=False | size=61 | modified_utc=2026-10-22T18:14:22.6645562Z | created_utc=2026-10-22T18:14:22.6645562Z
+C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\ant-did | exists=True | isDir=False | size=48 | modified_utc=2026-09-22T20:19:46.7209367Z | created_utc=2026-09-22T20:19:46.7209367Z
+C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\buddy-tokens.json | exists=True | isDir=False | size=67 | modified_utc=2026-10-22T20:48:32.2952639Z | created_utc=2026-10-22T20:48:32.2952639Z
+C:\Users\SCM\AppData\Local\claude-cli-nodejs | exists=True | isDir=True | size=1 | modified_utc=2026-07-05T22:26:39.2630716Z | created_utc=2026-07-05T22:26:39.2630716Z
+C:\Users\SCM\AppData\Local\Claude | exists=True | isDir=True | size=1 | modified_utc=2026-08-22T07:22:36.2795212Z | created_utc=2026-08-22T07:22:36.2795212Z
+C:\Users\SCM\AppData\Roaming\Claude | exists=False
+
+== directory totals ==
+C:\Users\SCM\.claude | files=4059 | bytes=759684169
+C:\Users\SCM\AppData\Local\Claude-Data | files=1829 | bytes=789793146
+C:\Users\SCM\AppData\Local\claude-cli-nodejs | files=226 | bytes=430941
+
+== credential state, from the file's own fields (no token values) ==
+claudeAiOauth.accessToken = <redacted,present,len 0 >
+claudeAiOauth.refreshToken = <redacted,present,len 0 >
+claudeAiOauth.expiresAt = 0
+claudeAiOauth.refreshTokenExpiresAt = <redacted,present,len 13 >
+claudeAiOauth.scopes = ['user:file_upload', 'user:inference', 'user:mcp_servers', 'user:plugins', 'user:profile', 'user:sessions:claude_code']
+claudeAiOauth.subscriptionType = pro
+claudeAiOauth.rateLimitTier = default_claude_ai

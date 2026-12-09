@@ -1,0 +1,104 @@
+﻿=== READ BACK (t10) 2026-12-08T13:07:14.7600172-10:00 ===
+
+== 1. each deleted path: lookup now ==
+PATH   : C:\Users\SCM\.local\bin\claude.exe
+Test-Path      -> False
+Get-Item       -> 
+cmd dir        ->  Volume in drive C is Windows /  Volume Serial Number is 7878-F6CB /  /  Directory of C:\Users\SCM\.local\bin /  / File Not Found
+
+PATH   : C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.299\f0584be0fbaf\claude.exe
+Test-Path      -> False
+Get-Item       -> 
+cmd dir        ->  Volume in drive C is Windows /  Volume Serial Number is 7878-F6CB /  /  Directory of C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.299\f0584be0fbaf /  / File Not Found
+
+PATH   : C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.304\aed62990b91e\claude.exe
+Test-Path      -> False
+Get-Item       -> 
+cmd dir        ->  Volume in drive C is Windows /  Volume Serial Number is 7878-F6CB /  /  Directory of C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.304\aed62990b91e /  / File Not Found
+
+PATH   : C:\Users\SCM\.config\freebuff-desktop\runtimes\claude\2.1.280\win32-x64\claude.exe
+Test-Path      -> False
+Get-Item       -> 
+cmd dir        -> The system cannot find the path specified.
+
+== 2. PATH ==
+user PATH entry count = 31; machine = 12
+entries that literally mention 'claude': 
+the one entry that used to resolve claude, kept because 14 other tools live there:
+  C:\Users\SCM\.local\bin present = True; files now = 14
+any claude*.exe left in ANY PATH directory:
+  -> NONE
+
+== 3. resolution in a fresh shell ==
+cmd /c where claude        -> exit=1 :: INFO: Could not find files for the given pattern(s).
+cmd /c where claude.exe    -> exit=1 :: INFO: Could not find files for the given pattern(s).
+cmd /c claude --version    -> exit=1 :: 'claude' is not recognized as an internal or external command, / operable program or batch file.
+
+== 4. whole-profile re-scan for a claude binary ==
+claude.exe under C:\Users\SCM : NONE
+claude.exe under Program Files / ProgramData : NONE
+
+== 5. autostart surfaces, re-read ==
+Run/RunOnce values mentioning claude : NONE
+Startup folder items mentioning claude : NONE
+scheduled tasks mentioning claude : NONE
+services mentioning claude : NONE
+
+== 6. running claude processes ==
+claude.exe processes now : NONE
+processes whose command line mentions claude.exe : pid=25284 bash.exe :: C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\bash.exe -c "sleep 660; cd /c/Users/SCM/evidence/claude-removal-2026-12-08 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t10 > /dev/null 2>&1; py -3 - <<'EOF'
+import json
+p=r\"C:\Users\SCM\Documents\GitHub\process-watch-work\spawn-log.jsonl\"
+cut=\"2026-12-08T12:55:52\"
+n=0; rows=[]
+for line in open(p,encoding='utf-8',errors='replace'):
+    if 'claude' not in line: continue
+    try: r=json.loads(line)
+    except: continue
+    ts=r.get('ts','')
+    if r.get('parent_image','').lower()=='claude.exe' and ts>cut:
+        n+=1; rows.append(ts+\" | \"+(r.get('parent_cmdline') or '')[:100]+\" | parent=\"+str(r.get('parent_pid')))
+print(\"window rows after\",cut,\"with parent claude.exe:\",n)
+for x in rows[-10:]: print(\" \",x)
+EOF" ; pid=7428 bash.exe :: "C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "sleep 660; cd /c/Users/SCM/evidence/claude-removal-2026-12-08 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t10 > /dev/null 2>&1; py -3 - <<'EOF'
+import json
+p=r\"C:\Users\SCM\Documents\GitHub\process-watch-work\spawn-log.jsonl\"
+cut=\"2026-12-08T12:55:52\"
+n=0; rows=[]
+for line in open(p,encoding='utf-8',errors='replace'):
+    if 'claude' not in line: continue
+    try: r=json.loads(line)
+    except: continue
+    ts=r.get('ts','')
+    if r.get('parent_image','').lower()=='claude.exe' and ts>cut:
+        n+=1; rows.append(ts+\" | \"+(r.get('parent_cmdline') or '')[:100]+\" | parent=\"+str(r.get('parent_pid')))
+print(\"window rows after\",cut,\"with parent claude.exe:\",n)
+for x in rows[-10:]: print(\" \",x)
+EOF" ; pid=15412 bash.exe :: "C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\git\bin\..\usr\bin\bash.exe" -c "sleep 660; cd /c/Users/SCM/evidence/claude-removal-2026-12-08 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File readback.ps1 -Tag t10 > /dev/null 2>&1; py -3 - <<'EOF'
+import json
+p=r\"C:\Users\SCM\Documents\GitHub\process-watch-work\spawn-log.jsonl\"
+cut=\"2026-12-08T12:55:52\"
+n=0; rows=[]
+for line in open(p,encoding='utf-8',errors='replace'):
+    if 'claude' not in line: continue
+    try: r=json.loads(line)
+    except: continue
+    ts=r.get('ts','')
+    if r.get('parent_image','').lower()=='claude.exe' and ts>cut:
+        n+=1; rows.append(ts+\" | \"+(r.get('parent_cmdline') or '')[:100]+\" | parent=\"+str(r.get('parent_pid')))
+print(\"window rows after\",cut,\"with parent claude.exe:\",n)
+for x in rows[-10:]: print(\" \",x)
+EOF"
+
+== 7. spawner watch ==
+spawn watcher running : pid=21556 bash.exe ; pid=19048 bash.exe ; pid=23856 powershell.exe ; pid=11204 nohup.exe ; pid=19384 powershell.exe
+watcher log rows now : 61426
+last watcher row with parent claude.exe : {"ts":"2026-12-08T12:48:15.4168410-10:00","ts_utc":"2026-12-08T22:48:15.4176590Z","type":"spawn","seq":46388,"session":"20261207T154957Z","source":"wmi-event","image":"conhost.exe","pid":20804,"cmdline":"\\??\\C:\\WINDOW
+
+== 8. what Claude Code material still exists (not deleted, by instruction) ==
+STILL PRESENT C:\Users\SCM\.claude | dir=True | size=1
+STILL PRESENT C:\Users\SCM\.claude\.credentials.json | dir=False | size=291
+STILL PRESENT C:\Users\SCM\.claude.json | dir=False | size=90209
+STILL PRESENT C:\Users\SCM\AppData\Local\Claude-Data | dir=True | size=1
+STILL PRESENT C:\Users\SCM\AppData\Local\claude-cli-nodejs | dir=True | size=1
+STILL PRESENT C:\Users\SCM\AppData\Local\Claude | dir=True | size=1

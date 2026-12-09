@@ -1,0 +1,15 @@
+source: C:\Users\SCM\Documents\GitHub\process-watch-work\spawn-log.jsonl
+distinct claude.exe executions (distinct pid): 1915
+of which auth-status probes: 1320
+of which agent sessions (stream-json): 360
+other: 235
+first seen: 2026-12-04T17:44:14.0834511-10:00
+last seen : 2026-12-08T12:43:57.1716165-10:00
+total rows: 61039
+unparsed rows: 0
+--- sample distinct cmdlines ---
+1151 | C:\Users\SCM\.local\bin\claude.exe auth status --json
+383 | 
+260 | C:\Users\SCM\.local\bin\claude.exe --output-format stream-json --verbose --input-format stream-json --setting-sources=us
+119 | rg --no-config --files --hidden C:\Users\SCM\AppData\Local\Temp
+2 | rg --no-config --files --hidden --no-ignore --max-depth 4 --glob .orphaned_at C:\Users\SCM\.claude\plugins\cache

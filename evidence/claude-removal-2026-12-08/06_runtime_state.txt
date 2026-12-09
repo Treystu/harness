@@ -1,0 +1,14 @@
+FREEBUFF_DESKTOP_STATE_PATH (User) = 
+FREEBUFF_DESKTOP_STATE_PATH (Machine) = 
+process env = C:\Users\SCM\.config\freebuff-desktop\state.json
+
+== search for runtimes\claude under profile and install root ==
+NONE
+
+== any claude.exe under AppData now ==
+C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.299\f0584be0fbaf\claude.exe  269231264
+C:\Users\SCM\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.304\aed62990b91e\claude.exe  293227168
+
+== desktop state json candidates ==
+C:\Users\SCM\AppData\Roaming\Freebuff\Local State  490
+C:\Users\SCM\AppData\Roaming\Freebuff\update-state.json  29

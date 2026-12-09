@@ -1,0 +1,78 @@
+﻿AUTOSTART SURFACES  captured 2026-12-08T12:48:02.8506352-10:00
+
+== HKCU\Software\Microsoft\Windows\CurrentVersion\Run ==
+
+
+OneDrive                                                 : "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\OneDrive.exe"
+                                                            /background
+Spotify                                                  : "C:\Users\SCM\AppData\Roaming\Spotify\Spotify.exe" 
+                                                           --autostart --minimized
+Mozilla-Firefox-308046B0AF4A39CB                         : "C:\Program Files\Mozilla Firefox\firefox.exe" -os-autostart
+Freenet                                                  : "C:\Users\SCM\AppData\Local\Freenet\bin\freenet.exe" 
+                                                           service run-wrapper
+MicrosoftEdgeAutoLaunch_906413E01FFAA9F98E64B545C6CDC203 : "C:\Program Files 
+                                                           (x86)\Microsoft\Edge\Application\msedge.exe" 
+                                                           --no-startup-window --win-session-start
+
+
+
+
+== HKLM\Software\Microsoft\Windows\CurrentVersion\Run ==
+
+
+SecurityHealth : C:\WINDOWS\system32\SecurityHealthSystray.exe
+iTunesHelper   : "C:\Program Files\iTunes\iTunesHelper.exe"
+egui           : "C:\Program Files\ESET\ESET Security\ecmds.exe" /run /hide /proxy
+
+
+
+
+== HKLM\Software\WOW6432Node\...\Run ==
+
+== HKCU RunOnce ==
+
+
+Delete Cached Update Binary            : C:\WINDOWS\system32\cmd.exe /q /c del /q 
+                                         "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\Update\OneDriveSetup.exe"
+Delete Cached Standalone Update Binary : C:\WINDOWS\system32\cmd.exe /q /c del /q "C:\Users\SCM\AppData\Local\Microsoft
+                                         \OneDrive\StandaloneUpdater\OneDriveSetup.exe"
+Uninstall 26.212.1029.0006             : C:\WINDOWS\system32\cmd.exe /q /c rmdir /s /q 
+                                         "C:\Users\SCM\AppData\Local\Microsoft\OneDrive\26.212.1029.0006"
+
+
+
+
+== Startup folder (user) ==
+
+Name          Length LastWriteTime        
+----          ------ -------------        
+desktop.ini      174 11/20/2026 9:14:21 PM
+Omada Viz.lnk    966 10/9/2026 9:39:13 AM 
+
+
+
+== Startup folder (all users) ==
+
+Name        Length LastWriteTime       
+----        ------ -------------       
+desktop.ini    174 3/31/2024 9:24:04 PM
+
+
+
+== Scheduled tasks whose name/action mentions claude ==
+NONE (0 tasks matched 'claude' across 230 tasks)
+== Services whose name/displayname/imagepath mentions claude ==
+NONE
+== Claude Code's own task folder ~/.claude/scheduled-tasks (inert without the binary) ==
+
+Name                   LastWriteTime        
+----                   -------------        
+cto-resume-v040        8/15/2026 4:28:48 PM 
+scm-cto-1000-hst       8/15/2026 5:51:42 AM 
+scm-farm-v1-continue-2 7/14/2026 12:07:36 AM
+scm-v1-farm-continue   7/13/2026 5:01:32 PM 
+
+
+
+== Shell profile references to claude ==
+NONE in .bashrc/.bash_profile/.profile

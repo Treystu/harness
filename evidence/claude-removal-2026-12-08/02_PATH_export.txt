@@ -1,0 +1,53 @@
+﻿TEXT-ONLY PATH EXPORT  captured 2026-12-08T12:48:02.5953553-10:00  host=ADAM user=SCM
+
+[MACHINE] HKCU/HKLM-independent, from [Environment]::GetEnvironmentVariable('Path','Machine')
+M01 = C:\Python314\Scripts\
+M02 = C:\Python314\
+M03 = C:\Program Files\Microsoft\jdk-17.0.18.8-hotspot\bin
+M04 = C:\WINDOWS\system32
+M05 = C:\WINDOWS
+M06 = C:\WINDOWS\System32\Wbem
+M07 = C:\WINDOWS\System32\WindowsPowerShell\v1.0\
+M08 = C:\WINDOWS\System32\OpenSSH\
+M09 = C:\Program Files\nodejs\
+M10 = C:\ProgramData\chocolatey\bin
+M11 = C:\Program Files\PuTTY\
+M12 = C:\Program Files\Git\cmd
+
+[USER] from [Environment]::GetEnvironmentVariable('Path','User')
+U01 = C:\Users\SCM\.local\bin
+U02 = C:\Users\SCM\AppData\Local\Programs\muse
+U03 = C:\Users\SCM\AppData\Local\Programs\OpenAI\Codex\bin
+U04 = C:\Users\SCM\AppData\Roaming\npm
+U05 = C:\Users\SCM\AppData\Local\qwen-code\bin
+U06 = C:\Users\SCM\AppData\Local\hermes\hermes-agent\venv\Scripts
+U07 = C:\Users\SCM\AppData\Local\hermes\bin
+U08 = C:/Users/SCM/.gemini/antigravity/bin
+U09 = C:\Users\SCM\AppData\Roaming\Antigravity\bin
+U10 = C:\Python314\Scripts\
+U11 = C:\Python314\
+U12 = C:\Program Files\Microsoft\jdk-17.0.18.8-hotspot\bin
+U13 = C:\WINDOWS\system32
+U14 = C:\WINDOWS
+U15 = C:\WINDOWS\System32\Wbem
+U16 = C:\WINDOWS\System32\WindowsPowerShell\v1.0\
+U17 = C:\WINDOWS\System32\OpenSSH\
+U18 = C:\Program Files\nodejs\
+U19 = C:\ProgramData\chocolatey\bin
+U20 = C:\Program Files\Git\cmd
+U21 = C:\Users\SCM\AppData\Local\Android\Sdk\platform-tools
+U22 = C:\Users\SCM\AppData\Local\Android\Sdk\emulator
+U23 = C:\Users\SCM\.cargo\bin
+U24 = C:\Users\SCM\AppData\Local\agy\bin
+U25 = C:\Users\SCM\AppData\Local\GitHubDesktop\bin
+U26 = C:\Users\SCM\AppData\Local\Freenet\bin
+U27 = C:\Users\SCM\AppData\Local\Programs\prime-agent\bin
+U28 = C:\Users\SCM\.lmstudio\bin
+U29 = C:\Users\SCM\AppData\Local\Programs\Antigravity IDE\bin
+U30 = %USERPROFILE%\AppData\Local\Microsoft\WindowsApps
+U31 = 
+
+NOTE: U01 = C:\Users\SCM\.local\bin is the directory that held claude.exe. It also holds 11 other tools (gh.exe, jq.exe, python3*.exe, entire.exe, agy, scmessenger-cli.exe, git-remote-entire.exe). Removing the entry would break them, so the entry is kept and only claude.exe is removed from it.
+
+ALTERNATIVE SOURCE (registry, verbatim):
+C:\Users\SCM\.local\bin;C:\Users\SCM\AppData\Local\Programs\muse;C:\Users\SCM\AppData\Local\Programs\OpenAI\Codex\bin;C:\Users\SCM\AppData\Roaming\npm;C:\Users\SCM\AppData\Local\qwen-code\bin;C:\Users\SCM\AppData\Local\hermes\hermes-agent\venv\Scripts;C:\Users\SCM\AppData\Local\hermes\bin;C:/Users/SCM/.gemini/antigravity/bin;C:\Users\SCM\AppData\Roaming\Antigravity\bin;C:\Python314\Scripts\;C:\Python314\;C:\Program Files\Microsoft\jdk-17.0.18.8-hotspot\bin;C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPowerShell\v1.0\;C:\WINDOWS\System32\OpenSSH\;C:\Program Files\nodejs\;C:\ProgramData\chocolatey\bin;C:\Program Files\Git\cmd;C:\Users\SCM\AppData\Local\Android\Sdk\platform-tools;C:\Users\SCM\AppData\Local\Android\Sdk\emulator;C:\Users\SCM\.cargo\bin;C:\Users\SCM\AppData\Local\agy\bin;C:\Users\SCM\AppData\Local\GitHubDesktop\bin;C:\Users\SCM\AppData\Local\Freenet\bin;C:\Users\SCM\AppData\Local\Programs\prime-agent\bin;C:\Users\SCM\.lmstudio\bin;C:\Users\SCM\AppData\Local\Programs\Antigravity IDE\bin;%USERPROFILE%\AppData\Local\Microsoft\WindowsApps;

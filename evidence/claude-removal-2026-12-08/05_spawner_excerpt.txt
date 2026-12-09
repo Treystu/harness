@@ -1,0 +1,58 @@
+﻿SPAWNER CODE EXCERPT -- C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\orchestrator\orchestrator.js
+CLAUDE_RUNTIME_VERSION = 2.1.300 ; managed path = dirname(desktopStatePath)\runtimes\claude\<ver>\win32-x64\claude.exe
+desktopStatePath = C:\Users\SCM\.config\freebuff-desktop\state.json (from FREEBUFF_DESKTOP_STATE_PATH)
+resolution order: FREEBUFF_CLAUDE_PATH -> installedManagedClaudeExecutable() -> installedClaudeCandidates() (PATH dirs, ~/.local/bin) filtered to version 2.1.300
+spawn: Claude Agent SDK spawnClaudeCodeProcess, option pathToClaudeCodeExecutable = resolved path
+provider gate: connectedNow() returns Boolean(status.claudeCode); credentials from POST /claude-code/access
+
+
+// src/server/harness/claude-executable.ts
+var windowsNpmClaudeCandidates = (nodeModules) => [
+  join66(nodeModules, "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+  join66(nodeModules, "@anthropic-ai", "claude-code", "cli.js")
+];
+function installedClaudeCandidates(options2 = {}) {
+  let home = options2.home ?? homedir14(), platform3 = options2.platform ?? process.platform, env2 = options2.env ?? process.env, exists7 = options2.exists ?? existsSync18, win = platform3 === "win32", bin = win ? "claude.exe" : "claude", candidates = win ? [
+    join66(env2.LOCALAPPDATA ?? join66(home, "AppData", "Local"), "Programs", "claude", bin),
+    join66(home, ".local", "bin", bin),
+    join66(home, ".bun", "bin", bin)
+  ] : [
+    join66(home, ".local", "bin", "claude"),
+    join66(home, ".claude", "local", "claude"),
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+    join66(home, ".bun", "bin", "claude"),
+    join66(home, ".npm-global", "bin", "claude")
+  ], pathDirs = (env2.PATH ?? "").split(win ? ";" : delimiter4).filter(Boolean);
+  for (let dir of pathDirs)
+    candidates.push(join66(dir, bin));
+  if (win) {
+    let npmPrefix = join66(env2.APPDATA ?? join66(home, "AppData", "Roaming"), "npm"), nodeModulesRoots = /* @__PURE__ */ new Set([
+      join66(npmPrefix, "node_modules"),
+      ...pathDirs.filter((dir) => exists7(join66(dir, "claude.cmd"))).map((dir) => join66(dir, "node_modules")),
+      join66(home, ".bun", "install", "global", "node_modules")
+    ]);
+    for (let root of nodeModulesRoots)
+      candidates.push(...windowsNpmClaudeCandidates(root));
+  }
+  return candidates;
+}
+function isClaudeExecutable(path37) {
+  try {
+    if (!statSync10(path37).isFile())
+      return !1;
+    return accessSync2(path37, fsConstants2.X_OK), !0;
+  } catch {
+    return !1;
+  }
+}
+function resolveClaudeExecutableDetails(options2 = {}) {
+  let override = (options2.env ?? process.env).FREEBUFF_CLAUDE_PATH;
+  if (override && isClaudeExecutable(override))
+    return { executable: override };
+  let managed = options2.managedExecutable === void 0 ? installedManagedClaudeExecutable() : options2.managedExecutable ?? void 0;
+  if (managed && isClaudeExecutable(managed))
+    return { executable: managed };
+  let incompatibleVersion, pending3 = !1;
+  for (let candidate of options2.candidates ?? installedClaudeCandidates(options2)) {
+    if (!isClaudeExecutable(candidate))

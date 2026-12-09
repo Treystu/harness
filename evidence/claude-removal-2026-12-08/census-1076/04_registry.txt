@@ -1,0 +1,11 @@
+﻿== Uninstall entries (HKLM/HKCU + WOW6432Node) ==
+(none)
+
+== Run keys ==
+(end run keys)
+
+== App Paths ==
+  HKLM App Paths claude.exe absent
+
+== Software keys named claude/anthropic ==
+(end software keys)

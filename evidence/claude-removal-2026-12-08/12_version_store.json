@@ -1,0 +1,28 @@
+﻿{
+    "captured":  "2026-12-08T12:54:25.5511600-10:00",
+    "dir":  "C:\\Users\\SCM\\.local\\share\\claude\\versions",
+    "store_total_bytes":  773476832,
+    "files":  [
+                  {
+                      "path":  "C:\\Users\\SCM\\.local\\share\\claude\\versions\\2.1.289",
+                      "size":  249522848,
+                      "sha256":  "BCC6D9117AEC30AD9414490302A25414359C871F5647E32E49B055C92BF84E0B",
+                      "modified_utc":  "2026-10-04T20:18:43.7717392Z",
+                      "created_utc":  "2026-10-04T20:18:43.7751584Z"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\.local\\share\\claude\\versions\\2.1.290",
+                      "size":  253090464,
+                      "sha256":  "467D3DFF9D6BBB26AB765284490A200DD713EE5778C55662007240E7E86386B2",
+                      "modified_utc":  "2026-10-06T00:01:07.8158942Z",
+                      "created_utc":  "2026-10-06T00:01:07.8207163Z"
+                  },
+                  {
+                      "path":  "C:\\Users\\SCM\\.local\\share\\claude\\versions\\2.1.300",
+                      "size":  270863520,
+                      "sha256":  "56810A111C01DCD218B42727C23FD8763BE42320038B1ADCAC93CF599FAC2DE2",
+                      "modified_utc":  "2026-10-15T02:35:50.3654703Z",
+                      "created_utc":  "2026-10-15T02:35:50.3671157Z"
+                  }
+              ]
+}

@@ -1,0 +1,47 @@
+﻿{
+    "captured":  "2026-12-08T12:48:10.3509722-10:00",
+    "copies":  4,
+    "total_bytes":  1070422144,
+    "artifacts":  [
+                      {
+                          "path":  "C:\\Users\\SCM\\.local\\bin\\claude.exe",
+                          "kind":  "executable",
+                          "size":  270863520,
+                          "sha256":  "56810A111C01DCD218B42727C23FD8763BE42320038B1ADCAC93CF599FAC2DE2",
+                          "created_utc":  "2026-07-05T22:13:32.4393310Z",
+                          "modified_utc":  "2026-10-15T02:35:50.3654703Z",
+                          "on_path":  true,
+                          "dir_other_files":  14
+                      },
+                      {
+                          "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code\\2.1.299\\f0584be0fbaf\\claude.exe",
+                          "kind":  "executable",
+                          "size":  269231264,
+                          "sha256":  "295B49EC092F31A7DE9C6FF286D9D8F120A4F029B9AD9A5AC0B12C35CBF4DF2B",
+                          "created_utc":  "2026-10-15T18:49:30.2867742Z",
+                          "modified_utc":  "2026-10-15T18:49:32.0432451Z",
+                          "on_path":  false,
+                          "dir_other_files":  2
+                      },
+                      {
+                          "path":  "C:\\Users\\SCM\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code\\2.1.304\\aed62990b91e\\claude.exe",
+                          "kind":  "executable",
+                          "size":  293227168,
+                          "sha256":  "019E5174D5D954585EDB1A946FE280E44A973050B4897034ADF0E16306F85FDD",
+                          "created_utc":  "2026-10-21T04:00:26.4997028Z",
+                          "modified_utc":  "2026-10-21T04:00:28.1888453Z",
+                          "on_path":  false,
+                          "dir_other_files":  2
+                      },
+                      {
+                          "path":  "C:\\Users\\SCM\\.config\\freebuff-desktop\\runtimes\\claude\\2.1.280\\win32-x64\\claude.exe",
+                          "kind":  "executable",
+                          "size":  237100192,
+                          "sha256":  "0E4195524B73EB77EFBDF3E2B36DE5322A29F0CA575DFD2D9B4F946B1D425469",
+                          "created_utc":  "2026-10-01T18:34:51.3814400Z",
+                          "modified_utc":  "2026-10-01T18:34:52.4247932Z",
+                          "on_path":  false,
+                          "dir_other_files":  1
+                      }
+                  ]
+}
