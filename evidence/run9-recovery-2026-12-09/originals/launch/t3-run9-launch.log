@@ -1,0 +1,17 @@
+[launcher] self sha256=4e3ed42c3b997f65d98450bd91c0cda85ab36a20028a6d78c584ed41fa1a7f40 bytes=9986 (attested)
+[materialize] commit=17d9a957ee4e6d88a18fbd6d01a916b52acada9f sha256=3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4 (== attested) bytes=56800 crlf=0
+[materialize] written: C:\Users\SCM\AppData\Local\Temp\t3_runner_iw54ye2i.py
+[launch] C:\Python314\python.exe C:\Users\SCM\AppData\Local\Temp\t3_runner_iw54ye2i.py --audited-hash 3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4 --commit 17d9a957ee4e6d88a18fbd6d01a916b52acada9f
+[pre_run_absence] ts=2026-12-08T20:39:37Z absent=True
+[hashes] runner=3f237d74eb365545... fixture=b4fb4a67bd9a0714...
+[enablement_open] enabled=true
+[pre_launch_listing] ts=2026-12-08T20:39:38Z count=0
+[absence_recheck] ts=2026-12-08T20:39:38Z immediately before execution: absent=True
+[run_gui_task] verdict=completed steps=[{'step': 'launch', 'ok': True, 'detail': ''}, {'step': 'locate', 'ok': True, 'detail': "foreground is 'python' ('T3 Proof Target - 4208')"}, {'step': 'focus', 'ok': True, 'detail': 'foreground confirmed as the target before the type step'}, {'step': 'type', 'ok': True, 'detail': "typed 11 characters into the foreground window 'T3 Proof Target - 4208'"}, {'step': 'focus', 'ok': True, 'detail': 'foreground confirmed as the target before the save step'}, {'step': 'save_open', 'ok': True, 'detail': ''}, {'step': 'save_dialog', 'ok': True, 'detail': 'the save dialog is bound as the input target'}, {'step': 'save', 'ok': True, 'detail': ''}, {'step': 'save_commit', 'ok': True, 'detail': "the bound dialog's Save control was activated on its evidenced rectangle"}, {'step': 'save_verify', 'ok': True, 'detail': 'the saved file is verified on disk at the dispatch-specified path'}, {'step': 'focus', 'ok': True, 'detail': 'foreground confirmed as the target before the close step'}, {'step': 'close', 'ok': True, 'detail': "pressed 2 keys into the foreground window 'T3 Proof Target - 4208'; window confirmed gone"}]
+[identity] spawned_pid=4208 parent_pid=10328 stale_at_bind=False identity=None
+[census] ts=2026-12-08T20:39:55Z orphan_windows=0 orphan_proc_alive=False zero_orphan=False
+[enablement_close] enabled=false
+
+VERDICT: completed all_steps_ok=True saved=True zero_orphan=False
+Steps: ['launch', 'locate', 'focus', 'type', 'focus', 'save_open', 'save_dialog', 'save', 'save_commit', 'save_verify', 'focus', 'close']
+[launch] exit_code=1

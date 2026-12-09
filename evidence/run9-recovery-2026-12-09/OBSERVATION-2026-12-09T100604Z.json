@@ -1,0 +1,14 @@
+{
+  "label": "NEW OBSERVATION, NOT RUN 9 EVIDENCE",
+  "read_at_utc": "2026-12-09T10:06:04Z",
+  "read_at_hst": "2026-12-09T00:06:04-10:00",
+  "disk": {"drive": "C:", "free_gib": 15.18, "size_gib": 236.25, "free_of_size": "6.4 percent"},
+  "writer": {
+    "largest_standing_file_in_the_GitHub_folder": "C:/Users/SCM/Documents/GitHub/_reload_watch_events.jsonl",
+    "largest_standing_file_gib": 4.185,
+    "largest_standing_file_last_write_hst": "2026-12-08T15:19:32-10:00",
+    "newest_writes_in_the_last_six_hours": "git objects and refs in C:/Users/SCM/Documents/GitHub/Kalshi-Trader, branch evidence/fbreq26-gui-evidence-feed, at 2026-12-09T00:02-10:00",
+    "note": "No process was seen writing disk during this pass other than that git activity. Nothing was started or stopped to take this reading."
+  },
+  "not_run9": "This file is a current read of the laptop. It is not Run 9 evidence and must not be used as a substitute for any missing Run 9 file."
+}

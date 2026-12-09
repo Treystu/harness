@@ -1,0 +1,8 @@
+{
+  "capture_time": "2026-12-08T20:39:38Z",
+  "started_at": "2026-12-08T20:39:37Z",
+  "target_image_set": "fixture process set (test_t3_target_app.py / T3ProofTarget)",
+  "processes": [],
+  "count": 0,
+  "method": "READ (EnumProcesses + process_evidence + EnumWindows), no mutation"
+}

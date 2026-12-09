@@ -1,0 +1,69 @@
+{
+  "headline": "The census pair, the launcher stdout and the exit code are recovered. Two things are not: the exact launcher bytes, and any artifact that binds Run 9 to b1aacf53.",
+  "search_window_utc": "2026-12-09T09:59Z to 2026-12-09T10:22Z",
+  "missing": [
+    {
+      "item": "launcher bytes, self-reported sha256 4e3ed42c3b997f65d98450bd91c0cda85ab36a20028a6d78c584ed41fa1a7f40, 9986 bytes",
+      "status": "NOT RECOVERED",
+      "found_instead": "C:/Users/SCM/AppData/Local/Temp/d1succ_7scifal6/repo/materialize_and_launch_t3.py, 9986 bytes, sha256 9c7b9e835d6f14c5d911aac4562cb71458f5b83eb2267c63d9abddcdcb6e7a13. Same length, different digest. Published under not-originals/.",
+      "what_this_blocks": "The launcher identity can only be taken from its own log line. The file that produced the pre census cannot be shown byte-for-byte."
+    },
+    {
+      "item": "runner commit 17d9a957ee4e6d88a18fbd6d01a916b52acada9f",
+      "status": "NOT RECOVERED",
+      "detail": "No local repository holds this commit. The Temp repo at d1succ_7scifal6 holds three other commits and no 17d9a957. The commit was temporary and left no object on this laptop.",
+      "what_this_blocks": "The runner's provenance chain stops at its sha256. The attested runner bytes themselves ARE recovered as originals/t3-run9/materialized_runner.py."
+    },
+    {
+      "item": "temp runner path C:/Users/SCM/AppData/Local/Temp/t3_runner_iw54ye2i.py",
+      "status": "GONE",
+      "detail": "The path in the launcher log no longer exists. Temp cleanup removed it. The same runner bytes survive as originals/t3-run9/materialized_runner.py.",
+      "what_this_blocks": "Nothing material. The bytes are recovered from the evidence folder."
+    },
+    {
+      "item": "any Run 9 artifact that names b1aacf53",
+      "status": "DOES NOT EXIST",
+      "detail": "Run 9 finished 2026-12-08T20:39:59Z. b1aacf53 is the PR #1071 merge, created 2026-12-09T01:10:47Z. Every recovered artifact names 22132f80.",
+      "what_this_blocks": "A record that says Run 9 ran at b1aacf53 cannot be bound to these originals."
+    },
+    {
+      "item": "separate stdout files for the two censuses",
+      "status": "DOES NOT EXIST",
+      "detail": "Each census wrote one JSON file. The only stdout of the run is originals/launch/t3-run9-launch.log. It carries one line per census: [pre_launch_listing] ts=2026-12-08T20:39:38Z count=0 and [census] ts=2026-12-08T20:39:55Z orphan_windows=0 orphan_proc_alive=False zero_orphan=False.",
+      "what_this_blocks": "The censuses have no stdout of their own. The launcher log is the stdout of the process that ran them."
+    },
+    {
+      "item": "the run's separate exit code for each census",
+      "status": "DOES NOT EXIST",
+      "detail": "One exit code exists for the whole launcher run: 1. No per-census exit code was written.",
+      "what_this_blocks": "Per-census success can only be read from the JSON and the log lines, not from an exit code."
+    },
+    {
+      "item": "a copy of Run 9 evidence inside the harness repo or any git branch",
+      "status": "NOT PRESENT",
+      "detail": "Searched every local branch and remote ref tree and the full log for a t3-run9 path. None. The evidence lived only on the laptop until this branch.",
+      "what_this_blocks": "Nothing now. This branch is the first copy on GitHub."
+    },
+    {
+      "item": "a Run 9 census written by the Omada or process-watch tasks",
+      "status": "NOT PRESENT",
+      "detail": "The process-watch folder holds t3-run9-launch.log only. The Omada folder (GitHub/test7) holds no census and no log from 2026-12-08.",
+      "what_this_blocks": "No second, independent census exists for this run."
+    }
+  ],
+  "searched_sources": [
+    {"path": "C:/Users/SCM/Documents/GitHub/harness", "method": "name search for t3-run9 in every local and remote ref tree; git log --all -- *t3-run9*", "result": "no match"},
+    {"path": "C:/Users/SCM/Harness-install", "method": "recursive name search, depth 4, for census|run9|pre|post|battery across all five trees (22132f80, 5a692da, checkout-076d65d4, da1d663c, merge-22132f80)", "result": "no Run 9 evidence; only arming-receipt.json and transcript.json in checkout-076d65d4/artifacts/battery"},
+    {"path": "C:/Users/SCM/evidence", "method": "recursive listing, depth 3", "result": "FOUND: t3-run9 with 14 files, and t3-run4, run5, run7, run8 for comparison"},
+    {"path": "C:/Users/SCM/Documents/GitHub/process-watch-work", "method": "recursive name search for census|pre|post|run9", "result": "FOUND: t3-run9-launch.log. No census file."},
+    {"path": "C:/Users/SCM/AppData/Local/Temp", "method": "name search for census|run9|battery|sigma|w32|process", "result": "no folder named for Run 9; producer scripts found in d1succ_7scifal6/repo and a3f"},
+    {"path": "C:/Users/SCM (user profile)", "method": "directory search, depth 5, for w32_work|battery9|run9", "result": "no w32_work folder exists; only C:/Users/SCM/evidence/t3-run9 matches"},
+    {"path": "C:/Users/SCM (user profile)", "method": "files modified 2026-12-08 09:45 to 11:10 HST with name match census|run9|t3|pre|post|battery|process, depth 6", "result": "nine items only: battery9-cp.jsonl, the five Run 9 files, the fixture, the Desktop target, the launch log, and one filing draft. All are accounted for."},
+    {"path": "C:/Users/SCM/Documents/GitHub/test7 (Omada)", "method": "top-level listing and name search for log|census|out|evidence", "result": "no Run 9 output; newest file is from 2026-11-04"}
+  ],
+  "access_limits": [
+    {"path": "C:/Users/SCM/Documents/GitHub/Harness/release_check_gdehxzxm/", "limit": "permission denied on directory read", "impact": "not searched for Run 9 content"},
+    {"path": "Omada process, pythonw.exe pid 18768 on 127.0.0.1:8780", "limit": "owned work, read-only fence", "impact": "not touched, not queried"}
+  ],
+  "no_new_census": "No census was run for this recovery. No file here is a new observation of Run 9."
+}

@@ -1,0 +1,10 @@
+{
+  "pin": "22132f80a70ce4afcb79d8da1b5384803158b292",
+  "window": {
+    "class": "T3ProofTarget",
+    "title": "T3 Proof Target - 4208",
+    "pid": 4208
+  },
+  "target_file": "C:\\Users\\SCM\\Desktop\\t3-run9.txt",
+  "target_file_absent_beforehand": true
+}

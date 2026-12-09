@@ -1,0 +1,591 @@
+{
+  "schema": "t3-run4@1",
+  "pin": "22132f80a70ce4afcb79d8da1b5384803158b292",
+  "target_app": "C:\\Users\\SCM\\AppData\\Local\\Temp\\t3_fixture_hsfmr1y2\\test_t3_target_app.py",
+  "target_class": "T3ProofTarget",
+  "target_text": "hello world",
+  "target_file": "C:\\Users\\SCM\\Desktop\\t3-run9.txt",
+  "started_at": "2026-12-08T20:39:37Z",
+  "started_at_unix": 1796762377.2260008,
+  "gui_dispatch_steps": [
+    "launch",
+    "locate",
+    "focus",
+    "type",
+    "focus",
+    "save_open",
+    "save_dialog",
+    "save",
+    "save_commit",
+    "save_verify",
+    "focus",
+    "close"
+  ],
+  "saved": true,
+  "all_steps_ok": true,
+  "verdict": "completed",
+  "identity": null,
+  "spawned_pid": 4208,
+  "parent_pid": 10328,
+  "runner_pid": 10328,
+  "stale_at_bind": false,
+  "pre_launch_listing": {
+    "capture_time": "2026-12-08T20:39:38Z",
+    "started_at": "2026-12-08T20:39:37Z",
+    "target_image_set": "fixture process set (test_t3_target_app.py / T3ProofTarget)",
+    "processes": [],
+    "count": 0,
+    "method": "READ (EnumProcesses + process_evidence + EnumWindows), no mutation"
+  },
+  "close_mechanism": "gesture",
+  "close_pid": 4208,
+  "close_ok": true,
+  "zero_orphan": false,
+  "orphan_windows": [],
+  "orphan_proc_alive": false,
+  "uia_census": [
+    {
+      "pid": 11276,
+      "name": "",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "Taskbar",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "FBREQ14 EXECUTOR gui-20261208T111450Z DOGE shadow - do NOT Ctrl+C here",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "Kalshi FBREQ14 DOGE shadow - C:\\Users\\SCM\\Documents\\GitHub\\Kalshi-Trader\\web_gui\\single_run\\run_single_run_windows.bat",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "FBREQ14 RUNNER gui-20261208T111450Z DOGE shadow - Ctrl+C here stops the run",
+      "source": "uia"
+    },
+    {
+      "pid": 19816,
+      "name": "Kalshi Single-Run \u2014 the machine, visible - Google Chrome",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-hype",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-seed-347",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-flow-latch",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-flow-off",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-control",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-r4",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-collector-hype",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-collector-core",
+      "source": "uia"
+    },
+    {
+      "pid": 19348,
+      "name": "Freebuff: The free coding agent",
+      "source": "uia"
+    },
+    {
+      "pid": 9432,
+      "name": "ChatGPT",
+      "source": "uia"
+    },
+    {
+      "pid": 19816,
+      "name": "Activity | OpenRouter - Google Chrome",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "KalshiThirdTime - File Explorer",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "Program Manager",
+      "source": "uia"
+    }
+  ],
+  "uia_pid_count": 19,
+  "enumerated_descendants": [],
+  "surviving_descendants": [
+    23964,
+    11864,
+    6264,
+    17864,
+    20268,
+    4968,
+    24164,
+    1240
+  ],
+  "uia_ok": true,
+  "launch_chain": [
+    {
+      "pid": 10328,
+      "role": "runner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412359766347188"
+    },
+    {
+      "pid": 4208,
+      "role": "spawned",
+      "alive": false,
+      "window_count": 0,
+      "identity": null
+    },
+    {
+      "pid": 23964,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019627990736"
+    },
+    {
+      "pid": 11864,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019628114760"
+    },
+    {
+      "pid": 6264,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019648151164"
+    },
+    {
+      "pid": 17864,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020905745203"
+    },
+    {
+      "pid": 20268,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020908433843"
+    },
+    {
+      "pid": 4968,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020918515896"
+    },
+    {
+      "pid": 24164,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020918608915"
+    },
+    {
+      "pid": 1240,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020908509597"
+    },
+    {
+      "pid": 11276,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834539937422"
+    },
+    {
+      "pid": 7572,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834517784171"
+    },
+    {
+      "pid": 24276,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134411881383975316"
+    },
+    {
+      "pid": 19816,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410835146030397"
+    },
+    {
+      "pid": 19348,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410838897523418"
+    },
+    {
+      "pid": 9432,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834733003778"
+    }
+  ],
+  "screenshots": [
+    {
+      "checkpoint": "after_open",
+      "path": "C:\\Users\\SCM\\evidence\\t3-run9\\frame_1.png",
+      "fingerprint": "aed0d89aa47c9346569c6a171b2b7559e675acc2a4d06f8af5f99930c021096f",
+      "captured_at": 1796762384.4273055
+    },
+    {
+      "checkpoint": "after_type",
+      "path": "C:\\Users\\SCM\\evidence\\t3-run9\\frame_2.png",
+      "fingerprint": "c93ae730d10579df133cc33a36d2db195135109419b98ddcec0571507f80a41f",
+      "captured_at": 1796762387.7116406
+    },
+    {
+      "checkpoint": "after_close",
+      "path": "C:\\Users\\SCM\\evidence\\t3-run9\\frame_3.png",
+      "fingerprint": "55440b0ef3131d54d5cc09ec834b99c15ab188ef73a4a14500e515fc2b42cd4c",
+      "captured_at": 1796762395.774882
+    }
+  ],
+  "input": [
+    {
+      "kind": "type",
+      "ok": true
+    },
+    {
+      "kind": "save_as",
+      "ok": true
+    },
+    {
+      "kind": "save_commit",
+      "ok": true
+    },
+    {
+      "kind": "close",
+      "ok": true
+    }
+  ],
+  "control_open": {
+    "enabled": true,
+    "updated_at": "2026-12-08T20:39:37Z",
+    "updated_by": "wa-proof-act-run4",
+    "root": "C:/Users/SCM/Harness-install/22132f80/tree",
+    "head": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "stop_generation": "cdcb41f7e7da4b189cc5f16043944891",
+    "paused": false
+  },
+  "control_close": {
+    "enabled": false,
+    "updated_at": "2026-12-08T20:39:58Z",
+    "updated_by": "wa-proof-act-run4",
+    "root": "C:/Users/SCM/Harness-install/22132f80/tree",
+    "head": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "stop_generation": "cdcb41f7e7da4b189cc5f16043944891",
+    "paused": false
+  },
+  "control_binding": {
+    "open_root_bound": true,
+    "open_head_bound": true,
+    "close_root_bound": true,
+    "close_head_bound": true,
+    "open_state_is_bound_not_literal": true,
+    "close_state_is_bound_not_literal": true
+  },
+  "runner_hash": "3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4",
+  "attestation_b64": "ewogICJydW5uZXJfYmxvYiI6ICJwcm9vZl90M19ydW40LnB5IiwKICAicnVubmVyX2Jsb2Jfc2hhMjU2IjogIjNmMjM3ZDc0ZWIzNjU1NDVjZjA5NTJmM2EwYTEzMTRkZWFlMTVhNTJhNjQyMTk0MjY5OTU4ODZhMWUwNGQ2ZTQiLAogICJydW5uZXJfYnl0ZXMiOiA1NjgwMCwKICAibGF1bmNoZXJfYmxvYiI6ICJtYXRlcmlhbGl6ZV9hbmRfbGF1bmNoX3QzLnB5IiwKICAibGF1bmNoZXJfYmxvYl9zaGEyNTYiOiAiNGUzZWQ0MmMzYjk5N2Y2NWQ5ODQ1MGJkOTFjMGNkYTg1YWIzNmEyMDAyOGE2ZDc4YzU4NGVkNDFmYTFhN2Y0MCIsCiAgImxhdW5jaGVyX2J5dGVzIjogOTk4NiwKICAiZml4dHVyZV9ibG9iIjogInRlc3RfdDNfdGFyZ2V0X2FwcC5weSIsCiAgImZpeHR1cmVfc2hhMjU2IjogImI0ZmI0YTY3YmQ5YTA3MTRmZjU0MWM2Mzc3ZjMxMWVkOWNhYzk1MjczZGM1ZDM0OThhYWU5YWE2NDNhYjliNzUiLAogICJmaXh0dXJlX2J5dGVzIjogNTU2MSwKICAiYXVkaXRlZF9wYXJlbnRfY29tbWl0IjogIjRlYWNlOGVlOGYyYTkwN2U4ZjI5ZWEyNWI2ZDUyNjE1YzVhZmRlZTIiLAogICJub3RlIjogIkYtQSBiaW5kaW5nOiBhdHRlc3RhdGlvbiBsaXZlcyBpbiB0aGUgY29tbWl0IGl0IGRlc2NyaWJlczsgbGF1bmNoZXIgcmVhZHMgaXQgZnJvbSB0aGUgY29tbWl0IG9iamVjdCBhbmQgcmVmdXNlcyB1bmxlc3MgbWF0ZXJpYWxpc2VkIGJ5dGVzIG1hdGNoIHJ1bm5lcl9ibG9iX3NoYTI1Ni4gRml4dHVyZSBpcyBleGVjdXRlZCBieXRlcyBhbmQgaXMgYm91bmQgaGVyZS4gYXVkaXRlZF9ieS9hdWRpdGVkX2F0IGludGVudGlvbmFsbHkgb21pdHRlZDogdGhpcyBpcyBzZWxmLWlzc3VlZCBhbmQgY2FycmllcyBubyBpbmRlcGVuZGVudCBhdWRpdCB0aW1lc3RhbXAuIExhdW5jaGVyIGV2aWRlbmNlIHdyaXRlcyBhcmUgZmFpbC1jbG9zZWQ6IE9TRXJyb3Igb3IgZmFpbGVkIHJlYWQtYmFjayByZWZ1c2VzIHRoZSBsYXVuY2ggYmVmb3JlIHRoZSBjaGlsZCBzdGFydHMuIFN1Y2Nlc3NvciAocmV0YXJnZXQpOiBUQVJHRVRfRklMRS9FVklERU5DRV9ESVIgcmV0YXJnZXRlZCB0byB0My1ydW45IGluIGJvdGggcnVubmVyIGFuZCBsYXVuY2hlcjsgZml4dHVyZSByZS1yZWFkIGZyb20gZGlzayBpbiBiaW5hcnkgYW5kIHJlZnVzZWQgdW5sZXNzIHNoYTI1NiBtYXRjaGVzIGF0dGVzdGF0aW9uOyBhdHRlc3RhdGlvbiByZWdlbmVyYXRlZCBmb3IgbmV3IGJsb2JzLiBBdHRlc3RhdGlvbiBhbmQgZml4dHVyZSBtYXRlcmlhbGlzZWQgZnJvbSB0aGUgY29tbWl0IG9iamVjdDsgYXR0ZXN0YXRpb24gZW1iZWRkZWQgaW4gZXZpZGVuY2UgYXMgYmFzZTY0IG9mIHRoZSByYXcgYmxvYiAoYnl0ZS1wcmVzZXJ2aW5nKTsgZW5kc3dpdGggdGVybWluYXRvciBjaGVjayBvbiB0aGUgY29tbWl0dGVkIGJsb2IuIEQxIGN1cmU6IGFjdHVhbF9wYXJlbnQgaW5pdGlhbGlzZWQgdG8gTm9uZSBiZWZvcmUgdGhlIGF0dGVzdGVkX3BhcmVudCBibG9jayBzbyB0aGUgcGFyZW50IGNoZWNrIGZhaWxzIGNsb3NlZCBvbiBhIGZpZWxkLWxlc3MgYXR0ZXN0YXRpb24gaW5zdGVhZCBvZiByYWlzaW5nIE5hbWVFcnJvciB3aXRoIG5vIGFic2VuY2UgcmVjb3JkIGFuZCBubyBjbGVhbiBhYm9ydC4gRDEgc3VjY2Vzc29yOiByZWZ1c2UgY2xlYW5seSAoQUJPUlQgKyBfZW1pdF9hYnNlbmNlX2xhdW5jaGVyICsgcmV0dXJuIDEpIHdoZW4gYXVkaXRlZF9wYXJlbnRfY29tbWl0IGlzIGFic2VudCwgcGVyIG5laWdoYm9yaW5nIGZvcm07IGNsb3NlcyB0aGUgZmFpbC1vcGVuIGdhcCB3aGVyZSBOb25lICE9IE5vbmUgd2FzIEZhbHNlLiBhdWRpdGVkX3BhcmVudF9jb21taXQgYWR2YW5jZWQgdG8gNGVhY2U4ZWU4ZjJhOTA3ZThmMjllYTI1YjZkNTI2MTVjNWFmZGVlMiAocGFyZW50IG9mIHRoaXMgcmV0YXJnZXQgY29tbWl0KS4iCn0=",
+  "attestation_sha256": "7243ef7f943743ee432c5285fc17834ec47163e8850649f4330acb05f2a7f2db",
+  "fixture_hash": "b4fb4a67bd9a0714ff541c6377f311ed9cac95273dc5d3498aae9aa643ab9b75",
+  "pre_run_absence": {
+    "timestamp": "2026-12-08T20:39:37Z",
+    "target_file": "C:\\Users\\SCM\\Desktop\\t3-run9.txt",
+    "absent_before_run": true,
+    "method": "READ (os.path.exists), no deletion or production"
+  },
+  "absence_recheck": {
+    "timestamp": "2026-12-08T20:39:38Z",
+    "target_file": "C:\\Users\\SCM\\Desktop\\t3-run9.txt",
+    "absent_before_exec": true,
+    "method": "READ (os.path.exists) immediately before execution window, no deletion or production"
+  },
+  "audited_runner_hash": "3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4",
+  "runner_hash_matches_audited": true,
+  "zero_orphan_census": {
+    "capture_time": "2026-12-08T20:39:55Z",
+    "target_pid": 4208,
+    "spawned_pid_known": true,
+    "parent_pid": 10328,
+    "runner_pid": 10328,
+    "launch_chain": [
+      {
+        "pid": 10328,
+        "role": "runner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412359766347188"
+      },
+      {
+        "pid": 4208,
+        "role": "spawned",
+        "alive": false,
+        "window_count": 0,
+        "identity": null
+      },
+      {
+        "pid": 23964,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412019627990736"
+      },
+      {
+        "pid": 11864,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412019628114760"
+      },
+      {
+        "pid": 6264,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412019648151164"
+      },
+      {
+        "pid": 17864,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412020905745203"
+      },
+      {
+        "pid": 20268,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412020908433843"
+      },
+      {
+        "pid": 4968,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412020918515896"
+      },
+      {
+        "pid": 24164,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412020918608915"
+      },
+      {
+        "pid": 1240,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134412020908509597"
+      },
+      {
+        "pid": 11276,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134410834539937422"
+      },
+      {
+        "pid": 7572,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134410834517784171"
+      },
+      {
+        "pid": 24276,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134411881383975316"
+      },
+      {
+        "pid": 19816,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134410835146030397"
+      },
+      {
+        "pid": 19348,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134410838897523418"
+      },
+      {
+        "pid": 9432,
+        "role": "window_owner",
+        "alive": true,
+        "window_count": 0,
+        "identity": "windows:134410834733003778"
+      }
+    ],
+    "orphan_windows": [],
+    "orphan_proc_alive": false,
+    "zero_orphan": false,
+    "enumerated_descendants": [],
+    "surviving_descendants": [
+      23964,
+      11864,
+      6264,
+      17864,
+      20268,
+      4968,
+      24164,
+      1240
+    ],
+    "uia_ok": true,
+    "uia_census": [
+      {
+        "pid": 11276,
+        "name": "",
+        "source": "uia"
+      },
+      {
+        "pid": 7572,
+        "name": "Taskbar",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "FBREQ14 EXECUTOR gui-20261208T111450Z DOGE shadow - do NOT Ctrl+C here",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "Kalshi FBREQ14 DOGE shadow - C:\\Users\\SCM\\Documents\\GitHub\\Kalshi-Trader\\web_gui\\single_run\\run_single_run_windows.bat",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "FBREQ14 RUNNER gui-20261208T111450Z DOGE shadow - Ctrl+C here stops the run",
+        "source": "uia"
+      },
+      {
+        "pid": 19816,
+        "name": "Kalshi Single-Run \u2014 the machine, visible - Google Chrome",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-hype",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-seed-347",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-flow-latch",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-flow-off",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-control",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-book-r4",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-collector-hype",
+        "source": "uia"
+      },
+      {
+        "pid": 24276,
+        "name": "fleet-collector-core",
+        "source": "uia"
+      },
+      {
+        "pid": 19348,
+        "name": "Freebuff: The free coding agent",
+        "source": "uia"
+      },
+      {
+        "pid": 9432,
+        "name": "ChatGPT",
+        "source": "uia"
+      },
+      {
+        "pid": 19816,
+        "name": "Activity | OpenRouter - Google Chrome",
+        "source": "uia"
+      },
+      {
+        "pid": 7572,
+        "name": "KalshiThirdTime - File Explorer",
+        "source": "uia"
+      },
+      {
+        "pid": 7572,
+        "name": "Program Manager",
+        "source": "uia"
+      }
+    ],
+    "uia_pid_count": 19,
+    "note": "census of bound identity alone is insufficient; whole launch chain reported; descendants enumerated; UIA independent census included"
+  },
+  "t1_ownership_assertion": "bind/terminate only process created after started_at whose parent chain reaches runner; pre-existing => STALE-SESSION",
+  "t2_stale_session_probe": "pre-launch listing filed; re-checked at bind",
+  "t3_close_mechanism": "mechanism declared, pid named, ok:false on missed gesture, termination never reported as graceful close",
+  "t4_census_scope": "whole launch chain + bound identity, each pid separately, orphans reported never claimed zero"
+}

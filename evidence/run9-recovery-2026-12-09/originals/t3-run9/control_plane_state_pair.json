@@ -1,0 +1,20 @@
+{
+  "open": {
+    "enabled": true,
+    "updated_at": "2026-12-08T20:39:37Z",
+    "updated_by": "wa-proof-act-run4",
+    "root": "C:/Users/SCM/Harness-install/22132f80/tree",
+    "head": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "stop_generation": "cdcb41f7e7da4b189cc5f16043944891",
+    "paused": false
+  },
+  "close": {
+    "enabled": false,
+    "updated_at": "2026-12-08T20:39:58Z",
+    "updated_by": "wa-proof-act-run4",
+    "root": "C:/Users/SCM/Harness-install/22132f80/tree",
+    "head": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "stop_generation": "cdcb41f7e7da4b189cc5f16043944891",
+    "paused": false
+  }
+}

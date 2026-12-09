@@ -1,0 +1,235 @@
+{
+  "capture_time": "2026-12-08T20:39:55Z",
+  "target_pid": 4208,
+  "spawned_pid_known": true,
+  "parent_pid": 10328,
+  "runner_pid": 10328,
+  "launch_chain": [
+    {
+      "pid": 10328,
+      "role": "runner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412359766347188"
+    },
+    {
+      "pid": 4208,
+      "role": "spawned",
+      "alive": false,
+      "window_count": 0,
+      "identity": null
+    },
+    {
+      "pid": 23964,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019627990736"
+    },
+    {
+      "pid": 11864,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019628114760"
+    },
+    {
+      "pid": 6264,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412019648151164"
+    },
+    {
+      "pid": 17864,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020905745203"
+    },
+    {
+      "pid": 20268,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020908433843"
+    },
+    {
+      "pid": 4968,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020918515896"
+    },
+    {
+      "pid": 24164,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020918608915"
+    },
+    {
+      "pid": 1240,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134412020908509597"
+    },
+    {
+      "pid": 11276,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834539937422"
+    },
+    {
+      "pid": 7572,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834517784171"
+    },
+    {
+      "pid": 24276,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134411881383975316"
+    },
+    {
+      "pid": 19816,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410835146030397"
+    },
+    {
+      "pid": 19348,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410838897523418"
+    },
+    {
+      "pid": 9432,
+      "role": "window_owner",
+      "alive": true,
+      "window_count": 0,
+      "identity": "windows:134410834733003778"
+    }
+  ],
+  "orphan_windows": [],
+  "orphan_proc_alive": false,
+  "zero_orphan": false,
+  "enumerated_descendants": [],
+  "surviving_descendants": [
+    23964,
+    11864,
+    6264,
+    17864,
+    20268,
+    4968,
+    24164,
+    1240
+  ],
+  "uia_ok": true,
+  "uia_census": [
+    {
+      "pid": 11276,
+      "name": "",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "Taskbar",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "FBREQ14 EXECUTOR gui-20261208T111450Z DOGE shadow - do NOT Ctrl+C here",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "Kalshi FBREQ14 DOGE shadow - C:\\Users\\SCM\\Documents\\GitHub\\Kalshi-Trader\\web_gui\\single_run\\run_single_run_windows.bat",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "FBREQ14 RUNNER gui-20261208T111450Z DOGE shadow - Ctrl+C here stops the run",
+      "source": "uia"
+    },
+    {
+      "pid": 19816,
+      "name": "Kalshi Single-Run \u2014 the machine, visible - Google Chrome",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-hype",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-seed-347",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-flow-latch",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-flow-off",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-control",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-book-r4",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-collector-hype",
+      "source": "uia"
+    },
+    {
+      "pid": 24276,
+      "name": "fleet-collector-core",
+      "source": "uia"
+    },
+    {
+      "pid": 19348,
+      "name": "Freebuff: The free coding agent",
+      "source": "uia"
+    },
+    {
+      "pid": 9432,
+      "name": "ChatGPT",
+      "source": "uia"
+    },
+    {
+      "pid": 19816,
+      "name": "Activity | OpenRouter - Google Chrome",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "KalshiThirdTime - File Explorer",
+      "source": "uia"
+    },
+    {
+      "pid": 7572,
+      "name": "Program Manager",
+      "source": "uia"
+    }
+  ],
+  "uia_pid_count": 19,
+  "note": "census of bound identity alone is insufficient; whole launch chain reported; descendants enumerated; UIA independent census included"
+}

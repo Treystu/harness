@@ -1,0 +1,219 @@
+{
+  "generated_at_utc": "2026-12-09T10:14:24Z",
+  "run_id": "t3-run9",
+  "scope": "Battery #9 Run 9 original evidence, recovered read-only from Lucas laptop Adam on 2026-12-09",
+  "note": "Every file under originals/ is a byte copy of a file the run or its launcher wrote, or of a file it executed. Files under not-originals/ are same-length Temp copies that do NOT match the hashes the run attested; they are kept for comparison only and are not Run 9 evidence.",
+  "file_count": 21,
+  "files": [
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/not-originals/temp-20261208/audit_attestation.json",
+      "source_path": "C:/Users/SCM/AppData/Local/Temp/d1succ_7scifal6/repo/audit_attestation.json",
+      "bytes": 1805,
+      "sha256": "822fe0fd9e8623cfd39bf752936f2611dba71fbec07f0832087ac9d25b82927f",
+      "mtime_utc": "2026-12-08T15:36:58Z",
+      "mtime_local_hst": "2026-12-08T05:36:58-10:00",
+      "role": "NOT an original: attestation of the Temp copy set (names t3-run8, not t3-run9)",
+      "is_recovered_original": false
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/not-originals/temp-20261208/materialize_and_launch_t3.py",
+      "source_path": "C:/Users/SCM/AppData/Local/Temp/d1succ_7scifal6/repo/materialize_and_launch_t3.py",
+      "bytes": 9986,
+      "sha256": "9c7b9e835d6f14c5d911aac4562cb71458f5b83eb2267c63d9abddcdcb6e7a13",
+      "mtime_utc": "2026-12-08T15:36:57Z",
+      "mtime_local_hst": "2026-12-08T05:36:57-10:00",
+      "role": "NOT an original: on-disk Temp copy, 9986 bytes, sha256 9c7b9e83, NOT the attested launcher 4e3ed42c",
+      "is_recovered_original": false
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/not-originals/temp-20261208/proof_t3_run4.py",
+      "source_path": "C:/Users/SCM/AppData/Local/Temp/d1succ_7scifal6/repo/proof_t3_run4.py",
+      "bytes": 56800,
+      "sha256": "693aee9b169b13fb60038f61aeeb73866ac03329c4d6192f3377deef8602df4c",
+      "mtime_utc": "2026-12-08T15:36:57Z",
+      "mtime_local_hst": "2026-12-08T05:36:57-10:00",
+      "role": "NOT an original: on-disk Temp copy, 56800 bytes, sha256 693aee9b, NOT the attested runner 3f237d74",
+      "is_recovered_original": false
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/fixture/test_t3_target_app.py",
+      "source_path": "C:/Users/SCM/AppData/Local/Temp/t3_fixture_hsfmr1y2/test_t3_target_app.py",
+      "bytes": 5561,
+      "sha256": "b4fb4a67bd9a0714ff541c6377f311ed9cac95273dc5d3498aae9aa643ab9b75",
+      "mtime_utc": "2026-12-08T20:39:37Z",
+      "mtime_local_hst": "2026-12-08T10:39:37-10:00",
+      "role": "fixture the run launched; sha256 equals the attested fixture hash b4fb4a67",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/launch/t3-run9-launch.log",
+      "source_path": "C:/Users/SCM/Documents/GitHub/process-watch-work/t3-run9-launch.log",
+      "bytes": 2462,
+      "sha256": "08e05eefaf6bcb88de313c5f1a0397b5e760d6a78a61c0ccd59f006752ab6e6a",
+      "mtime_utc": "2026-12-08T20:39:59Z",
+      "mtime_local_hst": "2026-12-08T10:39:59-10:00",
+      "role": "launcher stdout for the run, including the pre-census line, the post-census line and the exit code",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/absence_recheck.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/absence_recheck.json",
+      "bytes": 233,
+      "sha256": "cf29028d967bbeff0e8e50eb11e8a19e9c962262da6c29fe9ef68b429586196e",
+      "mtime_utc": "2026-12-08T20:39:38Z",
+      "mtime_local_hst": "2026-12-08T10:39:38-10:00",
+      "role": "target-file absence recheck",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/control_plane_state_pair.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/control_plane_state_pair.json",
+      "bytes": 647,
+      "sha256": "7f0bb07fe1b711ac9d9688be45d24dfea572d6894a0f4dc86964d1515983d8bb",
+      "mtime_utc": "2026-12-08T20:39:58Z",
+      "mtime_local_hst": "2026-12-08T10:39:58-10:00",
+      "role": "control-plane state pair at the pin",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/discharge_record.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/discharge_record.json",
+      "bytes": 17849,
+      "sha256": "fe7eea138a948c55d2d3a02234d9b6d371b7199d7366aa4a87d547acaf02bed0",
+      "mtime_utc": "2026-12-08T20:39:58Z",
+      "mtime_local_hst": "2026-12-08T10:39:58-10:00",
+      "role": "run record; schema label t3-run4@1; carries target, times and verdict",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/driver.jsonl",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/driver.jsonl",
+      "bytes": 2926,
+      "sha256": "bbee2d4bd2b362915331f241fde441548c5d29b6463785eccc7476840453ccc7",
+      "mtime_utc": "2026-12-08T20:39:55Z",
+      "mtime_local_hst": "2026-12-08T10:39:55-10:00",
+      "role": "dispatch step log (per-step ok/detail)",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/frame_1.png",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/frame_1.png",
+      "bytes": 130942,
+      "sha256": "aed0d89aa47c9346569c6a171b2b7559e675acc2a4d06f8af5f99930c021096f",
+      "mtime_utc": "2026-12-08T20:39:44Z",
+      "mtime_local_hst": "2026-12-08T10:39:44-10:00",
+      "role": "screenshot after window open",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/frame_2.png",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/frame_2.png",
+      "bytes": 131843,
+      "sha256": "c93ae730d10579df133cc33a36d2db195135109419b98ddcec0571507f80a41f",
+      "mtime_utc": "2026-12-08T20:39:47Z",
+      "mtime_local_hst": "2026-12-08T10:39:47-10:00",
+      "role": "screenshot after typing",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/frame_3.png",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/frame_3.png",
+      "bytes": 140563,
+      "sha256": "55440b0ef3131d54d5cc09ec834b99c15ab188ef73a4a14500e515fc2b42cd4c",
+      "mtime_utc": "2026-12-08T20:39:55Z",
+      "mtime_local_hst": "2026-12-08T10:39:55-10:00",
+      "role": "screenshot after close",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/materialized_runner.py",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/materialized_runner.py",
+      "bytes": 56800,
+      "sha256": "3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4",
+      "mtime_utc": "2026-12-08T20:39:37Z",
+      "mtime_local_hst": "2026-12-08T10:39:37-10:00",
+      "role": "runner bytes; sha256 equals the attested runner hash 3f237d74",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/pin_window.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/pin_window.json",
+      "bytes": 266,
+      "sha256": "69e1a377ba5442e621fed935f1831320ac09e5a63fbb4378b29edcf5d840b95b",
+      "mtime_utc": "2026-12-08T20:39:58Z",
+      "mtime_local_hst": "2026-12-08T10:39:58-10:00",
+      "role": "pin-bound enablement window written after the run",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/pre_launch_process_listing.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/pre_launch_process_listing.json",
+      "bytes": 291,
+      "sha256": "d964457965038001a31927b4582a9e182aae31242bbc01b49921e40b31ec01ad",
+      "mtime_utc": "2026-12-08T20:39:38Z",
+      "mtime_local_hst": "2026-12-08T10:39:38-10:00",
+      "role": "PRE census: process listing taken before the run",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/pre_run_absence.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/pre_run_absence.json",
+      "bytes": 196,
+      "sha256": "2dfefac8580230ab77a3af547eae35c0d5baeaf94493a28f40ff8cec0ae60e33",
+      "mtime_utc": "2026-12-08T20:39:37Z",
+      "mtime_local_hst": "2026-12-08T10:39:37-10:00",
+      "role": "target-file absence read before the run",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/runner_fixture_hashes.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/runner_fixture_hashes.json",
+      "bytes": 3430,
+      "sha256": "ba20299a32dd78d5f255171b405a55fc5df9f0ec29ec4b9399ee28cb859b7501",
+      "mtime_utc": "2026-12-08T20:39:37Z",
+      "mtime_local_hst": "2026-12-08T10:39:37-10:00",
+      "role": "runner and fixture sha256 plus embedded self-attestation",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/t3-run9/zero_orphan_census.json",
+      "source_path": "C:/Users/SCM/evidence/t3-run9/zero_orphan_census.json",
+      "bytes": 5280,
+      "sha256": "d42c5abd3aef1436e6971a51618635710691b8ee207cd6bd08e9c1c369cc6d4c",
+      "mtime_utc": "2026-12-08T20:39:58Z",
+      "mtime_local_hst": "2026-12-08T10:39:58-10:00",
+      "role": "POST census: zero-orphan process census taken after the run",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/originals/target/t3-run9.txt",
+      "source_path": "C:/Users/SCM/Desktop/t3-run9.txt",
+      "bytes": 11,
+      "sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+      "mtime_utc": "2026-12-08T20:39:50Z",
+      "mtime_local_hst": "2026-12-08T10:39:50-10:00",
+      "role": "saved output file the run produced on the Desktop",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/provenance/arming-receipt.json",
+      "source_path": "C:/Users/SCM/Harness-install/checkout-076d65d4/artifacts/battery/arming-receipt.json",
+      "bytes": 5160,
+      "sha256": "174edc1b438797005207e8f12b237a391a449c0caaf941daa3fdb930b7b5e10a",
+      "mtime_utc": "2026-12-08T20:19:28Z",
+      "mtime_local_hst": "2026-12-08T10:19:28-10:00",
+      "role": "arming receipt v4 for the window (provenance; pin 22132f80)",
+      "is_recovered_original": true
+    },
+    {
+      "published_path": "evidence/run9-recovery-2026-12-09/provenance/transcript.json",
+      "source_path": "C:/Users/SCM/Harness-install/checkout-076d65d4/artifacts/battery/transcript.json",
+      "bytes": 7202,
+      "sha256": "c5fb622fa15954d5f8b3c5fe83f11e06438f5411787f11d6fea8ffb8e8bc669f",
+      "mtime_utc": "2026-12-08T20:19:28Z",
+      "mtime_local_hst": "2026-12-08T10:19:28-10:00",
+      "role": "arming transcript for the window (provenance; result ARMED)",
+      "is_recovered_original": true
+    }
+  ]
+}

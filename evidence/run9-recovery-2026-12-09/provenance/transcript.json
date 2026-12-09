@@ -1,0 +1,161 @@
+{
+  "generated_at": "2026-12-08T20:19:28.797844+00:00",
+  "host_pin": {
+    "control_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "runtime_home_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "control_path": "C:\\Users\\SCM\\.harness\\driver-watch\\control.json",
+    "runtime_home_path": "C:\\Users\\SCM\\.harness\\driver-watch\\runtime\\22132f80a70c\\.runtime-pin.json",
+    "discrepancy": null,
+    "canonical_pin": "22132f80a70ce4afcb79d8da1b5384803158b292"
+  },
+  "sampler": {
+    "discovery_token": "sampler",
+    "processes_scanned": 385,
+    "candidates": [
+      {
+        "pid": 23572,
+        "name": "powershell.exe",
+        "command_line": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\SCM\\Documents\\GitHub\\Harness\\scripts\\battery9_control_plane_sampler.ps1 -Minutes 90 -IntervalSeconds 5 -Out C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl -Stop C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.stop",
+        "creation_date": "/Date(1796760234379)/"
+      }
+    ],
+    "verification_records": [
+      "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\verification-arming-record.json"
+    ],
+    "verification_record_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\verification-arming-record.json",
+    "join_error": null,
+    "chosen": {
+      "pid": 23572,
+      "name": "powershell.exe",
+      "command_line": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\SCM\\Documents\\GitHub\\Harness\\scripts\\battery9_control_plane_sampler.ps1 -Minutes 90 -IntervalSeconds 5 -Out C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl -Stop C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.stop",
+      "creation_time": "/Date(1796760234379)/",
+      "armed_pid": 23572,
+      "armed_at": "2026-12-08T20:08:06Z",
+      "output_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl"
+    },
+    "armed_record": {
+      "type": "armed",
+      "sampler_sha256": "5ec3a62c555818ba0b92ae74cd29408d3acd8953a1ec089c6b5a1539f2dc54ec",
+      "ts": "2026-12-08T20:03:57.7070845Z",
+      "sampler_artifact": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\scripts\\battery9_control_plane_sampler.ps1",
+      "control_file": "C:\\Users\\SCM\\.harness\\driver-watch\\control.json",
+      "minutes": 90,
+      "pid": 23572,
+      "control_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+      "interval_s": 5
+    },
+    "verification_record": {
+      "pid": 23572,
+      "output_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl",
+      "armed_at": "2026-12-08T20:08:06Z",
+      "note": "NEW Verification-authored anchor for Battery #9 (v5 control-plane sampler, second observation window started 2026-12-08T20:04Z, 90 min). Supersedes, and does not extend, the spent anchor sha256 320aac4d1f37d76e4d51873e3b216bd8d6eadb4ce8c9d32ab4b0a8c9f23712ba (instance pid 10924); no arming, validation or T1 credit carries to this instrument.",
+      "sampler_artifact": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\scripts\\battery9_control_plane_sampler.ps1",
+      "sampler_sha256": "5ec3a62c555818ba0b92ae74cd29408d3acd8953a1ec089c6b5a1539f2dc54ec",
+      "sampler_self_sha256": "5ec3a62c555818ba0b92ae74cd29408d3acd8953a1ec089c6b5a1539f2dc54ec",
+      "output_sha256_at_anchor": "c0767951ca69308bfd8dc2222874a6acd5bb585708bd0aeb2fc6028bd06afb8a",
+      "record_format": "sampler-jsonl-v1",
+      "instrument_armed_ts": "2026-12-08T20:03:57.7070845Z",
+      "instrument_interval_s": 5,
+      "samples_at_anchor": 50,
+      "last_sample_i": 50,
+      "last_sample_ts": "2026-12-08T20:08:03.4072667Z",
+      "observed_by": "Verification lane",
+      "host_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+      "_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\verification-arming-record.json"
+    },
+    "read1": {
+      "timestamp": "2026-12-08T20:19:14.7880622Z",
+      "sequence": 184,
+      "sampler_ts": "2026-12-08T20:19:14.7880622Z",
+      "alive": true,
+      "pid": 23572,
+      "output_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl",
+      "armed_pid": 23572,
+      "error": null
+    },
+    "read2": {
+      "timestamp": "2026-12-08T20:19:19.7872977Z",
+      "sequence": 185,
+      "sampler_ts": "2026-12-08T20:19:19.7872977Z",
+      "alive": true,
+      "pid": 23572,
+      "output_path": "C:\\Users\\SCM\\Documents\\GitHub\\process-watch-work\\battery9-cp-2.jsonl",
+      "armed_pid": 23572,
+      "error": null
+    },
+    "progression": true,
+    "sampler_artifact": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\scripts\\battery9_control_plane_sampler.ps1",
+    "record_format": "sampler-jsonl-v1",
+    "instrument_head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+    "ok": true,
+    "error": null
+  },
+  "readiness_client": {
+    "entrypoint": "driver_core.watch_readiness.require_watch_readiness",
+    "arguments": {
+      "control_file": "C:/Users/SCM/.harness/driver-watch/control.json",
+      "launcher": "C:/Users/SCM/.harness/driver-watch/watch-hidden.vbs"
+    },
+    "invoked_at": "2026-12-08T20:19:24.414905+00:00",
+    "ok": true,
+    "return_value": {
+      "attempt": "cb63b1ef46ceca691be660ee28dc3392",
+      "checked_at": "2026-12-08T20:19:28.797716+00:00",
+      "tasks": [
+        {
+          "actions": [
+            {
+              "execute": "C:\\WINDOWS\\System32\\wscript.exe",
+              "arguments": "//B //Nologo \"C:\\Users\\SCM\\.harness\\keepalive-hidden.vbs\""
+            }
+          ],
+          "state": 1,
+          "name": "\\HarnessKeepalive",
+          "enabled": false,
+          "role": "competing"
+        },
+        {
+          "actions": [
+            {
+              "execute": "wscript.exe",
+              "arguments": "//B //Nologo \"C:\\Users\\SCM\\.harness\\driver-watch\\watch-supervisor-hidden.vbs\""
+            }
+          ],
+          "state": 1,
+          "name": "\\HarnessLaptopDriverSupervisor",
+          "enabled": false,
+          "role": "competing"
+        },
+        {
+          "actions": [
+            {
+              "execute": "wscript.exe",
+              "arguments": "//B //Nologo \"C:\\Users\\SCM\\.harness\\driver-watch\\watch-hidden.vbs\""
+            }
+          ],
+          "state": 1,
+          "name": "\\HarnessLaptopDriverWatch",
+          "enabled": false,
+          "role": "canonical"
+        },
+        {
+          "actions": [
+            {
+              "execute": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-notepad-venv-20261122\\Scripts\\python.exe",
+              "arguments": "-m scripts.windows_freebuff_watch"
+            }
+          ],
+          "state": 1,
+          "name": "\\HarnessVisionWatch-7093801996",
+          "enabled": false,
+          "role": "competing"
+        }
+      ]
+    },
+    "exception_type": null,
+    "exception_message": null,
+    "exception_repr": null,
+    "refusal_code": null
+  },
+  "arming_result": "ARMED"
+}

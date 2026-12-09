@@ -1,0 +1,13 @@
+{
+  "audited_parent_commit": "0000000000000000000000000000000000000000",
+  "fixture_blob": "test_t3_target_app.py",
+  "fixture_bytes": 5561,
+  "fixture_sha256": "b4fb4a67bd9a0714ff541c6377f311ed9cac95273dc5d3498aae9aa643ab9b75",
+  "launcher_blob": "materialize_and_launch_t3.py",
+  "launcher_blob_sha256": "9c7b9e835d6f14c5d911aac4562cb71458f5b83eb2267c63d9abddcdcb6e7a13",
+  "launcher_bytes": 9986,
+  "note": "F-A binding: attestation lives in the commit it describes; launcher reads it from the commit object and refuses unless materialised bytes match runner_blob_sha256. Fixture is executed bytes and is bound here. audited_by/audited_at intentionally omitted: this is self-issued and carries no independent audit timestamp. Launcher evidence writes are fail-closed: OSError or failed read-back refuses the launch before the child starts. Successor (retarget): TARGET_FILE/EVIDENCE_DIR retargeted to t3-run8 in both runner and launcher; fixture re-read from disk in binary and refused unless sha256 matches attestation; attestation regenerated for new blobs. Attestation and fixture materialised from the commit object; attestation embedded in evidence as base64 of the raw blob (byte-preserving); endswith terminator check on the committed blob. D1 cure: actual_parent initialised to None before the attested_parent block so the parent check fails closed on a field-less attestation instead of raising NameError with no absence record and no clean abort. D1 successor: refuse cleanly (ABORT + _emit_absence_launcher + return 1) when audited_parent_commit is absent, per neighboring form; closes the fail-open gap where None != None was False.",
+  "runner_blob": "proof_t3_run4.py",
+  "runner_blob_sha256": "693aee9b169b13fb60038f61aeeb73866ac03329c4d6192f3377deef8602df4c",
+  "runner_bytes": 56800
+}

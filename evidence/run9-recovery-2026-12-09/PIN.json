@@ -1,0 +1,75 @@
+{
+  "run_id": "t3-run9",
+  "run_id_basis": [
+    "evidence folder C:/Users/SCM/evidence/t3-run9",
+    "launcher log C:/Users/SCM/Documents/GitHub/process-watch-work/t3-run9-launch.log",
+    "saved target C:/Users/SCM/Desktop/t3-run9.txt"
+  ],
+  "run_id_caveat": "The run record carries the schema label t3-run4@1. No separate run UUID exists in any recovered file.",
+  "commit_named_by_the_commission": "b1aacf53a62d61e820024295a5cde6e329be46cb",
+  "commit_named_by_the_run_artifacts": "22132f80a70ce4afcb79d8da1b5384803158b292",
+  "pin_verdict": "MISMATCH",
+  "pin_evidence": [
+    {"file": "originals/t3-run9/runner_fixture_hashes.json", "fields": "harness_pin_expected / harness_pin_actual / harness_pin_ok", "value": "22132f80... / 22132f80... / true"},
+    {"file": "originals/t3-run9/runner_fixture_hashes.json", "field": "harness_root", "value": "C:/Users/SCM/Harness-install/22132f80/tree"},
+    {"file": "provenance/arming-receipt.json", "field": "pin", "value": "22132f80a70ce4afcb79d8da1b5384803158b292"},
+    {"file": "originals/t3-run9/discharge_record.json", "field": "pin", "value": "22132f80a70ce4afcb79d8da1b5384803158b292"}
+  ],
+  "why_no_b1aacf53": "b1aacf53 is the merge commit of PR #1071, merged 2026-12-09T01:10:47Z. Run 9 finished at 2026-12-08T20:39:59Z, 4h31m12s earlier. A run cannot carry a pin that did not exist yet.",
+  "census_tools": [
+    {
+      "census": "pre",
+      "output_file": "originals/t3-run9/pre_launch_process_listing.json",
+      "produced_by": "the runner script, recovered as originals/t3-run9/materialized_runner.py (sha256 3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4, 56800 bytes), started by the launcher materialize_and_launch_t3.py (self-reported sha256 4e3ed42c3b997f65d98450bd91c0cda85ab36a20028a6d78c584ed41fa1a7f40, 9986 bytes; those launcher bytes are not recovered)",
+      "method": "READ (EnumProcesses + process_evidence + EnumWindows), no mutation",
+      "target_image_set": "fixture process set (test_t3_target_app.py / T3ProofTarget)",
+      "recorded_at_utc": "2026-12-08T20:39:38Z",
+      "started_at_utc": "2026-12-08T20:39:37Z",
+      "count": 0
+    },
+    {
+      "census": "post",
+      "output_file": "originals/t3-run9/zero_orphan_census.json",
+      "produced_by": "the same runner script",
+      "method": "READ, no mutation",
+      "recorded_at_utc": "2026-12-08T20:39:55Z",
+      "result": {"zero_orphan": false, "orphan_windows": [], "orphan_proc_alive": false, "target_pid": 4208, "runner_pid": 10328, "surviving_descendant_count": 8, "uia_pid_count": 19}
+    }
+  ],
+  "command_line_verbatim": "see README.md, section The command",
+  "command_line_forward_slash": "C:/Python314/python.exe C:/Users/SCM/AppData/Local/Temp/t3_runner_iw54ye2i.py --audited-hash 3f237d74eb365545cf0952f3a0a1314deae15a52a64219426995886a1e04d6e4 --commit 17d9a957ee4e6d88a18fbd6d01a916b52acada9f",
+  "command_line_source": "originals/launch/t3-run9-launch.log, the [launch] line",
+  "target": {
+    "app": "test_t3_target_app.py, class T3ProofTarget",
+    "window_title": "T3 Proof Target - 4208",
+    "typed_text": "hello world",
+    "saved_path": "C:/Users/SCM/Desktop/t3-run9.txt",
+    "saved_bytes": 11,
+    "saved_sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+  },
+  "times_utc": {
+    "launcher_first_absence_read": "2026-12-08T20:39:36Z",
+    "pre_run_absence": "2026-12-08T20:39:37Z",
+    "runner_materialized": "2026-12-08T20:39:37Z",
+    "run_start": "2026-12-08T20:39:37.226Z",
+    "pre_census": "2026-12-08T20:39:38Z",
+    "run_finished": "2026-12-08T20:39:55.775Z",
+    "post_census": "2026-12-08T20:39:55Z",
+    "records_written": "2026-12-08T20:39:58.95Z",
+    "launcher_exit_written": "2026-12-08T20:39:59.10Z"
+  },
+  "times_hst": {
+    "run_start": "2026-12-08T10:39:37.226-10:00",
+    "run_finished": "2026-12-08T10:39:55.775-10:00",
+    "pre_census": "2026-12-08T10:39:38-10:00",
+    "post_census": "2026-12-08T10:39:55-10:00"
+  },
+  "duration_seconds": 18.55,
+  "exit": {
+    "code": 1,
+    "source": "last line of originals/launch/t3-run9-launch.log: [launch] exit_code=1",
+    "reason_in_the_run": "zero_orphan=false. The launcher returns 1 when the orphan term is not clean.",
+    "all_steps_ok": true,
+    "saved": true
+  }
+}
