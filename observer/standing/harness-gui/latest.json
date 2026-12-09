@@ -26,7 +26,7 @@
   },
   "deadman": {
     "expired": false,
-    "expires_at_utc": "2026-12-09T07:50:54Z",
+    "expires_at_utc": "2026-12-09T07:52:04Z",
     "reason": null
   },
   "instance": {
@@ -49,7 +49,7 @@
     "root_sha256": "4c1f55a212022ad2c77c0940ea0efb26caff9e2319735c8ce7038ee64755faaa",
     "version": "0.5.1"
   },
-  "payload_sha256": "6bc6e9b48f0bf6204021a92f540643511544ac3ec410d8f0e6fa51e88361d3e3",
+  "payload_sha256": "b66fc1715eab5b6d869169ca5af693f25901d54146bdb785eecd070e6728c094",
   "publisher": {
     "cadence_s": 60,
     "freshness_bound_s": 300,
@@ -62,9 +62,9 @@
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
     "pid": 24952,
     "publish_interval_s": 120,
-    "published_at_utc": "2026-12-09T07:45:54Z",
+    "published_at_utc": "2026-12-09T07:47:04Z",
     "run_id": "f7ce3b2a-7d23-4e0f-96dc-03a931c1ebd2",
-    "sampled_utc": "2026-12-09T07:46:00Z",
+    "sampled_utc": "2026-12-09T07:47:10Z",
     "version": "1.0.3"
   },
   "run": {
@@ -76,7 +76,7 @@
   "source": {
     "http_status": 200,
     "server": "harness-ui/0.5.1 Python/3.14.6",
-    "source_ts": "Wed, 09 Dec 2026 07:45:59 GMT",
+    "source_ts": "Wed, 09 Dec 2026 07:47:09 GMT",
     "url": "http://127.0.0.1:8767/"
   },
   "state": "CURRENT",
