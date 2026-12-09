@@ -111,19 +111,28 @@ def main(argv: list[str]) -> int:
             failures += 1
             continue
         rec = json.loads(raw or b"{}")
+        rec_api = json.loads(api or b"{}")
         v = verdict(rec, now)
-        same_bytes = hashlib.sha256(raw).hexdigest() == hashlib.sha256(api).hexdigest()
+        va = verdict(rec_api, now)
         print(f"{app}: reader_labels={v['reader_labels']} "
               f"state_field={v['state_field']} hash_ok={v['hash_ok']} "
-              f"routes_agree={same_bytes} age_s={v['age_s']} "
-              f"expires_in_s={v['expires_in_s']} port={v['port']} "
-              f"pid={v['pid']} run={v['run_id']} complete={v['complete']}")
+              f"api_labels={va['reader_labels']} api_hash_ok={va['hash_ok']} "
+              f"age_s={v['age_s']} expires_in_s={v['expires_in_s']} "
+              f"port={v['port']} pid={v['pid']} run={v['run_id']} "
+              f"complete={v['complete']} publisher_run={(rec.get('publisher') or {}).get('run_id')}")
         print(f"   raw_sha256={hashlib.sha256(raw).hexdigest()} "
               f"bytes={len(raw)} published={v['published_at_utc']} "
               f"expires={v['expires_at_utc']}")
-        if not same_bytes:
+        # Each route must return a hash-clean record, and the public route (the
+        # one a seat off this laptop uses) must be CURRENT. The raw CDN may
+        # serve the previous revision for about a minute; that revision is
+        # still internally hash-clean and inside the freshness bound, so it is
+        # reported by its own timestamps rather than compared byte-for-byte.
+        if va["hash_ok"] is not None and not va["hash_ok"]:
             failures += 1
-        if app != "index" and v["reader_labels"] != "CURRENT":
+        if app != "index" and (v["reader_labels"] != "CURRENT"
+                               or not v["hash_ok"]
+                               or va["reader_labels"] != "CURRENT"):
             failures += 1
     return 0 if failures == 0 else 1
 
