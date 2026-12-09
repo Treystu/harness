@@ -1,0 +1,116 @@
+{
+  "host": "Adam",
+  "host_version": "1.0.0",
+  "instances": [
+    {
+      "creation_utc": "2026-12-09T07:31:23Z",
+      "halt_receipt": null,
+      "instance_id": "32209971-7acf-4663-98f7-5a3bdc548924",
+      "owning_task": "FB-REQ 28/29 live observer: kalshi-gui:5001 + harness-gui:8767",
+      "pid": 27580,
+      "provenance": {
+        "argv": [
+          "evidence_publisher.py",
+          "--cycles",
+          "0",
+          "--cadence",
+          "60",
+          "--publish-every",
+          "120",
+          "--freshness",
+          "300"
+        ],
+        "authority": "Dot DISPATCH 032 A1/A6/A7 + owner standing burn-down authorization",
+        "commission": "harness#1074 FB-REQ 28; harness#1075 FB-REQ 29",
+        "hosting": "detached (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW); no console attached",
+        "launcher_host": "Adam",
+        "launcher_pid": 3464,
+        "log": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\logs\\evidence-publisher-1796801483.log",
+        "started_by": "buffy/freebuff session, laptop SCM (Adam)",
+        "started_utc": "2026-12-09T07:31:26Z"
+      },
+      "surface": "evidence-publisher"
+    },
+    {
+      "creation_utc": "2026-12-09T07:32:06Z",
+      "halt_receipt": null,
+      "instance_id": "3f8db332-5408-4380-8cd3-0cf64941453f",
+      "owning_task": "prove INTERRUPTED is recorded when a stop has no receipt",
+      "pid": 19376,
+      "provenance": {
+        "argv": [
+          "-c",
+          "import time; time.sleep(300)"
+        ],
+        "authority": "",
+        "commission": "harness#1075 FB-REQ 29 rule 3",
+        "hosting": "detached (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW); no console attached",
+        "launcher_host": "Adam",
+        "launcher_pid": 27324,
+        "log": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\logs\\halt-receipt-demo-1796801526.log",
+        "started_by": "buffy/freebuff",
+        "started_utc": "2026-12-09T07:32:08Z"
+      },
+      "surface": "halt-receipt-demo"
+    }
+  ],
+  "schema": "harness.observer.registry/v1",
+  "surfaces": [
+    {
+      "creation_utc": "2026-12-09T07:31:23Z",
+      "halt_receipt": null,
+      "instance_id": "32209971-7acf-4663-98f7-5a3bdc548924",
+      "owning_task": "FB-REQ 28/29 live observer: kalshi-gui:5001 + harness-gui:8767",
+      "pid": 27580,
+      "provenance": {
+        "argv": [
+          "evidence_publisher.py",
+          "--cycles",
+          "0",
+          "--cadence",
+          "60",
+          "--publish-every",
+          "120",
+          "--freshness",
+          "300"
+        ],
+        "authority": "Dot DISPATCH 032 A1/A6/A7 + owner standing burn-down authorization",
+        "commission": "harness#1074 FB-REQ 28; harness#1075 FB-REQ 29",
+        "hosting": "detached (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW); no console attached",
+        "launcher_host": "Adam",
+        "launcher_pid": 3464,
+        "log": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\logs\\evidence-publisher-1796801483.log",
+        "started_by": "buffy/freebuff session, laptop SCM (Adam)",
+        "started_utc": "2026-12-09T07:31:26Z"
+      },
+      "started_utc": "2026-12-09T07:31:26Z",
+      "state": "RUNNING",
+      "surface": "evidence-publisher"
+    },
+    {
+      "creation_utc": "2026-12-09T07:32:06Z",
+      "halt_receipt": null,
+      "instance_id": "3f8db332-5408-4380-8cd3-0cf64941453f",
+      "owning_task": "prove INTERRUPTED is recorded when a stop has no receipt",
+      "pid": 19376,
+      "provenance": {
+        "argv": [
+          "-c",
+          "import time; time.sleep(300)"
+        ],
+        "authority": "",
+        "commission": "harness#1075 FB-REQ 29 rule 3",
+        "hosting": "detached (DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW); no console attached",
+        "launcher_host": "Adam",
+        "launcher_pid": 27324,
+        "log": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\logs\\halt-receipt-demo-1796801526.log",
+        "started_by": "buffy/freebuff",
+        "started_utc": "2026-12-09T07:32:08Z"
+      },
+      "started_utc": "2026-12-09T07:32:08Z",
+      "state": "INTERRUPTED",
+      "surface": "halt-receipt-demo"
+    }
+  ],
+  "updated_utc": "2026-12-09T07:32:08Z"
+}
