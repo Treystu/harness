@@ -210,8 +210,15 @@ class AutoEditLifecycleMixin:
             # task start (#544).
             emit("workspace_gate_deferred", focus="generation",
                  note="no scoped file operation; answering without a workspace")
-            generated = self.run_simple_request(
-                prompt, session_id=session_id, cancel_check=cancel_check)
+            # #1089: the simple lane may decline this prompt class straight
+            # back into a lane that re-enters this one (its decline routing
+            # can reach the hourglass, whose edit dispatch lands here), so
+            # the fallback spends the shared #705 handoff budget like its
+            # sibling below; unbounded, the pair recursed to the frame
+            # limit without ever dispatching.
+            with self._handler_handoff():
+                generated = self.run_simple_request(
+                    prompt, session_id=session_id, cancel_check=cancel_check)
             if generated.get("status") in ("ok", "deferred"):
                 return generated
             # #705: the chat lane can defer straight back into this lane, so
