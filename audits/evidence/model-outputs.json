@@ -1,0 +1,600 @@
+{
+  "state": {
+    "spend": 0.005324219999999998,
+    "pin": "deepseek/deepseek-v4.1-flash-1017",
+    "calls": [
+      {
+        "label": "a1-p1",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 183,
+        "completion_tokens": 751,
+        "cost_usd": 0.000191,
+        "running_spend": 0.000191
+      },
+      {
+        "label": "a1-p2",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 197,
+        "completion_tokens": 154,
+        "cost_usd": 4.9e-05,
+        "running_spend": 0.00024
+      },
+      {
+        "label": "a1-p3",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 166,
+        "completion_tokens": 158,
+        "cost_usd": 4.8e-05,
+        "running_spend": 0.000288
+      },
+      {
+        "label": "a1-p4",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 164,
+        "completion_tokens": 800,
+        "cost_usd": 0.000202,
+        "running_spend": 0.00049
+      },
+      {
+        "label": "a1-p4",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 179,
+        "completion_tokens": 388,
+        "cost_usd": 0.000104,
+        "running_spend": 0.000594
+      },
+      {
+        "label": "a1-p5",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 252,
+        "completion_tokens": 800,
+        "cost_usd": 0.000207,
+        "running_spend": 0.000801
+      },
+      {
+        "label": "a1-p5",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 260,
+        "completion_tokens": 474,
+        "cost_usd": 0.000129,
+        "running_spend": 0.00093
+      },
+      {
+        "label": "a1-p6",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 215,
+        "completion_tokens": 800,
+        "cost_usd": 0.000205,
+        "running_spend": 0.001135
+      },
+      {
+        "label": "a1-p6",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 223,
+        "completion_tokens": 377,
+        "cost_usd": 0.000104,
+        "running_spend": 0.001239
+      },
+      {
+        "label": "a1-p7",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 142,
+        "completion_tokens": 800,
+        "cost_usd": 0.000201,
+        "running_spend": 0.001439
+      },
+      {
+        "label": "a1-p7",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 150,
+        "completion_tokens": 1327,
+        "cost_usd": 0.000327,
+        "running_spend": 0.001767
+      },
+      {
+        "label": "a1-p8",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 157,
+        "completion_tokens": 800,
+        "cost_usd": 0.000201,
+        "running_spend": 0.001968
+      },
+      {
+        "label": "a1-p8",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 165,
+        "completion_tokens": 228,
+        "cost_usd": 6.5e-05,
+        "running_spend": 0.002033
+      },
+      {
+        "label": "a1-p9",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 146,
+        "completion_tokens": 163,
+        "cost_usd": 4.8e-05,
+        "running_spend": 0.002081,
+        "note": "landed via rule-application form after 7 transport failures on prose forms"
+      },
+      {
+        "label": "a1-direction",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 234,
+        "completion_tokens": 800,
+        "cost_usd": 0.000206,
+        "running_spend": 0.002287
+      },
+      {
+        "label": "a1-direction",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 229,
+        "completion_tokens": 800,
+        "cost_usd": 0.000206,
+        "running_spend": 0.002493
+      },
+      {
+        "label": "a1-dir-a",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 124,
+        "completion_tokens": 672,
+        "cost_usd": 0.000169,
+        "running_spend": 0.002661
+      },
+      {
+        "label": "a1-dir-b",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 130,
+        "completion_tokens": 700,
+        "cost_usd": 0.000176,
+        "running_spend": 0.002837
+      },
+      {
+        "label": "a1-p4",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 195,
+        "completion_tokens": 386,
+        "cost_usd": 0.000104,
+        "running_spend": 0.002941
+      },
+      {
+        "label": "a1-direction",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 234,
+        "completion_tokens": 800,
+        "cost_usd": 0.000206,
+        "running_spend": 0.003147
+      },
+      {
+        "label": "a1-direction",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 242,
+        "completion_tokens": 562,
+        "cost_usd": 0.000149,
+        "running_spend": 0.003297
+      },
+      {
+        "label": "a1-velocity",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 239,
+        "completion_tokens": 270,
+        "cost_usd": 7.9e-05,
+        "running_spend": 0.003376
+      },
+      {
+        "label": "a1-diagnostic",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 176,
+        "completion_tokens": 496,
+        "cost_usd": 0.00013,
+        "running_spend": 0.003506
+      },
+      {
+        "label": "a1-independent",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 186,
+        "completion_tokens": 800,
+        "cost_usd": 0.000203,
+        "running_spend": 0.003709
+      },
+      {
+        "label": "a2-completion-plan",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 196,
+        "completion_tokens": 661,
+        "cost_usd": 0.00017,
+        "running_spend": 0.003879
+      },
+      {
+        "label": "a2-completion-ledger",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 250,
+        "completion_tokens": 422,
+        "cost_usd": 0.000116,
+        "running_spend": 0.003995
+      },
+      {
+        "label": "a1-dir-a",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 178,
+        "completion_tokens": 700,
+        "cost_usd": 0.000179,
+        "running_spend": 0.004174
+      },
+      {
+        "label": "a2-reliability-1",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 189,
+        "completion_tokens": 287,
+        "cost_usd": 8e-05,
+        "running_spend": 0.004254
+      },
+      {
+        "label": "a2-reliability-2",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 192,
+        "completion_tokens": 254,
+        "cost_usd": 7.2e-05,
+        "running_spend": 0.004327
+      },
+      {
+        "label": "a2-profitability-1",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 213,
+        "completion_tokens": 306,
+        "cost_usd": 8.6e-05,
+        "running_spend": 0.004413
+      },
+      {
+        "label": "a2-profitability-2",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 202,
+        "completion_tokens": 167,
+        "cost_usd": 5.2e-05,
+        "running_spend": 0.004465
+      },
+      {
+        "label": "a2-diagnostic",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 134,
+        "completion_tokens": 374,
+        "cost_usd": 9.8e-05,
+        "running_spend": 0.004563
+      },
+      {
+        "label": "a1-dir-b",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 130,
+        "completion_tokens": 253,
+        "cost_usd": 6.9e-05,
+        "running_spend": 0.004632
+      },
+      {
+        "label": "a1-dir-c",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 118,
+        "completion_tokens": 270,
+        "cost_usd": 7.2e-05,
+        "running_spend": 0.004703
+      },
+      {
+        "label": "a1-vel-a",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 117,
+        "completion_tokens": 377,
+        "cost_usd": 9.7e-05,
+        "running_spend": 0.004801
+      },
+      {
+        "label": "a1-vel-b",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 141,
+        "completion_tokens": 590,
+        "cost_usd": 0.00015,
+        "running_spend": 0.004951
+      },
+      {
+        "label": "a1-diagnostic-1",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 90,
+        "completion_tokens": 372,
+        "cost_usd": 9.5e-05,
+        "running_spend": 0.005046
+      },
+      {
+        "label": "a1-diagnostic-2",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 100,
+        "completion_tokens": 416,
+        "cost_usd": 0.000106,
+        "running_spend": 0.005151
+      },
+      {
+        "label": "a2-diagnostic-1",
+        "resolved_model": "deepseek/deepseek-v4.1-flash-1017",
+        "prompt_tokens": 79,
+        "completion_tokens": 700,
+        "cost_usd": 0.000173,
+        "running_spend": 0.005324
+      }
+    ],
+    "friction": [
+      {
+        "label": "a1-p4",
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDisconnected"
+      },
+      {
+        "label": "a1-p4",
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p4",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-p4",
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p5",
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p5",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-p6",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDisconnected"
+      },
+      {
+        "label": "a1-p6",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p6",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-p6",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p7",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p7",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-p7",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p8",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 3,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-p9",
+        "attempt": 3,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-direction",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 3,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDi"
+      },
+      {
+        "label": "a1-direction",
+        "error": "empty content"
+      },
+      {
+        "label": "a1-dir-a",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDi"
+      },
+      {
+        "label": "a1-dir-a",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-dir-b",
+        "error": "empty content"
+      },
+      {
+        "label": "a1-p4",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDisconnected"
+      },
+      {
+        "label": "a1-direction",
+        "error": "empty content (reasoning consumed budget); retried at 1500 tokens"
+      },
+      {
+        "label": "a1-direction",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-diagnostic",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-diagnostic",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-independent",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a2-completion-ledger",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDisconnected"
+      },
+      {
+        "label": "a1-dir-a",
+        "error": "empty content"
+      },
+      {
+        "label": "a1-dir-a",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-dir-a",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-dir-a",
+        "attempt": 3,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a2-reliability-1",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a2-reliability-2",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a2-reliability-2",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a2-profitability-2",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a2-diagnostic",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (IncompleteRead)."
+      },
+      {
+        "label": "a1-dir-b",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDi"
+      },
+      {
+        "label": "a1-dir-b",
+        "attempt": 2,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-dir-c",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a1-diagnostic-2",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (Incomple"
+      },
+      {
+        "label": "a2-diagnostic-1",
+        "attempt": 1,
+        "error": "ProviderUsageUnknown: Provider response was lost after dispatch; usage is unknown and no automatic retransmission was made (RemoteDi"
+      },
+      {
+        "label": "a2-diagnostic-1",
+        "error": "empty content"
+      }
+    ],
+    "dossier_hashes": {
+      "driver": "63b61805ed598a4e868398f286408ef7f3a13f1f0ced91958503813265e451a7",
+      "kalshi": "877ee4b4b77ce4e487bb736af38c830079f899b375ef4f87da368df0d90f472e"
+    }
+  },
+  "outputs": {
+    "a1-p1": "CONFIRMED \u2014 GitHub API read 2026-12-09 (origin/main = b1aacf53\u2026; oversight record pin same).",
+    "a1-p2": "CONFIRMED \u2014 c.7521708556.",
+    "a1-p3": "CONFIRMED \u2014 c.7521708556.",
+    "a1-p5": "CONFIRMED \u2014 c.7545932939.",
+    "a1-p6": "CONFIRMED \u2014 DISPATCH 036 (slow-lane-ledger #68).",
+    "a1-p7": "CONFIRMED \u2014 #1061 c.7543276286.",
+    "a1-p8": "CONFIRMED \u2014 b1aacf53.",
+    "a1-p9": "NOT CERTIFIED \u2014 no acknowledgement or work product on issue.",
+    "a1-p4": "CONFIRMED \u2014 deciding evidence c.7530944271.",
+    "a1-direction": "CONFIRMED \u2014 record shows re-arm cycle resumed under owner\u2019s direct order with Leg 0a census and bars B1\u2013B4, and DISPATCH 036 filed for completion audit.",
+    "a1-velocity": "NOT CERTIFIED: no fully clean battery exists, and the Leg 0a census is an unfiled stall; the record lacks deciding evidence that progress velocity is adequate.",
+    "a1-diagnostic": "Record exposes: no clean battery\u2014Run 9 fails except T3; census composite has zero_orphan=False; Leg 0a census is owed and unfiled, so readiness is not met. Re-arm lacks filed census evidence; DISPATCH 036 has zero comments, leaving review unsupported. Pin b1aacf53 is asserted, not verified.",
+    "a1-independent": "Proven: the five-leg battery ran once\u2014one leg clean, four unexecuted\u2014and its verdict was NOT CLEAN; readiness is NOT MET. Not proven: the test-cell proof, despite the 2026-12-08 gate declaration, because execution is incomplete. The",
+    "a2-completion-plan": "CONFIRMED \u2014 c.7545513602.",
+    "a2-completion-ledger": "NOT COMPLETE (NOT CERTIFIED): all 22 rows remain OPEN/CLAIMED/BLOCKED, with 0 terminal rows (VERIFIED, CLOSED-NEGATIVE, SUPERSEDED, or FIXED-POINT).",
+    "a2-reliability-1": "NOT CERTIFIED \u2014 the later Iter 290 NOT CLEAN supersedes the earlier 9/9, and main (85cad1c0) is ahead of the tested pin; current reliability evidence is absent.",
+    "a2-reliability-2": "NOT CERTIFIED \u2014 drive-loop is nondeterministic, observer snapshots expired/401, backup lacks current restore-read, and no complete pinned executor-path receipt exists.",
+    "a2-profitability-1": "NOT PROFITABLE \u2014 -1.79% aggregate, -0.59% lot-mean, -39.0% pooled bankroll.",
+    "a2-profitability-2": "NOT CERTIFIED \u2014 zero confirmed edges; best book +23.51% with interval [-6.58%, +31.73%] includes zero, and ETH fade is only a confirmed-candidate.",
+    "a2-diagnostic": "It does not support completion (plan adopted today; zero terminal ledger rows), independent reliability (9/9 GUI on an already-passing pin, not fresh evidence), or profitability (\u22121.79% paper return over 860 closes; no confirmed edge). Completion, reliability, and profitability remain unproven.",
+    "a1-dir-b": "The re-arm cycle's stand-up bars are B1 fully clean battery score plus B2, B3 and B4 receipts CONFIRMED \u2014 filing #1061 states unchanged formula.",
+    "a1-dir-c": "The re-arm cycle's first step is the Leg 0a pinned census. CONFIRMED \u2014 both cited records state Leg 0a census first.",
+    "a1-vel-a": "A fully clean Battery #9 exists on the record. NOT CERTIFIED \u2014 Run 9 not clean; no clean battery run.",
+    "a1-vel-b": "The Leg 0a census was filed inside its 10-minute stall clock \u2014 NOT CERTIFIED \u2014 no Leg 0a filing by 09:07Z.",
+    "a1-diagnostic-1": "Four of five legs unexecuted",
+    "a1-diagnostic-2": "Dispatch-to-completion audit gap."
+  }
+}

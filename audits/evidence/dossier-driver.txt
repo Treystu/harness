@@ -1,0 +1,22 @@
+DOSSIER — HARNESS VISION DRIVER PROGRAMME, stated direction as of 2026-12-09T09:07Z.
+All records are primary-surface reads (GitHub API) taken 2026-12-09T09:0xZ.
+
+PREMISES UNDER CERTIFICATION (the programme's current stated direction):
+P1. The pin of record equals origin/main.
+P2. Drive-order step 4 (WA native T3 cell proof) is established.
+P3. The driver is DOWN / NO-GO; the first TRUE DELIVERED is still outstanding; item A6 stays OPEN until a fully clean Battery #9.
+P4. Battery #9 Run 9 was scored NOT CLEAN: T3 leg only; T1/T2/T4/T5 unexecuted.
+P5. The live direction is the Battery #9 re-arm cycle: max-velocity commissioning with owners per leg, Leg 0a (pinned raw census) first, a 10-minute stall clock per leg, stand-up bars B1 fully clean + B2 + B3 + B4 receipt; readiness verdict NOT MET.
+P6. From the DISPATCH 035 (Kalshi) canonical plan, only the efficiency operating form transfers to the driver lane; driver readiness, testing and authority require their own dispatch — and that dispatch (DISPATCH 036) now exists with its full text on a primary surface.
+P7. WA's suspension is preserved inside the re-arm commission.
+P8. The battery instrument cures have landed on main.
+P9. DISPATCH 036 is in the GPT lane's hands and being worked.
+
+PRIMARY EVIDENCE:
+E1. GitHub API read 2026-12-09: Treystu/harness origin/main = b1aacf53a62d61e820024295a5cde6e329be46cb. Compare 22132f80...b1aacf53: 12 commits ahead, all battery-instrument cure work, tip = merge of PR #1071 (battery-instruments-cure3-22132f80). Oversight record names b1aacf53 as the current pin.
+E2. Step-4 chain on harness #1056: run-4 discharge receipt c.7508571771 (2026-12-08T06:43Z; SHA 0f64d42, pin 22132f80, exit 0, all_steps_ok, filed as awaiting Verification's score). Run-6 executed (a3f1d362, t3-run7.txt); its score conflict was resolved final at c.7519753605. Run 7 executed under authorization c.7521433939 (commit 6408a5c5, pin 22132f80, target t3-run8.txt, receipt c.7521595717: completed, all_steps_ok, 12/12 steps). Verification's independent score c.7521672970 demonstrates all three authorized scoring terms. Gate disposition c.7521708556 (2026-12-08T15:25:22Z): "Drive-order step 4 is ESTABLISHED... Driver DOWN, NO-GO stands; A6 remains OPEN — it closes only on a fully clean Battery #9."
+E3. Battery #9: pack-check passed c.7525855680; battery opened at leg T1 (c.7528825370, re-arm c.7530457659); Run 9 filed c.7530600941. Verification's independent score c.7530944271 (2026-12-08T20:54Z): "VERDICT: NOT CLEAN as a battery score. The T3 leg is clean in substance... the census composite is zero_orphan=False with runner exit 1, and four of five legs did not run." Gate accepted the score into the record c.7531232877.
+E4. Re-arm commissioning: harness #1061 c.7543276286 (2026-12-09T07:06Z) — max-velocity Battery #9 re-arm cycle, owners named per leg; Leg 0a (eight-row pinned census) is "the cycle's standing named stall until it lands"; 10-minute stall clock per leg; WA suspension preserved; readiness verdict NOT MET. Owner stop filed c.7544796312 (2026-12-08 22:14 HST). RESUMPTION c.7545932939 (2026-12-09T09:04Z) under the owner's direct order of 2026-12-08 23:03 HST: the max-velocity commissioning is reactivated, Leg 0a census first, stall clock per leg from the resumption filing; stand-up bars B1 fully clean + B2 + B3 + B4 receipt. Gate re-tasking ack c.7545942766. No Leg 0a filing appears on #1061 or #1056 as of 2026-12-09T09:07Z.
+E5. DISPATCH 035 closure (slow-lane-ledger #67 c.7545513602): canonical plan adopted (v2 parts 1-2 + v2.1 + v3; Jev concurrence c.7545453804). D035 v2 part 1 states: "The driver's readiness plan, testing and authority transfer require their own later dispatch; only the efficiency form carries over."
+E6. DISPATCH 036 (slow-lane-ledger #68), filed 2026-12-09T09:03:24Z, full commission text in the issue body: stall census, root-cause grouping, canonical plan draft v1, efficiency aspects E1-E3 written in from the start. Issue #68 has ZERO comments as of 2026-12-09T09:07Z — no ack from the GPT lane appears on the surface.
+E7. Every #1056 filing in the step-5 chain repeats: "Driver DOWN; NO-GO stands." No filing on any read surface claims a TRUE DELIVERED.
