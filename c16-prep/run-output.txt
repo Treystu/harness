@@ -1,0 +1,17 @@
+C16-PREP second reader 1.0.0 -- OFFLINE FIXTURES, NOT A LIVE OBSERVATION
+base reader: base_reader_evidence_publisher_read.py sha256=77c1937eb817ebd5051e9f5ba783c35c6cff44c77f7886651224dc680b7905b4
+case a-current / index.json: PASS  accepted=True rejected_by=None lifecycle=running
+   reason: accepted: generation gen-20261209T074500Z-a1, lifecycle running, all rows CURRENT within the 300 s bound
+case b-stale / index.json: PASS  accepted=False rejected_by=age lifecycle=None
+   reason: freshness bound 300 s; kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z
+case c-access / index-unauthorized.json: PASS  accepted=False rejected_by=auth lifecycle=None
+   reason: authorization is 'denied', not tokenless; the reader fails closed
+case c-access / index-metadata-only.json: PASS  accepted=False rejected_by=content lifecycle=None
+   reason: content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full
+case d-mixed-generation / index.json: PASS  accepted=False rejected_by=generation lifecycle=None
+   reason: two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one
+case e-lifecycle / index-clean.json: PASS  accepted=True rejected_by=None lifecycle=stopped_clean
+   reason: accepted: generation gen-20261209T074500Z-e6, lifecycle stopped_clean, all rows CURRENT within the 300 s bound
+case e-lifecycle / index-interrupted.json: PASS  accepted=False rejected_by=lifecycle lifecycle=interrupted
+   reason: lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists
+7 documents, 7 PASS, 0 FAIL

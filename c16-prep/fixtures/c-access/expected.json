@@ -1,0 +1,7 @@
+{
+  "case": "c-access",
+  "documents": {
+    "index-unauthorized.json": {"accepted": false, "rejected_by": "auth", "reason_contains": ["authorization"]},
+    "index-metadata-only.json": {"accepted": false, "rejected_by": "content", "reason_contains": ["metadata-only"]}
+  }
+}

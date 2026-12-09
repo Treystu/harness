@@ -1,0 +1,19 @@
+{
+  "schema": "harness.evidence.index/v1",
+  "publisher": {"instance_id": "c16-fixture-publisher", "version": "1.0.3", "identity": "fixture"},
+  "repo": "Treystu/harness",
+  "branch": "evidence/live-observer",
+  "cadence_s": 60,
+  "publish_interval_s": 60,
+  "freshness_bound_s": 300,
+  "rule": "A reader labels a standing record CURRENT only while now <= deadman.expires_at_utc AND state == CURRENT; otherwise STALE.",
+  "paths": {"standing": "observer/standing/<app>/latest.json", "runs": "observer/runs/<app>/<run_id>.json", "selftest": "observer/selftest/<name>.json"},
+  "access": {"authorization": "tokenless", "content": "full", "reader": "second-reader"},
+  "generation": {"id": "gen-20261209T074500Z-b2", "seq": 15, "published_at_utc": "2026-12-09T07:45:00Z"},
+  "lifecycle": {"state": "running", "stop_record": null},
+  "apps": {
+    "kalshi-gui": {"label": "Kalshi single-run GUI", "port": 5001, "state": "CURRENT", "published_at_utc": "2026-12-09T07:45:00Z", "expires_at_utc": "2026-12-09T07:50:00Z", "path": "observer/standing/kalshi-gui/latest.json", "payload_sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", "generation_id": "gen-20261209T074500Z-b2"},
+    "harness-gui": {"label": "Harness GUI", "port": 8767, "state": "CURRENT", "published_at_utc": "2026-12-09T07:45:00Z", "expires_at_utc": "2026-12-09T07:50:00Z", "path": "observer/standing/harness-gui/latest.json", "payload_sha256": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0", "generation_id": "gen-20261209T074500Z-b2"}
+  },
+  "c16_prep": {"fixture": "b-stale", "evaluated_at_utc": "2026-12-09T07:54:00Z", "note": "Offline fixture. Not the live index. The read is 240 s after expiry."}
+}

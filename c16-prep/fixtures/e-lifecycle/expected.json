@@ -1,0 +1,7 @@
+{
+  "case": "e-lifecycle",
+  "documents": {
+    "index-clean.json": {"accepted": true, "rejected_by": null, "reason_contains": ["stopped_clean"]},
+    "index-interrupted.json": {"accepted": false, "rejected_by": "lifecycle", "reason_contains": ["interrupted"]}
+  }
+}

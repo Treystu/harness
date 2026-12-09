@@ -1,0 +1,425 @@
+{
+  "base_reader": {
+    "file": "base_reader_evidence_publisher_read.py",
+    "sha256": "77c1937eb817ebd5051e9f5ba783c35c6cff44c77f7886651224dc680b7905b4"
+  },
+  "documents": 7,
+  "fail": 0,
+  "fixtures": [
+    {
+      "path": "fixtures/a-current/expected.json",
+      "sha256": "7bd83fef6e1728835113609df438e7815905e1af37a82d1e4ad6ce298006dade"
+    },
+    {
+      "path": "fixtures/a-current/index.json",
+      "sha256": "0c1ab5bc47e294a49b0817642735f9acf24ba082a1a7475680805561fec6f66d"
+    },
+    {
+      "path": "fixtures/b-stale/expected.json",
+      "sha256": "c26ecd18374e8b4fab207939143ad40c7b9cbfd5adbb02ec5df2ed75fd2cf571"
+    },
+    {
+      "path": "fixtures/b-stale/index.json",
+      "sha256": "79ff9b0b4089430e82ee42255220e59244e6a803978de5fe93602dbc5078e93f"
+    },
+    {
+      "path": "fixtures/c-access/expected.json",
+      "sha256": "6c8422bd01c2348f229b7cfe21c4e0951781e28d726957f4678867610bf49bce"
+    },
+    {
+      "path": "fixtures/c-access/index-metadata-only.json",
+      "sha256": "f573c8a20fa02940867a8c55d1c91cc3b5af8439d7c7328b478131fb751df35b"
+    },
+    {
+      "path": "fixtures/c-access/index-unauthorized.json",
+      "sha256": "106a5ad5aa154d7863b2066a4d2c42f86d73a7df7f334ad467f55792735a61d5"
+    },
+    {
+      "path": "fixtures/d-mixed-generation/expected.json",
+      "sha256": "376875d9b5a8020bd0adfd0f86b0a40dca2748533f455b8456f981500b3bef12"
+    },
+    {
+      "path": "fixtures/d-mixed-generation/index.json",
+      "sha256": "b06046580ea97e39b7702e3c40f20ec067fb85ebc6b5cd291cab372b8cb6f9ed"
+    },
+    {
+      "path": "fixtures/e-lifecycle/expected.json",
+      "sha256": "b8de8ab35efe3527e7dba891e9d5cde4adbce8f70743d6044f4f49f1364e761d"
+    },
+    {
+      "path": "fixtures/e-lifecycle/index-clean.json",
+      "sha256": "af46adb946ab241a165faab93f77f06700635e65108b3162e39737875c52cc93"
+    },
+    {
+      "path": "fixtures/e-lifecycle/index-interrupted.json",
+      "sha256": "b9d8dd85b0fc3e14f19fb43ed5ac88d768c098361ceae0907f21d27d8ebf31bf"
+    }
+  ],
+  "generated_at_utc": "2026-12-09T10:31:59Z",
+  "not_a_live_observation": true,
+  "offline_preparation": true,
+  "pass": 7,
+  "pin": {
+    "base_reader_source": "evidence/live-observer@9fb8db218a3fdd7c4d2a86dc16057e2b95fe0957 observer/tools/evidence_publisher_read.py",
+    "commit": "b1aacf53a62d61e820024295a5cde6e329be46cb"
+  },
+  "results": [
+    {
+      "case": "a-current",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": true,
+        "reason_contains": [],
+        "rejected_by": null
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": true,
+        "base_reader_label": "INDEX",
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-a1",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "bound 300 s, all rows CURRENT",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "running",
+            "name": "lifecycle",
+            "ok": true
+          }
+        ],
+        "documents": 2,
+        "freshness_bound_s": 300,
+        "generation": "gen-20261209T074500Z-a1",
+        "lifecycle": "running",
+        "reason": "accepted: generation gen-20261209T074500Z-a1, lifecycle running, all rows CURRENT within the 300 s bound",
+        "rejected_by": null
+      }
+    },
+    {
+      "case": "b-stale",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "freshness bound 300",
+          "kalshi-gui"
+        ],
+        "rejected_by": "age"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-b2",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "freshness bound 300 s; kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z",
+            "name": "freshness",
+            "ok": false
+          }
+        ],
+        "documents": null,
+        "freshness_bound_s": 300,
+        "generation": "gen-20261209T074500Z-b2",
+        "lifecycle": null,
+        "reason": "freshness bound 300 s; kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z",
+        "rejected_by": "age"
+      }
+    },
+    {
+      "case": "c-access",
+      "detail": "",
+      "document": "index-unauthorized.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "authorization"
+        ],
+        "rejected_by": "auth"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "authorization is 'denied', not tokenless; the reader fails closed",
+            "name": "authorization",
+            "ok": false
+          }
+        ],
+        "documents": null,
+        "freshness_bound_s": null,
+        "generation": null,
+        "lifecycle": null,
+        "reason": "authorization is 'denied', not tokenless; the reader fails closed",
+        "rejected_by": "auth"
+      }
+    },
+    {
+      "case": "c-access",
+      "detail": "",
+      "document": "index-metadata-only.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "metadata-only"
+        ],
+        "rejected_by": "content"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full",
+            "name": "content",
+            "ok": false
+          }
+        ],
+        "documents": null,
+        "freshness_bound_s": null,
+        "generation": null,
+        "lifecycle": null,
+        "reason": "content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full",
+        "rejected_by": "content"
+      }
+    },
+    {
+      "case": "d-mixed-generation",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "two generations",
+          "refuses the whole read"
+        ],
+        "rejected_by": "generation"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one",
+            "name": "generation",
+            "ok": false
+          }
+        ],
+        "documents": null,
+        "freshness_bound_s": null,
+        "generation": null,
+        "lifecycle": null,
+        "reason": "two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one",
+        "rejected_by": "generation"
+      }
+    },
+    {
+      "case": "e-lifecycle",
+      "detail": "",
+      "document": "index-clean.json",
+      "expected": {
+        "accepted": true,
+        "reason_contains": [
+          "stopped_clean"
+        ],
+        "rejected_by": null
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": true,
+        "base_reader_label": "INDEX",
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-e6",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "bound 300 s, all rows CURRENT",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "stopped_clean",
+            "name": "lifecycle",
+            "ok": true
+          }
+        ],
+        "documents": 2,
+        "freshness_bound_s": 300,
+        "generation": "gen-20261209T074500Z-e6",
+        "lifecycle": "stopped_clean",
+        "reason": "accepted: generation gen-20261209T074500Z-e6, lifecycle stopped_clean, all rows CURRENT within the 300 s bound",
+        "rejected_by": null
+      }
+    },
+    {
+      "case": "e-lifecycle",
+      "detail": "",
+      "document": "index-interrupted.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "interrupted"
+        ],
+        "rejected_by": "lifecycle"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-e6",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "bound 300 s, all rows CURRENT",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists",
+            "name": "lifecycle",
+            "ok": false
+          }
+        ],
+        "documents": null,
+        "freshness_bound_s": 300,
+        "generation": "gen-20261209T074500Z-e6",
+        "lifecycle": "interrupted",
+        "reason": "lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists",
+        "rejected_by": "lifecycle"
+      }
+    }
+  ],
+  "tool": "c16-prep/tools/second_reader.py",
+  "tool_version": "1.0.0"
+}

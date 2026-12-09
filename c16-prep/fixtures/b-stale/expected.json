@@ -1,0 +1,4 @@
+{
+  "case": "b-stale",
+  "documents": {"index.json": {"accepted": false, "rejected_by": "age", "reason_contains": ["freshness bound 300", "kalshi-gui"]}}
+}

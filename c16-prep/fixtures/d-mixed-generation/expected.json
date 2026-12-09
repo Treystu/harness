@@ -1,0 +1,4 @@
+{
+  "case": "d-mixed-generation",
+  "documents": {"index.json": {"accepted": false, "rejected_by": "generation", "reason_contains": ["two generations", "refuses the whole read"]}}
+}

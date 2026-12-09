@@ -1,0 +1,4 @@
+{
+  "case": "a-current",
+  "documents": {"index.json": {"accepted": true, "rejected_by": null, "reason_contains": []}}
+}
