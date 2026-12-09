@@ -29,6 +29,7 @@ import base64
 import ctypes
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -110,13 +111,17 @@ def process_identity(pid: int) -> dict | None:
     if isinstance(rec, list):
         rec = rec[0] if rec else {}
     created = rec.get("CreationDate")
-    if isinstance(created, str) and "+" in created or (
-            isinstance(created, str) and created.endswith("Z")):
-        try:
-            created = iso(datetime.fromisoformat(
-                created.replace("Z", "+00:00")))
-        except ValueError:
-            pass
+    if isinstance(created, str):
+        m = re.search(r"/Date\((\d+)\)/", created)
+        if m:
+            created = iso(datetime.fromtimestamp(int(m.group(1)) / 1000,
+                                                 timezone.utc))
+        elif created.endswith("Z") or "+" in created[10:]:
+            try:
+                created = iso(datetime.fromisoformat(
+                    created.replace("Z", "+00:00")))
+            except ValueError:
+                pass
     return {"pid": rec.get("ProcessId"), "parent_pid": rec.get("ParentProcessId"),
             "creation_utc": created, "name": rec.get("Name"),
             "command_line": rec.get("CommandLine")}
@@ -132,6 +137,8 @@ def classify(entry: dict) -> dict:
     has_receipt = bool(receipt) and os.path.isfile(receipt_path(entry["instance_id"]))
     if same_instance:
         state = "RUNNING"
+    elif live and not entry.get("creation_utc"):
+        state = "RUNNING"        # identity incomplete: never read as a free slot
     elif live and not same_instance:
         state = "STALE_RECORD"   # pid reused by a different process
     elif has_receipt:
@@ -188,8 +195,14 @@ def cmd_start(args) -> int:
         stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True,
         creationflags=CREATE_DETACHED | CREATE_NEW_PROCESS_GROUP |
         CREATE_NO_WINDOW, env=env)
-    time.sleep(1.5)
-    ident = process_identity(proc.pid) or {}
+    ident = {}
+    for _ in range(20):            # creation time is the identity: wait for it
+        time.sleep(0.5)
+        ident = process_identity(proc.pid) or {}
+        if ident.get("creation_utc"):
+            break
+        if proc.poll() is not None:
+            break
     entry = {
         "instance_id": str(uuid.uuid4()),
         "surface": args.surface,
