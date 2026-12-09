@@ -1,0 +1,83 @@
+{
+  "app": {
+    "id": "kalshi-gui",
+    "label": "Kalshi GUI (single-run)",
+    "port": 5001
+  },
+  "completeness": {
+    "complete": true,
+    "missing": [],
+    "present": [
+      "instance.pid",
+      "source.http_status",
+      "payload.status",
+      "publisher.published_at_utc"
+    ],
+    "required": [
+      "instance.pid",
+      "source.http_status",
+      "payload.status",
+      "publisher.published_at_utc"
+    ]
+  },
+  "deadman": {
+    "expired": false,
+    "expires_at_utc": "2026-12-09T07:31:37Z",
+    "reason": null
+  },
+  "instance": {
+    "command_line": "python  app.py",
+    "creation_utc": "2026-12-09T07:24:28Z",
+    "name": "python.exe",
+    "parent_pid": 24748,
+    "pid": 19640
+  },
+  "kind": "standing",
+  "last_good": null,
+  "payload": {
+    "launch_stage": "proof",
+    "liveness": {
+      "executor": {
+        "sample_age_s": 0.0,
+        "state": "live"
+      },
+      "runner": {
+        "sample_age_s": 2.9,
+        "state": "live"
+      }
+    },
+    "run_id": "gui-20261209T072455Z",
+    "run_variant": "most_mature",
+    "status": "running",
+    "status_message": "shadow session live (decision engine + executor)"
+  },
+  "payload_sha256": "ab3ee4a73ae1b140587f1799e49535c9fc28bcbee3d3acf23eeebc61e53ba167",
+  "publisher": {
+    "cadence_s": 60,
+    "freshness_bound_s": 300,
+    "identity": {
+      "host": "Adam",
+      "platform": "Windows-11-10.0.26200-SP0",
+      "python": "3.14.6",
+      "user": "SCM"
+    },
+    "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+    "publish_interval_s": 120,
+    "published_at_utc": "2026-12-09T07:26:37Z",
+    "sampled_utc": "2026-12-09T07:26:39Z",
+    "version": "1.0.0"
+  },
+  "run": {
+    "id": "gui-20261209T072455Z",
+    "mode": "live",
+    "status": "running"
+  },
+  "schema": "harness.evidence.snapshot/v1",
+  "source": {
+    "http_status": 200,
+    "server": "Werkzeug/3.1.9 Python/3.14.6",
+    "source_ts": "2026-12-09T07:26:38.421199+00:00",
+    "url": "http://127.0.0.1:5001/api/status"
+  },
+  "state": "CURRENT"
+}
