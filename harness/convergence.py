@@ -453,7 +453,8 @@ def run_convergence_specialist(transport, api_key, governor, panel_results, mode
         status, resp = chat_routed(transport, api_key, m_,
                                    [{"role": "user", "content": prompt}],
                                    max_tokens, reasoning_effort,
-                                   reasoning_token_budget, governor)
+                                   reasoning_token_budget, governor,
+                                   bill_to_governor=False)  # lane owns billing (#1086)
         if status != 200:
             error_cost = _reported_cost(resp)
             if error_cost:

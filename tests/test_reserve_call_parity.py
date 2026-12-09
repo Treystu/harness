@@ -216,7 +216,7 @@ class EscalationReserveParityTests(unittest.TestCase):
         chat_tokens = []
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             chat_tokens.append(max_tokens)
             return 200, {"choices": [{"message": {"content": f"from-{model}"},
                                       "finish_reason": "stop"}],

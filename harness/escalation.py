@@ -339,7 +339,8 @@ class EscalationDriver:
             status, resp = chat_routed(self.transport, self.api_key, model,
                                 [{"role": "user", "content": prompt}],
                                 self.max_tokens, self.reasoning_effort,
-                                self.reasoning_token_budget, self.governor)
+                                self.reasoning_token_budget, self.governor,
+                                bill_to_governor=False)  # lane owns billing (#1086)
 
             if status != 200:
                 error_cost = 0.0

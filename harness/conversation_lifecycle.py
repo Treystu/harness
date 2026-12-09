@@ -319,6 +319,7 @@ class ConversationLifecycleMixin:
                     max_tokens=allocated_tokens,
                     reasoning_effort=lane_effort,
                     governor=gov,
+                    bill_to_governor=False,  # lane owns billing (#1086)
                 )
             except HarnessError as e:
                 note = str(e)

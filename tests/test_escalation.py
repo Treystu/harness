@@ -110,7 +110,7 @@ class EscalationDriverTests(unittest.TestCase):
         req = SimpleNamespace(allow_escalation=True, model=primary)
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             return 200, {
                 "choices": [{"message": {"content": f"content-from-{model}"},
                              "finish_reason": "stop"}],
@@ -189,7 +189,7 @@ class EscalationDriverTests(unittest.TestCase):
             return None
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             content = f"content-from-{model}"
             return 200, {
                 "choices": [{"message": {"content": content},
@@ -285,7 +285,7 @@ class EscalationDriverTests(unittest.TestCase):
         attempted = []
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             attempted.append(model)
             if model == "free/a:free":
                 return 429, "rate limited"
@@ -315,7 +315,7 @@ class EscalationDriverTests(unittest.TestCase):
         attempted = []
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             attempted.append(model)
             return 401, "bad key"
 
@@ -468,7 +468,7 @@ class ApplyLadderE2ETests(unittest.TestCase):
                 }
 
             def fake_chat(transport, api_key, model, messages, max_tokens,
-                          effort, budget, governor):
+                          effort, budget, governor, **_kwargs):
                 return 200, {
                     "choices": [{"message": {"content": "x = 2\n"},
                                  "finish_reason": "stop"}],
@@ -551,7 +551,7 @@ class ApplyLadderE2ETests(unittest.TestCase):
             )
 
         def saturated_chat(transport, api_key, model, messages, max_tokens,
-                           effort, budget, governor):
+                           effort, budget, governor, **_kwargs):
             if str(model).endswith(":free"):
                 return 429, "rate limited"
             return 200, {
@@ -681,7 +681,7 @@ class ApplyLadderE2ETests(unittest.TestCase):
         attempted = []
 
         def paid_only_chat(transport, api_key, model, messages, max_tokens,
-                           effort, budget, governor):
+                           effort, budget, governor, **_kwargs):
             attempted.append(model)
             return 200, {"choices": [{"message": {"content": "x = 2\n"},
                                       "finish_reason": "stop"}],

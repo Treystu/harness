@@ -163,7 +163,7 @@ class DriverDirectiveTests(unittest.TestCase):
         calls = []
 
         def fake_chat(transport, api_key, model, messages, max_tokens,
-                      effort, budget, governor):
+                      effort, budget, governor, **_kwargs):
             calls.append(model)
             return 200, {
                 "choices": [{"message": {"content": f"content-from-{model}"},

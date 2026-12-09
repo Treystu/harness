@@ -105,7 +105,8 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
         status, resp = chat_routed(transport, api_key, model,
                                    [{"role": "user", "content": judge_prompt}],
                                    judge_reserve_tokens, reasoning_effort,
-                                   reasoning_token_budget, governor)
+                                   reasoning_token_budget, governor,
+                                   bill_to_governor=False)  # lane owns billing (#1086)
     except ProviderSpendLimitError as exc:
         # #538: another judge seat may still serve. Return a named status so
         # the existing fallback rotation runs instead of aborting the panel.
@@ -359,7 +360,8 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                     transport, api_key, model,
                     [{"role": "user", "content": prompt}],
                     policy.vote.tokens, policy.vote.effort,
-                    reasoning_token_budget, governor)
+                    reasoning_token_budget, governor,
+                    bill_to_governor=False)  # lane owns billing (#1086)
             except ProviderSpendLimitError as exc:
                 # #538: a refusal on this seat is an availability outcome, not
                 # the end of the panel. Record it and let the caller rotate in
