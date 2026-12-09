@@ -6,3 +6,4 @@ f9e92c3f512fb8acdf1c8bff32fcb6a8acaacbd455fcf44d69deecf8d51f2490  evidence/digit
 3a275b94d223cde129f111b940d1f65e1c4ddc7449fff083d43d4f8a7708a68e  evidence/digital-clone-lane-2026-12-09/test3-results.md
 1990a674b2f63282bc6498e7227465c819387dc2820aad60ca684946866503f5  evidence/digital-clone-lane-2026-12-09/outputs-run1.json
 5ffab9237c1650bd5c286b070df3af8d354e4f08366577ae71e2ed258a86a642  evidence/digital-clone-lane-2026-12-09/outputs-run2.json
+917838e8a0d6f1692273c149a7f28ae6a28cf75cac4c25c0b3e9c543ae9fce46  evidence/digital-clone-lane-2026-12-09/costs-api-only.md
