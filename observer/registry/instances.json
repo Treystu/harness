@@ -4,7 +4,7 @@
   "instances": [
     {
       "creation_utc": "2026-12-09T07:31:23Z",
-      "halt_receipt": null,
+      "halt_receipt": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\halt-receipts\\32209971-7acf-4663-98f7-5a3bdc548924.json",
       "instance_id": "32209971-7acf-4663-98f7-5a3bdc548924",
       "owning_task": "FB-REQ 28/29 live observer: kalshi-gui:5001 + harness-gui:8767",
       "pid": 27580,
@@ -58,7 +58,7 @@
   "surfaces": [
     {
       "creation_utc": "2026-12-09T07:31:23Z",
-      "halt_receipt": null,
+      "halt_receipt": "C:/Users/SCM/AppData/Local/Temp/harness-live-observer\\halt-receipts\\32209971-7acf-4663-98f7-5a3bdc548924.json",
       "instance_id": "32209971-7acf-4663-98f7-5a3bdc548924",
       "owning_task": "FB-REQ 28/29 live observer: kalshi-gui:5001 + harness-gui:8767",
       "pid": 27580,
@@ -84,7 +84,7 @@
         "started_utc": "2026-12-09T07:31:26Z"
       },
       "started_utc": "2026-12-09T07:31:26Z",
-      "state": "RUNNING",
+      "state": "STOPPED_CLEAN",
       "surface": "evidence-publisher"
     },
     {
@@ -112,5 +112,5 @@
       "surface": "halt-receipt-demo"
     }
   ],
-  "updated_utc": "2026-12-09T07:32:08Z"
+  "updated_utc": "2026-12-09T07:33:10Z"
 }
