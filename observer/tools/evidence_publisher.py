@@ -51,7 +51,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 SCHEMA = "harness.evidence.snapshot/v1"
-PUBLISHER_VERSION = "1.0.0"
+PUBLISHER_VERSION = "1.0.1"
+#: This process's own run id: a restart is a new run under the same install.
+RUN_ID = str(uuid.uuid4())
 DEFAULT_REPO = "treystu/harness"
 DEFAULT_BRANCH = "evidence/live-observer"
 DEFAULT_CADENCE_S = 60
@@ -304,6 +306,8 @@ def build_record(app_id: str, profile: dict, observed: dict, *,
         "payload": observed["payload"],
         "publisher": {
             "instance_id": publisher_instance,
+            "run_id": RUN_ID,
+            "pid": os.getpid(),
             "version": PUBLISHER_VERSION,
             "identity": presenter_identity(),
             "sampled_utc": iso(utcnow()),
@@ -343,6 +347,8 @@ def build_stale_record(app_id: str, profile: dict, reason: str, *,
         "payload": (previous or {}).get("payload") or {},
         "publisher": {
             "instance_id": publisher_instance,
+            "run_id": RUN_ID,
+            "pid": os.getpid(),
             "version": PUBLISHER_VERSION,
             "identity": presenter_identity(),
             "sampled_utc": iso(utcnow()),
