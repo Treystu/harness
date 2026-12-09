@@ -1,0 +1,7 @@
+{
+  "schema": "harness.evidence.payload/v1",
+  "app": "harness-gui",
+  "port": 8767,
+  "state": "CURRENT",
+  "note": "Offline fixture payload. Not a live record."
+}

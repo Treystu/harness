@@ -1,0 +1,1160 @@
+{
+  "base_reader": {
+    "file": "base_reader_evidence_publisher_read.py",
+    "sha256": "77c1937eb817ebd5051e9f5ba783c35c6cff44c77f7886651224dc680b7905b4"
+  },
+  "bounds": {
+    "max_age_s": 300,
+    "max_payload_bytes": 1048576,
+    "max_window_s": 600
+  },
+  "documents": 13,
+  "fail": 0,
+  "fixtures": [
+    {
+      "path": "fixtures/_payloads/observer/standing/harness-gui/latest.json",
+      "sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf"
+    },
+    {
+      "path": "fixtures/_payloads/observer/standing/kalshi-gui/latest.json",
+      "sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2"
+    },
+    {
+      "path": "fixtures/a-current/expected.json",
+      "sha256": "901d7a5955bd9ea98bc7ef8817df52c3bde7c2fe26ba8ad464f1338ea2620fa2"
+    },
+    {
+      "path": "fixtures/a-current/index.json",
+      "sha256": "13c4393a13f6633f59c93ef4cc4deef2fde95c27080080c5295c8c5d15ce92c2"
+    },
+    {
+      "path": "fixtures/b-stale/expected.json",
+      "sha256": "b0803a9b08ebb6c1befc5543b8db8aa19fe9a7b46257a38abbc14ef857978ffa"
+    },
+    {
+      "path": "fixtures/b-stale/index.json",
+      "sha256": "7181d9df69bd0d36f93f8e38b4f5564bc837b32236f01b59e95002bd26d7f983"
+    },
+    {
+      "path": "fixtures/c-access/expected.json",
+      "sha256": "ec937cacd4e8c2813531de903c313a47744d812fc68b10dd4dd060196ad7f3d8"
+    },
+    {
+      "path": "fixtures/c-access/index-metadata-only.json",
+      "sha256": "ffe1c29898239fafd73561e797e1478c3f6bc05d837684f03bb5b4b53ae5993c"
+    },
+    {
+      "path": "fixtures/c-access/index-unauthorized.json",
+      "sha256": "5ad8b352b8cfeb503a413ee4ee422ea1ba2c0ddd0be57e408f9f96a696c3797f"
+    },
+    {
+      "path": "fixtures/d-mixed-generation/expected.json",
+      "sha256": "451b4c3c77aabe09ef2af3b1e546f34d017a2940878ba1c74e9c9bb853fea5c7"
+    },
+    {
+      "path": "fixtures/d-mixed-generation/index.json",
+      "sha256": "662e1ae1266cacaa26d639db4fc2c2db1de57a8265b9dfe15f8ae9dd71fb8f9f"
+    },
+    {
+      "path": "fixtures/e-lifecycle/expected.json",
+      "sha256": "655f7a6cb481d7115ce4e1eefff122b26ba866a4a47a465e78aa9f96f912e031"
+    },
+    {
+      "path": "fixtures/e-lifecycle/index-clean.json",
+      "sha256": "1f37a6bbf997429f66b278fea6170c540ce4a8d995c1f624126a222e1d3735ac"
+    },
+    {
+      "path": "fixtures/e-lifecycle/index-interrupted.json",
+      "sha256": "5e867c31e60418e5eba42061ea09cf2b5ee9581d0ad287685086f71f9a15c347"
+    },
+    {
+      "path": "fixtures/f-payload-unreachable/expected.json",
+      "sha256": "9a2e862f121032adb282879acd0f20f6c36372724f85ba0f980ba68e649bb2fe"
+    },
+    {
+      "path": "fixtures/f-payload-unreachable/index-missing.json",
+      "sha256": "98f1bbe836ca9e644d535ecf925a135a368bff020bd1e280b6bbf94346bc36d6"
+    },
+    {
+      "path": "fixtures/f-payload-unreachable/index-unservable.json",
+      "sha256": "3cb537e330b6488454d57d9079227aa39b8f8b36f60ca99a0a2fb811ea6eeaac"
+    },
+    {
+      "path": "fixtures/g-payload-hash/expected.json",
+      "sha256": "e0d96e1ff81c4430dc4bf604f89a02166c1ce90c127e7468f99dbc64fcbb36eb"
+    },
+    {
+      "path": "fixtures/g-payload-hash/index.json",
+      "sha256": "fa3115a8169731fbe126dac035b5cbf137cfe296ca86cb94de07928c1728c302"
+    },
+    {
+      "path": "fixtures/h-clock/expected.json",
+      "sha256": "941e1476196f58937cb570cb0a47ac0e4b7d5934f3455d319c871bbcaed2cb34"
+    },
+    {
+      "path": "fixtures/h-clock/index-future.json",
+      "sha256": "777c7708b2abaa084b29791f17a04ecf170c4e3cb7b709f43cfb55cb134779e5"
+    },
+    {
+      "path": "fixtures/h-clock/index-overlong-expiry.json",
+      "sha256": "0884a8f4af93813244f3c7f3e168c9314b0f939e9d1f6942b842e8adb4a556eb"
+    },
+    {
+      "path": "fixtures/h-clock/index-overstated-bound.json",
+      "sha256": "e6f67923ad202cb8b57198993771fe6a74baf916e6017ab376d925174987c0eb"
+    }
+  ],
+  "generated_at_utc": "2026-12-09T11:28:03Z",
+  "not_a_live_observation": true,
+  "offline_preparation": true,
+  "pass": 13,
+  "pin": {
+    "base_reader_source": "evidence/live-observer@9fb8db218a3fdd7c4d2a86dc16057e2b95fe0957 observer/tools/evidence_publisher_read.py",
+    "commit": "b1aacf53a62d61e820024295a5cde6e329be46cb"
+  },
+  "read_time_source": "fixture c16_prep.evaluated_at_utc (offline simulated clock)",
+  "reader_sha256": "3803ce97c3105a2068045bbd409bf39827a08b8f50c0495ec81a38114a1ad027",
+  "refusals": {
+    "REFUSE_AUTHORIZATION": "the document does not state tokenless access",
+    "REFUSE_CONTENT": "the document is not readable in full",
+    "REFUSE_EXPIRED": "the read time is past the row's own expiry",
+    "REFUSE_EXPIRY_WINDOW": "the row window is longer than the reader allows",
+    "REFUSE_GENERATION": "the document mixes generations",
+    "REFUSE_LIFECYCLE": "the lifecycle is interrupted or unknown",
+    "REFUSE_MAX_AGE_EXCEEDED": "the row is older than the reader allows",
+    "REFUSE_PARSE": "the document is not a JSON object",
+    "REFUSE_PAYLOAD_HASH_MISMATCH": "the fetched bytes do not match the declared hash",
+    "REFUSE_PAYLOAD_MISSING": "the payload route answers, but the payload is absent",
+    "REFUSE_PAYLOAD_UNSERVABLE": "the payload route does not answer",
+    "REFUSE_READER_FAULT": "the reader itself failed; the read is refused",
+    "REFUSE_ROW_SHAPE": "a row is missing a field or has a bad time window",
+    "REFUSE_SCHEMA": "the schema or the app map is wrong",
+    "REFUSE_SOURCE_CLOCK": "a source stamp is later than the read time",
+    "REFUSE_STATE": "the row does not claim CURRENT"
+  },
+  "results": [
+    {
+      "case": "a-current",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": true,
+        "reason_contains": [
+          "fetched and pinned"
+        ],
+        "refusal": null
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": true,
+        "base_reader_label": "INDEX",
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-a1",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:47:30Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "2 rows inside the reader's own 300 s age and 600 s window",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "running",
+            "name": "lifecycle",
+            "ok": true
+          }
+        ],
+        "claimed_bound_s": 300,
+        "documents": 2,
+        "generation": "gen-20261209T074500Z-a1",
+        "lifecycle": "running",
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "accepted: generation gen-20261209T074500Z-a1, lifecycle running, all rows inside the reader's own 300 s age and 600 s window; 2 payloads fetched and pinned",
+        "refusal": null,
+        "rejected_by": null
+      }
+    },
+    {
+      "case": "b-stale",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "expired",
+          "kalshi-gui"
+        ],
+        "refusal": "REFUSE_EXPIRED"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-b2",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:54:00Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z",
+            "name": "freshness",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": 300,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-b2",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:54:00Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z",
+        "refusal": "REFUSE_EXPIRED",
+        "rejected_by": "freshness"
+      }
+    },
+    {
+      "case": "c-access",
+      "detail": "",
+      "document": "index-unauthorized.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "authorization"
+        ],
+        "refusal": "REFUSE_AUTHORIZATION"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "authorization is 'denied', not tokenless; the reader fails closed",
+            "name": "authorization",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": null,
+        "lifecycle": null,
+        "payload_pins": [],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "authorization is 'denied', not tokenless; the reader fails closed",
+        "refusal": "REFUSE_AUTHORIZATION",
+        "rejected_by": "authorization"
+      }
+    },
+    {
+      "case": "c-access",
+      "detail": "",
+      "document": "index-metadata-only.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "metadata-only"
+        ],
+        "refusal": "REFUSE_CONTENT"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full",
+            "name": "content",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": null,
+        "lifecycle": null,
+        "payload_pins": [],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full",
+        "refusal": "REFUSE_CONTENT",
+        "rejected_by": "content"
+      }
+    },
+    {
+      "case": "d-mixed-generation",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "two generations",
+          "refuses the whole read"
+        ],
+        "refusal": "REFUSE_GENERATION"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one",
+            "name": "generation",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": null,
+        "lifecycle": null,
+        "payload_pins": [],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one",
+        "refusal": "REFUSE_GENERATION",
+        "rejected_by": "generation"
+      }
+    },
+    {
+      "case": "e-lifecycle",
+      "detail": "",
+      "document": "index-clean.json",
+      "expected": {
+        "accepted": true,
+        "reason_contains": [
+          "stopped_clean",
+          "fetched and pinned"
+        ],
+        "refusal": null
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": true,
+        "base_reader_label": "INDEX",
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-e6",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:47:30Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "2 rows inside the reader's own 300 s age and 600 s window",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "stopped_clean",
+            "name": "lifecycle",
+            "ok": true
+          }
+        ],
+        "claimed_bound_s": 300,
+        "documents": 2,
+        "generation": "gen-20261209T074500Z-e6",
+        "lifecycle": "stopped_clean",
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "accepted: generation gen-20261209T074500Z-e6, lifecycle stopped_clean, all rows inside the reader's own 300 s age and 600 s window; 2 payloads fetched and pinned",
+        "refusal": null,
+        "rejected_by": null
+      }
+    },
+    {
+      "case": "e-lifecycle",
+      "detail": "",
+      "document": "index-interrupted.json",
+      "expected": {
+        "accepted": false,
+        "reason_contains": [
+          "interrupted"
+        ],
+        "refusal": "REFUSE_LIFECYCLE"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-e6",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:47:30Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "2 rows inside the reader's own 300 s age and 600 s window",
+            "name": "freshness",
+            "ok": true
+          },
+          {
+            "detail": "lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists",
+            "name": "lifecycle",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": 300,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-e6",
+        "lifecycle": "interrupted",
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists",
+        "refusal": "REFUSE_LIFECYCLE",
+        "rejected_by": "lifecycle"
+      }
+    },
+    {
+      "case": "f-payload-unreachable",
+      "detail": "",
+      "document": "index-unservable.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_absent-route",
+        "reason_contains": [
+          "unservable",
+          "kalshi-gui"
+        ],
+        "refusal": "REFUSE_PAYLOAD_UNSERVABLE"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-f8",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "payload for kalshi-gui is unservable: payload route ../_absent-route does not answer: not a directory",
+            "name": "payload",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-f8",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 0,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "payload route ../_absent-route does not answer: not a directory",
+            "fetched_sha256": null,
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_absent-route/observer/standing/kalshi-gui/latest.json",
+            "status": "unservable"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "payload for kalshi-gui is unservable: payload route ../_absent-route does not answer: not a directory",
+        "refusal": "REFUSE_PAYLOAD_UNSERVABLE",
+        "rejected_by": "payload"
+      }
+    },
+    {
+      "case": "f-payload-unreachable",
+      "detail": "",
+      "document": "index-missing.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_empty-payloads",
+        "reason_contains": [
+          "missing",
+          "kalshi-gui"
+        ],
+        "refusal": "REFUSE_PAYLOAD_MISSING"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-f9",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "payload for kalshi-gui is missing: no payload at ../_empty-payloads/observer/standing/kalshi-gui/latest.json",
+            "name": "payload",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-f9",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 0,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "no payload at ../_empty-payloads/observer/standing/kalshi-gui/latest.json",
+            "fetched_sha256": null,
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_empty-payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "missing"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "payload for kalshi-gui is missing: no payload at ../_empty-payloads/observer/standing/kalshi-gui/latest.json",
+        "refusal": "REFUSE_PAYLOAD_MISSING",
+        "rejected_by": "payload"
+      }
+    },
+    {
+      "case": "g-payload-hash",
+      "detail": "",
+      "document": "index.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_payloads",
+        "reason_contains": [
+          "harness-gui",
+          "declared",
+          "fetched"
+        ],
+        "refusal": "REFUSE_PAYLOAD_HASH_MISMATCH"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-g10",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "payload for harness-gui does not match the declared hash: declared 065071792008534fd494d2f2e279d34d2303fdac9ae333811dfc3032b68ff3dc, fetched 23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf from 165 bytes at ../_payloads/observer/standing/harness-gui/latest.json",
+            "name": "payload",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-g10",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "065071792008534fd494d2f2e279d34d2303fdac9ae333811dfc3032b68ff3dc",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "payload for harness-gui does not match the declared hash: declared 065071792008534fd494d2f2e279d34d2303fdac9ae333811dfc3032b68ff3dc, fetched 23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf from 165 bytes at ../_payloads/observer/standing/harness-gui/latest.json",
+        "refusal": "REFUSE_PAYLOAD_HASH_MISMATCH",
+        "rejected_by": "payload"
+      }
+    },
+    {
+      "case": "h-clock",
+      "detail": "",
+      "document": "index-future.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_payloads",
+        "reason_contains": [
+          "after the read time",
+          "kalshi-gui"
+        ],
+        "refusal": "REFUSE_SOURCE_CLOCK"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-h11",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "kalshi-gui is stamped 2026-12-09T07:55:00Z, after the read time 2026-12-09T07:47:30Z; the source clock is ahead of the reader",
+            "name": "source_clock",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": null,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-h11",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "kalshi-gui is stamped 2026-12-09T07:55:00Z, after the read time 2026-12-09T07:47:30Z; the source clock is ahead of the reader",
+        "refusal": "REFUSE_SOURCE_CLOCK",
+        "rejected_by": "source_clock"
+      }
+    },
+    {
+      "case": "h-clock",
+      "detail": "",
+      "document": "index-overlong-expiry.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_payloads",
+        "reason_contains": [
+          "reader's own maximum",
+          "kalshi-gui"
+        ],
+        "refusal": "REFUSE_EXPIRY_WINDOW"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-h12",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:47:30Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "kalshi-gui claims a window of 315619500 s, longer than the reader's own maximum of 600 s; the document's freshness_bound_s (315360000) does not set this bound",
+            "name": "freshness",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": 315360000,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-h12",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "kalshi-gui claims a window of 315619500 s, longer than the reader's own maximum of 600 s; the document's freshness_bound_s (315360000) does not set this bound",
+        "refusal": "REFUSE_EXPIRY_WINDOW",
+        "rejected_by": "freshness"
+      }
+    },
+    {
+      "case": "h-clock",
+      "detail": "",
+      "document": "index-overstated-bound.json",
+      "expected": {
+        "accepted": false,
+        "payload_root": "../_payloads",
+        "reason_contains": [
+          "reader's own maximum",
+          "900"
+        ],
+        "refusal": "REFUSE_MAX_AGE_EXCEEDED"
+      },
+      "passed": true,
+      "verdict": {
+        "accepted": false,
+        "base_reader_label": null,
+        "checks": [
+          {
+            "detail": "harness.evidence.index/v1",
+            "name": "schema",
+            "ok": true
+          },
+          {
+            "detail": "tokenless",
+            "name": "authorization",
+            "ok": true
+          },
+          {
+            "detail": "full",
+            "name": "content",
+            "ok": true
+          },
+          {
+            "detail": "gen-20261209T074500Z-h13",
+            "name": "generation",
+            "ok": true
+          },
+          {
+            "detail": "2 rows well formed",
+            "name": "rows",
+            "ok": true
+          },
+          {
+            "detail": "2 payloads fetched and pinned",
+            "name": "payload",
+            "ok": true
+          },
+          {
+            "detail": "no source stamp after 2026-12-09T07:47:30Z",
+            "name": "source_clock",
+            "ok": true
+          },
+          {
+            "detail": "kalshi-gui is 390 s old at the read, over the reader's own maximum of 300 s (the document claims freshness_bound_s 900)",
+            "name": "freshness",
+            "ok": false
+          }
+        ],
+        "claimed_bound_s": 900,
+        "documents": null,
+        "generation": "gen-20261209T074500Z-h13",
+        "lifecycle": null,
+        "payload_pins": [
+          {
+            "app": "kalshi-gui",
+            "bytes": 164,
+            "declared_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "detail": "",
+            "fetched_sha256": "dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2",
+            "path": "observer/standing/kalshi-gui/latest.json",
+            "source": "../_payloads/observer/standing/kalshi-gui/latest.json",
+            "status": "ok"
+          },
+          {
+            "app": "harness-gui",
+            "bytes": 165,
+            "declared_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "detail": "",
+            "fetched_sha256": "23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf",
+            "path": "observer/standing/harness-gui/latest.json",
+            "source": "../_payloads/observer/standing/harness-gui/latest.json",
+            "status": "ok"
+          }
+        ],
+        "read_time_utc": "2026-12-09T07:47:30Z",
+        "reader_max_age_s": 300,
+        "reader_max_window_s": 600,
+        "reason": "kalshi-gui is 390 s old at the read, over the reader's own maximum of 300 s (the document claims freshness_bound_s 900)",
+        "refusal": "REFUSE_MAX_AGE_EXCEEDED",
+        "rejected_by": "freshness"
+      }
+    }
+  ],
+  "tool": "c16-prep/tools/second_reader.py",
+  "tool_version": "2.0.0"
+}

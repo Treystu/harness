@@ -1,0 +1,7 @@
+{
+  "schema": "harness.evidence.payload/v1",
+  "app": "kalshi-gui",
+  "port": 5001,
+  "state": "CURRENT",
+  "note": "Offline fixture payload. Not a live record."
+}

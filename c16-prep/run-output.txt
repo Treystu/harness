@@ -1,0 +1,49 @@
+C16-PREP second reader 2.0.0 -- OFFLINE FIXTURES, NOT A LIVE OBSERVATION
+reader: second_reader.py sha256=3803ce97c3105a2068045bbd409bf39827a08b8f50c0495ec81a38114a1ad027
+base reader: base_reader_evidence_publisher_read.py sha256=77c1937eb817ebd5051e9f5ba783c35c6cff44c77f7886651224dc680b7905b4
+reader bounds: max age 300 s, max window 600 s, max payload 1048576 bytes
+case a-current / index.json: PASS  accepted=True refusal=None lifecycle=running
+   reason: accepted: generation gen-20261209T074500Z-a1, lifecycle running, all rows inside the reader's own 300 s age and 600 s window; 2 payloads fetched and pinned
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case b-stale / index.json: PASS  accepted=False refusal=REFUSE_EXPIRED lifecycle=None
+   reason: kalshi-gui expired 240 s before the read at 2026-12-09T07:54:00Z
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case c-access / index-unauthorized.json: PASS  accepted=False refusal=REFUSE_AUTHORIZATION lifecycle=None
+   reason: authorization is 'denied', not tokenless; the reader fails closed
+case c-access / index-metadata-only.json: PASS  accepted=False refusal=REFUSE_CONTENT lifecycle=None
+   reason: content is metadata-only ('metadata_only'); the reader will not accept an index it cannot read in full
+case d-mixed-generation / index.json: PASS  accepted=False refusal=REFUSE_GENERATION lifecycle=None
+   reason: two generations in one document: top-level 'gen-20261209T074500Z-d5' but rows carry {'harness-gui': 'gen-20261209T070000Z-c7'}; the reader refuses the whole read rather than picking one
+case e-lifecycle / index-clean.json: PASS  accepted=True refusal=None lifecycle=stopped_clean
+   reason: accepted: generation gen-20261209T074500Z-e6, lifecycle stopped_clean, all rows inside the reader's own 300 s age and 600 s window; 2 payloads fetched and pinned
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case e-lifecycle / index-interrupted.json: PASS  accepted=False refusal=REFUSE_LIFECYCLE lifecycle=interrupted
+   reason: lifecycle is 'interrupted': the cycle was cut off mid-cycle and no clean stop record exists
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case f-payload-unreachable / index-unservable.json: PASS  accepted=False refusal=REFUSE_PAYLOAD_UNSERVABLE lifecycle=None
+   reason: payload for kalshi-gui is unservable: payload route ../_absent-route does not answer: not a directory
+   pin kalshi-gui: status=unservable bytes=0 fetched=None declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+case f-payload-unreachable / index-missing.json: PASS  accepted=False refusal=REFUSE_PAYLOAD_MISSING lifecycle=None
+   reason: payload for kalshi-gui is missing: no payload at ../_empty-payloads/observer/standing/kalshi-gui/latest.json
+   pin kalshi-gui: status=missing bytes=0 fetched=None declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+case g-payload-hash / index.json: PASS  accepted=False refusal=REFUSE_PAYLOAD_HASH_MISMATCH lifecycle=None
+   reason: payload for harness-gui does not match the declared hash: declared 065071792008534fd494d2f2e279d34d2303fdac9ae333811dfc3032b68ff3dc, fetched 23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf from 165 bytes at ../_payloads/observer/standing/harness-gui/latest.json
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=065071792008534fd494d2f2e279d34d2303fdac9ae333811dfc3032b68ff3dc
+case h-clock / index-future.json: PASS  accepted=False refusal=REFUSE_SOURCE_CLOCK lifecycle=None
+   reason: kalshi-gui is stamped 2026-12-09T07:55:00Z, after the read time 2026-12-09T07:47:30Z; the source clock is ahead of the reader
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case h-clock / index-overlong-expiry.json: PASS  accepted=False refusal=REFUSE_EXPIRY_WINDOW lifecycle=None
+   reason: kalshi-gui claims a window of 315619500 s, longer than the reader's own maximum of 600 s; the document's freshness_bound_s (315360000) does not set this bound
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+case h-clock / index-overstated-bound.json: PASS  accepted=False refusal=REFUSE_MAX_AGE_EXCEEDED lifecycle=None
+   reason: kalshi-gui is 390 s old at the read, over the reader's own maximum of 300 s (the document claims freshness_bound_s 900)
+   pin kalshi-gui: status=ok bytes=164 fetched=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2 declared=dca6be35247584c9d8ebf57f09357d21a3d9189c90c9fd96049f8d913a8740e2
+   pin harness-gui: status=ok bytes=165 fetched=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf declared=23cc593e783b75aff3335bb34878e906061cc8dce8d9d93cea68d4f7a939a0cf
+13 documents, 13 PASS, 0 FAIL

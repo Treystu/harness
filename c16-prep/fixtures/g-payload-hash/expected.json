@@ -1,0 +1,6 @@
+{
+  "case": "g-payload-hash",
+  "documents": {
+    "index.json": {"payload_root": "../_payloads", "accepted": false, "refusal": "REFUSE_PAYLOAD_HASH_MISMATCH", "reason_contains": ["harness-gui", "declared", "fetched"]}
+  }
+}

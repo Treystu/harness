@@ -1,0 +1,8 @@
+{
+  "case": "c-access",
+  "payload_root": "../_payloads",
+  "documents": {
+    "index-unauthorized.json": {"accepted": false, "refusal": "REFUSE_AUTHORIZATION", "reason_contains": ["authorization"]},
+    "index-metadata-only.json": {"accepted": false, "refusal": "REFUSE_CONTENT", "reason_contains": ["metadata-only"]}
+  }
+}

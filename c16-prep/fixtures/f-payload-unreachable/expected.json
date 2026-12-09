@@ -1,0 +1,7 @@
+{
+  "case": "f-payload-unreachable",
+  "documents": {
+    "index-unservable.json": {"payload_root": "../_absent-route", "accepted": false, "refusal": "REFUSE_PAYLOAD_UNSERVABLE", "reason_contains": ["unservable", "kalshi-gui"]},
+    "index-missing.json": {"payload_root": "../_empty-payloads", "accepted": false, "refusal": "REFUSE_PAYLOAD_MISSING", "reason_contains": ["missing", "kalshi-gui"]}
+  }
+}

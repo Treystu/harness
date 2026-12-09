@@ -1,0 +1,8 @@
+{
+  "case": "e-lifecycle",
+  "payload_root": "../_payloads",
+  "documents": {
+    "index-clean.json": {"accepted": true, "refusal": null, "reason_contains": ["stopped_clean", "fetched and pinned"]},
+    "index-interrupted.json": {"accepted": false, "refusal": "REFUSE_LIFECYCLE", "reason_contains": ["interrupted"]}
+  }
+}

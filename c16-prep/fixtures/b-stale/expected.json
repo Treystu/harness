@@ -1,0 +1,5 @@
+{
+  "case": "b-stale",
+  "payload_root": "../_payloads",
+  "documents": {"index.json": {"accepted": false, "refusal": "REFUSE_EXPIRED", "reason_contains": ["expired", "kalshi-gui"]}}
+}

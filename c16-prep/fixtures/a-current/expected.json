@@ -1,0 +1,5 @@
+{
+  "case": "a-current",
+  "payload_root": "../_payloads",
+  "documents": {"index.json": {"accepted": true, "refusal": null, "reason_contains": ["fetched and pinned"]}}
+}

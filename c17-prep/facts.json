@@ -1,0 +1,165 @@
+{
+  "schema": "harness.c17.facts/v1",
+  "label": "offline preparation; read-only; no restore, no reboot, no start",
+  "host": "Adam",
+  "user": "SCM",
+  "os": "Windows 11",
+  "pin_commit": "b1aacf53a62d61e820024295a5cde6e329be46cb",
+  "generated_at_utc": "2026-12-09T10:40:00Z",
+  "facts": [
+    {
+      "id": "F01",
+      "figure": "disk free C:",
+      "value": "15.14 GiB",
+      "source": "Get-CimInstance Win32_LogicalDisk, DeviceID C:",
+      "kind": "read-only command",
+      "read_utc": "2026-12-09T10:34:34Z"
+    },
+    {
+      "id": "F02",
+      "figure": "ledger bundle A",
+      "value": "slow-lane-ledger-allrefs-20261203T174132Z.bundle, 1080246268 bytes (1.006 GiB), mtime 2026-12-03T17:41:40Z, 9 refs",
+      "source": "C:/Users/SCM/Documents/GitHub/ledger-bundles/slow-lane-ledger-allrefs-20261203T174132Z.bundle",
+      "kind": "stat + git bundle list-heads",
+      "read_utc": "2026-12-09T10:36:00Z"
+    },
+    {
+      "id": "F03",
+      "figure": "ledger bundle B",
+      "value": "slow-lane-ledger-allrefs-20261128.bundle, 285893525 bytes (0.266 GiB), mtime 2026-11-28T00:31:34Z, 8 refs, holds refs/heads/audit-true-main-03928bf -> 03928bf7; origin (slow-lane-ledger-folder-preservation) also serves that ref at the same sha, verified by git ls-remote at 10:41Z",
+      "source": "C:/Users/SCM/Documents/GitHub/ledger-bundles/slow-lane-ledger-allrefs-20261128.bundle",
+      "kind": "stat + git bundle list-heads",
+      "read_utc": "2026-12-09T10:36:00Z"
+    },
+    {
+      "id": "F04",
+      "figure": "bundle verify",
+      "value": "both A and B: 'The bundle records a complete history', sha1",
+      "source": "git -C C:/Users/SCM/Documents/GitHub/slow-lane-ledger bundle verify <bundle>",
+      "kind": "read-only command",
+      "read_utc": "2026-12-09T10:36:00Z"
+    },
+    {
+      "id": "F05",
+      "figure": "transcript archive C",
+      "value": "claude-projects.tar.gz, 185857684 bytes (0.173 GiB), mtime 2026-12-05T04:12:22Z, 2912 entries under projects/",
+      "source": "C:/Users/SCM/Documents/GitHub/process-watch-work/claude-projects.tar.gz",
+      "kind": "stat + tar --force-local -tzf",
+      "read_utc": "2026-12-09T10:38:00Z"
+    },
+    {
+      "id": "F06",
+      "figure": "bundle D, out of scope",
+      "value": "SCMessenger/tmp/scm-backup-20260921T215218Z/unpushed-local-refs.bundle, ~0.1 MB, 2026-09-21",
+      "source": "C:/Users/SCM/Documents/GitHub/SCMessenger/tmp/scm-backup-20260921T215218Z/",
+      "kind": "recursive find",
+      "read_utc": "2026-12-09T10:35:00Z"
+    },
+    {
+      "id": "F07",
+      "figure": "fleet backup existence",
+      "value": "no .bundle of Treystu/harness anywhere in C:/Users/SCM to depth 6; no local copy of evidence/live-observer as a git object",
+      "source": "Get-ChildItem C:/Users/SCM -Recurse -Depth 6 -Filter *.bundle; local refs",
+      "kind": "read-only command (absence)",
+      "read_utc": "2026-12-09T10:35:00Z"
+    },
+    {
+      "id": "F08",
+      "figure": "Windows backup",
+      "value": "no FileHistory config; Documents not redirected; no OneDrive/Documents",
+      "source": "Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+      "kind": "read-only command (absence)",
+      "read_utc": "2026-12-09T10:37:00Z"
+    },
+    {
+      "id": "F09",
+      "figure": "standing record kalshi-gui",
+      "value": "published_at_utc 2026-12-09T07:47:04Z, expires_at_utc 2026-12-09T07:52:04Z, state CURRENT, deadman.expired false, port 5001, pid 19640",
+      "source": "observer/standing/kalshi-gui/latest.json @ evidence/live-observer",
+      "kind": "gh api contents read",
+      "read_utc": "2026-12-09T10:36:00Z",
+      "age_note": "2 h 49 min old; 2 h 44 min past its own expiry; still reports CURRENT and expired=false"
+    },
+    {
+      "id": "F10",
+      "figure": "standing record harness-gui",
+      "value": "published_at_utc 2026-12-09T07:47:04Z, expires_at_utc 2026-12-09T07:52:04Z, state CURRENT, port 8767, pid 4192",
+      "source": "observer/standing/harness-gui/latest.json @ evidence/live-observer",
+      "kind": "gh api contents read",
+      "read_utc": "2026-12-09T10:36:00Z"
+    },
+    {
+      "id": "F11",
+      "figure": "evidence index",
+      "value": "harness.evidence.index/v1, cadence_s 60, freshness_bound_s 300, apps harness-gui + kalshi-gui",
+      "source": "observer/index.json @ evidence/live-observer",
+      "kind": "gh api contents read",
+      "read_utc": "2026-12-09T10:36:00Z"
+    },
+    {
+      "id": "F12",
+      "figure": "registry mirror",
+      "value": "updated_utc 2026-12-09T07:47:32Z, host Adam, observer 1.0.0, 4 instances: 3 evidence-publisher STOPPED_CLEAN with receipts, 1 halt-receipt-demo INTERRUPTED with no receipt",
+      "source": "observer/registry/instances.json @ evidence/live-observer",
+      "kind": "gh api contents read",
+      "read_utc": "2026-12-09T10:35:00Z"
+    },
+    {
+      "id": "F13",
+      "figure": "halt receipt schema",
+      "value": "harness.observer.halt/v1, fields actor, creation_utc, halted_utc, instance_id, pid, reason, surface, terminal, verdict",
+      "source": "observer/registry/halt-receipts/16e1d962-fde7-478e-a88f-8d3dcab45d2a.json @ evidence/live-observer",
+      "kind": "gh api contents read",
+      "read_utc": "2026-12-09T10:35:00Z"
+    },
+    {
+      "id": "F14",
+      "figure": "pinned runtime",
+      "value": "C:/Users/SCM/Harness-install/22132f80/tree",
+      "source": "Leg 0a census, filed 2026-12-09T09:54:33Z",
+      "kind": "prior census record",
+      "read_utc": "2026-12-09T09:54:33Z",
+      "age_note": "41 min at time of use"
+    },
+    {
+      "id": "F15",
+      "figure": "harness clone",
+      "value": "HEAD 668b84ba on battery9-sampler-v5-commission; 5 untracked entries",
+      "source": "git rev-parse / git status in C:/Users/SCM/Documents/GitHub/harness",
+      "kind": "read-only command",
+      "read_utc": "2026-12-09T10:34:00Z"
+    },
+    {
+      "id": "F16",
+      "figure": "scheduled tasks",
+      "value": "Harness-Wake-Alarm-20261007-0510-HST Ready; HarnessKeepalive, HarnessLaptopDriverSupervisor, HarnessLaptopDriverWatch, HarnessVisionWatch-7093801996, DriverManager-DiskHygiene all Disabled",
+      "source": "Get-ScheduledTask",
+      "kind": "read-only command",
+      "read_utc": "2026-12-09T10:35:00Z"
+    },
+    {
+      "id": "F17",
+      "figure": "census files have no chain link",
+      "value": "zero_orphan_census.json keys: capture_time, enumerated_descendants, launch_chain, note, orphan_proc_alive, orphan_windows, parent_pid, runner_pid, spawned_pid_known, surviving_descendants, target_pid, uia_census, uia_ok, uia_pid_count, zero_orphan; pre_launch_process_listing.json keys: capture_time, count, method, processes, started_at, target_image_set; no prev_sha256, no seq across files",
+      "source": "C:/Users/SCM/evidence/t3-run9/ (both files)",
+      "kind": "jq keys",
+      "read_utc": "2026-12-09T10:38:00Z"
+    },
+    {
+      "id": "F18",
+      "figure": "sampler has no run link",
+      "value": "scripts/battery9_control_plane_sampler.ps1, 4853 bytes; rows armed / sample {i,ts} / stopped {samples}; i restarts at 1 each run; no run_id, no prev_sha256",
+      "source": "C:/Users/SCM/Documents/GitHub/Harness/scripts/battery9_control_plane_sampler.ps1",
+      "kind": "file read",
+      "read_utc": "2026-12-09T10:38:00Z"
+    },
+    {
+      "id": "F19",
+      "figure": "lineage guard available",
+      "value": "driver_core/lineage.py judge -> DESCENDANT / RECYCLED / UNKNOWN, inclusive boundary; shipped on evidence/leg0b-pidreuse-guard-2026-12-09 at 53639212",
+      "source": "git show b1aacf53:driver_core/lineage.py (branch evidence/leg0b-pidreuse-guard-2026-12-09)",
+      "kind": "repo read",
+      "read_utc": "2026-12-09T10:38:00Z"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "case": "h-clock",
+  "documents": {
+    "index-future.json": {"payload_root": "../_payloads", "accepted": false, "refusal": "REFUSE_SOURCE_CLOCK", "reason_contains": ["after the read time", "kalshi-gui"]},
+    "index-overlong-expiry.json": {"payload_root": "../_payloads", "accepted": false, "refusal": "REFUSE_EXPIRY_WINDOW", "reason_contains": ["reader's own maximum", "kalshi-gui"]},
+    "index-overstated-bound.json": {"payload_root": "../_payloads", "accepted": false, "refusal": "REFUSE_MAX_AGE_EXCEEDED", "reason_contains": ["reader's own maximum", "900"]}
+  }
+}

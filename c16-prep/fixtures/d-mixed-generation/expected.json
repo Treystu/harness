@@ -1,0 +1,5 @@
+{
+  "case": "d-mixed-generation",
+  "payload_root": "../_payloads",
+  "documents": {"index.json": {"accepted": false, "refusal": "REFUSE_GENERATION", "reason_contains": ["two generations", "refuses the whole read"]}}
+}
