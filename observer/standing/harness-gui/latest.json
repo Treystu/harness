@@ -24,7 +24,7 @@
   },
   "deadman": {
     "expired": false,
-    "expires_at_utc": "2026-12-09T07:37:38Z",
+    "expires_at_utc": "2026-12-09T07:38:39Z",
     "reason": null
   },
   "instance": {
@@ -47,7 +47,7 @@
     "root_sha256": "4c1f55a212022ad2c77c0940ea0efb26caff9e2319735c8ce7038ee64755faaa",
     "version": "0.5.1"
   },
-  "payload_sha256": "46f76e46dcc272318c151e25eea3145f9ecf2751fe17013306f7f73e42fcdd29",
+  "payload_sha256": "5fb852a9ac03f294f32d14decedefdd2844aa7b78692a2646057145c958e2919",
   "publisher": {
     "cadence_s": 60,
     "freshness_bound_s": 300,
@@ -58,10 +58,12 @@
       "user": "SCM"
     },
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+    "pid": 26560,
     "publish_interval_s": 120,
-    "published_at_utc": "2026-12-09T07:32:38Z",
-    "sampled_utc": "2026-12-09T07:32:44Z",
-    "version": "1.0.0"
+    "published_at_utc": "2026-12-09T07:33:39Z",
+    "run_id": "9293618f-814d-478b-9dc8-3fd073b914c1",
+    "sampled_utc": "2026-12-09T07:33:46Z",
+    "version": "1.0.1"
   },
   "run": {
     "id": null,
