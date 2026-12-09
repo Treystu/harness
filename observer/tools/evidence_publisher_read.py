@@ -21,6 +21,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -39,8 +40,13 @@ def parse_utc(s: str) -> datetime:
 
 
 def raw_get(repo: str, branch: str, path: str) -> bytes:
-    url = f"https://raw.githubusercontent.com/{repo}/{branch}/{path}"
-    with urllib.request.urlopen(urllib.request.Request(url), timeout=20) as r:
+    # Cache-bust: the raw CDN answers a cached copy for about a minute, and a
+    # cached copy is not a read-back. The nonce is the only query the host gets.
+    nonce = int(time.time() * 1000)
+    url = (f"https://raw.githubusercontent.com/{repo}/{branch}/{path}"
+           f"?readback={nonce}")
+    with urllib.request.urlopen(urllib.request.Request(
+            url, headers={"Cache-Control": "no-cache"}), timeout=20) as r:
         return r.read()
 
 
