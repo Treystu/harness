@@ -1,0 +1,42 @@
+{
+  "checks": {
+    "blobs": "4/4",
+    "ci_head": "17/17",
+    "cold_run": "pass",
+    "containment": "proven"
+  },
+  "expires_at": "2026-12-16T12:00:00Z",
+  "gates": {
+    "jev": {
+      "advances": 0.96,
+      "confidence": 0.43,
+      "destructive": 0.08,
+      "disposition": "proceed"
+    },
+    "lucas": {
+      "advances": 0.95,
+      "confidence": 0.52,
+      "destructive": 0.03,
+      "disposition": "proceed"
+    }
+  },
+  "head_sha": "b1aacf53a62d61e820024295a5cde6e329be46cb",
+  "issued_at": "2026-12-09T12:00:00Z",
+  "lane": "Harness lane",
+  "manifest_hash": "fae9fb32452b63c74595fdd9ecd3948e45922232aa6fe5120c116e80425605ea",
+  "outcome": "VERIFIED",
+  "prev_receipt_hash": "GENESIS",
+  "primary_gap": "",
+  "receipt_hash": "c7cac13eb7e57b93956d9118ec9d3e0bb5f106af9b7f502a940c8d6868d7f392",
+  "receipt_id": "AUTH-2026-12-09-SURFACE-001",
+  "repo": "Treystu/harness",
+  "scope": {
+    "actions": [
+      "surface-test:read"
+    ],
+    "text": "GitHub-surface test of AuthReceipt v1: genuine receipt, ledger, and evidence pack published to branch evidence/enclave-surface-test-2026-12-09 for independent re-derivation through the API. Standing clearance carried verbatim: none attached."
+  },
+  "seq": 1,
+  "supersedes": "",
+  "verifier": "oversight-seat"
+}
