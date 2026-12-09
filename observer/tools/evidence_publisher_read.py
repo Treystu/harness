@@ -54,6 +54,12 @@ def api_get(repo: str, branch: str, path: str) -> bytes:
 
 
 def verdict(rec: dict, now: datetime) -> dict:
+    if "deadman" not in rec:  # the index document: a listing, not a snapshot
+        return {"state_field": None, "hash_ok": None, "age_s": None,
+                "expires_in_s": None, "reader_labels": "INDEX",
+                "run_id": None, "complete": None,
+                "published_at_utc": None, "expires_at_utc": None,
+                "port": None, "pid": None}
     exp = rec.get("deadman", {}).get("expires_at_utc")
     pub = rec.get("publisher", {}).get("published_at_utc")
     body = {k: v for k, v in rec.items() if k != "payload_sha256"}
@@ -109,7 +115,9 @@ def main(argv: list[str]) -> int:
         print(f"   raw_sha256={hashlib.sha256(raw).hexdigest()} "
               f"bytes={len(raw)} published={v['published_at_utc']} "
               f"expires={v['expires_at_utc']}")
-        if app != "index" and (v["reader_labels"] != "CURRENT" or not same_bytes):
+        if not same_bytes:
+            failures += 1
+        if app != "index" and v["reader_labels"] != "CURRENT":
             failures += 1
     return 0 if failures == 0 else 1
 
