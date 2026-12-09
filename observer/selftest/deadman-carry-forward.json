@@ -1,0 +1,224 @@
+{
+  "dead_port": 5999,
+  "name": "deadman-carry-forward",
+  "phase1_good": {
+    "app": {
+      "id": "deadman-selftest",
+      "label": "Kalshi GUI (single-run)",
+      "port": 5001
+    },
+    "completeness": {
+      "complete": true,
+      "missing": [],
+      "present": [
+        "instance.pid",
+        "source.http_status",
+        "payload.status",
+        "publisher.published_at_utc"
+      ],
+      "required": [
+        "instance.pid",
+        "source.http_status",
+        "payload.status",
+        "publisher.published_at_utc"
+      ]
+    },
+    "deadman": {
+      "expired": false,
+      "expires_at_utc": "2026-12-09T07:37:02Z",
+      "reason": null
+    },
+    "instance": {
+      "command_line": "python  app.py",
+      "creation_utc": "2026-12-09T07:24:28Z",
+      "name": "python.exe",
+      "parent_pid": 24748,
+      "pid": 19640
+    },
+    "kind": "selftest",
+    "last_good": null,
+    "payload": {
+      "launch_stage": "proof",
+      "liveness": {
+        "executor": {
+          "sample_age_s": 0.1,
+          "state": "live"
+        },
+        "runner": {
+          "sample_age_s": 0.7,
+          "state": "live"
+        }
+      },
+      "run_id": "gui-20261209T072455Z",
+      "run_variant": "most_mature",
+      "status": "running",
+      "status_message": "shadow session live (decision engine + executor)"
+    },
+    "payload_sha256": "9df3a072b21e25a7d77362c1b3de9f3d9f79f3d9270e4d19d6930dd4db6b7710",
+    "publisher": {
+      "cadence_s": 60,
+      "freshness_bound_s": 300,
+      "identity": {
+        "host": "Adam",
+        "platform": "Windows-11-10.0.26200-SP0",
+        "python": "3.14.6",
+        "user": "SCM"
+      },
+      "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+      "publish_interval_s": 120,
+      "published_at_utc": "2026-12-09T07:32:02Z",
+      "sampled_utc": "2026-12-09T07:32:04Z",
+      "version": "1.0.0"
+    },
+    "run": {
+      "id": "gui-20261209T072455Z",
+      "mode": "live",
+      "status": "running"
+    },
+    "schema": "harness.evidence.snapshot/v1",
+    "source": {
+      "http_status": 200,
+      "server": "Werkzeug/3.1.9 Python/3.14.6",
+      "source_ts": "2026-12-09T07:32:02.754189+00:00",
+      "url": "http://127.0.0.1:5001/api/status"
+    },
+    "state": "CURRENT"
+  },
+  "phase2_dead": {
+    "app": {
+      "id": "deadman-selftest",
+      "label": "Kalshi GUI (single-run)",
+      "port": 5999
+    },
+    "completeness": {
+      "complete": true,
+      "missing": [],
+      "present": [
+        "instance.pid",
+        "source.http_status",
+        "payload.status",
+        "publisher.published_at_utc"
+      ],
+      "required": [
+        "instance.pid",
+        "source.http_status",
+        "payload.status",
+        "publisher.published_at_utc"
+      ]
+    },
+    "deadman": {
+      "expired": true,
+      "expires_at_utc": "2026-12-09T07:37:04Z",
+      "last_good_published_at_utc": "2026-12-09T07:32:02Z",
+      "reason": "selftest: nothing listens here by design"
+    },
+    "instance": {
+      "command_line": "python  app.py",
+      "creation_utc": "2026-12-09T07:24:28Z",
+      "name": "python.exe",
+      "parent_pid": 24748,
+      "pid": 19640
+    },
+    "kind": "selftest",
+    "last_good": {
+      "payload": {
+        "launch_stage": "proof",
+        "liveness": {
+          "executor": {
+            "sample_age_s": 0.1,
+            "state": "live"
+          },
+          "runner": {
+            "sample_age_s": 0.7,
+            "state": "live"
+          }
+        },
+        "run_id": "gui-20261209T072455Z",
+        "run_variant": "most_mature",
+        "status": "running",
+        "status_message": "shadow session live (decision engine + executor)"
+      },
+      "publisher": {
+        "cadence_s": 60,
+        "freshness_bound_s": 300,
+        "identity": {
+          "host": "Adam",
+          "platform": "Windows-11-10.0.26200-SP0",
+          "python": "3.14.6",
+          "user": "SCM"
+        },
+        "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+        "publish_interval_s": 120,
+        "published_at_utc": "2026-12-09T07:32:02Z",
+        "sampled_utc": "2026-12-09T07:32:04Z",
+        "version": "1.0.0"
+      },
+      "run": {
+        "id": "gui-20261209T072455Z",
+        "mode": "live",
+        "status": "running"
+      },
+      "source": {
+        "http_status": 200,
+        "server": "Werkzeug/3.1.9 Python/3.14.6",
+        "source_ts": "2026-12-09T07:32:02.754189+00:00",
+        "url": "http://127.0.0.1:5001/api/status"
+      }
+    },
+    "payload": {
+      "launch_stage": "proof",
+      "liveness": {
+        "executor": {
+          "sample_age_s": 0.1,
+          "state": "live"
+        },
+        "runner": {
+          "sample_age_s": 0.7,
+          "state": "live"
+        }
+      },
+      "run_id": "gui-20261209T072455Z",
+      "run_variant": "most_mature",
+      "status": "running",
+      "status_message": "shadow session live (decision engine + executor)"
+    },
+    "payload_sha256": "b60ebfbdd53cc290f540a06dcc8ddd29a14c2416c0a157ec8fa927b04f33c478",
+    "publisher": {
+      "cadence_s": 60,
+      "freshness_bound_s": 300,
+      "identity": {
+        "host": "Adam",
+        "platform": "Windows-11-10.0.26200-SP0",
+        "python": "3.14.6",
+        "user": "SCM"
+      },
+      "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
+      "publish_interval_s": 120,
+      "published_at_utc": "2026-12-09T07:32:04Z",
+      "sampled_utc": "2026-12-09T07:32:04Z",
+      "version": "1.0.0"
+    },
+    "run": {
+      "id": "gui-20261209T072455Z",
+      "mode": "live",
+      "status": "running"
+    },
+    "schema": "harness.evidence.snapshot/v1",
+    "source": {
+      "http_status": 200,
+      "server": "Werkzeug/3.1.9 Python/3.14.6",
+      "source_ts": "2026-12-09T07:32:02.754189+00:00",
+      "url": "http://127.0.0.1:5001/api/status"
+    },
+    "state": "STALE"
+  },
+  "schema": "harness.evidence.selftest/v1",
+  "verdict": {
+    "dead_sha": "b60ebfbdd53cc290f540a06dcc8ddd29a14c2416c0a157ec8fa927b04f33c478",
+    "good_sha": "9df3a072b21e25a7d77362c1b3de9f3d9f79f3d9270e4d19d6930dd4db6b7710",
+    "last_good_carried": true,
+    "last_good_sha_matches": true,
+    "phase2_state": "STALE"
+  },
+  "why": "proves that when the app stops answering, the last good source+payload is kept and the record is labelled STALE, never silently current; run against a dead port so no live app is touched"
+}
