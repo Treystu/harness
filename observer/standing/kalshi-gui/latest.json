@@ -22,7 +22,7 @@
   },
   "deadman": {
     "expired": false,
-    "expires_at_utc": "2026-12-09T07:38:39Z",
+    "expires_at_utc": "2026-12-09T07:46:10Z",
     "reason": null
   },
   "instance": {
@@ -35,10 +35,11 @@
   "kind": "standing",
   "last_good": null,
   "payload": {
+    "app_source_ts": "2026-12-09T07:41:11.095611+00:00",
     "launch_stage": "proof",
     "liveness": {
       "executor": {
-        "sample_age_s": 0.1,
+        "sample_age_s": 0.9,
         "state": "live"
       },
       "runner": {
@@ -51,7 +52,7 @@
     "status": "running",
     "status_message": "shadow session live (decision engine + executor)"
   },
-  "payload_sha256": "fb3713d5c1b68daed9a15027cf69e4aaf05d348c04a1147241dfb6df89eb716c",
+  "payload_sha256": "b7468360ffb8990d2625959c811a0df922a6180bc5a6e69000a786ce7f4b4b16",
   "publisher": {
     "cadence_s": 60,
     "freshness_bound_s": 300,
@@ -62,12 +63,12 @@
       "user": "SCM"
     },
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
-    "pid": 26560,
+    "pid": 24952,
     "publish_interval_s": 120,
-    "published_at_utc": "2026-12-09T07:33:39Z",
-    "run_id": "9293618f-814d-478b-9dc8-3fd073b914c1",
-    "sampled_utc": "2026-12-09T07:33:41Z",
-    "version": "1.0.1"
+    "published_at_utc": "2026-12-09T07:41:10Z",
+    "run_id": "f7ce3b2a-7d23-4e0f-96dc-03a931c1ebd2",
+    "sampled_utc": "2026-12-09T07:41:12Z",
+    "version": "1.0.3"
   },
   "run": {
     "id": "gui-20261209T072455Z",
@@ -78,8 +79,9 @@
   "source": {
     "http_status": 200,
     "server": "Werkzeug/3.1.9 Python/3.14.6",
-    "source_ts": "2026-12-09T07:33:39.947336+00:00",
+    "source_ts": "Wed, 09 Dec 2026 07:41:11 GMT",
     "url": "http://127.0.0.1:5001/api/status"
   },
-  "state": "CURRENT"
+  "state": "CURRENT",
+  "state_meaning": "state as observed at publish time; a record is CURRENT only while now <= deadman.expires_at_utc - a stopped publisher cannot relabel its own last record"
 }
