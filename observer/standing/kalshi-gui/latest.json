@@ -22,7 +22,7 @@
   },
   "deadman": {
     "expired": false,
-    "expires_at_utc": "2026-12-09T07:33:59Z",
+    "expires_at_utc": "2026-12-09T07:35:10Z",
     "reason": null
   },
   "instance": {
@@ -38,11 +38,11 @@
     "launch_stage": "proof",
     "liveness": {
       "executor": {
-        "sample_age_s": 0.3,
+        "sample_age_s": 0.2,
         "state": "live"
       },
       "runner": {
-        "sample_age_s": 1.5,
+        "sample_age_s": 0.1,
         "state": "live"
       }
     },
@@ -51,7 +51,7 @@
     "status": "running",
     "status_message": "shadow session live (decision engine + executor)"
   },
-  "payload_sha256": "ca2f378e5f7b8afc2afdb9bdec800ab83939fe69cb79dca96091dc972ff28e96",
+  "payload_sha256": "e4c0f15178434e0032c87732de2de14b0c27b18cc1731e2ef02f6f0a93a53731",
   "publisher": {
     "cadence_s": 60,
     "freshness_bound_s": 300,
@@ -63,8 +63,8 @@
     },
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
     "publish_interval_s": 120,
-    "published_at_utc": "2026-12-09T07:28:59Z",
-    "sampled_utc": "2026-12-09T07:29:01Z",
+    "published_at_utc": "2026-12-09T07:30:10Z",
+    "sampled_utc": "2026-12-09T07:30:12Z",
     "version": "1.0.0"
   },
   "run": {
@@ -76,7 +76,7 @@
   "source": {
     "http_status": 200,
     "server": "Werkzeug/3.1.9 Python/3.14.6",
-    "source_ts": "2026-12-09T07:29:00.202507+00:00",
+    "source_ts": "2026-12-09T07:30:11.375534+00:00",
     "url": "http://127.0.0.1:5001/api/status"
   },
   "state": "CURRENT"
