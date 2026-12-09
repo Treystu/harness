@@ -76,8 +76,9 @@ APPS = {
         "label": "Harness GUI",
         "port": 8767,
         "probe_path": "/",
-        "required": ["instance.pid", "source.http_status", "payload.version",
-                     "payload.commit", "publisher.published_at_utc"],
+        "required": ["instance.pid", "source.http_status", "source.source_ts",
+                     "payload.version", "payload.commit",
+                     "publisher.published_at_utc"],
     },
 }
 
@@ -186,8 +187,10 @@ def probe_kalshi(profile: dict) -> dict:
         "url": url,
         "http_status": code,
         "server": headers.get("Server"),
-        "source_ts": (status.get("stamp") or {}).get("observed_utc"),
+        "source_ts": (headers.get("Date") or
+                      (status.get("stamp") or {}).get("observed_utc")),
         "payload": {
+            "app_source_ts": (status.get("stamp") or {}).get("observed_utc"),
             "status": status.get("status"),
             "status_message": msg[:240],
             "run_id": run.get("run_id"),
@@ -220,7 +223,7 @@ def probe_harness(profile: dict) -> dict:
         "url": url,
         "http_status": code,
         "server": lower.get("server"),
-        "source_ts": None,
+        "source_ts": lower.get("date"),
         "payload": {
             "version": lower.get("x-harness-version"),
             "commit": lower.get("x-harness-commit"),
