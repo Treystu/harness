@@ -1,0 +1,13 @@
+{
+  "actor": "buffy/freebuff (session close: FB-REQ 28/29)",
+  "creation_utc": "2026-12-09T07:41:10Z",
+  "halted_utc": "2026-12-09T07:47:32Z",
+  "instance_id": "a7e2081e-ca31-438c-8768-263237d20dae",
+  "note": "a process gone with this receipt is STOPPED_CLEAN; gone without one is INTERRUPTED",
+  "pid": 24952,
+  "reason": "session close; restart command filed on #1074/#1075",
+  "schema": "harness.observer.halt/v1",
+  "surface": "evidence-publisher",
+  "terminal": true,
+  "verdict": "STOPPED_CLEAN"
+}
