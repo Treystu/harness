@@ -505,6 +505,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 watch.run_burn(receipts, known)
@@ -701,6 +702,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "guard_approval", Mock()), \
                  patch.object(watch, "checkpoint", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.run_restoration({watch.SCM_RESTART: {"body": "authorized"}}, known))

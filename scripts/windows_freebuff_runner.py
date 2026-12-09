@@ -85,12 +85,43 @@ _TRANSIENT_GH_MARKERS = (
 )
 
 
+#: A test run never speaks as the operator. The suite designates its own synthetic
+#: bus (``tests/__init__.py`` pins #900001), but a run that does not load the
+#: package - ``python -m unittest test_freebuff_watch`` from inside ``tests/``, or
+#: the traced coverage battery - falls through to the live ``queue.json``, which on
+#: the operator laptop names a real open issue that accepts comments. Measured
+#: 2026-12-09 at b1aacf53: two suite tests reached this unstubbed and posted
+#: ``gh api --method POST .../issues/900001/comments`` as Lucas (404, nothing
+#: created). The fence lives here, at the one function every watch filing passes
+#: through and hands every write to ``gh``; a test that patches ``api`` keeps
+#: posting against its own fake, and a test that means a real write sets the
+#: opt-in.
+TEST_POST_OPT_IN = "HARNESS_TEST_ALLOW_POSTS"
+
+#: The real gh seam, captured at import. A test that patches ``subprocess.run``
+#: (the retry tests do) is hermetic and never reaches gh, so it keeps posting.
+_REAL_SUBPROCESS_RUN = subprocess.run
+
+
+def _a_test_run_must_not_post():
+    if os.environ.get(TEST_POST_OPT_IN) == "1":
+        return False
+    argv = " ".join(sys.argv).lower() if hasattr(sys, "argv") else ""
+    if not ("unittest" in argv or "pytest" in argv):
+        return False
+    return subprocess.run is _REAL_SUBPROCESS_RUN
+
+
 def _is_transient_gh_error(message):
     text = (message or "").casefold()
     return any(marker in text for marker in _TRANSIENT_GH_MARKERS)
 
 
 def api(endpoint, *, method="GET", body=None, attempts=3):
+    if method != "GET" and _a_test_run_must_not_post():
+        raise RuntimeError(
+            "test-run write refused: a test run never speaks as the operator; "
+            f"set {TEST_POST_OPT_IN}=1 to post from a test that means it")
     args = ["gh", "api", "--method", method, endpoint]
     if body is not None:
         args.extend(("--input", "-"))
