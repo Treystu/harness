@@ -1,21 +1,21 @@
 {
   "apps": {
     "harness-gui": {
-      "expires_at_utc": "2026-12-09T07:46:10Z",
+      "expires_at_utc": "2026-12-09T07:47:21Z",
       "label": "Harness GUI",
       "path": "observer/standing/harness-gui/latest.json",
-      "payload_sha256": "076fbe10074a7df7c1dd37585c4dfb62d63f62bab80ca6fbed9afa8c48794ae0",
+      "payload_sha256": "b7ef8254e136d8091cd5baf83fac61ba725935827f8671172d618d3a533f785b",
       "port": 8767,
-      "published_at_utc": "2026-12-09T07:41:10Z",
+      "published_at_utc": "2026-12-09T07:42:21Z",
       "state": "CURRENT"
     },
     "kalshi-gui": {
-      "expires_at_utc": "2026-12-09T07:46:10Z",
+      "expires_at_utc": "2026-12-09T07:47:21Z",
       "label": "Kalshi GUI (single-run)",
       "path": "observer/standing/kalshi-gui/latest.json",
-      "payload_sha256": "b7468360ffb8990d2625959c811a0df922a6180bc5a6e69000a786ce7f4b4b16",
+      "payload_sha256": "a8809db0f6e1d47f01c4ca9be9691ee1d5168bb04881c68be722b14c356d7ae1",
       "port": 5001,
-      "published_at_utc": "2026-12-09T07:41:10Z",
+      "published_at_utc": "2026-12-09T07:42:21Z",
       "state": "CURRENT"
     }
   },
