@@ -10,6 +10,7 @@
     "present": [
       "instance.pid",
       "source.http_status",
+      "source.source_ts",
       "payload.version",
       "payload.commit",
       "publisher.published_at_utc"
@@ -17,6 +18,7 @@
     "required": [
       "instance.pid",
       "source.http_status",
+      "source.source_ts",
       "payload.version",
       "payload.commit",
       "publisher.published_at_utc"
@@ -24,7 +26,7 @@
   },
   "deadman": {
     "expired": false,
-    "expires_at_utc": "2026-12-09T07:38:39Z",
+    "expires_at_utc": "2026-12-09T07:46:10Z",
     "reason": null
   },
   "instance": {
@@ -47,7 +49,7 @@
     "root_sha256": "4c1f55a212022ad2c77c0940ea0efb26caff9e2319735c8ce7038ee64755faaa",
     "version": "0.5.1"
   },
-  "payload_sha256": "5fb852a9ac03f294f32d14decedefdd2844aa7b78692a2646057145c958e2919",
+  "payload_sha256": "076fbe10074a7df7c1dd37585c4dfb62d63f62bab80ca6fbed9afa8c48794ae0",
   "publisher": {
     "cadence_s": 60,
     "freshness_bound_s": 300,
@@ -58,12 +60,12 @@
       "user": "SCM"
     },
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
-    "pid": 26560,
+    "pid": 24952,
     "publish_interval_s": 120,
-    "published_at_utc": "2026-12-09T07:33:39Z",
-    "run_id": "9293618f-814d-478b-9dc8-3fd073b914c1",
-    "sampled_utc": "2026-12-09T07:33:46Z",
-    "version": "1.0.1"
+    "published_at_utc": "2026-12-09T07:41:10Z",
+    "run_id": "f7ce3b2a-7d23-4e0f-96dc-03a931c1ebd2",
+    "sampled_utc": "2026-12-09T07:41:16Z",
+    "version": "1.0.3"
   },
   "run": {
     "id": null,
@@ -74,8 +76,9 @@
   "source": {
     "http_status": 200,
     "server": "harness-ui/0.5.1 Python/3.14.6",
-    "source_ts": null,
+    "source_ts": "Wed, 09 Dec 2026 07:41:15 GMT",
     "url": "http://127.0.0.1:8767/"
   },
-  "state": "CURRENT"
+  "state": "CURRENT",
+  "state_meaning": "state as observed at publish time; a record is CURRENT only while now <= deadman.expires_at_utc - a stopped publisher cannot relabel its own last record"
 }
