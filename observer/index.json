@@ -1,21 +1,21 @@
 {
   "apps": {
     "harness-gui": {
-      "expires_at_utc": "2026-12-09T07:37:38Z",
+      "expires_at_utc": "2026-12-09T07:38:39Z",
       "label": "Harness GUI",
       "path": "observer/standing/harness-gui/latest.json",
-      "payload_sha256": "46f76e46dcc272318c151e25eea3145f9ecf2751fe17013306f7f73e42fcdd29",
+      "payload_sha256": "5fb852a9ac03f294f32d14decedefdd2844aa7b78692a2646057145c958e2919",
       "port": 8767,
-      "published_at_utc": "2026-12-09T07:32:38Z",
+      "published_at_utc": "2026-12-09T07:33:39Z",
       "state": "CURRENT"
     },
     "kalshi-gui": {
-      "expires_at_utc": "2026-12-09T07:37:38Z",
+      "expires_at_utc": "2026-12-09T07:38:39Z",
       "label": "Kalshi GUI (single-run)",
       "path": "observer/standing/kalshi-gui/latest.json",
-      "payload_sha256": "d912d95a6857a719144647d49597d7a8092d5deec6acf70877b4103f63078494",
+      "payload_sha256": "fb3713d5c1b68daed9a15027cf69e4aaf05d348c04a1147241dfb6df89eb716c",
       "port": 5001,
-      "published_at_utc": "2026-12-09T07:32:38Z",
+      "published_at_utc": "2026-12-09T07:33:39Z",
       "state": "CURRENT"
     }
   },
@@ -36,7 +36,7 @@
       "user": "SCM"
     },
     "instance_id": "7562f5c4-c581-4fb8-a79d-84b07b12aeb2",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "repo": "treystu/harness",
   "rule": "A reader labels a standing record CURRENT only while now <= deadman.expires_at_utc AND state == CURRENT; otherwise STALE. A record past expires_at means the publisher or host died, not that the app is current.",
