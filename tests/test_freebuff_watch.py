@@ -1103,7 +1103,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
-                 patch.object(watch, "issue_comment", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
@@ -1284,7 +1284,7 @@ class FreebuffWatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = pinned_home(tmp, watch.SESSIONS[watch.SCM_THREAD][0])
             write = Mock()
-            posted = Mock()
+            posted = Mock(return_value={"queue_issue": 900001})
             execute = Mock(return_value=0)
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
                                            "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
@@ -1347,7 +1347,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
-                 patch.object(watch, "issue_comment", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  patch.object(watch.standing_prompts, "resolve", resolve), \
                  runtime_present(), \
@@ -1817,7 +1817,7 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         }
         known = set()
         write = Mock(side_effect=lambda name, _data: known.add(name))
-        posted = Mock()
+        posted = Mock(return_value={"queue_issue": 900001})
         execute = Mock(return_value=0)
         with tempfile.TemporaryDirectory() as tmp:
             home = pinned_home(tmp, watch.SESSIONS[watch.THREAD][0])
