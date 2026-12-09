@@ -1,0 +1,10 @@
+﻿[2026-12-09T07:31:49Z] census start host=ADAM user=SCM ps=5.1.26100.10068
+[2026-12-09T07:31:50Z] candidate paths present: 2 of 40
+[2026-12-09T07:31:50Z] fixed drives: C:\
+[2026-12-09T07:31:50Z] scan start C:\ (claude*)
+[2026-12-09T07:32:48Z] scan done C:\ (claude*): 652 name hits
+[2026-12-09T07:32:48Z] scan start C:\ (.claude*)
+[2026-12-09T07:33:44Z] scan done C:\ (.claude*): 193 name hits
+[2026-12-09T07:34:43Z] @anthropic-ai directories: 4
+[2026-12-09T07:34:43Z] binary identities hashed: 0
+[2026-12-09T07:34:53Z] census done: binaries=0 namedHits=845 elapsed=184.1s

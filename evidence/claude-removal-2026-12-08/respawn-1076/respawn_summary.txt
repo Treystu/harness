@@ -1,0 +1,27 @@
+﻿respawn watch start 2026-12-09T07:31:50.7066199Z host=ADAM
+watched paths:
+  C:\Users\SCM\AppData\Local\Programs\@codebufffreebuff-desktop\resources\runtimes\claude
+  C:\Users\SCM\.config\freebuff-desktop\runtimes\claude
+  C:\Users\SCM\.local\share\claude
+  C:\Users\SCM\.local\bin\claude.exe
+  C:\Users\SCM\.claude
+  C:\Users\SCM\.claude.json
+  C:\Users\SCM\AppData\Local\AnthropicClaude
+  C:\Users\SCM\AppData\Local\Programs\claude
+  C:\Program Files\Claude
+
+watch end   2026-12-09T07:37:55.0261357Z
+ticks: 36 at 10 s, span 364.3 s
+claude processes ever seen: 0
+watched paths ever present: 0
+desktop processes at end:
+  3308 Freebuff started 12/06/2026 16:24:50
+  5496 Freebuff started 12/06/2026 16:24:50
+  8100 Freebuff started 12/06/2026 16:26:00
+  8532 Freebuff started 12/06/2026 16:24:53
+  18820 Freebuff started 12/08/2026 17:15:53
+  19284 Freebuff started 12/08/2026 15:19:01
+  19348 Freebuff started 12/06/2026 16:24:49
+  21376 Freebuff started 12/08/2026 18:42:34
+  24784 Freebuff started 12/08/2026 15:19:01
+result: CLEAN - no respawn

@@ -1,0 +1,18 @@
+﻿generated=2026-12-09T07:34:52.0513436Z
+npm=C:\Program Files\nodejs\npm.ps1
+npm root -g:
+C:\Users\SCM\AppData\Roaming\npm\node_modules
+npm ls -g --depth=0:
+C:\Users\SCM\AppData\Roaming\npm
++-- @github/copilot@1.0.82
++-- @higgsfield/cli@1.1.26
++-- bailian-cli@1.17.0
++-- freebuff@0.2.36
++-- node-jq@6.3.1
++-- npm@11.18.0
++-- repomix@1.18.0
+`-- wrangler@4.124.0
+
+node:
+v24.18.0
+C:\Program Files\nodejs\node.exe

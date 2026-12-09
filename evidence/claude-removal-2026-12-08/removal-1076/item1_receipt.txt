@@ -1,0 +1,5 @@
+item 1
+path: C:\Users\SCM\AppData\Local\Temp\claude
+files: 376
+bytes: 376
+result: removed and verified absent at 2026-12-09T07:31:24Z
