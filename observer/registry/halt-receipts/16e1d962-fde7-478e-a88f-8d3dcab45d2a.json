@@ -1,0 +1,13 @@
+{
+  "actor": "buffy/freebuff (deadman proof: publisher stops, record must expire)",
+  "creation_utc": "2026-12-09T07:33:38Z",
+  "halted_utc": "2026-12-09T07:34:31Z",
+  "instance_id": "16e1d962-fde7-478e-a88f-8d3dcab45d2a",
+  "note": "a process gone with this receipt is STOPPED_CLEAN; gone without one is INTERRUPTED",
+  "pid": 26560,
+  "reason": "clean halt for the publisher-death expiry proof",
+  "schema": "harness.observer.halt/v1",
+  "surface": "evidence-publisher",
+  "terminal": true,
+  "verdict": "STOPPED_CLEAN"
+}
