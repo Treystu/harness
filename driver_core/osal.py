@@ -56,6 +56,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .activation import activation_refusal
+from .lineage import RECYCLED, UNKNOWN, judge
 from .errors import OsalError
 from .png import decodable as decodable_png
 from .png import dimensions as png_dimensions_of_bytes
@@ -578,11 +579,17 @@ def _process_parent_snapshot():
     return rows
 
 
-def process_tree(pid) -> list[dict]:
-    """Capture root and descendants before termination, retaining creation IDs.
+def process_tree_audit(pid) -> dict:
+    """Capture root and descendants, and record every lineage refusal.
 
-    Raises when the root identity or census is unavailable. Missing child tokens
-    remain empty in the result, requiring the caller to report uncertainty.
+    ``members`` is exactly the list :func:`process_tree` returns. ``excluded``
+    names each candidate the creation-time guard refused, once each, with the
+    parent row it was attached to and the reason, so a census reports the refusal
+    instead of silently losing a row. ``unknown`` names members whose creation
+    token was missing or unreadable; they stay in ``members`` with an empty
+    identity, the pre-existing contract that keeps uncertainty visible.
+
+    Raises when the root identity or the census is unavailable.
     """
     try:
         pid = int(pid)
@@ -593,24 +600,49 @@ def process_tree(pid) -> list[dict]:
         raise OsalError("process tree root identity unavailable")
     parents = _process_parent_snapshot()
     found = {pid: identity}
+    excluded = []
+    settled = set()
+    unknown = []
     changed = True
     while changed:
         changed = False
         for child, parent in parents:
-            if child in found or parent not in found:
+            if child in found or child in settled or parent not in found:
                 continue
             token = process_identity(child)
-            # A stale PPID can point at a reused parent. A process predating
-            # that parent's creation is not its child and must never be killed.
-            if token and found[parent]:
-                if int(token.rsplit(":", 1)[1]) < int(found[parent].rsplit(":", 1)[1]):
-                    continue
+            decision, reason = judge(found[parent], token)
+            if decision == RECYCLED:
+                # A stale PPID row can point at a reused parent. A process that
+                # predates its supposed parent is not its child, and must never
+                # join the lineage a termination walk is built from. Settle it
+                # once: an unsettled refusal is re-judged on every pass.
+                settled.add(child)
+                excluded.append({"pid": child, "identity": token,
+                                 "parent_pid": parent, "reason": reason})
+                continue
+            if decision == UNKNOWN:
+                unknown.append({"pid": child, "identity": token,
+                                "parent_pid": parent, "reason": reason})
             found[child] = token
             changed = True
     if process_identity(pid) != identity:
         raise OsalError("process tree root changed during snapshot")
-    return [{"pid": child, "identity": token} for child, token in found.items()]
+    return {"members": [{"pid": child, "identity": token}
+                        for child, token in found.items()],
+            "excluded": excluded,
+            "unknown": unknown}
 
+
+def process_tree(pid) -> list[dict]:
+    """Capture root and descendants before termination, retaining creation IDs.
+
+    Raises when the root identity or census is unavailable. Missing child tokens
+    remain empty in the result, requiring the caller to report uncertainty. A
+    candidate whose creation time falls outside its supposed parent's lifetime is
+    refused by :func:`driver_core.lineage.judge` and never appears here; read the
+    refusals with :func:`process_tree_audit`.
+    """
+    return process_tree_audit(pid)["members"]
 
 def terminate_owned(pid, identity, timeout=3.0, members=None) -> bool:
     """Terminate a creation-identified root while retaining its OS lifetime.
