@@ -51,7 +51,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 SCHEMA = "harness.evidence.snapshot/v1"
-PUBLISHER_VERSION = "1.0.1"
+PUBLISHER_VERSION = "1.0.3"
+STATE_MEANING = ("state as observed at publish time; a record is CURRENT "
+                 "only while now <= deadman.expires_at_utc - a stopped "
+                 "publisher cannot relabel its own last record")
 #: This process's own run id: a restart is a new run under the same install.
 RUN_ID = str(uuid.uuid4())
 DEFAULT_REPO = "treystu/harness"
@@ -320,6 +323,7 @@ def build_record(app_id: str, profile: dict, observed: dict, *,
             "freshness_bound_s": freshness_s,
         },
         "state": "CURRENT",
+        "state_meaning": STATE_MEANING,
         "deadman": {
             "expires_at_utc": iso(published_at + timedelta(seconds=freshness_s)),
             "expired": False,
@@ -361,6 +365,7 @@ def build_stale_record(app_id: str, profile: dict, reason: str, *,
             "freshness_bound_s": freshness_s,
         },
         "state": "STALE",
+        "state_meaning": STATE_MEANING,
         "deadman": {
             "expires_at_utc": iso(published_at + timedelta(seconds=freshness_s)),
             "expired": True,
