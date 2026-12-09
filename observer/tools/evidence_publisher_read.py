@@ -40,19 +40,14 @@ def parse_utc(s: str) -> datetime:
 
 
 def raw_get(repo: str, branch: str, path: str) -> bytes:
-    # Cache-bust: the raw CDN answers a cached copy for about a minute, and a
-    # cached copy is not a read-back. The nonce is the only query the host gets.
-    nonce = int(time.time() * 1000)
-    url = (f"https://raw.githubusercontent.com/{repo}/{branch}/{path}"
-           f"?readback={nonce}")
-    # No Cache-Control request header: measured 2026-12-09T07:41Z, the header
-    # made the request answer from a stale cache node (x-cache HIT, one revision
-    # behind) while the plain request answered the current revision.
-    with urllib.request.urlopen(urllib.request.Request(url), timeout=20) as r:
-        body = r.read()
-        if r.headers.get("x-cache", "").upper() == "HIT":
-            print("   note: raw answered from an edge cache node", file=sys.stderr)
-        return body
+    """Public, tokenless read. github.com/.../raw/refs/heads/... is used
+    because the raw.githubusercontent.com host answers one revision behind from
+    its edge cache (measured 2026-12-09: x-cache HIT, seven minutes old, while
+    the refs/heads form answered MISS with the current revision). A cached copy
+    is not a read-back."""
+    url = (f"https://github.com/{repo}/raw/refs/heads/{branch}/{path}")
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=25) as r:
+        return r.read()
 
 
 def api_get(repo: str, branch: str, path: str) -> bytes:
