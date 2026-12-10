@@ -10,3 +10,4 @@ c5e25f6b0e0d479f6bf4d04e8336ce89a6908057b08796a2e5ac01e19931a3e7  audits/round2/
 a8e3ef08ab957a6f93df905cfb3a565eeaa4d7e2aedd7900d8bdb03302c5c51c  audits/round2/scores/LEG3-receipt.json  (1879 bytes)
 3755131b3164da96a8d8b93cbce38d32c6e88bad8333d461d7db4b60ee5a4394  audits/round2/ROUND2-HARNESS-LINE.md  (32509 bytes)
 257699f60c85e9062ba0a2866923a354de2ea8e7187a72e7e9548395c2f3e772  audits/round2/HARNESS-LINE-FLUSH-RECEIPT.json  (1945 bytes)
+da57c8474c72bdc56d5e0b75072a97b43ab81d5b7fb8c2ffedfa78168f92fad8  audits/round2/scores/ROUND2-SCORING-RECORD.md  (8690 bytes)
