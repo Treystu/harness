@@ -223,3 +223,43 @@ class StealthLadderTests(_PresetGuard):
         settings = load_settings(overrides={"model_preset": "stealth"})
         self.assertEqual(preset_model_ladder(0, settings=settings),
                          list(stealth_qualifying_pool()))
+
+
+# --------------------------------------------------------- free_baseline
+
+class FreeBaselineGuardTests(unittest.TestCase):
+    def test_extract_json_rejects_empty_and_braceless_text(self):
+        from harness import free_baseline
+        self.assertIsNone(free_baseline._extract_json(""))
+        self.assertIsNone(free_baseline._extract_json("no object in here"))
+        self.assertEqual(free_baseline._extract_json('pre {"a": 1} post'),
+                         {"a": 1})
+
+    def test_generated_code_without_the_function_is_refused_pre_spawn(self):
+        from harness import free_baseline
+        # No `def solve` in the response: the probe refuses before any
+        # child interpreter is spawned.
+        self.assertFalse(free_baseline._run_generated_code(
+            "here is some prose about the problem", "solve", []))
+
+    def test_no_content_marker_accepts_none(self):
+        from harness import free_baseline
+        self.assertTrue(free_baseline._is_no_content(None))
+        self.assertTrue(free_baseline._is_no_content("   "))
+        self.assertFalse(free_baseline._is_no_content("an answer"))
+
+    def test_a_raising_checker_scores_the_probe_failed(self):
+        from harness import free_baseline
+
+        def boom(text):
+            raise RuntimeError("checker blew up")
+
+        with mock.patch.dict(free_baseline.PROBES,
+                             {"extraction": (("core prompt", boom),
+                                             ("hard prompt", boom))}):
+            record = free_baseline.run_baseline(
+                lambda model, prompt, max_tokens: "an answer",
+                "some/model", activities=["extraction"])
+        entry = record["activities"]["extraction"]
+        self.assertEqual(entry["tier"], 0)
+        self.assertFalse(entry["core"])
