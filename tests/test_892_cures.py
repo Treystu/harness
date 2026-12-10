@@ -662,5 +662,44 @@ class CommittedOfferBoundaryTests(unittest.TestCase):
         self.assertIn(FIREWORKS_MODEL, ordered)
 
 
+# ---------------------------------------------------------------------------
+# F-892-27: _DIRECT_KEY_SURFACE resolves its key resolvers by name at
+# call time, so mock.patch on harness.chat.resolve_<provider>_key
+# actually reaches key resolution.
+# ---------------------------------------------------------------------------
+
+class DirectKeySurfacePatchTests(unittest.TestCase):
+    def test_patched_resolver_reaches_both_consumers(self):
+        with mock.patch.object(chat, "resolve_groq_key",
+                               return_value="patched-fake-key") as m:
+            self.assertEqual(
+                chat._direct_key_for_provider(chat.GROQ_PROVIDER),
+                "patched-fake-key")
+            self.assertEqual(
+                chat._require_direct_key(chat.GROQ_PROVIDER),
+                "patched-fake-key")
+        self.assertTrue(m.called)
+
+    def test_explicit_and_settings_still_outrank_the_resolver(self):
+        with mock.patch.object(chat, "resolve_groq_key",
+                               return_value="patched-fake-key"):
+            self.assertEqual(
+                chat._direct_key_for_provider(
+                    chat.GROQ_PROVIDER, explicit="explicit-key"),
+                "explicit-key")
+            settings = SimpleNamespace(groq_key="settings-key")
+            self.assertEqual(
+                chat._direct_key_for_provider(
+                    chat.GROQ_PROVIDER, settings=settings),
+                "settings-key")
+
+    def test_refusal_message_still_comes_from_the_table(self):
+        with mock.patch.object(chat, "resolve_zai_key",
+                               return_value=None):
+            with self.assertRaises(HarnessError) as ctx:
+                chat._require_direct_key(chat.ZAI_PROVIDER)
+        self.assertIn("Z.ai key missing", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

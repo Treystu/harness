@@ -479,63 +479,78 @@ def _kilo_dispatch_key(key):
 
 
 #: The direct-backend key surface, one row per provider: the config
-#: resolver, the Settings attribute that feeds it, and the refusal text
-#: when no key exists anywhere. chat(), chat_for_route() and
-#: chat_routed() all draw from this table -- the eight-provider surface
-#: exists exactly once, so a new backend is one row, not three chains.
+#: resolver's NAME, the Settings attribute that feeds it, and the
+#: refusal text when no key exists anywhere. chat(), chat_for_route()
+#: and chat_routed() all draw from this table -- the eight-provider
+#: surface exists exactly once, so a new backend is one row, not three
+#: chains. The resolver is stored by name and looked up at call time
+#: (_key_resolver): the table used to capture the function objects at
+#: module load, so a mock.patch of harness.chat.resolve_<provider>_key
+#: rebound the module attribute but not the table's reference, and
+#: patched tests silently fell through to real key files/environment
+#: (F-892-27).
 _DIRECT_KEY_SURFACE = {
     GROQ_PROVIDER: (
-        resolve_groq_key, "groq_key",
+        "resolve_groq_key", "groq_key",
         "Groq key missing: set ~/.config/scmorc/groq.env, "
         "$HARNESS_CONFIG_DIR/groq.env (default: "
         "~/.config/harness/groq.env), GROQ_API_KEY, or "
         "HARNESS_GROQ_KEY"),
     CEREBRAS_PROVIDER: (
-        resolve_cerebras_key, "cerebras_key",
+        "resolve_cerebras_key", "cerebras_key",
         "Cerebras key missing: set ~/.config/scmorc/cerebras.env, "
         "$HARNESS_CONFIG_DIR/cerebras.env (default: "
         "~/.config/harness/cerebras.env), CEREBRAS_API_KEY, or "
         "HARNESS_CEREBRAS_KEY"),
     KILO_PROVIDER: (
-        resolve_kilo_key, "kilo_key",
+        "resolve_kilo_key", "kilo_key",
         "Kilo key missing: set ~/.config/scmorc/kilo.env, "
         "$HARNESS_CONFIG_DIR/kilo.env (default: "
         "~/.config/harness/kilo.env), KILO_API_KEY, or "
         "HARNESS_KILO_KEY"),
     TOKENROUTER_PROVIDER: (
-        resolve_tokenrouter_key, "tokenrouter_key",
+        "resolve_tokenrouter_key", "tokenrouter_key",
         "TokenRouter key missing: set "
         "~/.config/scmorc/tokenrouter.env, "
         "$HARNESS_CONFIG_DIR/tokenrouter.env (default: "
         "~/.config/harness/tokenrouter.env), "
         "TOKENROUTER_API_KEY, or HARNESS_TOKENROUTER_KEY"),
     NIM_PROVIDER: (
-        resolve_nim_key, "nim_key",
+        "resolve_nim_key", "nim_key",
         "NVIDIA NIM key missing: set "
         "~/.config/scmorc/nvidia.env, "
         "$HARNESS_CONFIG_DIR/nvidia.env (default: "
         "~/.config/harness/nvidia.env), "
         "NVIDIA_API_KEY, or HARNESS_NVIDIA_KEY"),
     ZAI_PROVIDER: (
-        resolve_zai_key, "zai_key",
+        "resolve_zai_key", "zai_key",
         "Z.ai key missing: set ~/.config/scmorc/zai.env, "
         "$HARNESS_CONFIG_DIR/zai.env (default: "
         "~/.config/harness/zai.env), "
         "ZAI_API_KEY, or HARNESS_ZAI_KEY"),
     CLOUDFLARE_PROVIDER: (
-        resolve_cloudflare_key, "cloudflare_key",
+        "resolve_cloudflare_key", "cloudflare_key",
         "Cloudflare key missing: set "
         "~/.config/scmorc/cloudflare.env, "
         "$HARNESS_CONFIG_DIR/cloudflare.env (default: "
         "~/.config/harness/cloudflare.env), "
         "CLOUDFLARE_API_TOKEN, or HARNESS_CLOUDFLARE_KEY"),
     GOOGLEAI_PROVIDER: (
-        resolve_google_key, "google_key",
+        "resolve_google_key", "google_key",
         "Google AI key missing: set ~/.config/scmorc/google.env, "
         "$HARNESS_CONFIG_DIR/google.env (default: "
         "~/.config/harness/google.env), "
         "GOOGLE_API_KEY, or HARNESS_GOOGLE_KEY"),
 }
+
+
+def _key_resolver(name):
+    """The CURRENT module-level resolver function for a table row.
+
+    Looked up in globals() at call time, never captured: see the
+    _DIRECT_KEY_SURFACE note (F-892-27).
+    """
+    return globals()[name]
 
 
 def _direct_key_for_provider(provider, explicit=None, settings=None):
@@ -545,7 +560,8 @@ def _direct_key_for_provider(provider, explicit=None, settings=None):
     feeds that backend, then the configured key. None when unset.
     """
     resolver, attr, _msg = _DIRECT_KEY_SURFACE[provider]
-    key = explicit or getattr(settings, attr, None) or resolver()
+    key = (explicit or getattr(settings, attr, None)
+           or _key_resolver(resolver)())
     return key
 
 
@@ -556,7 +572,7 @@ def _require_direct_key(provider, explicit=None):
     this branch's refusal is unreachable for Kilo in practice -- the
     row is kept so the surface stays uniform.
     """
-    key = explicit or _DIRECT_KEY_SURFACE[provider][0]()
+    key = explicit or _key_resolver(_DIRECT_KEY_SURFACE[provider][0])()
     if not key:
         raise HarnessError(_DIRECT_KEY_SURFACE[provider][2])
     return key
