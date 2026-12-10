@@ -673,6 +673,24 @@ def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
             if rung not in ladder:
                 ladder.insert(at, rung)
         at += len(FREE_TIER2_GOOGLEAI_POOL)
+    # Baseline admission records govern the ladder's edge (PR #892
+    # finding 3: the records had no runtime consumer). The records
+    # file's own rule is per-activity -- a model is admitted to the
+    # free ladder only for activities with tier >= 1 -- so a model
+    # that HAS a record admitting it for no step class at all has no
+    # rung here. A model with no record is untouched: baselining is
+    # evidence, not a precondition for the catalog-priced ladder, and
+    # most rungs were never baselined. Per-activity admission itself
+    # is read through free_baseline.ladder_admission.
+    from .free_baseline import (baseline_record_for, ladder_admission,
+                                load_baseline_records)
+    records = load_baseline_records()
+    if records:
+        def _record_admits(rung):
+            record = baseline_record_for(rung, records)
+            return record is None or bool(ladder_admission(record))
+
+        ladder = [rung for rung in ladder if _record_admits(rung)]
     return ladder
 
 

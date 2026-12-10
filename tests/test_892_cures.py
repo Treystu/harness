@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -511,6 +512,99 @@ class ChildIsolationRealChildTests(unittest.TestCase):
                 _FILE_PROBE, "probe", [((0,), "unreadable")]))
         finally:
             os.unlink(planted)
+
+
+# ---------------------------------------------------------------------------
+# Finding 3: the baseline admission records get a runtime consumer --
+# config.free_ladder reads them through free_baseline's loader and
+# ladder_admission, and a recorded model admitted for no step class
+# at all holds no rung in the free ladder.
+# ---------------------------------------------------------------------------
+
+from harness import config  # noqa: E402
+
+
+def _record(admitted_map):
+    return {"activities": {
+        name: {"tier": 1 if admitted else 0, "admitted": admitted}
+        for name, admitted in admitted_map.items()}}
+
+
+class LoadBaselineRecordsTests(unittest.TestCase):
+    def test_committed_records_load(self):
+        records = free_baseline.load_baseline_records()
+        self.assertIn("kilo/kilo-auto/free", records)
+        record = free_baseline.baseline_record_for(
+            "kilo/kilo-auto/free", records)
+        self.assertIsNotNone(record)
+        self.assertIn("claims_verification",
+                      free_baseline.ladder_admission(record))
+
+    def test_unknown_model_has_no_record(self):
+        self.assertIsNone(free_baseline.baseline_record_for(
+            "nobody/never-baselined", {}))
+
+    def test_missing_and_malformed_files_read_as_no_records(self):
+        self.assertEqual(free_baseline.load_baseline_records(
+            path="/nonexistent/free_baseline.records.json"), {})
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as fh:
+            fh.write("{not json")
+            bad = fh.name
+        try:
+            self.assertEqual(
+                free_baseline.load_baseline_records(path=bad), {})
+        finally:
+            os.unlink(bad)
+
+
+class LadderAdmissionSupersededTests(unittest.TestCase):
+    def test_superseded_activity_does_not_admit(self):
+        record = {"activities": {
+            "claims_verification": {
+                "tier": 2, "admitted": True, "superseded": True},
+            "extraction": {"tier": 1, "admitted": True},
+            "code_generation": {"tier": 0, "admitted": False},
+        }}
+        self.assertEqual(free_baseline.ladder_admission(record),
+                         ["extraction"])
+
+
+class FreeLadderRecordsConsumerTests(unittest.TestCase):
+    """The consumer, at its runtime seam: free_ladder's output."""
+
+    def _ladder(self, records):
+        with mock.patch.object(free_baseline, "load_baseline_records",
+                               return_value=records):
+            return config.free_ladder(
+                tokenrouter_key="", nim_key="", zai_key="",
+                cloudflare_key="", cloudflare_account_id="",
+                google_key="")
+
+    def test_unrecorded_ladder_is_exactly_the_static_pool(self):
+        self.assertEqual(self._ladder({}),
+                         list(config.FREE_OPTIMIZED_POOL))
+
+    def test_record_admitting_nothing_drops_the_rung(self):
+        records = {"kilo/kilo-auto/free": _record(
+            {"structured_json": False, "extraction": False})}
+        ladder = self._ladder(records)
+        self.assertNotIn("kilo/kilo-auto/free", ladder)
+        self.assertIn("kilo/stealth/glyph-cluster", ladder)
+
+    def test_record_admitting_something_keeps_the_rung(self):
+        records = {"kilo/kilo-auto/free": _record(
+            {"structured_json": True, "extraction": False})}
+        self.assertIn("kilo/kilo-auto/free", self._ladder(records))
+
+    def test_committed_records_change_nothing_today(self):
+        # Every model in the committed records admits at least one
+        # activity, so the consumer is behavior-preserving on the
+        # current ladder -- it governs when a record says a model is
+        # admitted for nothing, not before.
+        real = free_baseline.load_baseline_records()
+        self.assertEqual(self._ladder(real),
+                         list(config.FREE_OPTIMIZED_POOL))
 
 
 if __name__ == "__main__":

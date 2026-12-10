@@ -32,7 +32,11 @@ Design -- "non-uniform yet standardized":
   probationary, admitted ONLY for step classes (activities) where its
   tier is >= 1. Observed reliability from real dogfood work updates the
   buckets over time through the existing capability.py observed layer;
-  the baseline is the prior, not a crown.
+  the baseline is the prior, not a crown. The runtime consumer of
+  these records is config.free_ladder, through load_baseline_records
+  and ladder_admission below: a recorded model admitted for no step
+  class at all is not admitted to the free ladder, and ladder_admission
+  is the per-activity surface step-class consumers read.
 
 Tiers: 0 = core probe failed (not admitted for that activity),
 1 = core passed, 2 = core and harder probe passed.
@@ -510,6 +514,46 @@ def run_baseline(complete, model, activities=None, max_tokens=400):
 
 
 def ladder_admission(record):
-    """The step classes a baselined model may serve, from its record."""
+    """The step classes a baselined model may serve, from its record.
+
+    An activity marked superseded (its tier was scored by a probe set
+    that no longer exists -- see the records cure at F-892-29) does
+    not admit, whatever its historical tier says: admission is a
+    claim about the current checker, and a superseded tier is
+    history, not a measurement.
+    """
     return [a for a, r in record.get("activities", {}).items()
-            if r.get("admitted")]
+            if r.get("admitted") and not r.get("superseded")]
+
+
+#: Where the committed admission records live: packs/, beside the
+#: OpenRouter catalog snapshot config.py reads the same way.
+BASELINE_RECORDS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "packs", "free_baseline.records.json")
+
+
+def load_baseline_records(path=None):
+    """The committed baseline admission records, {model: record}.
+
+    Returns {} on any failure (missing file, malformed JSON, wrong
+    shape). Records are evidence for admission decisions: absent
+    evidence admits nothing and excludes nothing, so a records file
+    that cannot be read must not gut the ladder -- the record speaks
+    only through ladder_admission, where what it says is binding.
+    """
+    try:
+        with open(path or BASELINE_RECORDS_PATH, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    models = raw.get("models") if isinstance(raw, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def baseline_record_for(model, records=None):
+    """One model's admission record, or None when never baselined."""
+    if records is None:
+        records = load_baseline_records()
+    record = records.get(model)
+    return record if isinstance(record, dict) else None
