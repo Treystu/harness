@@ -586,9 +586,13 @@ def backend_for_model(model_id: str) -> str:
     ``cloudflare/``, ``googleai/``) belongs to its direct backend --
     that mapping is owned by :func:`harness.direct_compat.provider_for`
     and delegated to here, never re-implemented; confirmed Fireworks
-    paths are Fireworks'; everything else is OpenRouter. The precedence
-    matches ``resolve_route``, exposed as data so the table can report
-    its coverage.
+    paths are Fireworks'; everything else is OpenRouter. The
+    precedence is this function's own -- Meta, then the direct-compat
+    mapping, then Fireworks, then OpenRouter -- exposed as data so
+    the table can report its coverage. It is not
+    ``fireworks.resolve_route``'s precedence: that function decides
+    only among Meta, Fireworks and OpenRouter (with their enablement
+    gates) and has no direct-compat branch.
     """
     from .config import (FIREWORKS_PROVIDER, META_PROVIDER,
                          is_fireworks_model_path, is_meta_model_id)
