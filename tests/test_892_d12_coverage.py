@@ -263,3 +263,40 @@ class FreeBaselineGuardTests(unittest.TestCase):
         entry = record["activities"]["extraction"]
         self.assertEqual(entry["tier"], 0)
         self.assertFalse(entry["core"])
+
+
+# ------------------------------------------------------ ledger_analytics
+
+class LedgerBandDenialTests(unittest.TestCase):
+    def _report(self, entries):
+        from harness.ledger_analytics import LedgerAnalytics
+        return LedgerAnalytics(entries=entries).participation_report()
+
+    def test_a_preview_band_denial_is_not_strike_evidence(self):
+        # A soft denial whose reason is the preview-only trust band is
+        # the lockout speaking: it counts neither as a host trust gate
+        # nor as a denial against the named model.
+        report = self._report([{
+            "event": "trust_gate", "severity": "soft",
+            "reason": "preview-only trust band: no verified history yet",
+            "combined": 0, "model": "some/model",
+        }])
+        self.assertEqual(report["trust_gates"], 0)
+        # The skipped event leaves no model row at all (or a zero one).
+        self.assertEqual(
+            report["calibration"].get("some/model", {})
+            .get("trust_denials", 0), 0)
+
+    def test_a_hostile_denial_still_counts(self):
+        # Control: the band skip is severity-gated -- a hostile denial
+        # with the same band-shaped reason remains evidence.
+        report = self._report([{
+            "event": "trust_gate", "severity": "hostile",
+            "reason": "preview-only trust band: no verified history yet",
+            "combined": 0, "model": "some/model",
+        }])
+        self.assertEqual(report["trust_gates"], 1)
+        self.assertEqual(
+            report["calibration"]["some/model"]["trust_denials"], 1)
+        self.assertEqual(
+            report["calibration"]["some/model"]["trust_hostile"], 1)
