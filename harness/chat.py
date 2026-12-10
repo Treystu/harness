@@ -36,16 +36,8 @@ from .config import (
     is_direct_compat_id,
     is_fireworks_model_path,
     is_meta_model_id,
-    resolve_cerebras_key,
-    resolve_cloudflare_key,
     resolve_fireworks_key,
-    resolve_google_key,
-    resolve_groq_key,
-    resolve_kilo_key,
     resolve_meta_key,
-    resolve_nim_key,
-    resolve_tokenrouter_key,
-    resolve_zai_key,
 )
 from .direct_compat import cost_estimate as direct_cost_estimate
 from .direct_compat import resolve_offer as resolve_direct_offer
@@ -483,10 +475,10 @@ def _kilo_dispatch_key(key):
 #: refusal text when no key exists anywhere. chat(), chat_for_route()
 #: and chat_routed() all draw from this table -- the eight-provider
 #: surface exists exactly once, so a new backend is one row, not three
-#: chains. The resolver is stored by name and looked up at call time
-#: (_key_resolver): the table used to capture the function objects at
-#: module load, so a mock.patch of harness.chat.resolve_<provider>_key
-#: rebound the module attribute but not the table's reference, and
+#: chains. The resolver is stored by name and read from its owner
+#: module at call time (_key_resolver): the table used to capture the
+#: function objects at module load, so a mock.patch of the resolver
+#: rebound a module attribute but not the table's reference, and
 #: patched tests silently fell through to real key files/environment
 #: (F-892-27).
 _DIRECT_KEY_SURFACE = {
@@ -545,12 +537,15 @@ _DIRECT_KEY_SURFACE = {
 
 
 def _key_resolver(name):
-    """The CURRENT module-level resolver function for a table row.
+    """The CURRENT resolver function for a table row's name.
 
-    Looked up in globals() at call time, never captured: see the
-    _DIRECT_KEY_SURFACE note (F-892-27).
+    Read from the owner module (harness.config) at call time, never
+    captured: see the _DIRECT_KEY_SURFACE note (F-892-27). Patching
+    harness.config.resolve_<provider>_key -- the house convention for
+    resolver patches -- is therefore what the table calls.
     """
-    return globals()[name]
+    from . import config as _config_module
+    return getattr(_config_module, name)
 
 
 def _direct_key_for_provider(provider, explicit=None, settings=None):
