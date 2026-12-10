@@ -444,8 +444,12 @@ class FreebuffWatchTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def test_legacy_census_pause_does_not_block_queue(self):
         known = {"paused.json", "armed.json"}
@@ -1635,8 +1639,12 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     @staticmethod
     def _rgb_crop(rects, width=920, height=192):
@@ -1980,8 +1988,12 @@ class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def test_monitor_state_maps_ignore_corrupt_non_dictionary_values(self):
         for value in ("not-a-map", ["also-not-a-map"], 1):
@@ -2500,8 +2512,12 @@ class Step3OvernightAndStandingTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def test_7176494509_l1_stop_header_and_subject_routes_to_lane1(self):
         comment = {
@@ -2998,8 +3014,12 @@ class StandingPromptRegistryClaimTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def test_an_unregistered_lane_parks_named_and_no_input_is_sent(self):
         now = datetime(2026, 11, 28, 5, 0, tzinfo=timezone.utc)
@@ -3368,8 +3388,12 @@ class LaunchClaimTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
         self.state_dir = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.state_dir, ignore_errors=True))
 
@@ -4183,8 +4207,12 @@ class StandingRestartPinTests(unittest.TestCase):
         # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
         # admission rules themselves under test in
         # tests/test_tick_envelope_admission.py, which sets its own start.
-        watch.TICK_STARTED = time.monotonic()
-        watch.TICK_STEP_MARKS.clear()
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def _pinned_home(self, folder):
         from scripts import driver_runtime_home
