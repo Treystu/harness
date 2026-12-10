@@ -359,3 +359,35 @@ class ConsentTruncatedOutputTests(unittest.TestCase):
         errors = [a.get("error", "") for a in result["attempts"]]
         self.assertTrue(any("truncated output" in e for e in errors),
                         errors)
+
+
+# ----------------------------------------------------------- direct_compat
+
+class DirectCompatOverrideTests(unittest.TestCase):
+    def test_cloudflare_base_url_env_override_wins(self):
+        from harness import direct_compat
+        with _env(HARNESS_CLOUDFLARE_BASE_URL="https://override.example/"):
+            self.assertEqual(
+                direct_compat.base_url_for(
+                    "cloudflare/@cf/meta/llama-3.1-8b-instruct"),
+                "https://override.example")
+
+
+# ----------------------------------------------------------- plan_evidence
+
+class PlanEvidenceExclusionTests(unittest.TestCase):
+    def test_an_unreadable_candidate_is_excluded_not_fatal(self):
+        from harness.plan_evidence import _curated_brief
+
+        def reader(path):
+            if path == "gone.py":
+                raise OSError("no such file")
+            return "x = 1\n"
+
+        # A plan lane may name a file that does not exist yet: the
+        # unreadable candidate lands in the brief's excluded scope and
+        # the brief is still built from the usable candidates.
+        pack, _tokens = _curated_brief(
+            "ship the change", ["gone.py", "ok.py"], reader=reader,
+            allowance_tokens=100000)
+        self.assertIsNotNone(pack)
