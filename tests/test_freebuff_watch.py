@@ -456,7 +456,10 @@ class FreebuffWatchTests(unittest.TestCase):
         receipts = {}
         write = Mock()
         run = Mock()
-        with patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
+        # This test exercises the tick's own logic, not the identity boundary:
+        # the boundary has its own tests in tests/test_act_identity.py.
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.dict("os.environ", {"HARNESS_VISION_HEAD": "pushed-head"}), \
              patch.object(watch, "checkpoints", lambda: known), \
@@ -478,7 +481,8 @@ class FreebuffWatchTests(unittest.TestCase):
     def test_owner_pause_preempts_any_admission(self):
         write = Mock()
         run = Mock()
-        with patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.object(watch, "checkpoints", lambda: {"armed.json"}), \
              patch.object(watch, "boot_self_check", Mock()), \
@@ -736,6 +740,7 @@ class FreebuffWatchTests(unittest.TestCase):
             ctl = Path(tmp) / "control.json"
             ctl.write_text(json.dumps({"enabled": True, "paused": True}), encoding="utf-8")
             with patch.dict("os.environ", {"HARNESS_DRIVER_CONTROL_FILE": str(ctl)}), \
+                 patch.object(watch, "_identity_bound", lambda **_kw: True), \
                  patch.object(watch, "worktree_head") as head_mock, \
                  patch.object(watch, "report_paused") as paused_mock:
                 watch.main()
@@ -743,6 +748,7 @@ class FreebuffWatchTests(unittest.TestCase):
             paused_mock.assert_called_once()
             ctl.write_text(json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
             with patch.dict("os.environ", {"HARNESS_DRIVER_CONTROL_FILE": str(ctl)}), \
+                 patch.object(watch, "_identity_bound", lambda **_kw: True), \
                  patch.object(watch, "worktree_head") as head_mock, \
                  patch.object(watch, "report_paused") as paused_mock:
                 watch.main()
@@ -774,7 +780,8 @@ class FreebuffWatchTests(unittest.TestCase):
         the seat's control.json read enabled=false, main() returned at that gate,
         and this test failed on the seat while passing on CI.
         """
-        with patch.object(watch, "local_control_state",
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state",
                           return_value={"enabled": True, "paused": False,
                                         "cancelled_lanes": ()}), \
              patch.object(watch, "worktree_head", return_value=None), \

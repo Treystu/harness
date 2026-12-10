@@ -230,6 +230,14 @@ def require_watch_tasks(launcher, *, active=False):
 
 
 def require_watch_readiness(control_file, launcher, *, active=False):
+    if active:
+        # A readiness pass that admits a tick is part of the launch boundary:
+        # the bytes the tick will run must be the pinned bytes before the tick
+        # is admitted. Passive reads (``active=False``) stay ungated -- they
+        # inspect the scheduled task, they do not admit an act.
+        from . import runtime_identity
+
+        runtime_identity.require_act_identity()
     attempt = secrets.token_hex(16)
     tasks = require_watch_tasks(launcher, active=active)
     require_control_plane(control_file)

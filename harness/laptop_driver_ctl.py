@@ -25,6 +25,7 @@ from driver_core import admission as driver_admission
 from driver_core import control_authority
 from driver_core import osal as driver_osal
 from driver_core import process as driver_process
+from driver_core import runtime_identity
 from driver_core import watch_readiness
 from driver_core.errors import OsalError
 
@@ -1306,7 +1307,34 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                     sys.path.insert(0, entry)
             os.chdir(execute_root)
             from driver_core import process as lifetime_process, osal as lifetime_osal
+            from driver_core import runtime_identity
             from driver_core import watch_readiness as native_readiness
+
+            # Launch-boundary identity. The pin this process declares is the
+            # home's own install record -- written over the pinned archive byte
+            # set when the home was installed, never re-derived from the bytes
+            # checked here. The Step 5 check above is the independent anchor:
+            # it compared this home with the archive at the published commit.
+            # "The same verified identity", as Dot required (#69 c.7599750670).
+            home_module = _runtime_home_module(driver_root)
+            try:
+                pin = runtime_identity.pin_from_install_record(
+                    (home_module.read_pin(Path(execute_root)) if home_module else None),
+                    execute_root)
+                runtime_identity.declare_pin(
+                    pin, authority=f"driver_runtime_home Step 5 at {head_sha[:12]}")
+            except (OSError, ValueError, runtime_identity.IdentityRefused) as error:
+                code = getattr(error, "code", "PIN_UNREADABLE")
+                err = f"{code}: {error}"
+                _append_log(f"[{_utc_now()}] identity-refused {err}")
+                _write_status({"state": "identity-refused", "last_error": err,
+                               "identity_code": code, "driver_root": driver_root,
+                               "runtime_home": execute_root, "head_sha": head_sha,
+                               "pid": os.getpid(), "exit_code": 8,
+                               "last_run": _utc_now()})
+                if echo:
+                    print(err, file=sys.stderr)
+                return 8
 
             try:
                 readiness = native_readiness.require_watch_readiness(CONTROL_PATH, VBS_PATH, active=True)
@@ -1315,6 +1343,17 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                                                  "readiness_code": error.code, "exit_code": 5,
                                                  "last_run": _utc_now()})
                 return 5
+            except runtime_identity.IdentityRefused as error:
+                err = str(error)
+                _append_log(f"[{_utc_now()}] identity-refused {err}")
+                _write_status({"state": "identity-refused", "last_error": err,
+                               "identity_code": error.code, "driver_root": driver_root,
+                               "runtime_home": execute_root, "head_sha": head_sha,
+                               "pid": os.getpid(), "exit_code": 8,
+                               "last_run": _utc_now()})
+                if echo:
+                    print(err, file=sys.stderr)
+                return 8
             # Publication and final admission share START/STOP's mutex. A STOP
             # written while the pin was loading wins before any GUI effect.
             with lifetime_osal.audit_path_lock(str(CONTROL_PATH), timeout=30):
@@ -1424,6 +1463,8 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             final_state = "error" if exit_code != 0 else ("paused" if paused else ("stopped" if not enabled else "idle_watching"))
             if exit_code == 5:
                 final_state = "readiness-refused"
+            if exit_code == 8:
+                final_state = "identity-refused"
             _write_status({
                 "state": final_state,
                 "enabled": enabled,

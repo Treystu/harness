@@ -19,6 +19,8 @@ What the gate checks, in this order, each with a named refusal:
 ``VERSION_MISMATCH``  the installed distribution is not the pinned version
 ``INSTANCE_UNKNOWN``  a handoff names an owner but there is no live owner
 ``INSTANCE_CHANGED``  the live process identity is not the handoff's
+``ACT_UNVERIFIED``    the act boundary was never checked in this process
+``RUNTIME_REPLACED``  the bytes changed between the check and the act
 
 What it does NOT establish: the tool set, the transport probe, the handoff's
 authenticity, or readiness. Those stay separate checks with separate owners.
@@ -34,6 +36,24 @@ if its commit is not the pin, or if its digest is not the bytes on disk
 that would let a pin with a wrong SHA pass, so a wheel without a receipt is an
 unknown and refuses. A git checkout whose HEAD cannot be read refuses too --
 a broken checkout is an unknown, not a wheel.
+
+A third mode exists for the native driver home (``harness/laptop_driver_ctl``).
+The home is a copy of a published commit with no ``.git`` and no wheel metadata,
+so its identity is the install record the home's own installer wrote over the
+pinned archive byte set (``.runtime-pin.json``: ``sha`` plus a per-file
+``manifest``). ``verified_by="install-record"`` folds THAT record and compares
+it to the bytes on disk; the install-time record is the expectation, never a
+value re-derived from the bytes being checked. The trust root for this mode is
+``scripts/driver_runtime_home.py``'s Step 5 check against the pinned archive,
+which the tick runs immediately before it declares this pin. This mode does not
+add a second trust root, and it says so.
+
+Two boundaries, one rule. ``require_act_identity`` is the entry check: it
+verifies the runtime and records a receipt for this process.
+``recheck_act_identity`` runs immediately before the mutation: it recomputes the
+digest and refuses ``RUNTIME_REPLACED`` when the bytes changed after the entry
+check, and it invalidates the receipt so nothing later in this process passes.
+A replaced runtime is refused, not re-verified.
 """
 
 from __future__ import annotations
@@ -94,6 +114,8 @@ class Pin:
     package: str
     version: str
     code_root: str = ""
+    #: ``""`` (auto: git HEAD, else build receipt), or ``"install-record"``.
+    verified_by: str = ""
 
 
 def _sha256_file(path):
@@ -242,7 +264,8 @@ def load_pin(path=None):
                manifest_digest=str(data["manifest_digest"]).strip(),
                package=str(data["package"]).strip(),
                version=str(data["version"]).strip(),
-               code_root=str(data.get("code_root") or "").strip())
+               code_root=str(data.get("code_root") or "").strip(),
+               verified_by=str(data.get("verified_by") or "").strip())
 
 
 def require_runtime_identity(code_root, pin, *, git_head=_UNSET,
@@ -262,10 +285,14 @@ def require_runtime_identity(code_root, pin, *, git_head=_UNSET,
             f"pin names {pin.code_root}, this runtime is {root}")
 
     head = _git_head(root) if git_head is _UNSET else git_head
-    if head is UNREADABLE:
+    if pin.verified_by == "install-record":
+        # A copied home carries no .git and no wheel metadata: its identity is
+        # the install-time record, and the digest below is that record's fold.
+        verified_by = "install-record"
+    elif head is UNREADABLE:
         raise IdentityRefused("SOURCE_UNREADABLE",
                               f"the checkout at {root} has no readable HEAD")
-    if isinstance(head, str) and head.strip():
+    elif isinstance(head, str) and head.strip():
         if head.strip() != pin.sha:
             raise IdentityRefused(
                 "SHA_MISMATCH",
@@ -301,17 +328,23 @@ def require_runtime_identity(code_root, pin, *, git_head=_UNSET,
                 f"the receipt says digest {receipt_digest[:12] or '(none)'}, "
                 f"the bytes hash to {actual[:12]}")
 
-    versions = _installed_versions(root, pin.package)
-    if pin.package.lower() not in versions:
-        raise IdentityRefused(
-            "PACKAGE_MISMATCH",
-            f"{root} does not install {pin.package}"
-            + (f" (found {', '.join(sorted(versions))})" if versions else ""))
-    found_version = versions[pin.package.lower()]
-    if found_version != pin.version:
-        raise IdentityRefused(
-            "VERSION_MISMATCH",
-            f"{pin.package} is {found_version}, the pin is {pin.version}")
+    if verified_by != "install-record":
+        # Distribution metadata is not the identity of a copied home; the
+        # record's sha and digest are. A home is named by its mode in the
+        # receipt, so no caller reads this as a wheel.
+        versions = _installed_versions(root, pin.package)
+        if pin.package.lower() not in versions:
+            raise IdentityRefused(
+                "PACKAGE_MISMATCH",
+                f"{root} does not install {pin.package}"
+                + (f" (found {', '.join(sorted(versions))})" if versions else ""))
+        found_version = versions[pin.package.lower()]
+        if found_version != pin.version:
+            raise IdentityRefused(
+                "VERSION_MISMATCH",
+                f"{pin.package} is {found_version}, the pin is {pin.version}")
+    else:
+        found_version = pin.version
 
     if expected_identity is not None:
         if not isinstance(live_identity, dict) or not live_identity:
@@ -340,9 +373,6 @@ def require_runtime_identity(code_root, pin, *, git_head=_UNSET,
         "instance": (live_identity or {}).get("instance", ""),
         "checked_at": stamp.isoformat(),
     }
-
-
-def default_code_root():
     """The directory that holds the running package (install root or venv)."""
     return Path(__file__).resolve().parent.parent
 
@@ -361,3 +391,154 @@ def refusal(pin_path=None):
     except Exception as error:  # an unreadable anything is never a pass
         return f"IDENTITY_UNAVAILABLE: {error}"
     return ""
+
+
+#: The pin a launch path declared for THIS process. A native tick verifies its
+#: home, then declares that home's install record here; the act that follows in
+#: the same process reads it. Nothing is written and nothing is inherited, so a
+#: process that was not launched by a verifying path has no pin and refuses.
+_DECLARED = {}
+
+#: The receipt of the entry check, and the digest it binds to.
+_ACT_STATE = {}
+
+
+def declare_pin(pin, *, authority=""):
+    """Declare the pin for this process; ``authority`` names who verified it."""
+    if not isinstance(pin, Pin):
+        raise TypeError("declare_pin takes a Pin")
+    _DECLARED.clear()
+    _DECLARED.update(pin=pin, authority=str(authority or ""))
+    return pin
+
+
+def declared_pin():
+    """The in-process pin and the authority that declared it (or empty)."""
+    return dict(_DECLARED)
+
+
+def clear_declared_pin():
+    """Drop the declared pin and the act receipt (a new tick starts clean)."""
+    _DECLARED.clear()
+    _ACT_STATE.clear()
+
+
+def current_pin(pin_path=None):
+    """The pin an act is checked against: in-process first, then the env."""
+    declared = _DECLARED.get("pin")
+    if declared is not None:
+        return declared
+    return load_pin(pin_path)
+
+
+def code_entries(record):
+    """The ``CODE_PATHS`` entries of an install record's manifest.
+
+    The home's record covers more than the code paths (its registry snapshot,
+    for one). The gate binds executable identity only, so the fold takes the
+    same set ``manifest()`` would hash -- otherwise a registry refresh would
+    read as a code change.
+    """
+    entries = record.get("manifest") if isinstance(record, dict) else None
+    if not isinstance(entries, dict):
+        raise IdentityRefused("PIN_UNREADABLE", "the install record has no manifest")
+    kept = {}
+    for rel, value in entries.items():
+        head = str(rel).split("/", 1)[0]
+        if head in CODE_PATHS and str(value).strip():
+            kept[str(rel)] = str(value).strip()
+    if not any(rel.startswith("harness/") for rel in kept):
+        raise IdentityRefused(
+            "PIN_UNREADABLE", "the install record carries no harness/ entries")
+    return kept
+
+
+def pin_from_install_record(record, code_root, *, package="sovereign-harness",
+                            version="", verified_by="install-record"):
+    """A pin for a driver home, folded from the record its installer wrote.
+
+    The digest is the record's own fold, not a value re-derived from the bytes
+    being checked. ``require_runtime_identity`` then compares that expectation
+    to the bytes on disk, so a home replaced after it was installed refuses.
+    """
+    sha = str((record or {}).get("sha") or "").strip() if isinstance(record, dict) else ""
+    if not sha:
+        raise IdentityRefused("PIN_UNREADABLE", "the install record names no sha")
+    root = Path(code_root)
+    return Pin(sha=sha, manifest_digest=digest_of(code_entries(record)),
+               package=package, version=version or _runtime_version(root),
+               code_root=str(root), verified_by=verified_by)
+
+
+def _runtime_version(root):
+    """``__version__`` from the runtime's own ``harness/__init__.py``."""
+    import re
+
+    path = Path(root) / "harness" / "__init__.py"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    found = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", text, re.M)
+    return found.group(1) if found else ""
+
+
+def require_act_identity(code_root=None, pin_path=None):
+    """The entry check at an act boundary; records the process's receipt.
+
+    Refuses by name (``IdentityRefused``) when the runtime is not the declared
+    pin, and leaves no receipt behind, so a later recheck refuses too.
+    """
+    _ACT_STATE.clear()
+    pin = current_pin(pin_path)
+    root = Path(code_root or pin.code_root or default_code_root())
+    receipt = require_runtime_identity(root, pin)
+    receipt["declared_by"] = str(_DECLARED.get("authority") or "")
+    _ACT_STATE.update(receipt=receipt, digest=receipt["manifest_digest"],
+                      pid=__import__("os").getpid(), pin=pin, invalidated=False)
+    return receipt
+
+
+def recheck_act_identity(code_root=None):
+    """The same-process recheck, immediately before the mutation.
+
+    A receipt from the entry check is required. The digest is recomputed; any
+    difference is ``RUNTIME_REPLACED``, and the receipt is invalidated so every
+    later recheck in this process refuses as well. Restoring the original bytes
+    does not revive it: a process that ran beside a replacement is not trusted
+    to act.
+    """
+    state = _ACT_STATE
+    if not state.get("receipt"):
+        raise IdentityRefused(
+            "ACT_UNVERIFIED",
+            "no entry check was made in this process, so there is no identity "
+            "to recheck before the act")
+    if state.get("invalidated"):
+        raise IdentityRefused(
+            "RUNTIME_REPLACED",
+            "this process's identity receipt was invalidated by an earlier "
+            "recheck; the runtime was replaced after the entry check")
+    if state.get("pid") != __import__("os").getpid():
+        raise IdentityRefused(
+            "ACT_UNVERIFIED", "the receipt was made by another process")
+    root = Path(code_root or state["receipt"]["code_root"])
+    actual = manifest_digest(root)
+    if actual != state["digest"]:
+        state["invalidated"] = True
+        raise IdentityRefused(
+            "RUNTIME_REPLACED",
+            f"the code under {root} hashed to {state['digest'][:12]} at the "
+            f"entry check and {actual[:12]} before the act; the act is refused "
+            "and this process's receipt is invalidated")
+    receipt = dict(state["receipt"])
+    receipt["rechecked_at"] = datetime.now(timezone.utc).isoformat()
+    return receipt
+
+
+def act_identity_state():
+    """The receipt and its validity, for evidence (never a pass by itself)."""
+    return {"receipt": dict(_ACT_STATE.get("receipt") or {}),
+            "invalidated": bool(_ACT_STATE.get("invalidated")),
+            "digest": _ACT_STATE.get("digest", ""),
+            "declared": dict(_DECLARED)}

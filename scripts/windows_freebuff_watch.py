@@ -5975,9 +5975,47 @@ def release_interlock(name, reason="", known=None):
     return release
 
 
+#: The tick's exit code when the runtime identity gate refuses. Distinct from
+#: 3 (shim drift) and 5 (readiness refused) so the status record names which
+#: boundary refused rather than reporting a generic failure.
+IDENTITY_REFUSED_EXIT = 8
+
+
+def _identity_bound(*, recheck=False):
+    """The launch-boundary identity gate, at the act and again before it.
+
+    ``main`` is the one function every tick entry path ends in -- the native
+    ``harness.laptop_driver_ctl.run_tick``, the ``--force`` runner and a direct
+    ``python -m scripts.windows_freebuff_watch`` alike -- so binding here binds
+    every path to the same verified identity (Dot, #69 c.7599750670).
+
+    The entry check runs before any state is read or written. The recheck runs
+    in this same process immediately before the mutation: a runtime replaced
+    after the entry check is refused (``RUNTIME_REPLACED``), and the receipt
+    is invalidated so no later act in this process passes.
+    """
+    from driver_core import runtime_identity
+
+    try:
+        if recheck:
+            runtime_identity.recheck_act_identity()
+        else:
+            runtime_identity.require_act_identity()
+    except runtime_identity.IdentityRefused as error:
+        print(f"runtime-identity-refused: {error}", flush=True)
+        return False
+    except Exception as error:  # an unreadable anything is never a pass
+        print(f"runtime-identity-refused: IDENTITY_UNAVAILABLE: "
+              f"{type(error).__name__}: {error}", flush=True)
+        return False
+    return True
+
+
 def main():
     if not _scheduler_runs_the_pin():
         return 3
+    if not _identity_bound():
+        return IDENTITY_REFUSED_EXIT
     _POLL_STATS["requests"] = 0
     _POLL_STATS["conditional_304s"] = 0
     control = local_control_state()
@@ -6039,6 +6077,11 @@ def main():
         issue_comment(f"Vision watch ack {UNBLOCK} and {TRANSITION}. Item {CENSUS} stays parked alone. "
                       f"Burn queue {BURN_QUEUE} is eligible under its own gates.")
     os.environ["HARNESS_VISION_HEAD"] = head
+    # Same-process recheck, immediately before the first mutation: a runtime
+    # replaced after the entry check is refused here and the receipt is
+    # invalidated, so no act of this tick runs (Dot, #69 c.7599750670).
+    if not _identity_bound(recheck=True):
+        return IDENTITY_REFUSED_EXIT
     # Every tick begins by freeing leases whose window closed with no receipt:
     # a failed or empty tick must leave the board readable, not accumulate a
     # claim nobody can distinguish from a live one (#295 orphan-lease defect).
@@ -6050,6 +6093,10 @@ def main():
         print(f"lease release skipped: {type(error).__name__}: {error}", flush=True)
     if run_restoration(receipts, known):
         return
+    # Immediately before the work act itself: the burn claims lanes and edits
+    # the world, so the identity is rechecked here too, not only at the entry.
+    if not _identity_bound(recheck=True):
+        return IDENTITY_REFUSED_EXIT
     run_burn(receipts, known, control.get("cancelled_lanes", ()),
              control.get("retired_dispatches", ()))
 
