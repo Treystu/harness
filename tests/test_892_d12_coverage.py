@@ -232,13 +232,18 @@ class FreeBaselineGuardTests(unittest.TestCase):
         from harness import free_baseline
         self.assertIsNone(free_baseline._extract_json(""))
         self.assertIsNone(free_baseline._extract_json("no object in here"))
+        # Braces present but the slice is not JSON: the parse-failure
+        # refusal, a different line than the braceless one.
+        self.assertIsNone(free_baseline._extract_json("{bad json}"))
         self.assertEqual(free_baseline._extract_json('pre {"a": 1} post'),
                          {"a": 1})
 
     def test_generated_code_without_the_function_is_refused_pre_spawn(self):
         from harness import free_baseline
-        # No `def solve` in the response: the probe refuses before any
-        # child interpreter is spawned.
+        # Empty response and no `def solve` in the response: the probe
+        # refuses before any child interpreter is spawned.
+        self.assertFalse(free_baseline._run_generated_code(
+            "", "solve", []))
         self.assertFalse(free_baseline._run_generated_code(
             "here is some prose about the problem", "solve", []))
 
