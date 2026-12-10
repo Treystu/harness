@@ -706,6 +706,17 @@ class DriverRootBindLegTests(unittest.TestCase):
         self.assertIn("driver_root_no_head", status["last_error"])
         self.assertNotIn("verifier-unavailable", status["last_error"])
         self.assertNotIn("runtime_home", status)
+    def test_the_watch_records_a_no_head_root_on_the_pin_refresh_surface(self):
+        # The watch's adoption path returned None before reading a home and left
+        # no record: the same silence the pin-refresh surface exists to prevent.
+        from scripts import windows_freebuff_watch as watch
+        runtime = Path(self.tmp) / "watch" / "runtime" / "home"
+        runtime.mkdir(parents=True)
+        with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": str(runtime)}):
+            self.assertIsNone(watch.resolve_pinned_home(self.root))
+        log = (Path(self.tmp) / "watch" / "pin-refresh.log").read_text(encoding="utf-8")
+        self.assertIn("driver_root_no_head", log)
+        self.assertIn(str(self.root), log)
 
 
 if __name__ == "__main__":
