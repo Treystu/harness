@@ -43,6 +43,7 @@ renamed it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import re
 
 #: The continuation text every dispatch in this vocabulary delivers.
@@ -225,6 +226,45 @@ def registry_may_stand(thread, recorded, *, live=""):
                        f"session {row.uuid[:8]} for {row.key}; a rotation is a table act, "
                        "not drift in a runtime file")
     return True, f"registry-fallback: {value[:8]} confirms the canonical session of {row.key}"
+
+
+def retired_ids_in(text):
+    """The retired session ids a string carries, in table order."""
+    lowered = str(text or "").lower()
+    return [uuid for uuid in RETIRED_SESSIONS if uuid in lowered]
+
+
+def clear_retired_ids(directory):
+    """Rewrite retired session ids in a registry directory, in place.
+
+    F3 (#1061 c.7579250903): ``registry_may_stand`` refuses a retired id but
+    nothing clears it, so the refusal carries the same name as a rotation hold
+    and the operator learns which one it is only by reading the file. This is
+    the clearing act: every ``*.md`` under ``directory`` is read, each retired
+    uuid is replaced by the session that replaced it, and only a file that
+    changed is written. It is idempotent, it creates no file, and it touches no
+    byte but the ids it names - a prompt's text and its lane binding are
+    otherwise untouched.
+
+    Returns ``[(filename, count), ...]`` for the files it rewrote.
+    """
+    directory = Path(directory)
+    if not directory.is_dir():
+        raise RuntimeError(f"registry directory not found: {directory}")
+    changed = []
+    for path in sorted(directory.glob("*.md")):
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        count = 0
+        for uuid, replacement in RETIRED_SESSIONS.items():
+            text, found = re.subn(re.escape(uuid), replacement, text,
+                                  flags=re.IGNORECASE)
+            count += found
+        if count:
+            path.write_text(text, encoding="utf-8")
+            changed.append((path.name, count))
+    return changed
 
 #: Registry files on ``main`` that carry no dispatch binding. They are listed
 #: rather than left implicit so that "not bound" is a decision a reviewer can

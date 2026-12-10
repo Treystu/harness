@@ -704,7 +704,7 @@ def _record_verifier_unavailable(detail: str, pin: str = "") -> dict:
         "detail": detail})
 
 
-def _tree_hash_gate(module, home, pin) -> dict:
+def _tree_hash_gate(module, home, pin, *, source=None) -> dict:
     """The Step 5 gate for ``home``: the recorded comparison, match or not.
 
     A producer module that predates Step 5 carries no ``verify_tree_hash``;
@@ -723,7 +723,15 @@ def _tree_hash_gate(module, home, pin) -> dict:
     if check_fn is None:
         return _record_tree_hash_check(None, pin)
     try:
-        check = check_fn(home, pin)
+        # F1 (#1061 c.7579250903): the pin's own ``source`` is an unversioned
+        # staged path, and when it goes a correct home refuses as unavailable.
+        # The checkout that carries the pinned commit is passed as the fallback
+        # anchor; a producer module that predates the argument is called the
+        # old way, so the legacy path is unchanged.
+        try:
+            check = check_fn(home, pin, fallback_sources=(source,) if source else ())
+        except TypeError:
+            check = check_fn(home, pin)
     except Exception as exc:
         check = {"pin": str((pin or {}).get("sha") or ""), "expected": "",
                  "computed": "", "ok": False, "defect": "",
@@ -806,7 +814,7 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
                         f"{detail}; the held home's Step 5 verification is "
                         f"unavailable ({type(exc).__name__}: {exc}); no "
                         "launch from an unverified tree", sha)
-            gate = _tree_hash_gate(module, covered, held_pin)
+            gate = _tree_hash_gate(module, covered, held_pin, source=driver_root)
             if gate["state"] == "mismatch":
                 return (driver_root, "unpublished",
                         f"{detail}; the held home fails the Step 5 tree-hash "
@@ -824,7 +832,7 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     try:
         pin = module.read_pin(home)
         if pin and module.verify(home, pin)[0]:
-            gate = _tree_hash_gate(module, home, pin)
+            gate = _tree_hash_gate(module, home, pin, source=driver_root)
             if gate["state"] == "mismatch":
                 # Step 5: the installed driver_core tree disagrees with the
                 # pin it claims. Refuse by name - never re-copy here; repair
@@ -839,10 +847,14 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
                         f"the Step 5 verification is unavailable: "
                         f"{gate['detail']}", sha)
             if registry_arg is not None:
-                pin = module.refresh_registry(home, registry_arg)
+                try:
+                    pin = module.refresh_registry(home, registry_arg,
+                                                  fallback_sources=(driver_root,))
+                except TypeError:
+                    pin = module.refresh_registry(home, registry_arg)
             return str(home), "pinned", "", str(pin.get("sha") or sha)
         pin = module.install(Path(driver_root), home, sha=sha, registry=registry_arg)
-        gate = _tree_hash_gate(module, home, pin)
+        gate = _tree_hash_gate(module, home, pin, source=driver_root)
         if gate["state"] == "mismatch":
             return (driver_root, "tree-hash-mismatch",
                     f"install_tree_hash_mismatch: {gate['detail']}", sha)
