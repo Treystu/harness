@@ -375,6 +375,36 @@ class VerdictChannelProtocolTests(unittest.TestCase):
                 "")
         self.assertFalse(self._run(behavior))
 
+    def test_file_nonce_mismatch_fails(self):
+        # The marker carries the parent's nonce (so the marker check
+        # passes) but the verdict FILE was stamped by someone else:
+        # the file's own nonce check is what refuses.
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                                 "nonce": "0" * 32})
+            return CommandResult(
+                0, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n",
+                "")
+        self.assertFalse(self._run(behavior))
+
+    def test_unparseable_verdict_file_fails(self):
+        def behavior(req):
+            with open(req["verdict_path"], "w", encoding="utf-8") as fh:
+                fh.write("this is not json")
+            return CommandResult(
+                0, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n",
+                "")
+        self.assertFalse(self._run(behavior))
+
+    def test_result_count_mismatch_fails(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0],
+                                 "nonce": req["nonce"]})
+            return CommandResult(
+                0, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n",
+                "")
+        self.assertFalse(self._run(behavior))
+
 
 # ---------------------------------------------------------------------------
 # F-892-01 (partial deepening): the generated-code child runs with a
@@ -543,6 +573,14 @@ class LoadBaselineRecordsTests(unittest.TestCase):
     def test_unknown_model_has_no_record(self):
         self.assertIsNone(free_baseline.baseline_record_for(
             "nobody/never-baselined", {}))
+
+    def test_non_dict_record_entry_reads_as_no_record(self):
+        self.assertIsNone(free_baseline.baseline_record_for(
+            "some/model", {"some/model": "not-a-record"}))
+
+    def test_default_records_argument_loads_the_committed_file(self):
+        self.assertIsNotNone(
+            free_baseline.baseline_record_for("kilo/kilo-auto/free"))
 
     def test_missing_and_malformed_files_read_as_no_records(self):
         self.assertEqual(free_baseline.load_baseline_records(

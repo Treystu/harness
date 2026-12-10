@@ -243,9 +243,8 @@ _LOADED_MODEL_PRESET_LOCK = threading.Lock()
 
 def _record_loaded_model_preset(preset):
     """Record the preset a fully-validated load resolved (locked)."""
-    global _LOADED_MODEL_PRESET
     with _LOADED_MODEL_PRESET_LOCK:
-        _LOADED_MODEL_PRESET = preset
+        globals()["_LOADED_MODEL_PRESET"] = preset
 
 
 def _loaded_model_preset():
