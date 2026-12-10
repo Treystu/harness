@@ -333,3 +333,29 @@ class JevComponentUnderPresetTests(_PresetGuard):
             # evaluation; the reserve is skipped (the evaluator still
             # records each call's real cost in the ledger).
             self.assertIsNone(policy._reserve("apply", 1000))
+
+
+# ---------------------------------------------------------------- consent
+
+class ConsentTruncatedOutputTests(unittest.TestCase):
+    def test_a_severed_json_answer_is_the_truncated_output_class(self):
+        from harness.consent import probe_consent
+        from harness.spend import SpendGovernor
+        from tests._fake import FakeTransport, comp, m
+        judge = "inclusionai/ling-2.6-flash"
+        # A "{"-prefixed body severed mid-string: the output cap ran
+        # out while the decision was being written. That is the
+        # truncated-output class, distinct from a prose answer (which
+        # stays a plain unparseable) -- and it is unusable, so the
+        # single-candidate probe fails closed to defer.
+        fake = FakeTransport(
+            models=[m(judge)],
+            posts=[comp('{"decision": "acce'), comp('{"decision": "acce')])
+        gov = SpendGovernor(fake, "sk-test")
+        result = probe_consent(transport=fake, api_key="sk-test",
+                               governor=gov, task_id="d12",
+                               task="Do the work", model=judge, ledger=None)
+        self.assertEqual(result["decision"], "defer")
+        errors = [a.get("error", "") for a in result["attempts"]]
+        self.assertTrue(any("truncated output" in e for e in errors),
+                        errors)
