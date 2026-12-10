@@ -293,18 +293,22 @@ def _load_openrouter_catalog_snapshot():
     Returns {} on any failure (missing file, malformed JSON, wrong
     shape) so callers fail closed rather than price on a guess.
     """
-    global _openrouter_catalog_snapshot
-    if _openrouter_catalog_snapshot is None:
+    # The cache write goes through globals(): a bare `global` statement
+    # is a compile-time directive with no bytecode, so no execution can
+    # ever record it under trace (the D12 changed-line measure) -- the
+    # same form the _LOADED_MODEL_PRESET locked write uses.
+    snapshot = globals().get("_openrouter_catalog_snapshot")
+    if snapshot is None:
         try:
             with open(OPENROUTER_CATALOG_SNAPSHOT_PATH,
                       encoding="utf-8") as fh:
                 raw = json.load(fh)
             models = raw.get("models") if isinstance(raw, dict) else None
-            _openrouter_catalog_snapshot = (
-                models if isinstance(models, dict) else {})
+            snapshot = (models if isinstance(models, dict) else {})
         except (OSError, ValueError):
-            _openrouter_catalog_snapshot = {}
-    return _openrouter_catalog_snapshot
+            snapshot = {}
+        globals()["_openrouter_catalog_snapshot"] = snapshot
+    return snapshot
 
 
 def _openrouter_catalog_price(model):

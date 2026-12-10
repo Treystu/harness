@@ -1,0 +1,146 @@
+"""PR #892 D12 coverage-debt tests (cure round, landing step).
+
+The audit's D12 check (audits/self/audit.py sd_coverage_changed) measures
+changed harness lines vs the PR merge-base that the traced battery never
+executed. At the stacked-cures tree (8227f519) the PR-wide figure was
+658/708 = 92.94% against the 95% bar; the 50 gap lines were all
+pre-existing head debt, enumerated per module in the cure record. One
+section per module below, in the record's enumeration order. Every test
+is hermetic: stub transports, planted FAKE credential values only, no
+network, and every piece of process-global state a test moves is
+restored on cleanup.
+"""
+import contextlib
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from harness import config
+
+
+@contextlib.contextmanager
+def _env(**updates):
+    """Set/remove process env vars for a block, restoring after.
+
+    A value of None removes the variable for the block.
+    """
+    saved = {k: os.environ.get(k) for k in updates}
+    for k, v in updates.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+class _PresetGuard(unittest.TestCase):
+    """Save/restore the loaded-preset global around preset tests."""
+
+    def setUp(self):
+        self._saved_preset = config._LOADED_MODEL_PRESET
+        self.addCleanup(self._restore_preset)
+
+    def _restore_preset(self):
+        config._LOADED_MODEL_PRESET = self._saved_preset
+
+
+# ---------------------------------------------------------------- config
+
+class ConfigIdentityAndPriceTests(unittest.TestCase):
+    def test_stealth_alpha_identity_rejects_non_string_labels(self):
+        self.assertFalse(config.is_stealth_alpha_id(None))
+        self.assertFalse(config.is_stealth_alpha_id(123))
+        self.assertFalse(config.is_stealth_alpha_id(["stealth/x"]))
+
+    def test_committed_price_rejects_non_string_models(self):
+        self.assertIsNone(config._stealth_committed_price(None))
+        self.assertIsNone(config._stealth_committed_price(42))
+
+    def test_committed_price_meta_branch(self):
+        # A committed Meta offer prices from the Meta pack...
+        self.assertEqual(config._stealth_committed_price("muse-spark-1.3"),
+                         (1.25e-6, 4.25e-6))
+        # ...and a muse- id with no committed offer fails closed.
+        self.assertIsNone(config._stealth_committed_price("muse-uncommitted-9"))
+
+    def test_committed_price_fireworks_branch(self):
+        from harness.fireworks import resolve_offer as fw_offer
+        model = "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
+        offer = fw_offer(model)
+        self.assertEqual(config._stealth_committed_price(model),
+                         (offer.price.prompt, offer.price.completion))
+        self.assertIsNone(config._stealth_committed_price(
+            "accounts/fireworks/models/not-a-committed-model"))
+
+
+class ConfigSnapshotLoaderTests(unittest.TestCase):
+    def setUp(self):
+        self._saved = config.__dict__["_openrouter_catalog_snapshot"]
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        config.__dict__["_openrouter_catalog_snapshot"] = self._saved
+
+    def test_loader_reads_committed_snapshot_and_caches(self):
+        config.__dict__["_openrouter_catalog_snapshot"] = None
+        snap = config._load_openrouter_catalog_snapshot()
+        self.assertIsInstance(snap, dict)
+        self.assertTrue(snap, "the committed snapshot table is non-empty")
+        self.assertIs(config._load_openrouter_catalog_snapshot(), snap)
+
+    def test_loader_fails_closed_on_a_missing_snapshot_file(self):
+        config.__dict__["_openrouter_catalog_snapshot"] = None
+        missing = os.path.join(tempfile.gettempdir(),
+                               "harness-no-such-snapshot.json")
+        with mock.patch.object(config, "OPENROUTER_CATALOG_SNAPSHOT_PATH",
+                               missing):
+            self.assertEqual(config._load_openrouter_catalog_snapshot(), {})
+
+
+class ConfigKeyResolverTests(unittest.TestCase):
+    def test_nim_key_falls_back_to_the_process_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "nvidia.env")
+            with _env(NVIDIA_API_KEY="FAKE-NIM-KEY", HARNESS_NVIDIA_KEY=None):
+                self.assertEqual(config.resolve_nim_key(key_file=missing),
+                                 "FAKE-NIM-KEY")
+
+    def test_zai_key_reads_the_given_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "zai.env")
+            Path(path).write_text("ZAI_API_KEY=FAKE-ZAI-KEY\n",
+                                  encoding="utf-8")
+            with _env(ZAI_API_KEY=None, HARNESS_ZAI_KEY=None):
+                self.assertEqual(config.resolve_zai_key(key_file=path),
+                                 "FAKE-ZAI-KEY")
+
+    def test_cloudflare_key_falls_back_to_the_process_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "cloudflare.env")
+            with _env(CLOUDFLARE_API_TOKEN="FAKE-CF-TOKEN",
+                      HARNESS_CLOUDFLARE_KEY=None):
+                self.assertEqual(
+                    config.resolve_cloudflare_key(key_file=missing),
+                    "FAKE-CF-TOKEN")
+
+    def test_google_key_reads_the_given_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "google.env")
+            Path(path).write_text("GOOGLE_API_KEY=FAKE-GOOGLE-KEY\n",
+                                  encoding="utf-8")
+            with _env(GOOGLE_API_KEY=None, HARNESS_GOOGLE_KEY=None):
+                self.assertEqual(config.resolve_google_key(key_file=path),
+                                 "FAKE-GOOGLE-KEY")
+
+
+if __name__ == "__main__":
+    unittest.main()
