@@ -21,6 +21,12 @@ from harness.mcp_lanes import LANES, lane_for
 from harness.mcp_schemas import TOOL_SCHEMAS
 from harness.router import Router
 from tests._fake import FakeTransport, m, comp, consent
+from tests._runtime_pin import arm_working_checkout
+
+# This module exercises driver/worker acts (apply_edit, plan_and_execute), which
+# the launch-boundary identity gate refuses on an unpinned runtime. Declare the
+# checkout these tests run from; the gate itself stays on.
+arm_working_checkout()
 
 JUDGE = "inclusionai/ling-2.6-flash"
 P1 = "meta-llama/llama-3.1-8b-instruct"
