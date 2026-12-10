@@ -300,3 +300,36 @@ class LedgerBandDenialTests(unittest.TestCase):
             report["calibration"]["some/model"]["trust_denials"], 1)
         self.assertEqual(
             report["calibration"]["some/model"]["trust_hostile"], 1)
+
+
+# --------------------------------------------- apply_policy + jev_policy
+
+class JevComponentUnderPresetTests(_PresetGuard):
+    def test_counted_component_excludes_jev_under_a_zero_spend_preset(self):
+        from harness.apply_policy import _counted_jev_component
+        from harness.config import load_settings
+        stealth = load_settings(overrides={"model_preset": "stealth"})
+        # Verifier spend is not model spend: under the preset the Jev
+        # component counts as zero against the task cap.
+        self.assertEqual(_counted_jev_component(0.5, stealth), 0.0)
+        # Control: without a zero-spend preset the full worst case counts.
+        plain = load_settings()
+        self.assertEqual(_counted_jev_component(0.5, plain), 0.5)
+
+    def test_reserve_returns_none_under_stealth_preset(self):
+        from harness.config import load_settings
+        from harness.jev_policy import policy_for
+        from harness.spend import SpendGovernor
+        from tests._fake import FakeTransport
+        with _env(HARNESS_MODEL_PRESET=None):
+            governor = SpendGovernor(FakeTransport(), "sk-test",
+                                     max_cost=1.0)
+            policy = policy_for(load_settings(), transport=FakeTransport(),
+                                governor=governor, ledger=None)
+            # Loaded last: _reserve reads the process-global preset.
+            load_settings(overrides={"model_preset": "stealth"})
+            # Reserving the Jev worst case against the preset's
+            # hard-zeroed model ceiling would refuse every keyed
+            # evaluation; the reserve is skipped (the evaluator still
+            # records each call's real cost in the ledger).
+            self.assertIsNone(policy._reserve("apply", 1000))
