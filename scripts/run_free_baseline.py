@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from harness._http import HttpTransport  # noqa: E402
 from harness.chat import (REASONING_FALLBACK_PREFIX, chat_routed,  # noqa: E402
-                          extract_content_and_cost)
+                          extract_content_and_cost, valid_reported_cost)
 from harness.config import load_settings, resolve_api_key  # noqa: E402
 from harness.direct_compat import provider_for  # noqa: E402
 from harness.errors import HarnessError  # noqa: E402
@@ -89,6 +89,7 @@ def main():
             content = ""
             cost = None
             billed = None
+            cost_unknown = False
             if status == 200:
                 try:
                     content, _finish, cost, _byok = \
@@ -101,7 +102,15 @@ def main():
                     # checkers must never score a reasoning trace, and
                     # the response counts as empty downstream.
                     content = ""
-                if cost:
+                if not valid_reported_cost(cost):
+                    # Null/absent/unusable cost is UNKNOWN, never free:
+                    # the run's $0 claim rests on every call's cost
+                    # being established, so an unpriced response stops
+                    # the run (raised after the raw row below, like the
+                    # billed stop) instead of passing as a $0 call --
+                    # the chat lanes' own rule, applied at the runner.
+                    cost_unknown = True
+                elif cost > 0:
                     # Book every nonzero reported charge with the
                     # governor BEFORE any $0 claim is made on this run
                     # (the record_actual/record_overrun pattern chat.py
@@ -126,6 +135,11 @@ def main():
                     "content_head": (content or "")[:200],
                 }) + "\n")
                 raw.flush()
+            if cost_unknown:
+                raise RuntimeError(
+                    f"usage cost unknown for {model} (provider "
+                    f"reported {cost!r}); refusing to treat the "
+                    f"response as free")
             if billed is not None:
                 raise RuntimeError(
                     f"nonzero cost ${billed:.6f} reported for free "

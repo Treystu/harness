@@ -110,6 +110,19 @@ def _extract_json(text):
     return None
 
 
+def valid_reported_cost(value):
+    """True when a provider-reported cost is a usable price.
+
+    The validity rule for ``usage.cost``: a finite, non-negative number
+    (bools excluded). Null, absent, non-numeric, negative, and
+    non-finite values are UNKNOWN cost -- never free -- and every lane
+    normalizes them (estimate from token counts, or refuse) instead of
+    letting them pass through as a $0 call.
+    """
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0.0)
+
+
 def _reported_cost(resp):
     """Read a provider-reported cost even when the HTTP response is an error."""
     try:
@@ -1154,7 +1167,12 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
             status, resp = transport.post(FIREWORKS_CHAT_URL, api_key, payload)
     if governor is not None and status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
-        if isinstance(usage, dict) and "cost" not in usage:
+        if isinstance(usage, dict) and not valid_reported_cost(
+                usage.get("cost")):
+            # A present-but-unusable cost is not a priced call: normalize
+            # it exactly like a missing one instead of letting it pass
+            # through as free -- the rule the Meta lane follows (#449).
+            usage.pop("cost", None)
             _ensure_fireworks_accounted(offer, usage)
     return status, resp
 
@@ -1206,7 +1224,12 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
         payload)
     if governor is not None and status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
-        if isinstance(usage, dict) and "cost" not in usage:
+        if isinstance(usage, dict) and not valid_reported_cost(
+                usage.get("cost")):
+            # A present-but-unusable cost is not a priced call: normalize
+            # it exactly like a missing one instead of letting it pass
+            # through as free -- the rule the Meta lane follows (#449).
+            usage.pop("cost", None)
             _ensure_direct_accounted(offer, usage)
     return status, resp
 
