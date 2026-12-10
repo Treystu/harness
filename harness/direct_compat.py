@@ -21,9 +21,13 @@ The provider-reported
 carries token counts but no cost (exactly the Fireworks lane's rule), and a
 response with neither is refused rather than booked as free.
 
-Only Llama-namespace-free, currently self-serve wire ids are committed: the
-Llama rows on both providers moved to Contact Sales/enterprise in Oct 2026,
-so they cannot serve the laptop-local pool this module exists for.
+Committed wire ids are the currently self-serve ones, attested per provider
+below. On Cloudflare Workers AI that includes two Llama wire ids
+(``@cf/meta/llama-3.3-70b-instruct-fp8-fast`` and
+``@cf/meta/llama-3.1-8b-instruct``), attested in the operator account's live
+model search and priced against its free Neuron allocation (see
+CLOUDFLARE_OFFERS). Wire ids that are not self-serve on a provider's own
+surface are not committed.
 """
 from __future__ import annotations
 
@@ -363,7 +367,13 @@ def base_url_for(model, account_id=None):
         override = os.environ.get(CLOUDFLARE_BASE_URL_ENV)
         if override:
             return override.rstrip("/")
-        account_id = account_id or resolve_cloudflare_account_id()
+        # A Settings-carried id is normalized exactly like the
+        # resolver's own value: surrounding whitespace is not part of
+        # an account id, and a whitespace-only id is a MISSING id
+        # (fall back to the resolver, then refuse below) -- never a
+        # URL segment (F-892-31).
+        account_id = (str(account_id or "").strip()
+                      or resolve_cloudflare_account_id())
         if not account_id:
             raise HarnessError(
                 "Cloudflare account id missing: set "

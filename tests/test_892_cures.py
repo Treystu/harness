@@ -817,5 +817,46 @@ class LoadedPresetLockTests(unittest.TestCase):
         self.assertLessEqual(set(seen), values)
 
 
+# ---------------------------------------------------------------------------
+# F-892-31: a Settings-carried Cloudflare account_id is stripped like
+# the resolver's own value; a whitespace-only id is missing, not a
+# URL segment. F-892-32: the module header's Llama claim now matches
+# the committed Cloudflare offers (checked in the docstring test).
+# ---------------------------------------------------------------------------
+
+_CF_MODEL = "cloudflare/@cf/meta/llama-3.1-8b-instruct"
+
+
+class CloudflareAccountIdNormalizationTests(unittest.TestCase):
+    def _url(self, account_id, resolver_value="acct-999"):
+        env = dict(os.environ)
+        env.pop(direct_compat.CLOUDFLARE_BASE_URL_ENV, None)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(direct_compat,
+                                  "resolve_cloudflare_account_id",
+                                  return_value=resolver_value):
+            return direct_compat.base_url_for(
+                _CF_MODEL, account_id=account_id)
+
+    def test_surrounding_whitespace_is_stripped(self):
+        self.assertEqual(
+            self._url("  acct-123  "),
+            "https://api.cloudflare.com/client/v4/accounts/"
+            "acct-123/ai/v1")
+
+    def test_whitespace_only_falls_back_to_the_resolver(self):
+        self.assertIn("/accounts/acct-999/", self._url("   "))
+
+    def test_whitespace_only_with_no_resolver_value_is_refused(self):
+        with self.assertRaises(HarnessError):
+            self._url("   ", resolver_value=None)
+
+    def test_header_no_longer_claims_llama_free(self):
+        self.assertNotIn("Llama-namespace-free",
+                         direct_compat.__doc__)
+        self.assertIn("@cf/meta/llama-3.1-8b-instruct",
+                      direct_compat.__doc__)
+
+
 if __name__ == "__main__":
     unittest.main()
