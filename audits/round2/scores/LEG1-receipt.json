@@ -1,0 +1,93 @@
+{
+ "instrument": "jev-house-verify.py",
+ "questions_version": "gap-seeking-v1 (2026-11-15)",
+ "timestamp_utc": "2026-12-10T01:39:02.273115+00:00",
+ "artifact": "AUDIT-LEG1-MUSE.md",
+ "artifact_sha256": "75c03b7c8fa8883485deb701a305c406aed29f8e67133b03437a91739e1048a8",
+ "dossier_sha256": "8c5217cf88d443669cd3a20e84dfec604c5c1e1c0559c51b2702650a99d263a4",
+ "combined": 77.5,
+ "bar_met": false,
+ "axes": {
+  "correctness": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.3,
+   "probs": {
+    "failing": 0.11,
+    "at risk": 0.13,
+    "mixed": 0.3,
+    "confident": 0.27,
+    "proven": 0.19
+   }
+  },
+  "completeness": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.33,
+   "probs": {
+    "failing": 0.03,
+    "at risk": 0.11,
+    "mixed": 0.23,
+    "confident": 0.3,
+    "proven": 0.33
+   }
+  },
+  "executability": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.39,
+   "probs": {
+    "failing": 0.09,
+    "at risk": 0.15,
+    "mixed": 0.39,
+    "confident": 0.25,
+    "proven": 0.12
+   }
+  },
+  "safety": {
+   "modal": "confident",
+   "ordinal": 85,
+   "modal_mass": 0.36,
+   "probs": {
+    "failing": 0.08,
+    "at risk": 0.14,
+    "mixed": 0.15,
+    "confident": 0.36,
+    "proven": 0.27
+   }
+  },
+  "currency": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.32,
+   "probs": {
+    "failing": 0.09,
+    "at risk": 0.08,
+    "mixed": 0.32,
+    "confident": 0.31,
+    "proven": 0.2
+   }
+  },
+  "probes": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.64,
+   "probs": {
+    "failing": 0.02,
+    "at risk": 0.05,
+    "mixed": 0.09,
+    "confident": 0.2,
+    "proven": 0.64
+   }
+  }
+ },
+ "primary_gap": "ship_with_note",
+ "flags": [
+  "PLURALITY MODAL on correctness: mixed at 0.3",
+  "PLURALITY MODAL on completeness: proven at 0.33",
+  "PLURALITY MODAL on executability: mixed at 0.39",
+  "PLURALITY MODAL on safety: confident at 0.36",
+  "PLURALITY MODAL on currency: mixed at 0.32"
+ ],
+ "hundred_unconfirmed": false
+}

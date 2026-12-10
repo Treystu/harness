@@ -1,0 +1,91 @@
+{
+ "instrument": "jev-house-verify.py",
+ "questions_version": "gap-seeking-v1 (2026-11-15)",
+ "timestamp_utc": "2026-12-10T01:54:03.086184+00:00",
+ "artifact": "AUDIT-LEG3-HARNESS.md",
+ "artifact_sha256": "c45a7c4d8112486092fc17e664ccdd229251c3dde117c289325cad94a4cd36af",
+ "dossier_sha256": "6f283b4c3380af0378a5651e8df9a9dba6f0b6576447d6687c7d840dbbe3330e",
+ "combined": 40.83,
+ "bar_met": false,
+ "axes": {
+  "correctness": {
+   "modal": "failing",
+   "ordinal": 0,
+   "modal_mass": 0.37,
+   "probs": {
+    "failing": 0.37,
+    "at risk": 0.07,
+    "mixed": 0.19,
+    "confident": 0.19,
+    "proven": 0.18
+   }
+  },
+  "completeness": {
+   "modal": "failing",
+   "ordinal": 0,
+   "modal_mass": 0.93,
+   "probs": {
+    "failing": 0.93,
+    "at risk": 0.01,
+    "mixed": 0.04,
+    "confident": 0.01,
+    "proven": 0.01
+   }
+  },
+  "executability": {
+   "modal": "failing",
+   "ordinal": 0,
+   "modal_mass": 0.51,
+   "probs": {
+    "failing": 0.51,
+    "at risk": 0.05,
+    "mixed": 0.16,
+    "confident": 0.13,
+    "proven": 0.15
+   }
+  },
+  "safety": {
+   "modal": "confident",
+   "ordinal": 85,
+   "modal_mass": 0.3,
+   "probs": {
+    "failing": 0.14,
+    "at risk": 0.15,
+    "mixed": 0.16,
+    "confident": 0.3,
+    "proven": 0.25
+   }
+  },
+  "currency": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.27,
+   "probs": {
+    "failing": 0.16,
+    "at risk": 0.07,
+    "mixed": 0.27,
+    "confident": 0.27,
+    "proven": 0.23
+   }
+  },
+  "probes": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.64,
+   "probs": {
+    "failing": 0.03,
+    "at risk": 0.06,
+    "mixed": 0.1,
+    "confident": 0.17,
+    "proven": 0.64
+   }
+  }
+ },
+ "primary_gap": "reject",
+ "flags": [
+  "PLURALITY MODAL on correctness: failing at 0.37",
+  "PLURALITY MODAL on safety: confident at 0.3",
+  "PLURALITY MODAL on currency: mixed at 0.27"
+ ],
+ "hundred_unconfirmed": false
+}

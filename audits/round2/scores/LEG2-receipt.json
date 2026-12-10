@@ -1,0 +1,93 @@
+{
+ "instrument": "jev-house-verify.py",
+ "questions_version": "gap-seeking-v1 (2026-11-15)",
+ "timestamp_utc": "2026-12-10T03:04:41.091139+00:00",
+ "artifact": "AUDIT-LEG2-DOT.md",
+ "artifact_sha256": "f527bff06b0bdb63b36b463438850a0f639a83379089aecd4ee2f7603b2a7f41",
+ "dossier_sha256": "d7e31365f718033dce8d7bd942b2df492fe07c4ca550e4f87d8cd5ee2ec789dd",
+ "combined": 70.83,
+ "bar_met": false,
+ "axes": {
+  "correctness": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.32,
+   "probs": {
+    "failing": 0.1,
+    "at risk": 0.13,
+    "mixed": 0.32,
+    "confident": 0.32,
+    "proven": 0.13
+   }
+  },
+  "completeness": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.33,
+   "probs": {
+    "failing": 0.06,
+    "at risk": 0.16,
+    "mixed": 0.33,
+    "confident": 0.27,
+    "proven": 0.18
+   }
+  },
+  "executability": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.35,
+   "probs": {
+    "failing": 0.09,
+    "at risk": 0.1,
+    "mixed": 0.35,
+    "confident": 0.3,
+    "proven": 0.16
+   }
+  },
+  "safety": {
+   "modal": "confident",
+   "ordinal": 85,
+   "modal_mass": 0.4,
+   "probs": {
+    "failing": 0.07,
+    "at risk": 0.13,
+    "mixed": 0.17,
+    "confident": 0.4,
+    "proven": 0.23
+   }
+  },
+  "currency": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.4,
+   "probs": {
+    "failing": 0.13,
+    "at risk": 0.09,
+    "mixed": 0.4,
+    "confident": 0.26,
+    "proven": 0.12
+   }
+  },
+  "probes": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.7,
+   "probs": {
+    "failing": 0.03,
+    "at risk": 0.05,
+    "mixed": 0.08,
+    "confident": 0.14,
+    "proven": 0.7
+   }
+  }
+ },
+ "primary_gap": "ship_with_note",
+ "flags": [
+  "PLURALITY MODAL on correctness: mixed at 0.32",
+  "PLURALITY MODAL on completeness: mixed at 0.33",
+  "PLURALITY MODAL on executability: mixed at 0.35",
+  "PLURALITY MODAL on safety: confident at 0.4",
+  "PLURALITY MODAL on currency: mixed at 0.4"
+ ],
+ "hundred_unconfirmed": false
+}
