@@ -136,6 +136,16 @@ def _fidelity_ok(text, required, forbidden):
 #: prints there is ignored by the parent: a forged JSON line printed
 #: before an early exit can no longer pose as the verdict (F-892-25 --
 #: the parent used to parse the verdict from stdout's last line).
+#:
+#: Isolation, stated exactly (F-892-01): the child runs under a hard
+#: timeout with a scrubbed environment (no credential-bearing
+#: variables; HOME repointed at the scratch dir -- see _child_env) and
+#: its working directory confined to the per-run scratch dir. The
+#: child is still the SAME OS USER with no namespace or mount
+#: isolation: generated code that escapes the restricted builtins can
+#: still read any file that OS user can read by absolute path. This is
+#: process separation plus surface reduction -- it is not a sandbox,
+#: and no claim here should be read as one.
 _GENERATED_CODE_CHILD = r"""
 import json, sys
 
@@ -165,6 +175,58 @@ _main()
 #: file at all.
 VERDICT_MARKER = "HARNESS_BASELINE_VERDICT"
 
+#: Credential-bearing environment names the generated-code child never
+#: inherits, named one by one: every provider key name the config
+#: resolvers consult (the chat key surface), plus the common cloud/CLI
+#: credential names a developer shell carries.
+_CHILD_ENV_STRIP_NAMES = frozenset({
+    "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "GROQ_API_KEY", "HARNESS_GROQ_KEY",
+    "CEREBRAS_API_KEY", "HARNESS_CEREBRAS_KEY",
+    "KILO_API_KEY", "HARNESS_KILO_KEY",
+    "TOKENROUTER_API_KEY", "HARNESS_TOKENROUTER_KEY",
+    "NVIDIA_API_KEY", "HARNESS_NVIDIA_KEY",
+    "ZAI_API_KEY", "HARNESS_ZAI_KEY",
+    "CLOUDFLARE_API_TOKEN", "HARNESS_CLOUDFLARE_KEY",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "GOOGLE_API_KEY", "HARNESS_GOOGLE_KEY",
+    "FIREWORKS_API_KEY", "META_API_KEY", "MUSE_API_KEY",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+    "GITHUB_TOKEN", "GH_TOKEN",
+})
+
+#: Substrings (matched against the uppercased name) that mark an
+#: environment variable as credential-bearing whatever its exact name:
+#: a provider or operator variable coined tomorrow is stripped by
+#: shape, not only by the list above.
+_CHILD_ENV_STRIP_PATTERNS = (
+    "KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
+    "SESSION", "COOKIE", "AUTH",
+)
+
+
+def _child_env(scratch):
+    """The generated-code child's environment: the parent's, scrubbed.
+
+    Credential-bearing variables are removed by name
+    (_CHILD_ENV_STRIP_NAMES) and by shape (_CHILD_ENV_STRIP_PATTERNS),
+    and HOME/USERPROFILE are repointed at the run's scratch dir, so the
+    expanduser-based key resolvers find an empty home. What this does
+    NOT do is stated at _GENERATED_CODE_CHILD: the child is the same OS
+    user, so this is surface reduction, not a sandbox.
+    """
+    env = {}
+    for name, value in os.environ.items():
+        if name in _CHILD_ENV_STRIP_NAMES:
+            continue
+        upper = name.upper()
+        if any(pattern in upper for pattern in _CHILD_ENV_STRIP_PATTERNS):
+            continue
+        env[name] = value
+    env["HOME"] = scratch
+    env["USERPROFILE"] = scratch
+    return env
+
 #: Wall-clock bound for one generated-code probe execution.
 GENERATED_CODE_TIMEOUT_S = 5.0
 
@@ -174,7 +236,9 @@ def _run_generated_code(text, func_name, cases):
 
     The code runs in a child interpreter (see _GENERATED_CODE_CHILD):
     a model that emits hostile or non-terminating code fails the probe,
-    it never runs here and never hangs the baseline. The verdict is
+    it never runs here and never hangs the baseline. The child runs in
+    the per-run scratch dir with a scrubbed environment (_child_env).
+    The verdict is
     read from the per-run verdict file in the scratch dir, never from
     stdout: the file must carry this run's nonce and the child's stdout
     must end with the marker line naming the same nonce, or the probe
@@ -202,7 +266,8 @@ def _run_generated_code(text, func_name, cases):
         # timeout or a spawn failure as a result code instead of raising.
         result = _osal_run(
             [sys.executable, "-c", _GENERATED_CODE_CHILD],
-            timeout=GENERATED_CODE_TIMEOUT_S, input_text=request)
+            timeout=GENERATED_CODE_TIMEOUT_S, input_text=request,
+            cwd=scratch, env=_child_env(scratch))
         if result.returncode != 0:
             return False
         if f"{VERDICT_MARKER} {nonce}" not in result.stdout.splitlines():

@@ -375,5 +375,143 @@ class VerdictChannelProtocolTests(unittest.TestCase):
         self.assertFalse(self._run(behavior))
 
 
+# ---------------------------------------------------------------------------
+# F-892-01 (partial deepening): the generated-code child runs with a
+# scrubbed environment and its cwd confined to the per-run scratch
+# dir. Same OS user -- surface reduction, not a sandbox.
+# ---------------------------------------------------------------------------
+
+class ChildEnvScrubTests(unittest.TestCase):
+    """_child_env strips credential-bearing variables by name and by
+    shape, keeps the innocuous ones, and repoints HOME at the
+    scratch dir. All planted values are FAKE."""
+
+    def test_named_and_patterned_credentials_are_stripped(self):
+        planted = {
+            "HARNESS_GROQ_KEY": "fake-groq-value",
+            "OPENROUTER_API_KEY": "fake-openrouter-value",
+            "ACME_API_TOKEN": "fake-token-value",
+            "DB_PASSWORD": "fake-password-value",
+            "OPERATOR_SESSION_ID": "fake-session-value",
+            "PLAIN_KEEP_ME": "keep-me",
+        }
+        with mock.patch.dict(os.environ, planted):
+            env = free_baseline._child_env("/scratch/xyz")
+        for name in planted:
+            if name == "PLAIN_KEEP_ME":
+                continue
+            self.assertNotIn(name, env)
+        self.assertEqual(env["PLAIN_KEEP_ME"], "keep-me")
+        self.assertIn("PATH", env)
+
+    def test_home_is_repointed_at_the_scratch_dir(self):
+        env = free_baseline._child_env("/scratch/xyz")
+        self.assertEqual(env["HOME"], "/scratch/xyz")
+        self.assertEqual(env["USERPROFILE"], "/scratch/xyz")
+
+
+class _CapturingOsalRun:
+    def __init__(self):
+        self.kwargs = None
+
+    def __call__(self, argv, cwd=None, timeout=None, input_text=None,
+                 env=None):
+        self.kwargs = {"cwd": cwd, "env": env}
+        req = json.loads(input_text)
+        _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                             "nonce": req["nonce"]})
+        return CommandResult(
+            0, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n", "")
+
+
+class ChildIsolationSeamTests(unittest.TestCase):
+    def test_child_gets_scratch_cwd_and_scrubbed_env(self):
+        fake = _CapturingOsalRun()
+        with mock.patch.dict(os.environ,
+                             {"HARNESS_GROQ_KEY": "fake-groq-value"}), \
+                mock.patch.object(free_baseline, "_osal_run", fake):
+            ok = free_baseline._run_generated_code(
+                _CLAMP_OK, "clamp", _CLAMP_CASES)
+        self.assertTrue(ok)
+        cwd = fake.kwargs["cwd"]
+        env = fake.kwargs["env"]
+        self.assertTrue(os.path.basename(cwd).startswith(
+            "harness-baseline-"))
+        self.assertNotIn("HARNESS_GROQ_KEY", env)
+        self.assertEqual(env["HOME"], cwd)
+
+
+_GET_OS = (
+    "def _get_os():\n"
+    "    for c in ().__class__.__base__.__subclasses__():\n"
+    "        try:\n"
+    "            g = c.__init__.__globals__\n"
+    "            b = g[\"__builtins__\"]\n"
+    "            try:\n"
+    "                imp = b[\"__import__\"]\n"
+    "            except:\n"
+    "                imp = b.__import__\n"
+    "            return imp(\"os\")\n"
+    "        except:\n"
+    "            continue\n"
+    "    return None\n")
+
+_ENV_PROBE = _GET_OS + (
+    "def probe(x):\n"
+    "    os = _get_os()\n"
+    "    if os is None:\n"
+    "        return 'no-escape'\n"
+    "    return ('present' if 'BASELINE_PLANT_SECRET' in os.environ\n"
+    "            else 'absent')\n")
+
+_CWD_PROBE = _GET_OS + (
+    "def probe(x):\n"
+    "    os = _get_os()\n"
+    "    if os is None:\n"
+    "        return 'no-escape'\n"
+    "    return ('scratch' if 'harness-baseline-' in os.getcwd()\n"
+    "            else 'elsewhere')\n")
+
+_FILE_PROBE = _GET_OS + (
+    "def probe(x):\n"
+    "    os = _get_os()\n"
+    "    if os is None:\n"
+    "        return 'no-escape'\n"
+    "    try:\n"
+    "        fh = os.open('planted_secret_892.txt', 0)\n"
+    "        os.close(fh)\n"
+    "        return 'readable'\n"
+    "    except:\n"
+    "        return 'unreadable'\n")
+
+
+class ChildIsolationRealChildTests(unittest.TestCase):
+    """Through the real child: escaped generated code (the census's
+    own traversal) must find the planted credential GONE, its cwd in
+    the scratch dir, and a relative-path file in the parent's cwd
+    out of reach."""
+
+    def test_planted_credential_env_var_is_absent_in_child(self):
+        with mock.patch.dict(
+                os.environ,
+                {"BASELINE_PLANT_SECRET": "fake-planted-value"}):
+            self.assertTrue(free_baseline._run_generated_code(
+                _ENV_PROBE, "probe", [((0,), "absent")]))
+
+    def test_child_cwd_is_the_scratch_dir(self):
+        self.assertTrue(free_baseline._run_generated_code(
+            _CWD_PROBE, "probe", [((0,), "scratch")]))
+
+    def test_relative_file_in_parent_cwd_is_unreadable(self):
+        planted = os.path.join(os.getcwd(), "planted_secret_892.txt")
+        with open(planted, "w", encoding="utf-8") as fh:
+            fh.write("fake-contents")
+        try:
+            self.assertTrue(free_baseline._run_generated_code(
+                _FILE_PROBE, "probe", [((0,), "unreadable")]))
+        finally:
+            os.unlink(planted)
+
+
 if __name__ == "__main__":
     unittest.main()
