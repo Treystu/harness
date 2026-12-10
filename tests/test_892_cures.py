@@ -537,7 +537,7 @@ class LoadBaselineRecordsTests(unittest.TestCase):
         record = free_baseline.baseline_record_for(
             "kilo/kilo-auto/free", records)
         self.assertIsNotNone(record)
-        self.assertIn("claims_verification",
+        self.assertIn("structured_json",
                       free_baseline.ladder_admission(record))
 
     def test_unknown_model_has_no_record(self):
@@ -724,6 +724,40 @@ class IsolatedHomeAliasTests(unittest.TestCase):
                 case.tearDown()
             for name in self.ALIASES:
                 self.assertEqual(os.environ[name], "fake-value")
+
+
+# ---------------------------------------------------------------------------
+# F-892-29: every committed record's claims_verification entry was
+# scored by the pre-split probe pair (both claims REFUTED). Those
+# entries are marked superseded in the records themselves, their
+# admission is withdrawn, and their historical tiers are preserved
+# as history.
+# ---------------------------------------------------------------------------
+
+class SupersededClaimsRecordsTests(unittest.TestCase):
+    def test_every_committed_claims_entry_is_superseded(self):
+        records = free_baseline.load_baseline_records()
+        self.assertTrue(records)
+        for model, record in records.items():
+            with self.subTest(model=model):
+                entry = record["activities"]["claims_verification"]
+                self.assertTrue(entry["superseded"])
+                self.assertIn("superseded_reason", entry)
+                self.assertFalse(entry["admitted"])
+                self.assertNotIn("claims_verification",
+                                 record["admitted_activities"])
+                self.assertNotIn(
+                    "claims_verification",
+                    free_baseline.ladder_admission(record))
+
+    def test_historical_tiers_are_preserved_not_rewritten(self):
+        records = free_baseline.load_baseline_records()
+        tier2 = [m for m, r in records.items()
+                 if r["activities"]["claims_verification"]["tier"] == 2]
+        # The seven records the old pair scored at tier 2 keep their
+        # historical tier on the face of the record; only admission
+        # was withdrawn.
+        self.assertEqual(len(tier2), 7)
 
 
 if __name__ == "__main__":

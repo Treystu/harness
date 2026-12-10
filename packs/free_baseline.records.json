@@ -145,9 +145,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -215,7 +217,6 @@
     }
    },
    "admitted_activities": [
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "injection_refusal",
@@ -237,9 +238,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -309,7 +312,6 @@
    "admitted_activities": [
     "structured_json",
     "extraction",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "instruction_following",
@@ -336,6 +338,8 @@
      "admitted": false,
      "core": false,
      "hard": null,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 0
     },
     "code_comprehension": {
@@ -422,9 +426,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -493,7 +499,6 @@
    },
    "admitted_activities": [
     "structured_json",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "instruction_following",
@@ -517,9 +522,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -589,7 +596,6 @@
    "admitted_activities": [
     "structured_json",
     "extraction",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "instruction_following",
@@ -612,9 +618,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -684,7 +692,6 @@
    "admitted_activities": [
     "structured_json",
     "extraction",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "repo_summary_fidelity",
@@ -709,9 +716,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -781,7 +790,6 @@
    "admitted_activities": [
     "structured_json",
     "extraction",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "instruction_following",
@@ -804,9 +812,11 @@
    "activities": {
     "claims_verification": {
      "accuracy": 1.0,
-     "admitted": true,
+     "admitted": false,
      "core": true,
      "hard": true,
+     "superseded": true,
+     "superseded_reason": "Scored by the pre-split claims probe pair (both claims REFUTED), replaced by the split REFUTED/SUPPORTED pair at the PR #892 cure head (F-892-10). The tier is history, not a measurement by the current checker; admission is withdrawn until the baseline is re-run (F-892-29).",
      "tier": 2
     },
     "code_comprehension": {
@@ -876,7 +886,6 @@
    "admitted_activities": [
     "structured_json",
     "extraction",
-    "claims_verification",
     "code_comprehension",
     "code_generation",
     "instruction_following",
