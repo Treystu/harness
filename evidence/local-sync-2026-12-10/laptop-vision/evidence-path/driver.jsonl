@@ -1,0 +1,1 @@
+{"at":"2026-12-02T16:16:29.876301+00:00","hash":"add26d1cd9184a9c60b9f9e6802793dfe2619e0f6d0e143e971540ca320f97c4","kind":"escalation","previous":"driver-core/audit/v1","reason":"launch requires --text-file carrying the lane's registered standing prompt","seq":0,"step_id":"dispatch"}

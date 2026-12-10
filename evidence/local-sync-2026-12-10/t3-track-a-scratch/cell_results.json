@@ -1,0 +1,137 @@
+{
+  "cell1": {
+    "cell": "Cell 1 (Enter alone)",
+    "text": "Track A verification scratch content",
+    "commit_method": "enter",
+    "steps": [
+      {
+        "step": "locate",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "focus",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "type",
+        "ok": true,
+        "detail": "typed 36 characters one at a time into the foreground window '*CTemptest-save-verify.txt - Notepad'"
+      },
+      {
+        "step": "save_open",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_dialog",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_filename",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "commit_save_enter",
+        "ok": true,
+        "detail": ""
+      }
+    ],
+    "verdict": "gui_save_not_persisted",
+    "target_absent_before": true,
+    "file_exists_after": false,
+    "file_content_match": false
+  },
+  "cell2": {
+    "cell": "Cell 2 (commit_save_dialog)",
+    "text": "Track A verification scratch content",
+    "commit_method": "dialog",
+    "steps": [
+      {
+        "step": "locate",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "focus",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "type",
+        "ok": true,
+        "detail": "typed 36 characters one at a time into the foreground window 'Save as'"
+      },
+      {
+        "step": "save_open",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_dialog",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_filename",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "commit_save_dialog",
+        "ok": true,
+        "outcome": true,
+        "detail": ""
+      }
+    ],
+    "verdict": "gui_save_not_persisted",
+    "target_absent_before": true,
+    "file_exists_after": false,
+    "file_content_match": false
+  },
+  "cell3": {
+    "cell": "Cell 3 (filename-only + commit_save_dialog)",
+    "text": "",
+    "commit_method": "dialog",
+    "steps": [
+      {
+        "step": "locate",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "focus",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_open",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_dialog",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_filename",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "commit_save_dialog",
+        "ok": true,
+        "outcome": true,
+        "detail": ""
+      }
+    ],
+    "verdict": "gui_save_ok",
+    "target_absent_before": true,
+    "file_exists_after": true,
+    "file_content_match": true
+  }
+}

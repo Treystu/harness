@@ -1,0 +1,18 @@
+{
+ "synthetic": true,
+ "instrument_head": "6e7ae205",
+ "host_pin": "22132f80a70ce4afcb79d8da1b5384803158b292",
+ "readiness_fixture_origin": "http://127.0.0.1:54271",
+ "sampler_pid": 24016,
+ "opener_argv": [
+  "battery_run_opener.py",
+  "--receipt",
+  "C:\\Users\\SCM\\Documents\\GitHub\\Harness-wt-6e7ae205\\synthetic-run\\arming-receipt.json"
+ ],
+ "started_at": "2026-12-08T08:14:17Z",
+ "finished_at": "2026-12-08T08:14:28Z",
+ "exit_code": 0,
+ "stdout": "OPEN: arming receipt fresh and valid; run may be opened by the owner.\nreceipt: C:\\Users\\SCM\\Documents\\GitHub\\Harness-wt-6e7ae205\\synthetic-run\\arming-receipt.json\nsampler pid: 24016 (creation /Date(1796717642606)/)\nread1: seq=17 ts=2026-12-08T08:14:18.711509+00:00  read2: seq=23 ts=2026-12-08T08:14:24.713599+00:00 (progression proven)\nreadiness re-invoked: 2026-12-08T08:14:25.722759+00:00 -> {'attempt': '2ddd59d2274fd7523dbd5d20f5c4b0df', 'checked_at': '2026-12-08T08:14:28.533469+00:00', 'tasks': [{'actions': [{'execute': 'C:\\\\WINDOWS\\\\System32\\\\wscript.exe', 'arguments': '//B //Nologo \"C:\\\\Users\\\\SCM\\\\.harness\\\\keepalive-hidden.vbs\"'}], 'state': 1, 'name': '\\\\HarnessKeepalive', 'enabled': False, 'role': 'competing'}, {'actions': [{'execute': 'wscript.exe', 'arguments': '//B //Nologo \"C:\\\\Users\\\\SCM\\\\.harness\\\\driver-watch\\\\watch-supervisor-hidden.vbs\"'}], 'state': 1, 'name': '\\\\HarnessLaptopDriverSupervisor', 'enabled': False, 'role': 'competing'}, {'actions': [{'execute': 'wscript.exe', 'arguments': '//B //Nologo \"C:\\\\Users\\\\SCM\\\\.harness\\\\driver-watch\\\\watch-hidden.vbs\"'}], 'state': 1, 'name': '\\\\HarnessLaptopDriverWatch', 'enabled': False, 'role': 'canonical'}, {'actions': [{'execute': 'C:\\\\Users\\\\SCM\\\\AppData\\\\Local\\\\Temp\\\\harness-notepad-venv-20261122\\\\Scripts\\\\python.exe', 'arguments': '-m scripts.windows_freebuff_watch'}], 'state': 1, 'name': '\\\\HarnessVisionWatch-7093801996', 'enabled': False, 'role': 'competing'}]}\npin: 22132f80a70ce4afcb79d8da1b5384803158b292 (host: 22132f80a70ce4afcb79d8da1b5384803158b292)\noutput identity: C:\\Users\\SCM\\Documents\\GitHub\\Harness-wt-6e7ae205\\synthetic-run\\outputs\\24016-sampler.jsonl (receipt: C:\\Users\\SCM\\Documents\\GitHub\\Harness-wt-6e7ae205\\synthetic-run\\outputs\\24016-sampler.jsonl)\n",
+ "stderr": "",
+ "verdict": "OPEN"
+}

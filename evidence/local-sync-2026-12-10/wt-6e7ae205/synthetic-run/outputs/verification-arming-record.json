@@ -1,0 +1,10 @@
+{
+ "pid": 24016,
+ "output_path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness-wt-6e7ae205\\synthetic-run\\outputs\\24016-sampler.jsonl",
+ "armed_at": "2026-12-08T08:14:06Z",
+ "head_sha": "22132f80a70ce4afcb79d8da1b5384803158b292",
+ "sampler_artifact": "24016-sampler",
+ "record_format": "sampler-jsonl-v1",
+ "synthetic": true,
+ "filed_by": "Verification (synthetic positive OPEN run)"
+}

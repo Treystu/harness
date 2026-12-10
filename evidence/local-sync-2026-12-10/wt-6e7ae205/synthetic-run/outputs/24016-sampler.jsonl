@@ -1,0 +1,27 @@
+{"type": "armed", "pid": 24016, "interval_s": 1.0}
+{"type": "sample", "i": 1, "ts": "2026-12-08T08:14:02.702536+00:00", "synthetic": true}
+{"type": "sample", "i": 2, "ts": "2026-12-08T08:14:03.702970+00:00", "synthetic": true}
+{"type": "sample", "i": 3, "ts": "2026-12-08T08:14:04.703397+00:00", "synthetic": true}
+{"type": "sample", "i": 4, "ts": "2026-12-08T08:14:05.704087+00:00", "synthetic": true}
+{"type": "sample", "i": 5, "ts": "2026-12-08T08:14:06.704438+00:00", "synthetic": true}
+{"type": "sample", "i": 6, "ts": "2026-12-08T08:14:07.705236+00:00", "synthetic": true}
+{"type": "sample", "i": 7, "ts": "2026-12-08T08:14:08.705931+00:00", "synthetic": true}
+{"type": "sample", "i": 8, "ts": "2026-12-08T08:14:09.708354+00:00", "synthetic": true}
+{"type": "sample", "i": 9, "ts": "2026-12-08T08:14:10.708775+00:00", "synthetic": true}
+{"type": "sample", "i": 10, "ts": "2026-12-08T08:14:11.709105+00:00", "synthetic": true}
+{"type": "sample", "i": 11, "ts": "2026-12-08T08:14:12.709423+00:00", "synthetic": true}
+{"type": "sample", "i": 12, "ts": "2026-12-08T08:14:13.709570+00:00", "synthetic": true}
+{"type": "sample", "i": 13, "ts": "2026-12-08T08:14:14.710051+00:00", "synthetic": true}
+{"type": "sample", "i": 14, "ts": "2026-12-08T08:14:15.710435+00:00", "synthetic": true}
+{"type": "sample", "i": 15, "ts": "2026-12-08T08:14:16.710746+00:00", "synthetic": true}
+{"type": "sample", "i": 16, "ts": "2026-12-08T08:14:17.711087+00:00", "synthetic": true}
+{"type": "sample", "i": 17, "ts": "2026-12-08T08:14:18.711509+00:00", "synthetic": true}
+{"type": "sample", "i": 18, "ts": "2026-12-08T08:14:19.711926+00:00", "synthetic": true}
+{"type": "sample", "i": 19, "ts": "2026-12-08T08:14:20.712215+00:00", "synthetic": true}
+{"type": "sample", "i": 20, "ts": "2026-12-08T08:14:21.712492+00:00", "synthetic": true}
+{"type": "sample", "i": 21, "ts": "2026-12-08T08:14:22.712793+00:00", "synthetic": true}
+{"type": "sample", "i": 22, "ts": "2026-12-08T08:14:23.713115+00:00", "synthetic": true}
+{"type": "sample", "i": 23, "ts": "2026-12-08T08:14:24.713599+00:00", "synthetic": true}
+{"type": "sample", "i": 24, "ts": "2026-12-08T08:14:25.714282+00:00", "synthetic": true}
+{"type": "sample", "i": 25, "ts": "2026-12-08T08:14:26.714513+00:00", "synthetic": true}
+{"type": "sample", "i": 26, "ts": "2026-12-08T08:14:27.714741+00:00", "synthetic": true}
