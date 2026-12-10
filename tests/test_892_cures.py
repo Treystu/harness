@@ -607,5 +607,60 @@ class FreeLadderRecordsConsumerTests(unittest.TestCase):
                          list(config.FREE_OPTIMIZED_POOL))
 
 
+# ---------------------------------------------------------------------------
+# F-892-26: ordered_pool's direct-id hold is confirmed against
+# committed offers, not shape-only -- an uncommitted wire id is
+# dropped at the routing boundary instead of killing the run later
+# at offer resolution.
+# ---------------------------------------------------------------------------
+
+from harness.capability import (  # noqa: E402
+    _has_committed_offer, build_profiles_from_models, ordered_pool)
+
+_CATALOG_MODELS = [
+    {"id": "m://panel-a:free",
+     "pricing": {"prompt": "0", "completion": "0"},
+     "context_length": 131072,
+     "supported_parameters": ["max_tokens", "structured_outputs"]},
+]
+
+UNCONFIRMED_FIREWORKS = "accounts/fireworks/models/ember-1"
+
+
+class CommittedOfferBoundaryTests(unittest.TestCase):
+    def _ordered(self, pool):
+        ordered, _profiles = ordered_pool(
+            pool, governor=None, ledger=None, task="default",
+            free_tier=True,
+            profiles=build_profiles_from_models(_CATALOG_MODELS))
+        return ordered
+
+    def test_helper_verdicts(self):
+        self.assertTrue(_has_committed_offer(GROQ_MODEL))
+        self.assertFalse(_has_committed_offer("groq/no-such-wire-id"))
+        self.assertTrue(_has_committed_offer(FIREWORKS_MODEL))
+        self.assertFalse(_has_committed_offer(UNCONFIRMED_FIREWORKS))
+        self.assertFalse(_has_committed_offer("m://panel-a:free"))
+
+    def test_uncommitted_direct_id_is_dropped_at_the_boundary(self):
+        ordered = self._ordered(
+            [GROQ_MODEL, "groq/no-such-wire-id", "m://panel-a:free",
+             "kilo/stealth/glyph-cluster"])
+        self.assertIn(GROQ_MODEL, ordered)
+        self.assertIn("kilo/stealth/glyph-cluster", ordered)
+        self.assertIn("m://panel-a:free", ordered)
+        self.assertNotIn("groq/no-such-wire-id", ordered)
+
+    def test_unconfirmed_fireworks_path_is_dropped(self):
+        ordered = self._ordered([UNCONFIRMED_FIREWORKS,
+                                 "m://panel-a:free"])
+        self.assertNotIn(UNCONFIRMED_FIREWORKS, ordered)
+        self.assertIn("m://panel-a:free", ordered)
+
+    def test_confirmed_fireworks_path_is_held(self):
+        ordered = self._ordered([FIREWORKS_MODEL, "m://panel-a:free"])
+        self.assertIn(FIREWORKS_MODEL, ordered)
+
+
 if __name__ == "__main__":
     unittest.main()
