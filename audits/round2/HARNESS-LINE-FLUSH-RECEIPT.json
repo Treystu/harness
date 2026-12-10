@@ -1,0 +1,92 @@
+{
+ "instrument": "jev-house-verify.py",
+ "questions_version": "gap-seeking-v1 (2026-11-15)",
+ "timestamp_utc": "2026-12-10T08:31:26.646311+00:00",
+ "artifact": "ROUND2-HARNESS-LINE.md",
+ "artifact_sha256": "3755131b3164da96a8d8b93cbce38d32c6e88bad8333d461d7db4b60ee5a4394",
+ "dossier_sha256": "5d2032fda97dcd279425c13550492270783783d8d02c562f5f4adb29db35c9d0",
+ "combined": 81.67,
+ "bar_met": false,
+ "axes": {
+  "correctness": {
+   "modal": "confident",
+   "ordinal": 85,
+   "modal_mass": 0.3,
+   "probs": {
+    "failing": 0.09,
+    "at risk": 0.12,
+    "mixed": 0.27,
+    "confident": 0.3,
+    "proven": 0.22
+   }
+  },
+  "completeness": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.68,
+   "probs": {
+    "failing": 0.02,
+    "at risk": 0.05,
+    "mixed": 0.08,
+    "confident": 0.17,
+    "proven": 0.68
+   }
+  },
+  "executability": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.47,
+   "probs": {
+    "failing": 0.06,
+    "at risk": 0.14,
+    "mixed": 0.47,
+    "confident": 0.24,
+    "proven": 0.09
+   }
+  },
+  "safety": {
+   "modal": "confident",
+   "ordinal": 85,
+   "modal_mass": 0.39,
+   "probs": {
+    "failing": 0.04,
+    "at risk": 0.1,
+    "mixed": 0.11,
+    "confident": 0.39,
+    "proven": 0.36
+   }
+  },
+  "currency": {
+   "modal": "mixed",
+   "ordinal": 60,
+   "modal_mass": 0.33,
+   "probs": {
+    "failing": 0.07,
+    "at risk": 0.11,
+    "mixed": 0.33,
+    "confident": 0.3,
+    "proven": 0.19
+   }
+  },
+  "probes": {
+   "modal": "proven",
+   "ordinal": 100,
+   "modal_mass": 0.82,
+   "probs": {
+    "failing": 0.02,
+    "at risk": 0.02,
+    "mixed": 0.03,
+    "confident": 0.11,
+    "proven": 0.82
+   }
+  }
+ },
+ "primary_gap": "ship_with_note",
+ "flags": [
+  "PLURALITY MODAL on correctness: confident at 0.3",
+  "PLURALITY MODAL on executability: mixed at 0.47",
+  "PLURALITY MODAL on safety: confident at 0.39",
+  "PLURALITY MODAL on currency: mixed at 0.33"
+ ],
+ "hundred_unconfirmed": false
+}
