@@ -500,7 +500,9 @@ def refresh_registry(home: Path, source: Path, *, fallback_sources=()) -> dict:
             f"({'; '.join(failures) or 'no candidate'}); a refresh cannot "
             "re-derive the expectation independently of the destination - "
             "repair is a fresh install, then the launch is retried")
-    recorded_source = recorded_source or anchor_source
+    # The re-pin names the source that actually anchored it: a refreshed
+    # record that kept a dead staged path would carry the defect forward.
+    recorded_source = anchor_source
     actual = manifest(home)
     code_actual = {rel: digest for rel, digest in actual.items()
                    if rel.split("/", 1)[0] in CODE_PATHS}
