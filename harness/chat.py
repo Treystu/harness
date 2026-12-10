@@ -569,21 +569,35 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         preflight = getattr(governor, "preflight", None)
         if callable(preflight):
             fetch_pricing = getattr(governor, "fetch_pricing", None)
-            priced = True
+            # Price the REQUESTED identity first: a variant the catalog
+            # carries as its own entry (a :free variant is priced 0/0)
+            # must reserve at its own price, not its canonical sibling's
+            # -- pricing `paid/x:free` as `paid/x` refuses free requests
+            # outright once the paid budget is gone (Codex patrol on
+            # PR #1098). A variant the catalog does not carry (:floor /
+            # :nitro routing suffixes) falls back to the canonical
+            # identity, which is the price the provider charges for it.
+            # The check is skipped only when neither identity prices.
+            priced_model = canonical_model
             if callable(fetch_pricing):
-                try:
-                    fetch_pricing([canonical_model])
-                except Exception:
-                    priced = False
-            if priced:
+                priced_model = None
+                for candidate in dict.fromkeys(
+                        m_ for m_ in (model, canonical_model) if m_):
+                    try:
+                        fetch_pricing([candidate])
+                    except Exception:
+                        continue
+                    priced_model = candidate
+                    break
+            if priced_model is not None:
                 prompt_text = "\n".join(
                     str(message.get("content") or "")
                     for message in messages
                     if isinstance(message, dict))
-                slots = _chat_reservation_slots(canonical_model,
+                slots = _chat_reservation_slots(priced_model,
                                                  reasoning_effort)
                 preflight(prompt_text,
-                          [("chat", canonical_model, max_tokens, 0)
+                          [("chat", priced_model, max_tokens, 0)
                            for _ in range(slots)])
 
     def build(with_reasoning, tokens=None):

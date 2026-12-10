@@ -83,6 +83,70 @@ class DirectPathMeteringTests(unittest.TestCase):
         self.assertEqual(gov.spent, 0.0)
 
 
+class VariantPricingIdentityTests(unittest.TestCase):
+    """Preflight prices the REQUESTED variant's identity (Codex patrol,
+    PR #1098): a `:free` variant is a distinct catalog entry priced 0/0,
+    so reserving against its paid canonical sibling refuses free
+    requests outright once the paid budget is gone. A variant the
+    catalog does not carry falls back to the canonical price, and the
+    ceiling still refuses a genuinely paid request."""
+
+    CATALOG = None  # built per test: paid sibling + its :free variant
+
+    def _catalog(self):
+        return [m("paid/x", "0.000001", "0.000002"),
+                m("paid/x:free", "0", "0")]
+
+    def test_free_variant_admitted_at_zero_budget(self):
+        fake = FakeTransport(models=self._catalog(),
+                             posts=[_resp(cost=0.0)])
+        gov = SpendGovernor(fake, "sk-test", max_cost=0)
+        status, _body = chat_routed(
+            fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
+            64, governor=gov)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(fake.chat_posts()), 1)
+        self.assertEqual(gov.spent, 0.0)
+
+    def test_free_variant_admitted_when_budget_exhausted(self):
+        fake = FakeTransport(models=self._catalog(),
+                             posts=[_resp(cost=0.0)])
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0)
+        gov.record_actual(1.0, "paid/x")  # paid budget fully spent
+        status, _body = chat_routed(
+            fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
+            64, governor=gov)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(fake.chat_posts()), 1)
+        self.assertAlmostEqual(gov.spent, 1.0)
+
+    def test_paid_model_still_refused_at_zero_budget(self):
+        # The variant fix must not open the ceiling: the canonical paid
+        # request itself still reserves at its real price and refuses.
+        fake = FakeTransport(models=self._catalog(),
+                             posts=[_resp(cost=0.004)])
+        gov = SpendGovernor(fake, "sk-test", max_cost=0)
+        with self.assertRaises(HarnessError):
+            chat_routed(fake, "k", "paid/x",
+                        [{"role": "user", "content": "hi"}], 64,
+                        governor=gov)
+        self.assertEqual(fake.chat_posts(), [])
+        self.assertEqual(gov.spent, 0.0)
+
+    def test_uncatalogued_variant_falls_back_to_canonical_pricing(self):
+        # `:nitro` is a routing suffix with no catalog entry of its own:
+        # it prices as the canonical model (refused at a zero budget),
+        # it does not hard-fail the pricing lookup or slip through free.
+        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+                             posts=[_resp(cost=0.004)])
+        gov = SpendGovernor(fake, "sk-test", max_cost=0)
+        with self.assertRaises(HarnessError):
+            chat_routed(fake, "k", "paid/x:nitro",
+                        [{"role": "user", "content": "hi"}], 64,
+                        governor=gov)
+        self.assertEqual(fake.chat_posts(), [])
+
+
 class NoDoubleBookingTests(unittest.TestCase):
     """Layers that already own billing are counted exactly once."""
 
