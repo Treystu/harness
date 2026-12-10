@@ -704,6 +704,23 @@ def _record_verifier_unavailable(detail: str, pin: str = "") -> dict:
         "detail": detail})
 
 
+def _record_bind_head_unreadable(detail: str) -> dict:
+    """Record a launch refused before any comparison: its HEAD leg is unreadable.
+
+    The root is not a readable git checkout, so there is no commit to pin and
+    no manifest to verify against. This is a bind defect, and the record says
+    so under its own state - never "unavailable", which is the verifier's
+    verdict, because a verifier that was never reached made no verdict.
+    """
+    global _LAST_TREE_HASH_CHECK
+    _LAST_TREE_HASH_CHECK = {
+        "state": "not-read",
+        "pin": "", "expected": "", "computed": "", "defect": "",
+        "differing_files": [], "anchor": "", "detail": detail,
+    }
+    return _LAST_TREE_HASH_CHECK
+
+
 def _tree_hash_gate(module, home, pin) -> dict:
     """The Step 5 gate for ``home``: the recorded comparison, match or not.
 
@@ -758,6 +775,8 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     a verified pin at this HEAD is reused instead of rebuilt.
 
     States that proceed: "pinned" and "held". States that refuse:
+    "driver_root_no_head" (the bind's HEAD leg is unreadable: the root is not
+    a git checkout, so no pin, no home and no manifest exist to read),
     "unpublished" (R13), "tree-hash-mismatch" (Step 5), and
     "verifier-unavailable" (the Step 5 follow-on: the verifier was
     missing, raised, or could not anchor its expectation - in enforced
@@ -770,11 +789,18 @@ def pinned_runtime_root(driver_root: str) -> tuple[str, str, str, str]:
     home_root = Path(raw_home) if raw_home else (WATCH_DIR / "runtime")
     sha = _git_head(driver_root)
     if not sha:
-        _record_verifier_unavailable(
-            "driver_root has no readable HEAD, so no pin can be established")
-        return (driver_root, "verifier-unavailable",
-                "driver_root has no readable HEAD, so no pin can be "
-                "established or verified", "")
+        # The bind has three legs - path, HEAD, manifest - and this is the
+        # HEAD leg, not a bytes defect. Measured 2026-12-10 (#1064
+        # c.7579271168; D05 package section 4): the live control record bound
+        # an empty non-repository, and the launch record said
+        # "verifier-unavailable" although the Step 5 verifier was never
+        # reached. That name sends the repair to the wrong file, so the
+        # refusal is its own state, with the path on its face.
+        detail = (f"driver_root_no_head: {driver_root} supplies no readable "
+                  "Git HEAD, so no pin, no runtime home and no manifest can "
+                  "be read for it")
+        _record_bind_head_unreadable(detail)
+        return (driver_root, "driver_root_no_head", detail, "")
     module = _runtime_home_module(driver_root)
     if module is None:
         _record_verifier_unavailable(
@@ -1210,6 +1236,37 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 if echo:
                     print(err, file=sys.stderr)
                 return 6
+            if runtime_state == "driver_root_no_head":
+                # The bind's HEAD leg: the named driver_root is not a readable
+                # git checkout. Refuse under that name - never as a verifier
+                # verdict, and with zero worker start, because no pin, home or
+                # manifest can be read for such a root.
+                err = runtime_detail or (
+                    "driver_root_no_head: the checkout supplies no readable HEAD")
+                failures = int(prior.get("consecutive_failures") or 0) + 1
+                alerted = bool(prior.get("alerted_failure")) or _emit_failure_alert(
+                    control, 8, err, failures)
+                _append_log(f"[{now}] ERROR {err}")
+                _write_status({
+                    "state": "error",
+                    "enabled": enabled,
+                    "paused": paused,
+                    "driver_root": driver_root,
+                    "head_sha": head_sha,
+                    "bind_state": runtime_state,
+                    "runtime_state": runtime_state,
+                    "runtime_detail": runtime_detail,
+                    **_tree_hash_fields(),
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": 8,
+                    "last_error": err,
+                    "consecutive_failures": failures,
+                    "alerted_failure": alerted,
+                })
+                if echo:
+                    print(err, file=sys.stderr)
+                return 8
             if runtime_state == "verifier-unavailable":
                 # Step 5 follow-on: the verifier was missing, raised, or
                 # could not anchor its expectation to the pinned archive,
