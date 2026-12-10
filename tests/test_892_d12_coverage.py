@@ -196,3 +196,30 @@ class SpendPresetPreflightTests(_PresetGuard):
             # Exactly $0 worst case: the free gate loop runs and the
             # preflight proceeds without a refusal.
             gov.preflight("plan the work", [("apply", self.FREE_ID, 2000, 0)])
+
+
+# ------------------------------------------------- waist + sliding_scale
+
+class StealthLadderTests(_PresetGuard):
+    def test_waist_ladder_composes_from_the_qualifying_pool(self):
+        from harness.config import load_settings, stealth_qualifying_pool
+        from harness.waist import resolve_waist_ladder
+        with _env(HARNESS_MODEL_PRESET=None):
+            load_settings(overrides={"model_preset": "stealth"})
+            pool = stealth_qualifying_pool()
+            self.assertTrue(pool)
+            # No custom frontier: the ladder is the pool, in order.
+            self.assertEqual(resolve_waist_ladder(use_free=True), list(pool))
+            # A qualifying custom frontier heads the ladder, unduplicated.
+            head = "kilo/stealth/glyph-cluster"
+            self.assertIn(head, pool)
+            ladder = resolve_waist_ladder(use_free=True, custom_frontier=head)
+            self.assertEqual(ladder[0], head)
+            self.assertEqual(ladder[1:], [m for m in pool if m != head])
+
+    def test_preset_model_ladder_uses_the_qualifying_pool(self):
+        from harness.config import load_settings, stealth_qualifying_pool
+        from harness.sliding_scale import preset_model_ladder
+        settings = load_settings(overrides={"model_preset": "stealth"})
+        self.assertEqual(preset_model_ladder(0, settings=settings),
+                         list(stealth_qualifying_pool()))
