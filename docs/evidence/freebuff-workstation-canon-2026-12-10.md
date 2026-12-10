@@ -48,10 +48,10 @@ that proves the row again.
 | 29 | Detached Kalshi processes | 3 live: `hype_collector.py` pid 14428 (05:48, nohup), `launch_shadow.py` pid 16208 → `live_executor.py --mode shadow` pid 19372 (06:12, port **5002**), `paper_study_runner.py` pid 18920 → 2 × `kalshi_trader.py --paper` pid 7468/13772 (11:49) | no scheduler entry; parent is a `bash.exe -c` that already exited | `Get-CimInstance Win32_Process \| ? {$_.CommandLine -match kalshi}` | yes | Lucas: keep or stop (his money, his window) |
 | 30 | Registered worktrees | `git worktree list` | 35 entries; 31 are stale feature trees, 1 is this evidence branch's parent | `git worktree list` | yes | Muse: rule a prune (not performed) |
 
-**Row count 30. Verified first-hand: 22. Partial or unverified: 8 — row 8 (concurrency),
-row 10 (desktop half), row 14 (listed but not exercised; entry text not on disk), row 15
-(other lane's read only), row 16 (loaded commit), row 20 (lock content held by the live
-server).**
+**Row count 30. Verified first-hand: 24. Partial or unverified: 6 — row 8 (concurrency
+cap), row 10 (desktop-lane tier), row 14 (listed but not exercised; entry text not on
+disk), row 15 (other lane's read only), row 16 (the commit the running server loaded),
+row 20 (lock content held by the live server).**
 
 **Limit of this pass, stated on the face:** the reads below are process-table, port,
 file, and code reads. They do not prove what the running processes will do next, and they
