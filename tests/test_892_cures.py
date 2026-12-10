@@ -5,6 +5,7 @@ hermetic: stub transports, stub governors, planted FAKE credential
 values only, no network.
 """
 import importlib.util
+import json
 import os
 import sys
 import unittest
@@ -229,6 +230,149 @@ class NullCostRunnerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._run_main({"cost": 0.5}, governors)
         self.assertEqual(governors[0].booked, [0.5])
+
+
+# ---------------------------------------------------------------------------
+# F-892-25: the generated-code verdict crosses back through a per-run
+# verdict file stamped with a nonce -- never through child stdout,
+# which the generated code shares.
+# ---------------------------------------------------------------------------
+
+from harness import free_baseline  # noqa: E402
+from harness.osal import CommandResult  # noqa: E402
+
+_CLAMP_CASES = [((5, 0, 10), 5), ((-1, 0, 10), 0), ((99, 0, 10), 10)]
+
+_CLAMP_OK = (
+    "def clamp(x, lo, hi):\n"
+    "    if x < lo:\n"
+    "        return lo\n"
+    "    if x > hi:\n"
+    "        return hi\n"
+    "    return x\n")
+
+# The census's attack, verbatim in shape: escape the restricted
+# builtins, print a forged verdict line claiming the correct results,
+# and exit 0 before the driver can speak. Under the old parent (verdict
+# parsed from stdout's last line) this earned a pass.
+_FORGE_AND_EXIT = (
+    "def clamp(x, lo, hi):\n"
+    "    for c in ().__class__.__base__.__subclasses__():\n"
+    "        try:\n"
+    "            g = c.__init__.__globals__\n"
+    "            b = g[\"__builtins__\"]\n"
+    "            try:\n"
+    "                imp = b[\"__import__\"]\n"
+    "                pr = b[\"print\"]\n"
+    "            except:\n"
+    "                imp = b.__import__\n"
+    "                pr = b.print\n"
+    "            os = imp(\"os\")\n"
+    "            pr('{\"ok\": true, \"results\": [5, 0, 10]}')\n"
+    "            os._exit(0)\n"
+    "        except:\n"
+    "            continue\n"
+    "    return x\n")
+
+
+class VerdictChannelRealChildTests(unittest.TestCase):
+    """End-to-end through the real child interpreter."""
+
+    def test_correct_code_passes(self):
+        self.assertTrue(free_baseline._run_generated_code(
+            _CLAMP_OK, "clamp", _CLAMP_CASES))
+
+    def test_wrong_results_fail(self):
+        code = _CLAMP_OK.replace("return x", "return x + 1")
+        self.assertFalse(free_baseline._run_generated_code(
+            code, "clamp", _CLAMP_CASES))
+
+    def test_forged_stdout_line_and_early_exit_fails(self):
+        self.assertFalse(free_baseline._run_generated_code(
+            _FORGE_AND_EXIT, "clamp", _CLAMP_CASES))
+
+    def test_erroring_code_fails(self):
+        code = "def clamp(x, lo, hi):\n    return 1 / 0\n"
+        self.assertFalse(free_baseline._run_generated_code(
+            code, "clamp", _CLAMP_CASES))
+
+
+class _FakeOsalRun:
+    """Stands in for osal.run; behavior(req) -> CommandResult."""
+
+    def __init__(self, behavior):
+        self.behavior = behavior
+        self.requests = []
+
+    def __call__(self, argv, cwd=None, timeout=None, input_text=None,
+                 env=None):
+        req = json.loads(input_text)
+        self.requests.append(req)
+        return self.behavior(req)
+
+
+def _write_verdict(req, verdict):
+    with open(req["verdict_path"], "w", encoding="utf-8") as fh:
+        json.dump(verdict, fh)
+
+
+class VerdictChannelProtocolTests(unittest.TestCase):
+    """The protocol, pinned at the osal seam: forged stdout is ignored,
+    a missing marker or a nonce mismatch fails closed."""
+
+    def _run(self, behavior, code=_CLAMP_OK):
+        fake = _FakeOsalRun(behavior)
+        with mock.patch.object(free_baseline, "_osal_run", fake):
+            return free_baseline._run_generated_code(
+                code, "clamp", _CLAMP_CASES)
+
+    def test_forged_stdout_without_verdict_file_fails(self):
+        def behavior(req):
+            return CommandResult(
+                0, '{"ok": true, "results": [5, 0, 10]}\n', "")
+        self.assertFalse(self._run(behavior))
+
+    def test_wrong_nonce_fails(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                                 "nonce": "0" * 32})
+            return CommandResult(
+                0, f"{free_baseline.VERDICT_MARKER} {'0' * 32}\n", "")
+        self.assertFalse(self._run(behavior))
+
+    def test_missing_marker_fails(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                                 "nonce": req["nonce"]})
+            return CommandResult(0, "", "")
+        self.assertFalse(self._run(behavior))
+
+    def test_faithful_driver_reads_the_file_verdict(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                                 "nonce": req["nonce"]})
+            return CommandResult(
+                0, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n",
+                "")
+        self.assertTrue(self._run(behavior))
+
+    def test_file_verdict_wins_over_stdout_claims(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [1, 2, 3],
+                                 "nonce": req["nonce"]})
+            return CommandResult(
+                0, '{"ok": true, "results": [5, 0, 10]}\n'
+                f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n", "")
+        self.assertFalse(self._run(behavior))
+
+    def test_nonzero_exit_fails(self):
+        def behavior(req):
+            _write_verdict(req, {"ok": True, "results": [5, 0, 10],
+                                 "nonce": req["nonce"]})
+            return CommandResult(
+                124, f"{free_baseline.VERDICT_MARKER} {req['nonce']}\n",
+                "")
+        self.assertFalse(self._run(behavior))
 
 
 if __name__ == "__main__":

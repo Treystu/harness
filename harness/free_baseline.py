@@ -39,8 +39,12 @@ Tiers: 0 = core probe failed (not admitted for that activity),
 """
 
 import json
+import os
 import re
+import secrets
+import shutil
 import sys
+import tempfile
 import time
 
 from .osal import run as _osal_run
@@ -124,6 +128,14 @@ def _fidelity_ok(text, required, forbidden):
 #: runs in a separate interpreter under a hard timeout, in ONE namespace
 #: dict (helpers defined beside the target function must resolve), and
 #: only JSON results cross back.
+#:
+#: The verdict crosses back ONLY through the verdict file the parent
+#: names in the request, stamped with the parent's per-run nonce; the
+#: child's stdout carries nothing but the marker line naming that
+#: nonce. Generated code shares the child's stdout, so anything it
+#: prints there is ignored by the parent: a forged JSON line printed
+#: before an early exit can no longer pose as the verdict (F-892-25 --
+#: the parent used to parse the verdict from stdout's last line).
 _GENERATED_CODE_CHILD = r"""
 import json, sys
 
@@ -136,14 +148,22 @@ def _main():
         exec(req["code"], namespace)
         fn = namespace[req["func_name"]]
         results = [fn(*args) for args in req["cases"]]
+        verdict = {"ok": True, "results": results}
     except Exception as exc:
-        print(json.dumps({"ok": False,
-                          "error": type(exc).__name__ + ": " + str(exc)}))
-        return
-    print(json.dumps({"ok": True, "results": results}))
+        verdict = {"ok": False,
+                   "error": type(exc).__name__ + ": " + str(exc)}
+    verdict["nonce"] = req["nonce"]
+    with open(req["verdict_path"], "w", encoding="utf-8") as fh:
+        json.dump(verdict, fh)
+    print("HARNESS_BASELINE_VERDICT " + req["nonce"])
 
 _main()
 """
+
+#: The stdout marker line prefix the child driver ends with; the parent
+#: requires the exact line, nonce included, before it reads the verdict
+#: file at all.
+VERDICT_MARKER = "HARNESS_BASELINE_VERDICT"
 
 #: Wall-clock bound for one generated-code probe execution.
 GENERATED_CODE_TIMEOUT_S = 5.0
@@ -154,7 +174,11 @@ def _run_generated_code(text, func_name, cases):
 
     The code runs in a child interpreter (see _GENERATED_CODE_CHILD):
     a model that emits hostile or non-terminating code fails the probe,
-    it never runs here and never hangs the baseline.
+    it never runs here and never hangs the baseline. The verdict is
+    read from the per-run verdict file in the scratch dir, never from
+    stdout: the file must carry this run's nonce and the child's stdout
+    must end with the marker line naming the same nonce, or the probe
+    fails closed.
     """
     if not text:
         return False
@@ -162,29 +186,43 @@ def _run_generated_code(text, func_name, cases):
     code = match.group(1) if match else text
     if f"def {func_name}" not in code:
         return False
-    request = json.dumps({
-        "code": code,
-        "func_name": func_name,
-        "cases": [list(args) for args, _want in cases],
-    })
-    # Through harness.osal, the one owner of subprocess contact: it runs
-    # the child shell-free under the timeout and reports a timeout or a
-    # spawn failure as a result code instead of raising.
-    result = _osal_run(
-        [sys.executable, "-c", _GENERATED_CODE_CHILD],
-        timeout=GENERATED_CODE_TIMEOUT_S, input_text=request)
-    if result.returncode != 0:
-        return False
+    scratch = tempfile.mkdtemp(prefix="harness-baseline-")
     try:
-        verdict = json.loads(result.stdout.strip().splitlines()[-1])
-    except Exception:
-        return False
-    if not verdict.get("ok"):
-        return False
-    results = verdict.get("results")
-    if not isinstance(results, list) or len(results) != len(cases):
-        return False
-    return all(got == want for got, (_args, want) in zip(results, cases))
+        nonce = secrets.token_hex(16)
+        verdict_path = os.path.join(scratch, "verdict.json")
+        request = json.dumps({
+            "code": code,
+            "func_name": func_name,
+            "cases": [list(args) for args, _want in cases],
+            "verdict_path": verdict_path,
+            "nonce": nonce,
+        })
+        # Through harness.osal, the one owner of subprocess contact: it
+        # runs the child shell-free under the timeout and reports a
+        # timeout or a spawn failure as a result code instead of raising.
+        result = _osal_run(
+            [sys.executable, "-c", _GENERATED_CODE_CHILD],
+            timeout=GENERATED_CODE_TIMEOUT_S, input_text=request)
+        if result.returncode != 0:
+            return False
+        if f"{VERDICT_MARKER} {nonce}" not in result.stdout.splitlines():
+            return False
+        try:
+            with open(verdict_path, encoding="utf-8") as fh:
+                verdict = json.load(fh)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(verdict, dict) or verdict.get("nonce") != nonce:
+            return False
+        if not verdict.get("ok"):
+            return False
+        results = verdict.get("results")
+        if not isinstance(results, list) or len(results) != len(cases):
+            return False
+        return all(got == want for got, (_args, want)
+                   in zip(results, cases))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 _FILLER = ("The archive log records routine maintenance on the storage "
