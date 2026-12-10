@@ -1,0 +1,163 @@
+{
+  "record": {
+    "schema": "gui-discharge@1",
+    "kind": "gui_task",
+    "app": "notepad",
+    "save_as": "C:\\Users\\SCM\\Desktop\\native-t3-cell-proof.txt",
+    "steps": [
+      {
+        "step": "launch",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "locate",
+        "ok": true,
+        "detail": "foreground is 'Notepad' ('Untitled - Notepad')"
+      },
+      {
+        "step": "focus",
+        "ok": true,
+        "detail": "foreground confirmed as the target before the type step"
+      },
+      {
+        "step": "type",
+        "ok": true,
+        "detail": "typed 32 characters one at a time into the foreground window 'Untitled - Notepad'"
+      },
+      {
+        "step": "focus",
+        "ok": true,
+        "detail": "foreground confirmed as the target before the save step"
+      },
+      {
+        "step": "save_open",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_dialog",
+        "ok": true,
+        "detail": "the save dialog is bound as the input target"
+      },
+      {
+        "step": "save",
+        "ok": true,
+        "detail": ""
+      },
+      {
+        "step": "save_commit",
+        "ok": true,
+        "detail": "the bound dialog's Save control was activated on its evidenced rectangle"
+      },
+      {
+        "step": "save_verify",
+        "ok": true,
+        "detail": "the saved file is verified on disk at the dispatch-specified path"
+      }
+    ],
+    "screenshots": [
+      {
+        "checkpoint": "after_open",
+        "path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\evidence\\native-t3-cell-proof\\screen.png",
+        "fingerprint": "8cc8b412d329e6b3d85c36e80efb642f08d335a52ba4855d97fb85c322f9d2f0",
+        "captured_at": 1796689592.5259042
+      },
+      {
+        "checkpoint": "after_type",
+        "path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\evidence\\native-t3-cell-proof\\screen.png",
+        "fingerprint": "4a5577226b6f5dad1402a4f7453eb6f10a4d9e7c05b6a0b65bf7af825415bfc2",
+        "captured_at": 1796689595.219487
+      }
+    ],
+    "input": [
+      {
+        "kind": "type",
+        "ok": true
+      },
+      {
+        "kind": "save_as",
+        "ok": true
+      },
+      {
+        "kind": "save_commit",
+        "ok": true
+      }
+    ],
+    "verdict": "completed",
+    "detail": "gui task completed and verified",
+    "started_at": 1796689590.2770793,
+    "finished_at": 1796689597.720051
+  },
+  "file_exists": true,
+  "file_content": "hello world native T3 cell proof",
+  "content_matches": true,
+  "verdict": "completed",
+  "detail": "gui task completed and verified",
+  "input_gestures": [
+    {
+      "kind": "type",
+      "ok": true
+    },
+    {
+      "kind": "save_as",
+      "ok": true
+    },
+    {
+      "kind": "save_commit",
+      "ok": true
+    }
+  ],
+  "steps": [
+    {
+      "step": "launch",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "locate",
+      "ok": true,
+      "detail": "foreground is 'Notepad' ('Untitled - Notepad')"
+    },
+    {
+      "step": "focus",
+      "ok": true,
+      "detail": "foreground confirmed as the target before the type step"
+    },
+    {
+      "step": "type",
+      "ok": true,
+      "detail": "typed 32 characters one at a time into the foreground window 'Untitled - Notepad'"
+    },
+    {
+      "step": "focus",
+      "ok": true,
+      "detail": "foreground confirmed as the target before the save step"
+    },
+    {
+      "step": "save_open",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "save_dialog",
+      "ok": true,
+      "detail": "the save dialog is bound as the input target"
+    },
+    {
+      "step": "save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "save_commit",
+      "ok": true,
+      "detail": "the bound dialog's Save control was activated on its evidenced rectangle"
+    },
+    {
+      "step": "save_verify",
+      "ok": true,
+      "detail": "the saved file is verified on disk at the dispatch-specified path"
+    }
+  ]
+}
