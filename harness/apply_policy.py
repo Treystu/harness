@@ -518,7 +518,8 @@ class ApplyEngineMixin:
             try:
                 status, resp = chat_routed(self.transport, self.api_key, attempt_model,
                                     [{"role": "user", "content": prompt}], req.max_tokens,
-                                    req.reasoning, self.reasoning_token_budget, self.governor)
+                                    req.reasoning, self.reasoning_token_budget, self.governor,
+                                    bill_to_governor=False)  # lane owns billing (#1086)
             except Exception:
                 if token_allowance is not None:
                     req.token_budget.settle(token_allowance,
@@ -902,7 +903,8 @@ class ApplyEngineMixin:
         )
         status, resp = chat_routed(self.transport, self.api_key, esc["model"],
                             [{"role": "user", "content": prompt}], req.max_tokens,
-                            "high", self.reasoning_token_budget, self.governor)
+                            "high", self.reasoning_token_budget, self.governor,
+                            bill_to_governor=False)  # lane owns billing (#1086)
         if status != 200:
             err = _http_error(status, resp)
             self._record_billable(req, esc["model"], _reported_cost(resp), "error",

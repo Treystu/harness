@@ -803,7 +803,7 @@ class AgentRateCircuitIntegrationTests(unittest.TestCase):
 
         calls = []
 
-        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor):
+        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor, **_kwargs):
             calls.append(model)
             return 200, {"choices": [{"message": {"content": "answer from " + model}}],
                          "usage": {"cost": 0.0001}}
@@ -831,7 +831,7 @@ class AgentRateCircuitIntegrationTests(unittest.TestCase):
 
         calls = []
 
-        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor):
+        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor, **_kwargs):
             calls.append(model)
             if model == "m1":
                 raise HarnessError("HTTP 429: rate limit exceeded")
@@ -865,7 +865,7 @@ class AgentRateCircuitIntegrationTests(unittest.TestCase):
 
         calls = []
 
-        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor):
+        def fake_chat(transport, api_key, model, messages, max_tokens, reasoning_effort, governor, **_kwargs):
             calls.append(model)
             return 200, {"choices": [{"message": {"content": "answer from " + model}}],
                          "usage": {"cost": 0.0001}}

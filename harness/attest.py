@@ -227,7 +227,8 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
     status, resp = chat_routed(transport, api_key, model,
                         [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
                          {"role": "user", "content": user}],
-                        budget, reasoning_effort="none", governor=governor)
+                        budget, reasoning_effort="none", governor=governor,
+                        bill_to_governor=False)  # lane owns billing (#1086)
     raw = ""
     if status == 200:
         content, _, _, is_byok = extract_content_and_cost(resp)

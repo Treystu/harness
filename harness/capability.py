@@ -612,7 +612,8 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                         for i in range(slots)])
                 status, resp = chat_routed(transport, api_key, m,
                                     [{"role": "user", "content": q}], max_tokens,
-                                    eff, 0.4, governor)
+                                    eff, 0.4, governor,
+                                    bill_to_governor=False)  # lane owns billing (#1086)
             except Exception as exc:
                 error_message = str(exc)
             byok_skip = False

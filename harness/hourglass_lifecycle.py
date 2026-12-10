@@ -422,7 +422,8 @@ class HourglassLifecycleMixin:
                 status, response = chat_routed(
                     transport=self.transport, api_key=api_key, model=model,
                     messages=messages, max_tokens=allocated_tokens,
-                    reasoning_effort=lane_effort, governor=gov)
+                    reasoning_effort=lane_effort, governor=gov,
+                    bill_to_governor=False)  # lane owns billing (#1086)
             except ProviderSpendLimitError as exc:
                 # #538: provider exhaustion is an availability outcome for THIS
                 # backend. Record it and rotate; stopping here deferred the
