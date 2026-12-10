@@ -117,6 +117,10 @@ class RoutingCycleTerminationTests(unittest.TestCase):
                             "no-workspace edit prompt (#1089)")
             finally:
                 harness_events.remove_sink(sink)
+            # Read the ledger while the temp dir still lives: outside the
+            # context the file is deleted and the count would read 0
+            # vacuously, passing the offer bound untested.
+            offers = _offer_count(tmp)
 
         # The request concluded with the conversation lane's answer --
         # never a defer-loop, never a RecursionError.
@@ -130,7 +134,7 @@ class RoutingCycleTerminationTests(unittest.TestCase):
                       if e.get("type") == "handler_handoff_suppressed"]
         self.assertTrue(suppressed,
                         "expected a handler_handoff_suppressed event")
-        self.assertLessEqual(_offer_count(tmp), 4)
+        self.assertLessEqual(offers, 4)
 
     def test_handoff_depth_restores_after_the_bounded_cycle(self):
         with tempfile.TemporaryDirectory() as tmp:
