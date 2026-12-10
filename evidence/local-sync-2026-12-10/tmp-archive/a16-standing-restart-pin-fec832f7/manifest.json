@@ -1,0 +1,14 @@
+{
+  "base": "fec832f734744d9f608560d3a770932f72882275",
+  "patch_sha256": "54d5140d2268e178b0ed48338118aaa8922a5a4f6259dbfa57d08416bef610f2",
+  "files": {
+    "scripts/windows_freebuff_watch.py": {
+      "base_sha256": "bc47753483a04dd79e3244052371c9b3582290e278b9e634148e3aa47eaa803f",
+      "patched_sha256": "aed5c31ac22aa6ed036c9698f42017652e0582f531f77cd16d62c7c7aca76cba"
+    },
+    "tests/test_claim_receipt.py": {
+      "base_sha256": "063fa37e64f2211da39d3069400b8a895eba822cac6ab0d2cdd49e5654a0d74a",
+      "patched_sha256": "26eeb66564fa999a1e480362762b94155feaca97b30c66aca2f0e38d655f4a23"
+    }
+  }
+}

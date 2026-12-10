@@ -1,0 +1,5 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.692285 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered consensus: google/gemini-3.8-flash
+[skip] google/gemini-3.8-flash: learned BYOK prefix
+total session spend is per-governor; see per-model lines above

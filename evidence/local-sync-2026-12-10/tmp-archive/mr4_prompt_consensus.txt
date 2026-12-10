@@ -1,0 +1,3 @@
+model: x-ai/grok-4.6
+
+GAPS. Missing first-class `split` breaks the four-way verdict enum: a planner emitting `verdict:"split"` fail-closes, so encoding split as amend-superset is not an adequate substitute and changes wire semantics. Amend is specified as amended nodes (delta, per-field re-validation), not a full replacement DAG; folding subdivision into a superset replace loses surgical node-replace/subdivide. Refuse evidence should cite the failing brief *section*, not merely “the brief.” `request_windows` plus K=2 is otherwise aligned.

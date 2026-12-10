@@ -1,0 +1,240 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.737377 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008286
+  openai/gpt-5-mini (panel attempt 2/6): $0.008286
+  openai/gpt-5-mini (panel attempt 3/6): $0.008286
+  openai/gpt-5-mini (panel attempt 4/6): $0.008286
+  openai/gpt-5-mini (panel attempt 5/6): $0.008286
+  openai/gpt-5-mini (panel attempt 6/6): $0.008286
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000266
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000266
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000266
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002086
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002086
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002086
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002086
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002086
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002086
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002514
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002514
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002514
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006725
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006725
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006725
+[preflight] TOTAL worst-case: $0.090747 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[panel] openai/gpt-4o-mini: cost=$0.000069, finish_reason=stop, 3.0s
+[panel] inclusionai/ling-3.0-flash: cost=$0.000039, finish_reason=stop, 3.0s
+[panel] openai/gpt-5-mini: cost=$0.000825, finish_reason=stop, 15.0s
+[panel] deepseek/deepseek-v4.1-flash: cost=$0.001185, finish_reason=stop, 40.3s
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.002657 (ceiling: $0.100000)
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.736444 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008274
+  openai/gpt-5-mini (panel attempt 2/6): $0.008274
+  openai/gpt-5-mini (panel attempt 3/6): $0.008274
+  openai/gpt-5-mini (panel attempt 4/6): $0.008274
+  openai/gpt-5-mini (panel attempt 5/6): $0.008274
+  openai/gpt-5-mini (panel attempt 6/6): $0.008274
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000265
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002081
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002507
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002507
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002507
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006718
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006718
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006718
+[preflight] TOTAL worst-case: $0.090594 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[panel] openai/gpt-4o-mini: cost=$0.000061, finish_reason=stop, 2.4s
+[panel] inclusionai/ling-3.0-flash: cost=$0.000049, finish_reason=stop, 3.1s
+[panel] openai/gpt-5-mini: cost=$0.001460, finish_reason=stop, 24.7s
+[panel] deepseek/deepseek-v4.1-flash returned reasoning-only output (no visible content) -- rotating to next model.
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.004131 (ceiling: $0.100000)
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.731120 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008267
+  openai/gpt-5-mini (panel attempt 2/6): $0.008267
+  openai/gpt-5-mini (panel attempt 3/6): $0.008267
+  openai/gpt-5-mini (panel attempt 4/6): $0.008267
+  openai/gpt-5-mini (panel attempt 5/6): $0.008267
+  openai/gpt-5-mini (panel attempt 6/6): $0.008267
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000264
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000264
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000264
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002078
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002078
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002078
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002078
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002078
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002078
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002503
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002503
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002503
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006714
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006714
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006714
+[preflight] TOTAL worst-case: $0.090512 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[panel] inclusionai/ling-3.0-flash: cost=$0.000028, finish_reason=stop, 3.5s
+[panel] openai/gpt-4o-mini: cost=$0.000066, finish_reason=stop, 3.6s
+[panel] deepseek/deepseek-v4.1-flash: cost=$0.000156, finish_reason=stop, 6.2s
+[panel] openai/gpt-5-mini: cost=$0.000793, finish_reason=stop, 11.2s
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.001487 (ceiling: $0.100000)
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.730588 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008277
+  openai/gpt-5-mini (panel attempt 2/6): $0.008277
+  openai/gpt-5-mini (panel attempt 3/6): $0.008277
+  openai/gpt-5-mini (panel attempt 4/6): $0.008277
+  openai/gpt-5-mini (panel attempt 5/6): $0.008277
+  openai/gpt-5-mini (panel attempt 6/6): $0.008277
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000265
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002082
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002082
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002082
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002082
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002082
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002082
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002509
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002509
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002509
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006720
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006720
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006720
+[preflight] TOTAL worst-case: $0.090637 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[panel] inclusionai/ling-3.0-flash: cost=$0.000029, finish_reason=stop, 2.3s
+[panel] openai/gpt-4o-mini: cost=$0.000062, finish_reason=stop, 2.6s
+[panel] openai/gpt-5-mini: cost=$0.000670, finish_reason=stop, 10.1s
+[panel] deepseek/deepseek-v4.1-flash: cost=$0.000739, finish_reason=stop, 27.2s
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.001896 (ceiling: $0.100000)
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.728340 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008274
+  openai/gpt-5-mini (panel attempt 2/6): $0.008274
+  openai/gpt-5-mini (panel attempt 3/6): $0.008274
+  openai/gpt-5-mini (panel attempt 4/6): $0.008274
+  openai/gpt-5-mini (panel attempt 5/6): $0.008274
+  openai/gpt-5-mini (panel attempt 6/6): $0.008274
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000265
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002081
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002081
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002507
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002507
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002507
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006718
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006718
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006718
+[preflight] TOTAL worst-case: $0.090594 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[panel] openai/gpt-4o-mini: cost=$0.000066, finish_reason=stop, 2.0s
+[panel] inclusionai/ling-3.0-flash: cost=$0.000041, finish_reason=stop, 3.0s
+[panel] openai/gpt-5-mini: cost=$0.000652, finish_reason=stop, 7.4s
+[panel] deepseek/deepseek-v4.1-flash: cost=$0.000253, finish_reason=stop, 15.1s
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.001528 (ceiling: $0.100000)
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.726446 (resets: daily)
+[panel] google/gemini-3.8-flash skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  openai/gpt-5-mini (panel attempt 1/6): $0.008272
+  openai/gpt-5-mini (panel attempt 2/6): $0.008272
+  openai/gpt-5-mini (panel attempt 3/6): $0.008272
+  openai/gpt-5-mini (panel attempt 4/6): $0.008272
+  openai/gpt-5-mini (panel attempt 5/6): $0.008272
+  openai/gpt-5-mini (panel attempt 6/6): $0.008272
+  inclusionai/ling-3.0-flash (panel attempt 1/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 2/3): $0.000265
+  inclusionai/ling-3.0-flash (panel attempt 3/3): $0.000265
+  deepseek/deepseek-v4.1-flash (panel attempt 1/6): $0.002080
+  deepseek/deepseek-v4.1-flash (panel attempt 2/6): $0.002080
+  deepseek/deepseek-v4.1-flash (panel attempt 3/6): $0.002080
+  deepseek/deepseek-v4.1-flash (panel attempt 4/6): $0.002080
+  deepseek/deepseek-v4.1-flash (panel attempt 5/6): $0.002080
+  deepseek/deepseek-v4.1-flash (panel attempt 6/6): $0.002080
+  openai/gpt-4o-mini (panel attempt 1/3): $0.002506
+  openai/gpt-4o-mini (panel attempt 2/3): $0.002506
+  openai/gpt-4o-mini (panel attempt 3/3): $0.002506
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.006717
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.006717
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.006717
+[preflight] TOTAL worst-case: $0.090576 (ceiling: $0.100000)
+[panel] calling openai/gpt-5-mini ...
+[panel] calling inclusionai/ling-3.0-flash ...
+[panel] calling deepseek/deepseek-v4.1-flash ...
+[panel] calling openai/gpt-4o-mini ...
+[retry] openai/gpt-5-mini rejected reasoning param; retrying without it.
+[retry] deepseek/deepseek-v4.1-flash rejected reasoning param; retrying without it.
+[panel] openai/gpt-4o-mini: cost=$0.000059, finish_reason=stop, 2.1s
+[panel] inclusionai/ling-3.0-flash: cost=$0.000044, finish_reason=stop, 3.8s
+[panel] openai/gpt-5-mini: cost=$0.001016, finish_reason=stop, 12.3s
+[panel] deepseek/deepseek-v4.1-flash: cost=$0.000253, finish_reason=stop, 13.9s
+[judge] calling z-ai/glm-5.3-flash ...
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.001490 (ceiling: $0.100000)

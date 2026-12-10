@@ -1,0 +1,17 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.718629 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered fable: anthropic/claude-fable-5.1
+discovered astra: openai/gpt-6-astra
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tmp\ask_frontier.py", line 94, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tmp\ask_frontier.py", line 82, in main
+    content = run_one(transport, api_key, mid)
+  File "C:\Users\SCM\Documents\GitHub\Harness\tmp\ask_frontier.py", line 36, in run_one
+    gov.check_byok(model_id)
+    ~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\spend.py", line 90, in check_byok
+    raise HarnessError(
+        f"model '{model_id}' matches BYOK denylist prefix '{prefix}'. Refusing.")
+harness.errors.HarnessError: model 'anthropic/claude-fable-5.1' matches BYOK denylist prefix 'anthropic/'. Refusing.

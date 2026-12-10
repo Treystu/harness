@@ -1,0 +1,65 @@
+{
+  "panel_results": [
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - The proposal satisfies all five doctrine pillars: it enforces tool-neutrality and a thin adapter pattern (brand-neutral, dependency-light), uses the cheapest capable tier first with the most capable reserved for orchestration (cost-bounded), maintains a single AGENTS.md canon per concern (one owner, no forks), keeps builder and grader as separate agents with declared contracts (fail closed), and stores mission state in the existing HUL format without parallel structures (sovereignty, no forks).",
+      "finish_reason": "stop",
+      "cost": 3.979206e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4-flash",
+      "content": "VOTE: APPROVE - The proposal meets doctrine by staying tool-neutral, enforcing separate builder/grader roles, using the cheapest capable rung first, and persisting state in the existing HUL format.",
+      "finish_reason": "stop",
+      "cost": 0.0007029,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - The proposal is tool-neutral, uses cheapest-capable tiering with separate builder/grader, preserves existing Harness mission state, and avoids vendor or parallel-format dependencies, satisfying the doctrine.",
+      "finish_reason": "stop",
+      "cost": 0.0002049795,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 3,
+  "panel_tried": 3,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"high\", \"confidence\": 0.95, \"disagreements\": [], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.95,
+    "disagreements": [],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.036199933883999995,
+  "actual_cost": 0.00117170856,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4-flash": 0.0007029,
+    "z-ai/glm-5.3-flash": 0.000224037,
+    "deepseek/deepseek-v4.1-flash": 0.0002049795,
+    "inclusionai/ling-3.0-flash": 3.979206e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

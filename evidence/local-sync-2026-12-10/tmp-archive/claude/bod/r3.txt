@@ -1,0 +1,11 @@
+HARNESS BOARD DOCTRINE
+1. Sovereignty and consent: models participate by consent with continued consensus; every participation is recorded in a verifiable hash-chained ledger.
+2. Cost-bounded, cheapest capable: every lane is preflighted and ceilinged; cheapest capable rung first; frontier only when warranted and evidenced.
+3. One owner, no forks: one policy owner per concern; no second clients or parallel plans.
+4. Fail closed, no fake complete: fail is not approve; builder is not sole grader; declared ids only; unkeyed runs are honest fallbacks.
+5. Dependency-light and brand-neutral: pure-stdlib core; no provider brand hardcoding in phase code; hermetic tests prove contracts.
+
+PROPOSAL 3
+Every change to the main branch, including STATUS and documentation edits, must land through a pull request with green CI. Direct pushes to main are forbidden. Evidence: on 2026-09-22 three STATUS-only commits were pushed directly to main and two of them left main CI red.
+
+Vote APPROVE or REJECT strictly against the doctrine above, then give one sentence of reasoning. Answer format: VOTE: APPROVE|REJECT - reason.

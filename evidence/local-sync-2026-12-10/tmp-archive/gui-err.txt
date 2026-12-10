@@ -1,0 +1,4 @@
+[OK] harness UI serving at http://127.0.0.1:18799/ (token-protected; Ctrl-C to stop)
+[OK] user recovery shortcut saved at C:\Users\SCM\.config\harness\gui-open.url
+[OK] use `harness serve --open` or `harness desktop` to open an authenticated UI
+[ui] "GET / HTTP/1.1" 200 -

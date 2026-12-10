@@ -1,0 +1,24 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\cli.py", line 1591, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\cli.py", line 1531, in wrapper
+    return fn(*args, **kwargs)
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\cli.py", line 1545, in main
+    return _serve(args[1:])
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\server.py", line 1690, in main
+    httpd = make_server(opts.host, opts.port, auth_token=opts.auth_token)
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\server.py", line 1666, in make_server
+    httpd = UiServer((host, port), UiRequestHandler)
+  File "C:\Python314\Lib\socketserver.py", line 457, in __init__
+    self.server_bind()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Python314\Lib\http\server.py", line 148, in server_bind
+    socketserver.TCPServer.server_bind(self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Python314\Lib\socketserver.py", line 478, in server_bind
+    self.socket.bind(self.server_address)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+OSError: [WinError 10048] Only one usage of each socket address (protocol/network address/port) is normally permitted

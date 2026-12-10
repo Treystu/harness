@@ -1,0 +1,368 @@
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-bbbb', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.000000 (resets: None)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.001000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000900, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+{
+  "status": "refused",
+  "goal": "Refactor concurrency architecture",
+  "total_nodes": 1,
+  "batches": [
+    [
+      "task_1"
+    ]
+  ],
+  "nodes": [
+    {
+      "node_id": "task_1",
+      "instruction": "Refactor concurrency architecture",
+      "target_files": [
+        "harness/sync.py"
+      ],
+      "dependencies": [],
+      "local_gate": null,
+      "complexity_tier": 2,
+      "recommended_model": "front/x",
+      "cost_ceiling": 0.1,
+      "classification": {
+        "tier": 2,
+        "score": 0.7,
+        "reasons": [
+          "frontier keywords detected (+0.50): architect, concurrency",
+          "single target file scope"
+        ],
+        "estimated_cost_tier": "frontier"
+      },
+      "route": {
+        "ladder": [
+          "front/x",
+          "z-ai/glm-5.3-flash",
+          "deepseek/deepseek-v4-pro",
+          "openai/gpt-4.1",
+          "openai/gpt-5.6-sol"
+        ],
+        "cost_ceiling": 0.1
+      }
+    }
+  ],
+  "total_cost_ceiling": 0.1,
+  "dag": {
+    "nodes": [
+      {
+        "node_id": "task_1",
+        "instruction": "Refactor concurrency architecture",
+        "target_files": [
+          "harness/sync.py"
+        ],
+        "dependencies": [],
+        "local_gate": null,
+        "complexity_tier": 2
+      }
+    ]
+  },
+  "decomposition": "heuristic",
+  "confirmation": {
+    "verdict": "refused",
+    "model": "front/x",
+    "rounds": 1,
+    "reason": "tier mismatch",
+    "evidence": "brief: task_1 needs frontier",
+    "cost": 0.0001
+  }
+}
+{"jsonrpc": "2.0", "id": 2, "error": {"code": -32800, "message": "Request cancelled before execution"}}
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000006 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000998 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[apply] deepseek/deepseek-chat returned no content (reasoning-only); rotating.
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+----------------------------------------------------------------------
+Ran 106 tests in 1.054s
+
+OK (skipped=1)
+{
+  "offers": 0,
+  "accepts": 0,
+  "declines": 0,
+  "defers": 0,
+  "redirects": 0,
+  "renew_accepts": 0,
+  "renew_defers": 0,
+  "dispatch_starts": 1,
+  "completions": 0,
+  "aborts": 1,
+  "deferred_midtask": 0,
+  "escalations": 0,
+  "accept_rate": null,
+  "decline_rate": null,
+  "defer_rate": null,
+  "redirect_rate": null,
+  "completion_rate": 0.0,
+  "consent_required_offers": 0,
+  "per_model": {},
+  "trust_gates": 0,
+  "trust_hostile": 0,
+  "per_caller": {},
+  "tracked_cost": 0.0,
+  "billable_event_count": 1,
+  "consent_looks_degenerate": false,
+  "calibration": {
+    "google/gemma-4-31b-it:free": {
+      "confident": 0,
+      "defer": 0,
+      "missing": 0,
+      "confident_verified": 0,
+      "confident_passed": 0,
+      "confident_failed": 0,
+      "confidence_precision": null,
+      "success_pass": 0,
+      "success_fail": 0,
+      "success_rate": null,
+      "gate_wasted_runs": 1,
+      "structured_pass": 0,
+      "structured_fail": 0,
+      "structured_success_rate": null,
+      "structured_samples": 0,
+      "json_samples": 0,
+      "samples": 1,
+      "unusable_outputs": 0,
+      "consent_unusable": 0,
+      "minority_dissent": 0,
+      "trust_denials": 0,
+      "trust_hostile": 0
+    }
+  },
+  "confidence_precision": null,
+  "underconfident_or_overconfident": [],
+  "bench": {
+    "tasks": 1,
+    "statuses": {
+      "verify_failed": 1
+    },
+    "pass_rate": 0.0,
+    "total_cost": 0.0,
+    "mean_cost": 0.0,
+    "total_rounds": 1,
+    "total_rotations": 1,
+    "results": [
+      {
+        "name": "b1",
+        "status": "verify_failed",
+        "task_id": "bench/b1",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "google/gemma-4-31b-it:free",
+            "status": "api_error",
+            "cost": 0.0,
+            "verify_output": "",
+            "error": "HTTP 401: nope"
+          }
+        ],
+        "cost": 0.0,
+        "rotations": 1,
+        "backend": "harness",
+        "verify_only": false,
+        "backup": null,
+        "verify_cmd": "python -c ''",
+        "verify": {
+          "command": "python -c ''",
+          "passed": false,
+          "output_tail": ""
+        },
+        "gate_ran": true,
+        "continuation": {
+          "schema_version": 1,
+          "file_path": "C:\\Users\\SCM\\AppData\\Local\\Temp\\tmpdkaj1yer\\b1\\a.py",
+          "task_id": "bench/b1",
+          "backend": "harness",
+          "verify_only": false,
+          "max_lines": 500,
+          "edit_snippet": null,
+          "verify_cmd": "python -c ''",
+          "verify_gate_id": "3ea71c52f5c86d5a",
+          "verification_required": true,
+          "target_hash": "f1776ce4397fa7cbeaee31c3ff73d5b829eb49e5d15049f9266f099743f377e2",
+          "remaining_scope": "Fix the verification failures for: x",
+          "reason": "verification did not pass on the free tier; continue and fix",
+          "history": []
+        }
+      }
+    ]
+  }
+}
+{
+  "cost_by_model": {},
+  "meta": {
+    "use_free": true,
+    "panel": [
+      "google/gemma-4-31b-it:free",
+      "inclusionai/ling-3.0-flash-fin:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3-super-120b-a12b:free",
+      "cohere/north-mini-code:free",
+      "openrouter/free"
+    ],
+    "judge": "google/gemma-4-31b-it:free",
+    "apply_model": "google/gemma-4-31b-it:free",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": null,
+    "key_label_present": false
+  }
+}
+{
+  "cost_by_model": {},
+  "meta": {
+    "use_free": true,
+    "panel": [
+      "google/gemma-4-31b-it:free",
+      "inclusionai/ling-3.0-flash-fin:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3-super-120b-a12b:free",
+      "cohere/north-mini-code:free",
+      "openrouter/free"
+    ],
+    "judge": "google/gemma-4-31b-it:free",
+    "apply_model": "google/gemma-4-31b-it:free",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.005,
+    "key_label_present": false
+  }
+}

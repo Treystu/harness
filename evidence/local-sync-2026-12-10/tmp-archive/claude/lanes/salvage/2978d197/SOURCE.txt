@@ -1,0 +1,3 @@
+worktree=2978d197-d755-4271-8da6-2efdd25d2ab0
+branch=feat/hv4-stage-composition
+base_head=459bd87f2ec14b46c2b0574f4f31a2f89820cc2f

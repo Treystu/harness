@@ -1,0 +1,8 @@
+[ui] "GET /api/driver/watch/status HTTP/1.1" 401 -
+[ui] "GET /api/driver/watch/status HTTP/1.1" 200 -
+[ui] "POST /api/driver/watch/control HTTP/1.1" 200 -
+[ui] "POST /api/driver/watch/control HTTP/1.1" 400 -
+----------------------------------------------------------------------
+Ran 102 tests in 20.613s
+
+OK

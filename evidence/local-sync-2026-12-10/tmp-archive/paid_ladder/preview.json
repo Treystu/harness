@@ -1,0 +1,22 @@
+{
+  "status": "preview",
+  "task_id": "paid_ladder_preview",
+  "rounds": [
+    {
+      "round": 1,
+      "model": "deepseek/deepseek-chat",
+      "status": "preview",
+      "cost": 0.0001848627,
+      "verify_output": "",
+      "changed": true,
+      "verify_passed": null
+    }
+  ],
+  "cost": 0.0001848627,
+  "rotations": 0,
+  "backend": "harness",
+  "verify_only": true,
+  "changed": true,
+  "proposed_content": "\"\"\"Target file for live paid apply-ladder dogfood (harness-owned, not SCMessenger).\"\"\"\n\n\ndef add(a, b):\n    return a + b  # Fixed: changed - to +\n\n",
+  "backup": null
+}

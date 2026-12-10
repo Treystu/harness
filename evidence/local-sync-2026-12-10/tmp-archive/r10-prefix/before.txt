@@ -1,0 +1,5 @@
+pre-fix baseline 2026-11-30
+1. appended a drift marker to ~/.harness/driver-watch/run-watch.py (sha256 head 8e1a25d009f8c92a; copy kept in drifted-shim.py)
+2. ran the scheduled task; watch log: [2026-11-30T05:23:09Z] tick ok sha=d2912414 state=active
+3. status.json: consecutive_failures 0, no shim_* keys; no tick-shim-* records
+=> the drifted shim ran and the driver looked healthy: the R8 shape, in the file the scheduler actually runs.

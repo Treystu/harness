@@ -1,0 +1,29 @@
+{
+  "id": "541cf86f0777",
+  "kind": "chat",
+  "task_id": "ui/541cf86f0777",
+  "status": "ok",
+  "error": null,
+  "created_at": 1791959105.5359614,
+  "finished_at": 1791959107.3770242,
+  "cancelled": false,
+  "result": {
+    "status": "ok",
+    "intent": "simple-action",
+    "workflow_tier": "simple-action",
+    "prompt": "check https://example.com and see if it is up",
+    "response": "Yes: 'example.com' is up (HTTPS 200).",
+    "model": null,
+    "cost": 0.0,
+    "target": "https://example.com",
+    "probe": {
+      "latency_s": 0.39,
+      "host": "example.com",
+      "url": "https://example.com",
+      "ok": true,
+      "http_status": 200,
+      "verdict": "up",
+      "reason": "'example.com' is up (HTTPS 200)"
+    }
+  }
+}

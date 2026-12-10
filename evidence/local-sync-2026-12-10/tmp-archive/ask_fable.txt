@@ -1,0 +1,5 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.666446 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered consensus: anthropic/claude-fable-5.1
+[blocked] consensus (anthropic/claude-fable-5.1): model 'anthropic/claude-fable-5.1' matches BYOK denylist prefix 'anthropic/'. Refusing.
+total session spend is per-governor; see per-model lines above

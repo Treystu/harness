@@ -1,0 +1,5 @@
+model: x-ai/grok-4.6
+
+VERDICT: stage-start slots required
+- Interleaving: remaining R with worst < R < W×worst; W workers all preflight (check-only vs actual remaining) before any record_actual; all dispatch; billed sum can exceed ceiling.
+- Proof: `test_unreserved_inflight_overspend` asserts concurrent batch never lets Σactual > ceiling when R < W×per-call worst.

@@ -1,0 +1,17 @@
+{
+  "lucas": {
+    "status": "pass",
+    "artifact_sha256": "cea5c8144191afc1f3f14fd6750037ae3d4cfa278c6d14e114fb8eb94ef2a745"
+  },
+  "product_jev": {
+    "verdict": "investigate",
+    "disposition": "proceed",
+    "supported": 0.05,
+    "margin": 0.2,
+    "model": "jev-1.14.0"
+  },
+  "_meta": {
+    "artifact": "evidence/lane-sessions/lane1-2026-11-22/filings/844-tier-burn-rate-failure.md",
+    "site": "844c"
+  }
+}

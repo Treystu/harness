@@ -1,0 +1,31 @@
+{
+  "verdict": {
+    "verdict": "escalate",
+    "reasons": [
+      "Jev disposition is escalate"
+    ],
+    "is_destructive": 0.11,
+    "disposition": "escalate",
+    "disposition_confidence": 0.33,
+    "disposition_lead": 0.22000000000000003,
+    "advances_goal": 0.88,
+    "threshold": 0.95,
+    "margin": 0.2,
+    "pack_version": "decision-gate-v3"
+  },
+  "model": "jev-1.14.0",
+  "is_fallback": false,
+  "structural": {
+    "verdict": "fail",
+    "confidence": 0.33,
+    "supported": 0.11,
+    "cost": 9.3366e-05,
+    "input_tokens": 2223,
+    "output_tokens": 87,
+    "is_fallback": false,
+    "fallback_reason": null,
+    "model": "jev-1.14.0",
+    "site": "decision",
+    "discarded": false
+  }
+}

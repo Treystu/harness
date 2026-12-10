@@ -1,0 +1,3 @@
+**STATUS 41  -  gate receipt, recorded before the filing was posted.** Lucas Gate v2 typed track **pass** on artifact sha256 `406b08a131cbc5d5b4b73a4a9d08dc954cd71dc5231bbad4a4a79ad8235e1248`; product Jev `jev-1.14.0` **proceed** (`investigate`, supported 0.09, margin 0.2). Receipt: `tmp/status-41-gate.json`, produced by `evidence/lane-sessions/lane1-2026-11-22/gate_comment.py evidence/lane-sessions/lane1-2026-11-22/filings/295-status-41.md 295 tmp/status-41-gate.json`.
+
+Deployed SHA for this filing: `9528f53d0c6e4069fa383fb422c3a63a0ff25e7c` (PR #905, CircleCI 17/17 at `8441bf9f`). STATUS 41 body: https://github.com/Treystu/harness/issues/295#issuecomment-7270339701

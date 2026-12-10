@@ -1,0 +1,66 @@
+{
+  "panel_results": [
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - Proposal 2 aligns with all five doctrine principles by formalizing completion as a multi-axis bar that fails closed (Jev can only lower, never raise, code-authority scores), introduces a non-sole grader consistent with \"builder is not sole grader,\" keeps the evaluative framework lightweight and brand-neutral, and reserves \"complete\" status for bar pass plus green CI, ensuring fail-closed semantics throughout.",
+      "finish_reason": "stop",
+      "cost": 6.347187e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4-flash",
+      "content": "VOTE: APPROVE - It enforces fail-closed, non-fake completion by requiring both code-owned hard gates and the Jev evidence bar, with green CI on merge, so the builder is never the sole grader.",
+      "finish_reason": "stop",
+      "cost": 0.00042293394,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "reason": "reasoning-only output (no visible content)",
+      "status": "invalid_output",
+      "cost": 0.0020309058,
+      "retries": 0
+    }
+  ],
+  "required_panelists": 3,
+  "panel_tried": 3,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE Proposal 2\", \"agreement\": \"high\", \"confidence\": 0.92, \"disagreements\": [], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE Proposal 2",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.92,
+    "disagreements": [],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.036117702084,
+  "actual_cost": 0.0027610496099999995,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.0020309058,
+    "deepseek/deepseek-v4-flash": 0.00042293394,
+    "z-ai/glm-5.3-flash": 0.000243738,
+    "inclusionai/ling-3.0-flash": 6.347187e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

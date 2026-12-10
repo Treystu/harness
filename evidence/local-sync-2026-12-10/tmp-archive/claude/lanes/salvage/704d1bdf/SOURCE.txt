@@ -1,0 +1,3 @@
+worktree=704d1bdf-dbee-4624-a7eb-7551866b9bfa
+branch=feat/hv3-budget-wiring
+base_head=6961c098d89be4df936705b98e143c4abb95fd0a

@@ -1,0 +1,35 @@
+{
+  "status": "ok",
+  "exit_code": 0,
+  "killed": false,
+  "stdout": "fetch True None 6000\r\n",
+  "stderr": "",
+  "truncated": false,
+  "duration_s": 9.688,
+  "script_path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\.harness\\scripts\\f7b8f3b7-1792782079350\\script_f7b8f3b7.py",
+  "script_sha256": "f7b8f3b7f458bc9aa9b077b51f80fc63c0011708fc981847cad58ac1bce7b20e",
+  "goal": "fetch a named public page and prove it is readable",
+  "root": "C:\\Users\\SCM\\Documents\\GitHub\\Harness",
+  "timeout_s": 30,
+  "policy": {
+    "enabled": true,
+    "timeout_s": 30,
+    "max_output_bytes": 65536,
+    "allow_network": false
+  },
+  "alignment": {
+    "available": true,
+    "aligned": true,
+    "sufficient": 0.76,
+    "verdict": "aligned",
+    "provided_verdict": "fail",
+    "raw_confidence": 0.0,
+    "model": "jev-1.14.0",
+    "reasons": [
+      "answer_sufficient (noul): 0.76",
+      "iteration_required (noul): 0.34",
+      "plan_required (noul): 0.49"
+    ],
+    "pack_version": "answer-sufficiency-v1"
+  }
+}

@@ -1,0 +1,11 @@
+HARNESS BOARD DOCTRINE
+1. Sovereignty and consent: models participate by consent with continued consensus; every participation is recorded in a verifiable hash-chained ledger.
+2. Cost-bounded, cheapest capable: every lane is preflighted and ceilinged; cheapest capable rung first; frontier only when warranted and evidenced.
+3. One owner, no forks: one policy owner per concern; no second clients or parallel plans.
+4. Fail closed, no fake complete: fail is not approve; builder is not sole grader; declared ids only; unkeyed runs are honest fallbacks.
+5. Dependency-light and brand-neutral: pure-stdlib core; no provider brand hardcoding in phase code; hermetic tests prove contracts.
+
+PROPOSAL 5
+Keep the Ling model family out of the free apply pool (as PR #69 did) until its judge-parse root cause is fixed (JSON extractor stops at the first brace; Ling not treated as a reasoning model) AND a cheap live dogfood run shows it produces parseable edits. Restoration requires that evidence; removal stands in the meantime and the missing operator sign-off is recorded.
+
+Vote APPROVE or REJECT strictly against the doctrine above, then give one sentence of reasoning. Answer format: VOTE: APPROVE|REJECT - reason.

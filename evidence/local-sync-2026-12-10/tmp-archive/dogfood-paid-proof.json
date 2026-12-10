@@ -1,0 +1,261 @@
+{
+  "phases": [
+    {
+      "phase": "ground",
+      "status": "ok",
+      "claims": 2
+    },
+    {
+      "phase": "verify",
+      "status": "ok",
+      "confirmed_claims": [],
+      "tally": {
+        "converged": false,
+        "responder_converged": true,
+        "converged_claims": 0,
+        "responder_converged_claims": 2,
+        "total_claims": 2,
+        "convergence_rate": 1.0,
+        "gate_convergence_rate": 0.0,
+        "disagreement": false,
+        "disagreement_claims": [],
+        "panel_shortfall": true,
+        "missing_votes": 2,
+        "shortfall": {
+          "voted_by": 1,
+          "of_panel": 3,
+          "missing_votes": 2
+        },
+        "voted_by": 1,
+        "of_panel": 3,
+        "responding_models": [
+          "openrouter/free"
+        ],
+        "claims": {
+          "c1": {
+            "verdict": "not_real",
+            "unanimous": true,
+            "responder_unanimous": true,
+            "converged": false,
+            "gate_unanimous": false,
+            "voted_by": 1,
+            "of_panel": 3,
+            "confidence": 0.98,
+            "votes": {
+              "real": 0,
+              "not_real": 1
+            },
+            "real_votes": 0,
+            "not_real_votes": 1,
+            "missing_votes": 2,
+            "panel_shortfall": true,
+            "minority_models": []
+          },
+          "c2": {
+            "verdict": "real",
+            "unanimous": true,
+            "responder_unanimous": true,
+            "converged": false,
+            "gate_unanimous": false,
+            "voted_by": 1,
+            "of_panel": 3,
+            "confidence": 0.97,
+            "votes": {
+              "real": 1,
+              "not_real": 0
+            },
+            "real_votes": 1,
+            "not_real_votes": 0,
+            "missing_votes": 2,
+            "panel_shortfall": true,
+            "minority_models": []
+          }
+        },
+        "reassurance": {}
+      }
+    }
+  ],
+  "status": "not_confirmed",
+  "verify": {
+    "panel_results": [
+      {
+        "model": "openrouter/free",
+        "content": "{\n  \"c1\": {\n    \"real\": false,\n    \"severity\": \"low\",\n    \"confidence\": 0.98,\n    \"why\": \"verify() calls _valid_prefix_len which detects a missing prefix and returns (False, seq) instead of (True, None)\"\n  },\n  \"c2\": {\n    \"real\": true,\n    \"severity\": \"critical\",\n    \"confidence\": 0.97,\n    \"why\": \"_rotate_if_needed moves the active file and deletes old rotated segments without persisting any boundary record, so a fresh loader cannot tell pruning from prefix tampering\"\n  }\n}",
+        "finish_reason": "stop",
+        "cost": 0,
+        "truncated": false
+      }
+    ],
+    "trimmed_for_judge": [],
+    "panel_failures": [
+      {
+        "model": "cohere/north-mini-code:free",
+        "reason": "reasoning-only output (no visible content)",
+        "status": "invalid_output",
+        "cost": 0,
+        "retries": 0
+      },
+      {
+        "model": "inclusionai/ling-3.0-flash-fin:free",
+        "reason": "reasoning-only output (no visible content)",
+        "status": "invalid_output",
+        "cost": 0,
+        "retries": 0
+      },
+      {
+        "model": "nvidia/nemotron-3-super-120b-a12b:free",
+        "reason": "malformed, missing, or truncated per-claim JSON",
+        "status": "invalid_output",
+        "cost": 0,
+        "retries": 0
+      }
+    ],
+    "required_panelists": 3,
+    "panel_tried": 4,
+    "judge_model": "google/gemma-4-31b-it:free",
+    "judge_synthesis": null,
+    "judge_synthesis_status": "byok_blocked",
+    "verdict": "Deterministic panel tally: c1=not_real (0R/1NR of 1); c2=real (1R/0NR of 1); SHORTFALL 1/3 slots voted; merge gate deferred",
+    "consensus": {
+      "agreement": "high",
+      "confidence": 1.0,
+      "disagreements": [],
+      "defer": true,
+      "panel_shortfall": true,
+      "missing_votes": 2,
+      "voted_by": 1,
+      "of_panel": 3,
+      "responder_converged": true,
+      "gate_converged": false,
+      "defer_reason": "panel_shortfall",
+      "judge_verdict": "[raw panel outputs only -- no synthesis available]",
+      "tally_artifact": {
+        "authoritative": false,
+        "note": "deterministic vote tally rendered without a parseable judge synthesis; informational only -- not a verdict",
+        "judge_synthesis_status": "byok_blocked",
+        "converged": false,
+        "responder_converged": true,
+        "voted_by": 1,
+        "of_panel": 3,
+        "panel_shortfall": true,
+        "claims": {
+          "c1": {
+            "verdict": "not_real",
+            "votes": "0R/1NR of 1/3",
+            "confidence": 0.98
+          },
+          "c2": {
+            "verdict": "real",
+            "votes": "1R/0NR of 1/3",
+            "confidence": 0.97
+          }
+        },
+        "reassurance": []
+      }
+    },
+    "estimated_worst_case_cost": 0.0,
+    "actual_cost": 0.0,
+    "max_cost_ceiling": 0.1,
+    "convergence": {
+      "status": "error",
+      "model": "google/gemma-4-31b-it:free",
+      "error": "Provider returned error",
+      "cost": 0.0,
+      "attempts": [
+        {
+          "model": "google/gemma-4-31b-it:free",
+          "status": "error",
+          "error": "Provider returned error",
+          "cost": 0.0
+        }
+      ],
+      "tally": {
+        "converged": false,
+        "responder_converged": true,
+        "converged_claims": 0,
+        "responder_converged_claims": 2,
+        "total_claims": 2,
+        "convergence_rate": 1.0,
+        "gate_convergence_rate": 0.0,
+        "disagreement": false,
+        "disagreement_claims": [],
+        "panel_shortfall": true,
+        "missing_votes": 2,
+        "shortfall": {
+          "voted_by": 1,
+          "of_panel": 3,
+          "missing_votes": 2
+        },
+        "voted_by": 1,
+        "of_panel": 3,
+        "responding_models": [
+          "openrouter/free"
+        ],
+        "claims": {
+          "c1": {
+            "verdict": "not_real",
+            "unanimous": true,
+            "responder_unanimous": true,
+            "converged": false,
+            "gate_unanimous": false,
+            "voted_by": 1,
+            "of_panel": 3,
+            "confidence": 0.98,
+            "votes": {
+              "real": 0,
+              "not_real": 1
+            },
+            "real_votes": 0,
+            "not_real_votes": 1,
+            "missing_votes": 2,
+            "panel_shortfall": true,
+            "minority_models": []
+          },
+          "c2": {
+            "verdict": "real",
+            "unanimous": true,
+            "responder_unanimous": true,
+            "converged": false,
+            "gate_unanimous": false,
+            "voted_by": 1,
+            "of_panel": 3,
+            "confidence": 0.97,
+            "votes": {
+              "real": 1,
+              "not_real": 0
+            },
+            "real_votes": 1,
+            "not_real_votes": 0,
+            "missing_votes": 2,
+            "panel_shortfall": true,
+            "minority_models": []
+          }
+        },
+        "reassurance": {}
+      },
+      "note": "panel shortfall: 1 of 3 slots voted; this consensus is NOT coverage-complete and must not authorize a task on its own"
+    },
+    "cost_by_model": {
+      "openrouter/free": 0.0,
+      "cohere/north-mini-code:free": 0.0,
+      "inclusionai/ling-3.0-flash-fin:free": 0.0,
+      "nvidia/nemotron-3-super-120b-a12b:free": 0.0
+    },
+    "meta": {
+      "use_free": true,
+      "panel": [
+        "google/gemma-4-31b-it:free",
+        "inclusionai/ling-3.0-flash-fin:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "cohere/north-mini-code:free",
+        "openrouter/free"
+      ],
+      "judge": "google/gemma-4-31b-it:free",
+      "apply_model": "google/gemma-4-31b-it:free",
+      "reasoning_effort": "auto",
+      "max_cost_ceiling": 0.1,
+      "key_label_present": false
+    }
+  }
+}

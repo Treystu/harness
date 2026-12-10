@@ -1,0 +1,39 @@
+=== 01_is_poison_circuit_listener ===
+{"name": "01_is_poison_circuit_listener", "returncode": 0, "elapsed": 80.0, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=not_real (2/3); C2=not_real (2/3); panel shortfall 2/3; merge gate deferred", "agreement": "high", "defer": true, "escalation": false, "claims": {"C1": ["not_real", true], "C2": ["not_real", true]}}
+=== 02_is_self_endpoint ===
+{"name": "02_is_self_endpoint", "returncode": 0, "elapsed": 124.0, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=not_real (3/3); C3=not_real (3/3)", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 03_is_valid_reservation_base ===
+{"name": "03_is_valid_reservation_base", "returncode": 0, "elapsed": 54.6, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3)", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 04_is_canonical_reservation_addr ===
+{"name": "04_is_canonical_reservation_addr", "returncode": 0, "elapsed": 84.0, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (2/3); panel shortfall 2/3; merge gate deferred", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 05_set_configured_external_address ===
+{"name": "05_set_configured_external_address", "returncode": 0, "elapsed": 60.2, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3)", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 06_reset_delivery_attempts_for_destination ===
+{"name": "06_reset_delivery_attempts_for_destination", "returncode": 0, "elapsed": 70.2, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=not_real (3/3)", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 07_sort_by_reliability ===
+{"name": "07_sort_by_reliability", "returncode": 0, "elapsed": 54.9, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=not_real (3/3)", "agreement": "low", "defer": true, "escalation": null, "claims": {}}
+=== 08_active_peer_selection_contract ===
+{"name": "08_active_peer_selection_contract", "returncode": 0, "elapsed": 77.4, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=not_real (3/3); C2=not_real (3/3)", "agreement": "high", "defer": false, "escalation": null, "claims": {}}
+=== 09_attemptEscalation ===
+{"name": "09_attemptEscalation", "returncode": 0, "elapsed": 121.2, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3); C3=real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true], "C3": ["real", true]}}
+=== 10_sendViaTransport ===
+{"name": "10_sendViaTransport", "returncode": 0, "elapsed": 130.4, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3); C3=not_real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true], "C3": ["not_real", true]}}
+=== 11_initializeWifiAware ===
+{"name": "11_initializeWifiAware", "returncode": 0, "elapsed": 107.5, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true]}}
+=== 12_initializeWifiDirect ===
+{"name": "12_initializeWifiDirect", "returncode": 0, "elapsed": 108.5, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true]}}
+=== 13_mergeBootstrapCandidates ===
+{"name": "13_mergeBootstrapCandidates", "returncode": 0, "elapsed": 128.9, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true]}}
+=== 14_recordConnectionFailure ===
+{"name": "14_recordConnectionFailure", "returncode": 0, "elapsed": 247.7, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3); C3=not_real (3/3)", "agreement": "low", "defer": true, "escalation": false, "claims": {"C1": ["real", true], "C2": ["real", true], "C3": ["not_real", false]}}
+=== 15_startAdvertisingInternal ===
+{"name": "15_startAdvertisingInternal", "returncode": 0, "elapsed": 209.3, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=not_real (3/3); C2=real (3/3)", "agreement": "low", "defer": true, "escalation": true, "claims": {"C1": ["not_real", true], "C2": ["real", false]}}
+=== 16_stopAdvertisingInternal ===
+{"name": "16_stopAdvertisingInternal", "returncode": 0, "elapsed": 128.1, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=not_real (3/3); C2=not_real (3/3)", "agreement": "low", "defer": true, "escalation": true, "claims": {"C1": ["not_real", true], "C2": ["not_real", false]}}
+=== 17_shareDiagnosticsBundle ===
+{"name": "17_shareDiagnosticsBundle", "returncode": 0, "elapsed": 288.6, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (2/3); C2=real (2/3); panel shortfall 2/3; merge gate deferred", "agreement": "low", "defer": true, "escalation": true, "claims": {"C1": ["not_real", true], "C2": ["not_real", true]}}
+=== 18_resolveShareTarget ===
+{"name": "18_resolveShareTarget", "returncode": 0, "elapsed": 68.8, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=not_real (3/3); C2=not_real (3/3)", "agreement": "high", "defer": false, "escalation": false, "claims": {"C1": ["not_real", true], "C2": ["not_real", true]}}
+=== 19_refreshInfoCounts ===
+{"name": "19_refreshInfoCounts", "returncode": 0, "elapsed": 166.3, "out_exists": true, "actual_cost": 0.0, "verdict": "Deterministic panel tally: C1=real (3/3); C2=real (3/3); C3=real (3/3)", "agreement": "high", "defer": false, "escalation": null, "claims": {}}
+WROTE C:\Users\SCM\Documents\GitHub\Harness\audits\scmessenger\round5\summary.json (19 runs)

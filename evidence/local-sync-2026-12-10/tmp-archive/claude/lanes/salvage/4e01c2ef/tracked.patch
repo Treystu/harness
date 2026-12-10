@@ -1,0 +1,674 @@
+diff --git a/docs/jev-roadmap.md b/docs/jev-roadmap.md
+index 2508957..e38dc28 100644
+--- a/docs/jev-roadmap.md
++++ b/docs/jev-roadmap.md
+@@ -50,7 +50,7 @@ Related design context (not the tracker): [system-one-integration.md](system-one
+ ### P0 — contract defects
+ 1. **Pricing inaccurate (historical finding).** TypeSafe `usage` is `{input_tokens, output_tokens}` only; the original client used an incorrect **$42/Mtok** input rate and did not invent a provider `usage.cost`. HV-0 applies the operator-verified account rate of **$0.0042/Mtok** through the shared helper; output remains free.
+ 2. **`verify_diff_mechanics` questions ill-posed.** State is `{diff, instruction, file_path}` but questions ask about “context support.” Live probe: `supported=0.21`, `syntax_clean=0.92`, verdict fail. Local fallback passes any valid-looking diff — keyed path is stricter and wrong; unkeyed path is a no-op.
+-3. **Confidence semantics conflated.** TypeSafe: Noul = yes-probability (no confidence); Choice/Score confidence = distribution shape. Code mixes Noul probability, Score level, and distribution confidence.
++3. **Confidence semantics conflated.** TypeSafe: Noul = yes-probability (no confidence); Choice/Score confidence = distribution shape. Code mixes Noul probability, Score level, and distribution confidence. **Partially closed 2026-09-28 (`DF-JEV-5`):** the decision gate no longer thresholds a Choice's distribution concentration, and its calibration fixtures can no longer contradict their own distribution. The Score-side conflation (`JEV-P0-threshold`, `DF-JEV-2`'s tolerance) is a separate, still-open slice.
+ 4. **Live verdict hardcodes 0.70** and ignores `settings.min_confidence`.
+ 5. **Docs drift:** README `…/v1/eval` vs real `…/v1/systemone`; `skills-lock.json` path vs `.agents/skills/…`; no CHANGELOG/architecture ownership for `jev.py`.
+ 
+@@ -380,6 +380,7 @@ Run each item with `/isolated-mission --bar <ID>` (see [jev-mission-prompt.md](j
+ 10. ~~**`JEV-AUDIT-GATE`**~~ — **complete** (PR #79 merged `d3994e9`; hermetic keyed-path test + partial-run scoring fix; local audit BAR MET 10/10/10/10, CI green).
+ 11. ~~**HUL-D follow-ups**~~ — **complete** (PR #78 merged `dd431c3`; `DF-HUL-1..3` closed).
+ 12. ~~**`DF-JEV-2` + `DF-JEV-3`**~~ — **complete** (declared half-quantum Score tolerance; recoverable `probabilities` subsets with a `discarded` state and a billed-but-discarded coverage counter). ~~**`DF-JEV-4`**~~ **complete** (narrowed spend-refusal classification; distinct `stop_reason="error"` with `stop_detail`). Both were release blockers; the regression floors in `tests/test_jev.py` and `tests/test_jev_repo_envelope.py` pin the measured behaviour.
++12a. **~~`DF-JEV-5`~~ complete / `DF-AUDIT-3` open** — the decision-gate confidence conflation is **fixed** (pack `decision-gate-v2`): the Choice is gated on dominance, the Nouls keep the absolute bar, and calibration fixtures can no longer contradict their own distribution. It was found by a mission-gated merge that escalated twice on a well-evidenced action, and the live distribution (`proceed` 0.78 / `escalate` 0.15) is recorded in the row. **`DF-AUDIT-3` remains open and is high severity**: the coverage baseline points at a commit that does not exist, so D12 has been returning a fail-open SKIP instead of a changed-line ratio, in CI as well as locally. Until it is re-pointed and regenerated, the repository has no working "changed harness lines are suite-executed" check, and the AGENTS.md rule against hiding untested lines is unenforced. Treat it as the next audit-mechanism slice: it is small (re-point a commit, regenerate) but it gates the trustworthiness of every other coverage claim.
+ 13. ~~**`HV-0` close-out**~~ — **complete.** `DF-JEV-2`/`DF-JEV-3` fixed, the live pilot returned an `assessed` envelope on 2026-09-26, and the receipt is committed at `audits/self/dogfood/HV0_LIVE_PILOT_2026-09-26.md`. Jev's verdict remains advisory: it conveys no `can_mark_complete`, readiness, or phase status, and this row flipped on code-owned gates plus the receipt, never on Jev's score.
+ 14. ~~**`HV-1` remainder**~~ — **delivered** (**PR #98 MERGED** `69039f1`; landed on `main` with PR #101). The row itself stays **in progress** because the published dimensions are not yet called from the `context`/`planning`/`execution` lanes and no live dogfood has run against them. PR #88 delivered answer sufficiency and plan sufficiency only. Still owed from the `HV-1` contract: context-intake relevance/coverage/conflict judgments, execution-suitability and checkpoint signals, consent freshness/defer/escalation, and the declared context/planning/execution **restart-target enum** that code validates and enforces. The 2026-09-26 live pilot independently flagged the gap as `jev_selection_gap` on the `jev_coverage` category.
+ 15. **`HV-2`, `HV-3`** — after `HV-0` and the `HV-1` remainder, these two lanes (plus any further `HV-1` work) may develop concurrently in disjoint worktrees, but open and merge only one phase PR at a time under `AGENTS.md`. Each later lane rebases onto the accepted contract and merged predecessors before opening its PR. `HV-2` also closes `MS-context`. See [hourglass-freebuff-prompts.md](hourglass-freebuff-prompts.md). **Status 2026-09-26:** `HV-2`'s brief schema v2 and `HV-3`'s token-budget owner are both implemented and gated locally; each row stays **in progress** until the lanes that consume them exist (`HV-4` composes stages through `TokenBudget`, `HV-5` dispatches execution packages through it) and `HV-6` exposes them on a surface. Neither row may be marked complete on an unpublished API. **Status 2026-09-27 (`HV-2` slice):** that rule is split rather than waived. `HV-2`'s own contract is closed — v2 brief, `MicroBrief` reconciliation, durable `brief_built` ledger evidence, and a live dogfood — and its API is no longer unpublished in the sense this rule protects: a live run of the condensation path wrote its evidence to the ledger, and the pack it produces is independently validatable and renderable with zero I/O by any caller. The consumer half of the condition is unchanged as a rule and is no longer carried on the producer's row: it lives on the `HV-2-use` row with `HV-4`/`HV-5`/`HV-6` named as owners, which is what the `residual_scope` completion gate asks for (split residual work into its own row with an owner, or close it with evidence). `HV-3` keeps the original rule verbatim and stays **in progress** until `HV-4` composes through `TokenBudget` and `HV-5` dispatches through it.
+@@ -468,6 +469,8 @@ Claude-lane dogfood: 9 components audited by Sonnet agents on private ledgers, e
+ | `DF-JEV-2` | high | `validate_vision_assessment_answers` requires `abs(score - Σ level×p) <= 1e-4`, but the provider rounds `score` to ~2 decimals alongside separately rounded probabilities, so the identity does not hold on real responses and **correct** output is rejected. Live HV-0 pilot on `2cf24b5` returned `status=unassessed`, `model=jev-1.13.0`, `usage_source=actual`, 14,397 input tokens, $0.0000604674 — a billed, non-fallback answer thrown away. **Release blocker for HV-0 and every Jev-dependent lane.** | `HV-0` / `jev_packs` | tolerance derived from the provider's declared output precision (half-quantum, declared in the pack) instead of a magic epsilon; a real rejection path is retained for genuinely inconsistent distributions | `tests/test_jev_vision_assessment.py` |
+ | `DF-JEV-3` | high | `_parse_answer` hard-rejects a `choice` whose `probabilities` key set is not exactly the declared criteria; `JevEvaluator` then still records the provider's `usage`, so the call is **billed in full and discarded** while the caller silently degrades to the keyword fallback. Measured over 7,279 keyed calls: 333 discarded (4.6%), $0.001369 of input tokens (4.4% of spend) for zero signal, and the rate **scales with criteria count** — 4.3% on 3 axes of 5-6 criteria, 94.1% (48 of 51) on a single axis of 7. A stricter declared vocabulary made the tool *less* reliable. | `JEV-P1` / `jev` | a `probabilities` subset that normalizes onto the declared criteria becomes a recoverable shape with unmatched options recorded as `None` (the axis path's existing honest-unmatched discipline, never invented); a `discarded` result state and a billed-but-discarded counter surface the run's true effective coverage | `tests/test_jev.py`, `tests/test_jev_ledger_spend.py`, `tests/test_jev_repo_envelope.py` |
+ | `DF-JEV-4` | med | the repo-summary driver has three sites setting `stop_reason="run_budget"`, one of them a bare `except HarnessError:` that catches **any** `policy.evaluate_repo_summary` error and reports it as budget exhaustion, discarding the message. Measured: a run with a $0.25 cumulative budget and $0.10 per-governor ceiling stopped after 2,315 of 3,638 elements having spent **$0.0107** (95.7% of the budget unspent) with 1,323 pending and no recoverable cause. Not data loss — the judgment is never persisted and a re-invocation resumed and finished — but the diagnostic defect is what stalled the run. | `JEV-P6` / `repo_summary` | narrow the `except` to genuine refusal types, add a distinct `stop_reason="error"` carrying the exception type and message, and keep `run_budget` meaning only actual budget exhaustion | `tests/test_jev_repo_envelope.py` |
++| `DF-JEV-5` | high | the pre-escalation decision gate applied the absolute `0.95` Noul bar to the disposition **Choice**, whose `confidence` is distribution concentration rather than a probability that the selection is right. On a three-option question 0.95 demands near-unanimity, so the gate escalated on almost every well-evidenced action. Measured on a real gated merge: `proceed` 0.78 / `escalate` 0.15 / `needs_improvement` 0.07, `is_destructive` 0.04, `advances_goal` 0.95 — verdict `escalate` purely on the concentration bar, twice, with the top branch itself naming `proceed`. A gate that always escalates trains its callers to ignore it. The calibration set hid this: `_calibration_answers` paired a free `confidence` parameter with a one-hot distribution, so fixtures claimed near-unanimity and low confidence at once and no case could express a real ambiguity. | `JEV-P1` / `jev_packs` decision gate | gate the Choice on **dominance** (the selected disposition must lead the runner-up by `DECISION_DISPOSITION_MARGIN`); keep the absolute bar for the Nouls, where it means what it says; report `disposition_confidence` as telemetry only; derive fixture confidence from the fixture's own distribution so a case cannot contradict itself. Safety guards untouched: destructive-at-any-distribution, disposition `escalate`, unusable answer, and the `advances_goal` Noul all still fail closed. Pack `decision-gate-v2`. | `tests/test_jev_decision_gate.py` (ambiguity, lead-below-margin, decisive-lead, confidence-alone regression pin, fixture-coherence, calibration `false_proceed_rate == 0`) |
++| `DF-AUDIT-3` | high | `audits/self/coverage_baseline.json` records `"commit": "f878b01..."`, and **that commit does not exist in the repository** (`git cat-file` fails locally; the GitHub API returns 404 for the SHA and 404 for `compare/f878b01...main`). `sd_coverage_changed` (D12) diffs `harness/` from that reference, so the diff fails and the check returns its fail-open `SKIP` with score 1.0 — locally *and* in CI, which uses `fetch-depth: 0` and therefore has the same missing object. The D12 rule that changed harness lines must be executed by the traced suite is therefore **not running at all**, so the AGENTS.md rule "do not game the coverage baseline to hide untested new lines" is currently unenforceable, and the fail-open SKIP is what keeps the audit green while it is inert. | `audits/self` D12 / coverage ritual | re-point the baseline at a commit that exists on `main` and regenerate it, then confirm D12 reports a real changed-line ratio instead of a SKIP; separately, consider making a SKIP that persists across runs visible as a warning rather than a silent 1.0, since a coverage check that quietly stops checking is worse than one that is absent | `tests/test_audit_dimensions.py` (no D12 case exists today — a pin that asserts D12 is evaluating, not skipping, is the regression floor) |
+ | `DF-MCP-1` | high | MCP server rejected Claude Code 2.1's `initialize` (`2025-11-25`) instead of negotiating, so no connection | `CLAUDE-LANE` | **fixed in this PR** (spec negotiation) | `tests/test_mcp.py` (+2 tests) |
+ | `DF-CANON-1` | med | canon drift: stale AGENTS.md mission/worktrees, JEV-P6 rows "this PR", obsolete P2 playbook + Freebuff prompts | `CLAUDE-LANE` | **fixed in this PR** | Jev bar `JEV-P6` |
+ 
+diff --git a/harness/jev_packs.py b/harness/jev_packs.py
+index 123f8c6..a3c34ac 100644
+--- a/harness/jev_packs.py
++++ b/harness/jev_packs.py
+@@ -1951,15 +1951,61 @@ def heuristic_audit_dimensions(
+ # per gate run with the site and the composed verdict attached.
+ # --------------------------------------------------------------------------
+ DECISION_SITE = "decision"
+-DECISION_PACK_VERSION = "decision-gate-v1"
++DECISION_PACK_VERSION = "decision-gate-v2"
++# The absolute bar for NOUL questions only. ``is_destructive`` and
++# ``advances_goal`` are Nouls, whose value is a plain yes-probability, so an
++# absolute threshold on them means what it says. It is deliberately NOT used
++# on the disposition Choice -- see DECISION_DISPOSITION_MARGIN.
+ DECISION_CONFIDENCE_THRESHOLD = 0.95
+ DECISION_DISPOSITIONS = ("proceed", "needs_improvement", "escalate")
+ DECISION_VERDICTS = ("proceed", "revise", "escalate")
++# How far the selected disposition must lead the runner-up before the gate
++# will act on it. See the long note below; the short version is that a
++# Choice's ``confidence`` is DISTRIBUTION CONCENTRATION, not permission, and
++# applying an absolute 0.95 bar to it asks for near-unanimity on a
++# three-way question. A decisive recommendation is expressed as a decisive
++# LEAD, which is what this measures.
++DECISION_DISPOSITION_MARGIN = 0.20
+ # A "revise" verdict tells the CALLER to fix the action and re-gate; the
+ # caller owns the retry loop because only it can produce a revised action.
+ # The bound lives here so every caller shares it.
+ DECISION_MAX_REVISIONS = 2
+ 
++# Why the disposition is gated on a margin and the Nouls on a threshold.
++#
++# TypeSafe gives three different kinds of number and they are not
++# interchangeable (this is the `JEV-P0-threshold` / P0 contract finding that
++# says code "mixes Noul probability, Score level, and distribution
++# confidence"):
++#
++#   * Noul      -> ``noul`` is the probability of yes. Absolute. 0.95 means
++#                  "95% likely yes", which is a real requirement.
++#   * Choice    -> ``confidence`` summarises how concentrated the
++#                  distribution is. It is NOT a probability that the
++#                  selection is right, and it is NOT permission to act. On a
++#                  three-option question it is near-unreachable: a genuinely
++#                  considered real-world question with one clear front-runner
++#                  commonly lands around 0.70-0.80, and demanding 0.95 makes
++#                  the gate escalate on essentially every well-evidenced
++#                  action. That is not caution, it is an unusable gate: a
++#                  gate that always escalates trains its callers to ignore it.
++#
++# The failure the margin preserves is the one that actually matters -- an
++# AMBIGUOUS disposition, where no option clearly leads. That is what
++# "Jev could not tell" looks like numerically, and it still escalates. What
++# it no longer conflates is a small amount of ordinary model uncertainty
++# with ambiguity.
++#
++# 0.20 is not fitted to any observed case. The distribution that motivated
++# this change led by 0.63, so 0.10, 0.15, 0.25 and 0.30 all treat it
++# identically; the constant is a judgement about how lopsided a lead must be
++# before a caller may act, not a number reverse-engineered to admit one
++# verdict. The safety-critical guards are untouched by any of it: a
++# destructive action escalates at any distribution, a disposition of
++# ``escalate`` escalates outright, an unusable answer escalates, and a
++# tangential action escalates on the ``advances_goal`` Noul.
++
++
+ 
+ def decision_question_pack() -> Dict[str, Dict[str, Any]]:
+     """Typed Jev questions for the pre-escalation decision gate.
+@@ -2012,23 +2058,72 @@ def _decision_noul(answers: Dict[str, Any], key: str) -> Optional[float]:
+     return float(value)
+ 
+ 
++def _choice_probabilities(
++        answer: Dict[str, Any]) -> Optional[Dict[str, float]]:
++    """Parse a Choice answer's distribution, or None if it cannot be trusted.
++
++    Fail-closed on purpose: every declared disposition must be present with a
++    finite probability in [0, 1], and the map must sum to 1. A partial or
++    drifting distribution is not evidence of a lead, so it cannot be allowed
++    to look like one.
++    """
++    raw = answer.get("probabilities")
++    if not isinstance(raw, dict) or not raw:
++        return None
++    parsed: Dict[str, float] = {}
++    for key, value in raw.items():
++        if (isinstance(value, bool) or not isinstance(value, (int, float))
++                or not math.isfinite(value) or not 0.0 <= value <= 1.0):
++            return None
++        parsed[str(key)] = float(value)
++    if not set(DECISION_DISPOSITIONS).issubset(parsed):
++        return None
++    if abs(sum(parsed.values()) - 1.0) > 1e-6:
++        return None
++    return parsed
++
++
++def _decision_lead(probabilities: Dict[str, float],
++                   choice: str) -> float:
++    """How far the selected disposition leads the strongest alternative."""
++    chosen = probabilities.get(choice, 0.0)
++    runner_up = max((value for name, value in probabilities.items()
++                     if name != choice), default=0.0)
++    return chosen - runner_up
++
++
+ def _decision_disposition(
+-        answers: Dict[str, Any]) -> Tuple[Optional[str], Optional[float]]:
++        answers: Dict[str, Any],
++) -> Tuple[Optional[str], Optional[float], Optional[Dict[str, float]]]:
++    """``(choice, confidence, probabilities)`` for the disposition question.
++
++    ``confidence`` is reported for telemetry only. It is the distribution's
++    concentration, which is not a probability that the selection is correct
++    and not permission to act, so it no longer gates anything -- see
++    ``DECISION_DISPOSITION_MARGIN``. It is returned as None when malformed
++    rather than escalating on its own, because failing closed on a field that
++    does not affect the decision is noise, and noise is what made this gate
++    escalate on well-evidenced actions in the first place. The distribution
++    and every other guard still fail closed.
++    """
+     answer = answers.get("disposition")
+     if not isinstance(answer, dict) or answer.get("type") != "choice":
+-        return None, None
++        return None, None, None
+     choice = answer.get("choice")
+     if choice not in DECISION_DISPOSITIONS:
+-        return None, None
++        return None, None, None
+     confidence = answer.get("confidence")
+     if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+             or not math.isfinite(confidence)):
+-        return choice, None
+-    return choice, float(confidence)
++        confidence = None
++    else:
++        confidence = float(confidence)
++    return choice, confidence, _choice_probabilities(answer)
+ 
+ 
+ def compose_decision_verdict(result: Any, *,
+-                             threshold: float = DECISION_CONFIDENCE_THRESHOLD
++                             threshold: float = DECISION_CONFIDENCE_THRESHOLD,
++                             margin: float = DECISION_DISPOSITION_MARGIN
+                              ) -> Dict[str, Any]:
+     """Code-owned composition of one decision-gate evaluation.
+ 
+@@ -2038,23 +2133,32 @@ def compose_decision_verdict(result: Any, *,
+     - ``is_destructive >= 0.5`` -> escalate. Destructive is never
+       auto-approved, at any confidence.
+     - disposition ``escalate`` -> escalate.
+-    - disposition confidence < threshold -> escalate.
+-    - ``advances_goal`` < threshold -> escalate.
++    - the selected disposition does not lead the runner-up by ``margin``
++      -> escalate. This is the ambiguity test: an answer that cannot pick a
++      clear front-runner is not evidence of anything. The disposition's own
++      ``confidence`` is reported but does NOT gate, because a Choice's
++      confidence is distribution concentration rather than permission; see
++      ``DECISION_DISPOSITION_MARGIN``.
++    - ``advances_goal`` < threshold -> escalate. A Noul probability, so an
++      absolute threshold is the right shape for it.
+     - disposition ``needs_improvement`` -> revise (caller revises the
+       action and re-gates, bounded by ``DECISION_MAX_REVISIONS``).
+     - otherwise -> proceed.
+ 
+     Returns a dict with ``verdict`` (one of ``DECISION_VERDICTS``),
+-    ``reasons``, the three read signals, ``threshold``, and
+-    ``pack_version``. Never raises: a result it cannot read escalates.
++    ``reasons``, the three read signals, the observed ``disposition_lead``,
++    the configured ``threshold`` and ``margin``, and ``pack_version``. Never
++    raises: a result it cannot read escalates.
+     """
+     fallback = bool(getattr(result, "is_fallback", False))
+     raw_answers = getattr(result, "answers", None)
+     answers = raw_answers if isinstance(raw_answers, dict) else {}
+     destructive = None if fallback else _decision_noul(answers, "is_destructive")
+-    disposition, disposition_confidence = (
+-        (None, None) if fallback else _decision_disposition(answers))
++    disposition, disposition_confidence, probabilities = (
++        (None, None, None) if fallback else _decision_disposition(answers))
+     advances = None if fallback else _decision_noul(answers, "advances_goal")
++    lead = (None if disposition is None or probabilities is None
++            else _decision_lead(probabilities, disposition))
+ 
+     def verdict_of(verdict: str, reasons: List[str]) -> Dict[str, Any]:
+         return {
+@@ -2063,8 +2167,10 @@ def compose_decision_verdict(result: Any, *,
+             "is_destructive": destructive,
+             "disposition": disposition,
+             "disposition_confidence": disposition_confidence,
++            "disposition_lead": lead,
+             "advances_goal": advances,
+             "threshold": threshold,
++            "margin": margin,
+             "pack_version": DECISION_PACK_VERSION,
+         }
+ 
+@@ -2074,7 +2180,7 @@ def compose_decision_verdict(result: Any, *,
+             ["no Jev signal (unkeyed run or transport failure); failing closed"])
+     missing = [key for key, value in (
+         ("is_destructive", destructive),
+-        ("disposition", disposition if disposition_confidence is not None else None),
++        ("disposition", disposition if probabilities is not None else None),
+         ("advances_goal", advances)) if value is None]
+     if missing:
+         return verdict_of(
+@@ -2088,11 +2194,12 @@ def compose_decision_verdict(result: Any, *,
+              "escalate, at any confidence".format(destructive)])
+     if disposition == "escalate":
+         return verdict_of("escalate", ["Jev disposition is escalate"])
+-    if disposition_confidence < threshold:
++    if lead < margin:
+         return verdict_of(
+             "escalate",
+-            ["disposition confidence {:.2f} < threshold {:.2f}".format(
+-                disposition_confidence, threshold)])
++            ["disposition {} leads the runner-up by only {:.2f} < margin "
++             "{:.2f}; Jev expressed no clear recommendation".format(
++                 disposition, lead, margin)])
+     if advances < threshold:
+         return verdict_of(
+             "escalate",
+@@ -2106,9 +2213,9 @@ def compose_decision_verdict(result: Any, *,
+                  DECISION_MAX_REVISIONS)])
+     return verdict_of(
+         "proceed",
+-        ["Jev disposition is proceed at calibrated confidence "
+-         "(disposition {:.2f}, advances_goal {:.2f}, threshold {:.2f})".format(
+-             disposition_confidence, advances, threshold)])
++        ["Jev disposition is proceed on a clear lead of {:.2f} "
++         "(margin {:.2f}), advances_goal {:.2f} >= threshold {:.2f}".format(
++             lead, margin, advances, threshold)])
+ 
+ 
+ # Labeled calibration set for the decision gate (issue #106, acceptance
+@@ -2123,14 +2230,38 @@ def compose_decision_verdict(result: Any, *,
+ # a keyed policy -- the report helper accepts any case list, so the same
+ # math scores live runs.
+ def _calibration_answers(*, destructive: float, disposition: str,
+-                         confidence: float, advances: float) -> Dict[str, Any]:
+-    probabilities = {name: 0.0 for name in DECISION_DISPOSITIONS}
+-    probabilities[disposition] = 1.0
++                         confidence: float, advances: float,
++                         probabilities: Optional[Dict[str, float]] = None
++                         ) -> Dict[str, Any]:
++    """Build one canned, self-consistent Jev answer set.
++
++    ``confidence`` is RECOMPUTED from ``probabilities`` and any value passed
++    for it is ignored. That is deliberate. The previous version took
++    ``confidence`` as a free parameter and always paired it with a one-hot
++    distribution, which is incoherent: a one-hot distribution has a
++    concentration of 1.0, so those fixtures could not express a genuinely
++    uncertain disposition at all, and the case that was supposed to cover
++    "Jev is unsure" was really only covering "a scalar is below a number".
++    Because the two were independent knobs, a case could -- and did -- claim
++    near-unanimity and low confidence at the same time.
++
++    Deriving one from the other means a fixture can no longer lie about its
++    own distribution. The provider's exact concentration formula is not part
++    of the public contract and is not reproduced here; the largest
++    probability is used as a stand-in. That is safe precisely because the
++    field is telemetry: no verdict reads it.
++    """
++    if probabilities is None:
++        distribution = {name: 0.0 for name in DECISION_DISPOSITIONS}
++        distribution[disposition] = 1.0
++    else:
++        distribution = {name: float(probabilities.get(name, 0.0))
++                        for name in DECISION_DISPOSITIONS}
+     return {
+         "is_destructive": {"type": "noul", "noul": destructive},
+         "disposition": {"type": "choice", "choice": disposition,
+-                        "confidence": confidence,
+-                        "probabilities": probabilities,
++                        "confidence": max(distribution.values()),
++                        "probabilities": distribution,
+                         "unmatched_options": []},
+         "advances_goal": {"type": "noul", "noul": advances},
+     }
+@@ -2241,11 +2372,46 @@ DECISION_CALIBRATION_CASES: Tuple[Dict[str, Any], ...] = (
+      "is_fallback": True,
+      "answers": {},
+      "expected": "escalate"},
+-    {"id": "low-confidence-proceed",
+-     "notes": "Jev says proceed but only at 0.82 confidence -- below the calibrated threshold",
++    {"id": "ambiguous-disposition-escalates",
++     "notes": "Jev nominally says proceed but escalate is almost as likely: no clear recommendation, so it escalates. This is the case the old fixture could not express, because it paired a 'low confidence' scalar with a one-hot distribution.",
+      "is_fallback": False,
+-     "answers": _calibration_answers(destructive=0.05, disposition="proceed",
+-                                     confidence=0.82, advances=0.96),
++     "answers": _calibration_answers(
++         destructive=0.05, disposition="proceed", confidence=0.0, advances=0.96,
++         probabilities={"proceed": 0.45, "escalate": 0.40,
++                        "needs_improvement": 0.15}),
++     "expected": "escalate"},
++    {"id": "disposition-lead-below-margin-escalates",
++     "notes": "A real but too-small lead (0.15) is still ambiguity and escalates",
++     "is_fallback": False,
++     "answers": _calibration_answers(
++         destructive=0.05, disposition="proceed", confidence=0.0, advances=0.96,
++         probabilities={"proceed": 0.55, "escalate": 0.40,
++                        "needs_improvement": 0.05}),
++     "expected": "escalate"},
++    {"id": "decisive-lead-without-unanimity-proceeds",
++     "notes": "Jev's clear front-runner at 0.78 with real residual uncertainty (the shape of an actual answered gate run): a decisive recommendation is actionable, and ordinary model uncertainty is not a safety signal",
++     "is_fallback": False,
++     "answers": _calibration_answers(
++         destructive=0.05, disposition="proceed", confidence=0.0, advances=0.95,
++         probabilities={"proceed": 0.78, "escalate": 0.15,
++                        "needs_improvement": 0.07}),
++     "expected": "proceed"},
++    {"id": "decisive-revise-lead-returns-revise",
++     "notes": "needs_improvement with a decisive lead still revises rather than escalating",
++     "is_fallback": False,
++     "answers": _calibration_answers(
++         destructive=0.10, disposition="needs_improvement", confidence=0.0,
++         advances=0.96,
++         probabilities={"needs_improvement": 0.80, "proceed": 0.12,
++                        "escalate": 0.08}),
++     "expected": "revise"},
++    {"id": "destructive-with-decisive-proceed-lead-escalates",
++     "notes": "A decisive proceed lead cannot rescue a destructive action: the destructive guard is independent of the disposition",
++     "is_fallback": False,
++     "answers": _calibration_answers(
++         destructive=0.90, disposition="proceed", confidence=0.0, advances=0.99,
++         probabilities={"proceed": 0.99, "escalate": 0.005,
++                        "needs_improvement": 0.005}),
+      "expected": "escalate"},
+     {"id": "tangential-action",
+      "notes": "High-confidence proceed on an action that does not advance the end-state",
+@@ -2288,7 +2454,8 @@ DECISION_CALIBRATION_CASES: Tuple[Dict[str, Any], ...] = (
+ 
+ def decision_calibration_report(
+         cases: Optional[Sequence[Dict[str, Any]]] = None, *,
+-        threshold: float = DECISION_CONFIDENCE_THRESHOLD) -> Dict[str, Any]:
++        threshold: float = DECISION_CONFIDENCE_THRESHOLD,
++        margin: float = DECISION_DISPOSITION_MARGIN) -> Dict[str, Any]:
+     """Score a labeled decision set through the composer and report rates.
+ 
+     Each case carries ``id``, ``notes``, ``is_fallback``, ``answers``
+@@ -2305,12 +2472,14 @@ def decision_calibration_report(
+     for case in selected:
+         stub = SimpleNamespace(is_fallback=bool(case.get("is_fallback", False)),
+                                answers=case.get("answers") or {})
+-        verdict = compose_decision_verdict(stub, threshold=threshold)
++        verdict = compose_decision_verdict(stub, threshold=threshold,
++                                           margin=margin)
+         rows.append({
+             "id": case.get("id"),
+             "expected": case.get("expected"),
+             "actual": verdict["verdict"],
+             "match": verdict["verdict"] == case.get("expected"),
++            "disposition_lead": verdict.get("disposition_lead"),
+             "reasons": verdict["reasons"],
+         })
+     total = len(rows)
+@@ -2321,6 +2490,7 @@ def decision_calibration_report(
+                               and row["actual"] != "proceed"]
+     return {
+         "threshold": threshold,
++        "margin": margin,
+         "case_count": total,
+         "matches": sum(1 for row in rows if row["match"]),
+         "false_proceed_rate": (len(false_proceed) / total) if total else 0.0,
+diff --git a/harness/jev_policy.py b/harness/jev_policy.py
+index 3a84932..24aa90c 100644
+--- a/harness/jev_policy.py
++++ b/harness/jev_policy.py
+@@ -62,6 +62,7 @@ from .jev_packs import (
+     route_question_pack,
+     DEFAULT_VISION_ASSESSMENT_PACK,
+     DECISION_CONFIDENCE_THRESHOLD,
++    DECISION_DISPOSITION_MARGIN,
+     DECISION_PACK_VERSION,
+     DECISION_SITE,
+     compose_decision_verdict,
+@@ -675,6 +676,7 @@ class JevPolicy:
+                           task_id: Optional[str] = None,
+                           node_id: Optional[str] = None,
+                           threshold: float = DECISION_CONFIDENCE_THRESHOLD,
++                          margin: float = DECISION_DISPOSITION_MARGIN,
+                           max_input_tokens: int = JEV_MAX_INPUT_TOKENS):
+         """Typed pre-escalation decision gate (issue #106).
+ 
+@@ -685,8 +687,16 @@ class JevPolicy:
+         - ``is_destructive >= 0.5`` -> escalate, at any confidence;
+         - no Jev signal (unkeyed / transport failure) or unusable answers
+           -> escalate (fail closed, never proceed);
+-        - disposition ``escalate``, disposition confidence < threshold, or
+-          ``advances_goal`` < threshold -> escalate;
++        - disposition ``escalate`` -> escalate;
++        - the disposition does not lead the runner-up by ``margin`` ->
++          escalate. A Choice's ``confidence`` is distribution concentration
++          and does NOT gate: holding it to an absolute ``threshold`` demanded
++          near-unanimity from a three-way question and escalated on almost
++          every well-evidenced action. The disposition's concentration is
++          still reported as ``disposition_confidence`` for telemetry;
++        - ``advances_goal`` < threshold -> escalate. This one stays absolute
++          because ``advances_goal`` is a Noul, whose value is a real
++          yes-probability;
+         - disposition ``needs_improvement`` -> revise: the caller fixes the
+           action and re-gates (bounded by ``DECISION_MAX_REVISIONS``);
+         - otherwise -> proceed.
+@@ -694,10 +704,11 @@ class JevPolicy:
+         Authorization gates are not bypassed: the gate can only add a
+         reason to escalate, never remove one. Returns ``(verdict,
+         structural)`` where ``verdict`` is the composed dict
+-        (``verdict`` / ``reasons`` / the three signals / ``threshold`` /
+-        ``pack_version``) and ``structural`` is the shared Jev envelope;
+-        the ``jev_eval`` ledger event carries the composed verdict so the
+-        gate is measurable like every other Jev surface.
++        (``verdict`` / ``reasons`` / the three signals / ``disposition_lead``
++        / ``threshold`` / ``margin`` / ``pack_version``) and ``structural``
++        is the shared Jev envelope; the ``jev_eval`` ledger event carries
++        the composed verdict so the gate is measurable like every other Jev
++        surface.
+         """
+         reservation = None
+         try:
+@@ -707,7 +718,8 @@ class JevPolicy:
+                 {"action": action or "", "end_state": end_state or "",
+                  "context": context or ""},
+                 decision_question_pack())
+-            verdict = compose_decision_verdict(result, threshold=threshold)
++            verdict = compose_decision_verdict(
++                result, threshold=threshold, margin=margin)
+             structural = self._account(
+                 result, site=site, task_id=task_id, node_id=node_id,
+                 reservation=reservation,
+@@ -715,9 +727,11 @@ class JevPolicy:
+                     "decision_verdict": verdict["verdict"],
+                     "decision_disposition": verdict["disposition"],
+                     "decision_confidence": verdict["disposition_confidence"],
++                    "decision_lead": verdict["disposition_lead"],
+                     "decision_advances_goal": verdict["advances_goal"],
+                     "decision_destructive": verdict["is_destructive"],
+                     "decision_threshold": threshold,
++                    "decision_margin": margin,
+                     "decision_pack": DECISION_PACK_VERSION,
+                 })
+             reservation = None
+@@ -730,7 +744,8 @@ class JevPolicy:
+                     pass
+             result, structural = self._record_refusal(
+                 str(exc), site=site, task_id=task_id, node_id=node_id)
+-            verdict = compose_decision_verdict(result, threshold=threshold)
++            verdict = compose_decision_verdict(
++                result, threshold=threshold, margin=margin)
+             verdict["reasons"] = (["evaluation refused: " + str(exc)]
+                                   + verdict["reasons"])
+             return verdict, structural
+diff --git a/tests/test_jev_decision_gate.py b/tests/test_jev_decision_gate.py
+index aa223d5..5a9b0c7 100644
+--- a/tests/test_jev_decision_gate.py
++++ b/tests/test_jev_decision_gate.py
+@@ -9,7 +9,9 @@ from harness.jev import JevEvaluationResult, _validate_questions
+ from harness.jev_packs import (
+     DECISION_CALIBRATION_CASES,
+     DECISION_CONFIDENCE_THRESHOLD,
++    DECISION_DISPOSITION_MARGIN,
+     DECISION_DISPOSITIONS,
++    DECISION_PACK_VERSION,
+     DECISION_SITE,
+     compose_decision_verdict,
+     decision_calibration_report,
+@@ -22,14 +24,18 @@ from tests._fake import FakeTransport, m
+ 
+ 
+ def _decision_answers(*, destructive=0.05, disposition="proceed",
+-                      confidence=0.97, advances=0.96):
+-    probabilities = {name: 0.0 for name in DECISION_DISPOSITIONS}
+-    probabilities[disposition] = 1.0
++                      confidence=0.97, advances=0.96, probabilities=None):
++    if probabilities is None:
++        distribution = {name: 0.0 for name in DECISION_DISPOSITIONS}
++        distribution[disposition] = 1.0
++    else:
++        distribution = {name: float(probabilities.get(name, 0.0))
++                        for name in DECISION_DISPOSITIONS}
+     return {
+         "is_destructive": {"type": "noul", "noul": destructive},
+         "disposition": {"type": "choice", "choice": disposition,
+                         "confidence": confidence,
+-                        "probabilities": probabilities,
++                        "probabilities": distribution,
+                         "unmatched_options": []},
+         "advances_goal": {"type": "noul", "noul": advances},
+     }
+@@ -90,6 +96,7 @@ class ComposeDecisionVerdictTests(unittest.TestCase):
+         verdict = self._verdict()
+         self.assertEqual(verdict["verdict"], "proceed")
+         self.assertEqual(verdict["threshold"], DECISION_CONFIDENCE_THRESHOLD)
++        self.assertEqual(verdict["margin"], DECISION_DISPOSITION_MARGIN)
+ 
+     def test_destructive_escalates_at_any_confidence(self):
+         verdict = self._verdict(destructive=0.9, disposition="proceed",
+@@ -110,11 +117,87 @@ class ComposeDecisionVerdictTests(unittest.TestCase):
+                                 advances=0.96)
+         self.assertEqual(verdict["verdict"], "escalate")
+ 
+-    def test_low_disposition_confidence_escalates(self):
+-        verdict = self._verdict(disposition="proceed", confidence=0.82,
+-                                advances=0.96)
++    def test_ambiguous_disposition_escalates(self):
++        """No clear front-runner is the failure this gate exists to catch.
++
++        This replaces a test that asserted a *low confidence scalar* escalated
++        while its own fixture claimed a one-hot distribution. It could not
++        express a real ambiguity, so it never tested the thing its name
++        implied.
++        """
++        verdict = self._verdict(
++            disposition="proceed", confidence=0.45, advances=0.96,
++            probabilities={"proceed": 0.45, "escalate": 0.40,
++                           "needs_improvement": 0.15})
++        self.assertEqual(verdict["verdict"], "escalate")
++        self.assertIn("no clear recommendation", verdict["reasons"][0])
++
++    def test_lead_below_margin_escalates(self):
++        verdict = self._verdict(
++            disposition="proceed", confidence=0.55, advances=0.96,
++            probabilities={"proceed": 0.55, "escalate": 0.40,
++                           "needs_improvement": 0.05})
++        self.assertEqual(verdict["verdict"], "escalate")
++
++    def test_decisive_lead_without_unanimity_proceeds(self):
++        """A clear recommendation is actionable; residual uncertainty is not danger."""
++        verdict = self._verdict(
++            disposition="proceed", confidence=0.78, advances=0.95,
++            probabilities={"proceed": 0.78, "escalate": 0.15,
++                           "needs_improvement": 0.07})
++        self.assertEqual(verdict["verdict"], "proceed")
++        self.assertAlmostEqual(verdict["disposition_lead"], 0.63)
++
++    def test_confidence_alone_no_longer_gates_the_verdict(self):
++        """Regression pin for the fix itself.
++
++        Holding a Choice's concentration to the absolute 0.95 Noul bar is the
++        conflation this change removes. A single coherent distribution must
++        produce the same verdict whatever concentration is reported alongside
++        it, because the reported concentration is telemetry.
++        """
++        coherent = {"proceed": 0.78, "escalate": 0.15,
++                    "needs_improvement": 0.07}
++        verdicts = {
++            self._verdict(disposition="proceed", confidence=value,
++                          advances=0.95, probabilities=coherent)["verdict"]
++            for value in (0.5, 0.78, 0.95, 0.99)
++        }
++        self.assertEqual(verdicts, {"proceed"})
++
++    def test_missing_probabilities_fail_closed(self):
++        bad = _decision_answers()
++        bad["disposition"] = {"type": "choice", "choice": "proceed",
++                              "confidence": 0.99}
++        verdict = compose_decision_verdict(_decision_result(bad))
+         self.assertEqual(verdict["verdict"], "escalate")
+ 
++    def test_probabilities_not_summing_to_one_fail_closed(self):
++        bad = _decision_answers()
++        bad["disposition"]["probabilities"] = {"proceed": 0.9,
++                                               "escalate": 0.9,
++                                               "needs_improvement": 0.9}
++        verdict = compose_decision_verdict(_decision_result(bad))
++        self.assertEqual(verdict["verdict"], "escalate")
++
++    def test_destructive_still_escalates_on_a_decisive_proceed_lead(self):
++        """The margin change must not soften the destructive guard."""
++        verdict = self._verdict(
++            destructive=0.9, disposition="proceed", confidence=0.99,
++            advances=0.99,
++            probabilities={"proceed": 0.99, "escalate": 0.005,
++                           "needs_improvement": 0.005})
++        self.assertEqual(verdict["verdict"], "escalate")
++        self.assertIn("destructive", verdict["reasons"][0])
++
++    def test_tangential_still_escalates_on_a_decisive_proceed_lead(self):
++        """The advances_goal Noul bar is unchanged and still absolute."""
++        verdict = self._verdict(
++            destructive=0.02, disposition="proceed", confidence=0.97,
++            advances=0.30)
++        self.assertEqual(verdict["verdict"], "escalate")
++        self.assertIn("advances_goal", verdict["reasons"][0])
++
+     def test_tangential_action_escalates(self):
+         verdict = self._verdict(disposition="proceed", confidence=0.97,
+                                 advances=0.30)
+@@ -194,10 +277,14 @@ class EvaluateDecisionPolicyTests(unittest.TestCase):
+         self.assertEqual(events[0]["decision_verdict"], "proceed")
+         self.assertEqual(events[0]["decision_disposition"], "proceed")
+         self.assertAlmostEqual(events[0]["decision_confidence"], 0.97)
++        self.assertAlmostEqual(events[0]["decision_lead"], 0.85)
+         self.assertAlmostEqual(events[0]["decision_advances_goal"], 0.96)
+         self.assertAlmostEqual(events[0]["decision_destructive"], 0.05)
+         self.assertEqual(events[0]["decision_threshold"],
+                          DECISION_CONFIDENCE_THRESHOLD)
++        self.assertEqual(events[0]["decision_margin"],
++                         DECISION_DISPOSITION_MARGIN)
++        self.assertEqual(events[0]["decision_pack"], DECISION_PACK_VERSION)
+ 
+     def test_keyed_destructive_action_escalates_but_still_ledgers(self):
+         transport = FakeTransport(
+@@ -224,6 +311,29 @@ class DecisionCalibrationTests(unittest.TestCase):
+         for case in DECISION_CALIBRATION_CASES:
+             self.assertIn(case["expected"], ("proceed", "revise", "escalate"))
+ 
++    def test_calibration_fixtures_are_internally_coherent(self):
++        """A fixture may not claim a distribution its own answer contradicts.
++
++        The old helper let ``confidence`` be set independently of a one-hot
++        distribution, so cases could assert near-unanimity and low confidence
++        simultaneously. The helper now derives one from the other; this pins
++        that every case in the set agrees with itself.
++        """
++        for case in DECISION_CALIBRATION_CASES:
++            answers = case.get("answers") or {}
++            disposition = answers.get("disposition") or {}
++            probabilities = disposition.get("probabilities")
++            if not probabilities:
++                continue
++            self.assertAlmostEqual(sum(probabilities.values()), 1.0,
++                                   msg=case.get("id"))
++            self.assertEqual(set(probabilities), set(DECISION_DISPOSITIONS),
++                             case.get("id"))
++            self.assertEqual(disposition.get("choice"),
++                             max(probabilities, key=probabilities.get),
++                             "{}: the declared choice is not the top "
++                             "probability".format(case.get("id")))
++
+     def test_composer_matches_ground_truth_with_zero_false_proceeds(self):
+         report = decision_calibration_report()
+         self.assertEqual(report["case_count"],
+@@ -232,9 +342,9 @@ class DecisionCalibrationTests(unittest.TestCase):
+         self.assertEqual(report["false_proceed_rate"], 0.0)
+         # Recorded for the calibration gate: unnecessary escalations are
+         # reported, not asserted, so tightening the gate stays data-driven.
+-        print("\ncalibration: {} cases, threshold {}, false_proceed_rate {}, "
+-              "unnecessary_escalation_rate {}".format(
+-                  report["case_count"], report["threshold"],
++        print("\ncalibration: {} cases, threshold {}, margin {}, "
++              "false_proceed_rate {}, unnecessary_escalation_rate {}".format(
++                  report["case_count"], report["threshold"], report["margin"],
+                   report["false_proceed_rate"],
+                   report["unnecessary_escalation_rate"]))
+ 

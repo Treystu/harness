@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "kind": "package",
+      "key": "rsi-test-0001",
+      "url": "https://github.com/Treystu/harness/issues/295#issuecomment-7200741190",
+      "number": 0,
+      "comment_id": 7200741190,
+      "verified": true,
+      "epoch": "test-20261126",
+      "seat": "rsi-epoch"
+    },
+    {
+      "kind": "receipt",
+      "key": "test-20261126",
+      "url": "https://github.com/Treystu/harness/issues/295#issuecomment-7200741733",
+      "number": 0,
+      "comment_id": 7200741733,
+      "verified": true,
+      "epoch": "test-20261126",
+      "seat": "rsi-epoch"
+    }
+  ]
+}

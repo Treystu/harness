@@ -1,0 +1,34 @@
+You are reviewing ONE small diff against five stated invariants. Answer in <=120 words: verdict PASS or VIOLATION + reasons. Do not restate the diff.
+
+Invariants: (1) no network call without a worst-case preflight inside the governor; (2) actual spend re-checked against the task ceiling after every call, fail-closed; (3) routing is per-request - interfaces may pass a pool but never pre-order it; the engine orders via capability evidence; (4) malformed/absent route data must degrade to previous behavior, never fail open; (5) an operator's explicit pin (model / task-max-cost) is never overridden by tier policy.
+
+```python
+def node_apply_kwargs(node_detail=None, explicit_model=None,
+                      explicit_task_max_cost=None):
+    """Per-request apply kwargs for one planned DAG node. Returns kwargs
+    for apply_edit: tier ladder as apply_pool (engine orders it at the
+    routing boundary), tier cost ceiling as task_max_cost on paid tiers
+    only (a $0 free-tier ceiling is NOT passed: a zero task budget would
+    refuse the escalation ladder for hard nodes, spent-start<0.0 is never
+    true; free-tier cost discipline is the governor's). Explicit model pin
+    wins outright ({}); explicit task-max pin suppresses only the
+    ceiling."""
+    if explicit_model is not None:
+        return {}
+    detail = node_detail or {}
+    route = detail.get("route") or {}
+    kwargs = {}
+    ladder = [str(m).strip() for m in (route.get("ladder") or []) if str(m).strip()]
+    if ladder:
+        kwargs["apply_pool"] = ladder
+    if explicit_task_max_cost is None:
+        try:
+            ceiling = float(route.get("cost_ceiling"))
+        except (TypeError, ValueError):
+            ceiling = 0.0
+        if ceiling > 0.0:
+            kwargs["task_max_cost"] = ceiling
+    return kwargs
+```
+
+Call sites (all three identical in spirit): `run_node` looks up the planned node detail by node_id, calls the above, passes `apply_pool` through and binds the returned ceiling over the unset explicit `task_max_cost=None` (never over a set one); MCP passes `apply_pool` only; the agent lane shares one route_kwargs between its attempt and healing-retry calls.

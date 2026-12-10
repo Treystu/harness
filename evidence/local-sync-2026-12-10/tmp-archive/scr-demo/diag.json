@@ -1,0 +1,20 @@
+{
+  "status": "ok",
+  "exit_code": 0,
+  "killed": false,
+  "stdout": "enabled True\r\navailable False\r\nFalse True True\r\nPYTHONPATH C:\\Users\\SCM\\Documents\\GitHub\\Harness\r\n",
+  "stderr": "",
+  "truncated": false,
+  "duration_s": 0.174,
+  "script_path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\.harness\\scripts\\4c0b803b-1792780397003\\script_4c0b803b.py",
+  "script_sha256": "4c0b803b69c7534b1b234638405642ee125f960ff2d57f4cc8b5079bd85d5116",
+  "goal": "",
+  "root": "C:\\Users\\SCM\\Documents\\GitHub\\Harness",
+  "timeout_s": 30,
+  "policy": {
+    "enabled": true,
+    "timeout_s": 30,
+    "max_output_bytes": 65536,
+    "allow_network": false
+  }
+}

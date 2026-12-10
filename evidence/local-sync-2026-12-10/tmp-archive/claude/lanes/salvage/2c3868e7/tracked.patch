@@ -1,0 +1,1436 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+index 944ca20..e3626fd 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -12,15 +12,12 @@
+       "Bash(.venv/Scripts/python.exe -m harness.cli --help *)",
+       "Bash(.venv/Scripts/python.exe .claude/skills/isolated-mission/state.py *)",
+       "Bash(python .claude/skills/isolated-mission/state.py *)",
+-      "Bash(python .claude/skills/isolated-request/run.py *)",
+       "Bash(python -m harness.cli jev-phase *--local-only*)",
+-      "Bash(.venv/Scripts/python.exe .claude/skills/isolated-request/run.py *)",
+       "Bash(.venv/bin/python -m unittest *)",
+       "Bash(.venv/bin/python -m ruff check *)",
+       "Bash(.venv/bin/python audits/self/audit.py *)",
+       "Bash(.venv/bin/python -m harness.cli jev-phase *--local-only*)",
+       "Bash(.venv/bin/python .claude/skills/isolated-mission/state.py *)",
+-      "Bash(.venv/bin/python .claude/skills/isolated-request/run.py *)",
+       "Bash(git status *)",
+       "Bash(git diff *)",
+       "Bash(git log *)",
+diff --git a/.claude/skills/isolated-mission/SKILL.md b/.claude/skills/isolated-mission/SKILL.md
+index 0efeb4b..fd51bda 100644
+--- a/.claude/skills/isolated-mission/SKILL.md
++++ b/.claude/skills/isolated-mission/SKILL.md
+@@ -1,9 +1,9 @@
+ ---
+ name: isolated-mission
+-description: Multi-tier mission loop — Haiku scout extracts scope, Opus plans only when justified, the cheapest capable model executes with injected context, a separate verifier plus the Jev bar grade it, and the loop continues until the bar passes or limits hit. State lives in a Harness HUL mission pack.
+-argument-hint: "[--plan] [--scout-only] [--iterative] [--rounds N] [--bar PHASE_ID] [--engine agent|headless] [--model haiku|sonnet|opus] [--budget USD] [--scope-lock] [--max-scope KB] [--inject-file PATH] [--continue ID] <mission>"
++description: Mission loop — a scout extracts scope, a plan runs only when justified, execute works from injected context only, a separate verifier plus the Jev bar grade it, and the loop continues until the bar passes or limits hit. Runs inside Freebuff, where every phase shares one session model. State lives in a Harness HUL mission pack.
++argument-hint: "[--plan] [--scout-only] [--rounds N] [--bar PHASE_ID] [--model LABEL] [--budget USD] [--scope-lock] [--max-scope KB] [--inject-file PATH] [--continue ID] <mission>"
+ disable-model-invocation: true
+-allowed-tools: Bash(python .claude/skills/isolated-mission/state.py *), Bash(.venv/Scripts/python.exe .claude/skills/isolated-mission/state.py *), Bash(python .claude/skills/isolated-request/run.py *), Bash(python -m harness.cli jev-phase *), Bash(.venv/Scripts/python.exe -m harness.cli jev-phase *), Bash(python -m unittest *), Bash(python -W error::ResourceWarning -m unittest *), Bash(python -m ruff check *), Bash(python audits/self/audit.py *), Write, Read, Glob, Grep, Bash(git status *), Bash(git diff *), Bash(git log *), Bash(git worktree list *)
++allowed-tools: Bash(python .claude/skills/isolated-mission/state.py *), Bash(.venv/Scripts/python.exe .claude/skills/isolated-mission/state.py *), Bash(python -m harness.cli jev-phase *), Bash(.venv/Scripts/python.exe -m harness.cli jev-phase *), Bash(python -m unittest *), Bash(python -W error::ResourceWarning -m unittest *), Bash(python -m ruff check *), Bash(python audits/self/audit.py *), Write, Read, Glob, Grep, Bash(git status *), Bash(git diff *), Bash(git log *), Bash(git worktree list *)
+ ---
+ 
+ # Isolated Mission
+@@ -11,35 +11,79 @@ allowed-tools: Bash(python .claude/skills/isolated-mission/state.py *), Bash(.ve
+ Mission: **$ARGUMENTS**
+ 
+ You (the main session) are the orchestrator and the only place strategic
+-judgment happens. Every other phase runs in an isolated context on the
+-cheapest capable tier, receives only the context injected for it, and returns
+-structured data. Builder ≠ grader: the verifier is never the executor.
++judgment happens. Every other phase runs on this session's model, receives only
++the context injected for it, and returns structured data.
++The verifier is a separate *step* with its own written verdict, not necessarily
++a separate *judge* — see what an `inline` boundary guarantees below.
++
++## Freebuff execution model
++
++Freebuff is the only runtime for this skill. It exposes no subagent API and no
++headless one-shot prompt runner, so phases are **phase boundaries inside this
++session**, not child processes:
++
++- **One isolation mode: `inline`.** Every phase is a boundary inside this
++  session, and `--isolation inline` is recorded on every receipt so a pack
++  reader always knows the independence level of the grade they are reading.
++  Freebuff cannot spawn a task from inside a task, so this skill does not
++  pretend to orchestrate one; see the note below for what that costs.
++- **`inline` is a narrow input, not a clear head.** What it guarantees: the
++  phase works from a written brief rather than from the conversation, it runs
++  after the gates rather than during the work, and it produces a written verdict
++  with evidence attached. What it does **not** guarantee: an independent judge.
++  The same session that wrote the code grades it, and the executor's reasoning
++  is still in that session's head. No amount of input-narrowing removes it.
++- **A genuinely independent grade is the operator's move, not this skill's.**
++  Only a Freebuff task opened by a human starts with none of the builder's
++  history. When a verdict matters more than convenience — a contested bar, a
++  security- or money-touching change, or any moment you catch yourself grading
++  the *intent* instead of the diff — say so in the verify receipt and let the
++  operator open a new task with the verify brief. Do not claim independence you
++  did not have; record `inline` and let the receipt disclose it.
++- **Discipline that works under `inline`:** grade from the written evidence
++  alone — the spec, the diff, the raw gate tails, the bar output.
++- **One model per session.** Freebuff picks the model when the session opens; it
++  cannot be switched between phases. Every phase therefore runs on the same
++  model, and tier discipline is a decision about which session you open, not a
++  knob you turn mid-mission.
++- **Say which you used.** Every phase receipt carries a `--model` label (the
++  model that actually ran) and `--isolation inline`, the only value there is.
++  The two are separate fields on purpose: the label never carries the mode, and
++  the mode never rides in `model`.
++- **Provider or quota unavailable is `blocked`,** never a silent pass: record
++  the exact command and its output in FINDINGS and close the mission.
+ 
+ ## Mandatory sequence (every mission, including verification-only ones)
+ 
+ Do these in order; do not skip a step because the mission looks small.
+ 
+ 1. `state.py init` (or `state.py show` for `--continue`) — no pack, no mission.
+-2. SCOUT via the `harness-scout` agent (Haiku) → artifact + receipt. Do not scout yourself.
++2. SCOUT → artifact + receipt. Never skip it, and never widen scope past what
++   the scout named.
+ 3. PLAN only if the rules in §2 say so → artifact + receipt.
+-4. EXECUTE via an executor agent (Haiku/Sonnet) → receipt. For verification-only
+-   missions the executor is the gate run in step 5; record `--phase execute` for it.
++4. EXECUTE from injected context only → receipt.
++   For verification-only missions the executor is the gate run in step 5;
++   record `--phase execute` for it.
+ 5. GATES: run the scout/plan gate commands **yourself**, each as ONE plain
+-   command from the repo root (pre-approved above, so they work in any permission
+-   mode): `python -m unittest <dotted.modules>` (this repo uses unittest, never
+-   pytest), `python -m ruff check ...`, `python audits/self/audit.py`,
+-   `python -m harness.cli jev-phase ...`. Never prefix `cd ... &&`.
+-6. VERIFY via the `harness-verifier` agent with the raw gate output + diff → receipt.
++   command from the repo root: `python -m unittest <dotted.modules>` (this repo
++   uses unittest, never pytest), `python -m ruff check ...`,
++   `python audits/self/audit.py`, `python -m harness.cli jev-phase ...`.
++   Never prefix `cd ... &&`.
++6. VERIFY as a separate step, grading from the raw gate output + diff → receipt
++   recording `--isolation`, so the pack states how independent that grade was.
+ 7. LOOP decision → `round-<N>.json` artifact + `--phase loop` receipt.
+-8. `state.py terminal` with FINDINGS, then report pack path + outcome + cost by tier.
++8. `state.py terminal` with FINDINGS, then report pack path + outcome + cost.
+ 
+-Run phase agents in the **foreground** (never `run_in_background`): a headless
+-(`claude -p`) mission ends when your turn ends, and background agents would be
+-orphaned. If a gate command is denied, record `blocked` with the exact denial in
+-FINDINGS and close the mission — never report a pass you did not observe.
++Run every phase in the **foreground** and finish it before starting the next:
++a mission ends when this turn ends, and anything left running is orphaned. If
++a gate command cannot run, or is **denied** on a host that has a permission
++layer, record `blocked` with the exact command and output in FINDINGS and close
++the mission — never report a pass you did not observe. (Freebuff has no
++permission layer, so a *denial* cannot arise here; on Freebuff the reachable
++case is a gate that fails or is missing, and the same rule applies.)
+ 
+ ```
+-SCOUT (haiku) ──► PLAN (opus, only if justified) ──► EXECUTE (haiku|sonnet) ──► EVALUATE (verifier + Jev bar)
++SCOUT ──► PLAN (only if justified) ──► EXECUTE ──► EVALUATE (verifier + Jev bar)
+       ▲                                                                                 │
+       └──────────── loop: bar improvements become next round's scope ◄─────────────────┘
+ ```
+@@ -50,24 +94,25 @@ Flags (all optional; anything else is the mission text):
+ 
+ | Flag | Meaning |
+ |---|---|
+-| `--plan` | force the Opus plan phase |
+-| `--scout-only` | stop after scout; show scope for review |
+-| `--iterative` / `--rounds N` | loop until done (default max 3 rounds) / exactly N rounds max |
++| `--plan` | force the plan phase, whatever the scout's effort estimate says |
++| `--scout-only` | run scout and stop. The pack is left **open** at the scout, so it is resumable later with `--continue ID`; nothing is terminated |
++| `--rounds N` | how many rounds the §5 loop may run before it must stop. Default 3; **`--rounds 1` is the single-round mission**. The loop is always on — §5 decides each round — so this is the only round control |
+ | `--bar PHASE_ID` | the canon STATUS id this mission must satisfy (e.g. `JEV-BAR`, `MS`); the Jev bar is then the completion gate |
+-| `--engine agent\|headless` | `agent` (default): Agent tool subagents. `headless`: each phase is a `/isolated-request` process (`claude -p`) — use for unattended runs or when phases must not share permissions |
+-| `--model TIER` | force the execute tier |
++| `--model LABEL` | provenance label recorded in each receipt, naming the model that actually ran. **It does not route** — no phase can move to another model than the session's |
++| `--isolation inline` | how the phases were isolated. `inline` is the only mode Freebuff offers, and it is required on every receipt so a pack reader can never mistake this grade for an independent one |
+ | `--budget USD` | mission max cost for paid lanes (default 2.00; reserve 10%) |
+-| `--scope-lock` | after round 1, never add files to scope |
+-| `--max-scope KB` | refuse to inject more than this much file content per phase |
+-| `--inject-file PATH` | skip scout; use this file as the scope/context injection |
++| `--scope-lock` | a constraint on the briefs you write, not an enforced gate: from round 2 on, do not widen the scoped file list, even when the bar's next-round-scope asks for it. Nothing checks it — the execute receipt's summary is the only place it shows |
++| `--max-scope KB` | the size budget you keep each phase brief under, and the threshold §5 calls scope drift. A discipline you apply while writing the brief; nothing refuses a brief that overshoots |
++| `--inject-file PATH` | replace the scout phase's work with a scope you already agreed, given as the same scout JSON (§1). Record it as the `scout-r<N>.json` artifact plus a scout receipt, so the pack still shows what was agreed |
+ | `--continue ID` | resume mission ID from its pack (`state.py show`) |
+ 
+ `$PY` below means the literal word `python` (Harness is pure stdlib and
+ `state.py` imports this checkout's own `harness`; use `.venv/Scripts/python.exe`
+ only if `python` is missing — Glob cannot see the gitignored `.venv`). Write it
+-out literally and run each helper call as ONE plain command (no `&&`, pipes,
+-`cd`, or shell variables) so the pre-approved permission rules match. Write
+-JSON/Markdown inputs with the Write tool under `tmp/claude/`, never under
++out literally and run each helper call as ONE plain command: no `&&`, pipes,
++`cd`, or shell variables, so the command in the transcript is exactly the
++command that ran and nothing is hidden behind a substitution. Write
++JSON/Markdown inputs with the file-write tool under `tmp/claude/`, never under
+ `.claude/` (protected config dir) and never via shell redirection.
+ Mission id: `m-<yyyymmdd>-<3-word-slug>` unless `--continue`.
+ 
+@@ -80,11 +125,18 @@ $PY .claude/skills/isolated-mission/state.py init --id <ID> --request "<mission>
+ For `--continue ID`: run `state.py show --id ID`, read `resume`, `last_receipts`,
+ `last_bar`, and resume at the next phase/round. Never redo completed rounds.
+ 
+-## 1. SCOUT — always Haiku (skip only with `--inject-file`)
++**Every write refuses to lose evidence.** A `receipt`, `bar`, or `terminal` on
++an already-terminal mission exits nonzero instead of overwriting, and an
++`artifact` whose `--name` is taken refuses the same way; `--force` is the
++deliberate override. Each command's own section below gives the exact case and
++message (§1 scout, §4 bar, §5 terminal). `init` needs no flag — a second
++`init` on the same id already refuses with "mission pack already exists".
+ 
+-Delegate to the `harness-scout` agent (Agent tool, `subagent_type: "harness-scout"`)
+-or, with `--engine headless`, `/isolated-request --model haiku`. Prompt it with
+-the mission and ask for **only** this JSON:
++## 1. SCOUT — always (skip only with `--inject-file`)
++
++Open a scout boundary: write the mission, the canon pointer, and the JSON shape
++below to `tmp/claude/<ID>-scout-brief.md`, then answer **only** from that file
++and the repo. Ask for **only** this JSON:
+ 
+ ```json
+ {"files": [{"path": "...", "why": "...", "bytes": 0}], "patterns": ["..."],
+@@ -96,43 +148,63 @@ the mission and ask for **only** this JSON:
+ 
+ Save it: write to `tmp/claude/<ID>-scout.json`, then
+ `state.py artifact --id <ID> --name scout-r<N>.json --file tmp/claude/<ID>-scout.json` and
+-`state.py receipt --id <ID> --phase scout --round <N> --model haiku --tokens <subagent_tokens> --status ok --summary "<files> files, <effort>"`.
++`state.py receipt --id <ID> --phase scout --round <N> --model <label> --isolation inline --status ok --summary "<files> files, <effort>"`.
++Both refuse a write that would overwrite (an artifact name already taken, a
++terminal mission) — add `--force` only when redoing a phase is the intent.
++
++`--scout-only`: show the scope and stop there. The pack stays open at the
++scout — no execute, no terminal — so the operator can review the scope and
++`--continue` it later.
+ 
+-`--scout-only`: show the scope and stop.
++`--inject-file PATH` replaces the scouting, not the phase: the file holds the
++same scout JSON above, and you then take the same two steps — record it as the
++`scout-r<N>.json` artifact and record a scout receipt whose summary says the
++scope was injected. The pack therefore still shows what was agreed, which is
++the whole point of the flag.
+ 
+-## 2. PLAN — Opus, only when justified
++## 2. PLAN — only when justified
+ 
+ Run when `--plan`, or effort is Large/XLarge, or the previous evaluate returned
+-`needs_replan`. If this session is already Opus, plan inline (that is the
+-strategic use of Opus); otherwise delegate with `model: "opus"`. Output JSON:
+-`{approach, phases: [{id, work, files, tier, gate}], context_injection_points,
++`needs_replan`. It earns its place by narrowing scope, not by running on a
++bigger model: answer the plan boundary yourself and keep it to strategy.
++Output JSON:
++`{approach, phases: [{id, work, files, gate}], context_injection_points,
+ risk_factors, validation_checkpoints, confidence}`. In Harness, the plan must name the
+ canon STATUS row it updates, extend one policy owner (no parallel modules),
+ and name hermetic gate tests. Save as `plan-r<N>.json` artifact + receipt.
+ 
+-## 3. EXECUTE — cheapest capable tier, injected context only
++## 3. EXECUTE — injected context only
+ 
+-Tier: `--model` if given; else `haiku` for Small/mechanical, `sonnet` for
+-Medium+ (never Opus for execution unless the user forces it). Delegate to
+-`harness-implementer` (sonnet) or a haiku general-purpose agent. Inject exactly:
++Write those five inputs to `tmp/claude/<ID>-execute-brief.md` and answer
++**only** from it:
+ 
+-1. the scoped file list (respect `--max-scope`; with `--scope-lock` no new files),
++1. the scoped file list (kept under `--max-scope`; with `--scope-lock`, no files
++   beyond round 1's list),
+ 2. patterns + dependency map from scout,
+ 3. the plan phase(s) for this round, verbatim,
+ 4. scope boundaries (in/out) and the canon rules that apply,
+ 5. last round's bar `improvements` (declared buckets + suggested actions) as the work queue.
+ 
+-Writes happen in a git worktree / feature branch, never on `main`. Parallel
+-executors only for overlap-free file sets. Receipt: `--phase execute --model <tier>`.
++Writes happen in a git worktree / feature branch, never on `main`.
++Receipt: `--phase execute --model <label> --isolation inline`.
+ 
+ ## 4. EVALUATE — separate verifier + Jev bar
+ 
+-Run the gates scout and plan named yourself (sequence step 5), then delegate to
+-`harness-verifier` (never the executor) in the foreground with: the success
+-definition, the raw gate tails, and the diff range. It re-runs gates when its
+-permissions allow, reviews the diff, and returns
+-`{verdict: pass|fail, gates: [{cmd, ok, tail}], issues: [...], drift: bool}`.
+-A verifier that could not observe a gate result must return `fail`.
++Run the gates scout and plan named yourself (sequence step 5), then grade as a
++**separate step**: write the success definition, the raw gate tails and the
++diff range to `tmp/claude/<ID>-verify-brief.md`, and reach a verdict from that
++brief and the diff alone — not from memory of why you wrote each line.
++
++That is a fresh *input*, not a fresh *mind*: you graded code you also wrote, in
++this session. Say so in the receipt (`--isolation inline`) rather than implying
++independence you did not have. If the grade needs to be independent, stop and
++ask the operator to open a new Freebuff task with the verify brief — that is
++their call, not something this skill arranges.
++
++Either way it re-runs the gates it can, reviews the diff, and returns
++`{verdict: pass|fail, gates: [{cmd, ok, tail}], issues: [...], drift: bool}`,
++recorded with `--phase verify`. A verifier that could not observe a gate result
++must return `fail`.
+ 
+ If `--bar PHASE_ID` (or the mission maps to a canon row), run the Jev bar:
+ 
+@@ -142,6 +214,8 @@ $PY .claude/skills/isolated-mission/state.py bar --id <ID> --file tmp/claude/<ID
+ ```
+ 
+ (Drop `--local-only` only when the operator wants a live, paid Jev judgment.)
++A `bar` record added after the mission is already terminal refuses unless
++`--force`, so a closed mission's bar history stays the one the auditor read.
+ The bar's `improvements` list — each a declared sentiment bucket with
+ `suggested_next_action`, axis, level and source — **is the next round's scope**.
+ A mission targeting a STATUS row is complete only when `can_mark_complete` is
+@@ -157,26 +231,41 @@ Emit and record (as `round-<N>.json` artifact + `--phase loop` receipt):
+  "verifier": "pass|fail", "should_continue": true, "reason": "...", "next_round_scope": ["..."]}
+ ```
+ 
+-Continue when the verifier failed or the bar has improvements AND rounds/budget
+-remain. Stop on: bar pass + verifier pass (`complete`), budget reserve refusal
++The loop runs by default, up to `--rounds N` rounds (3 by default). Continue when
++the verifier failed or the bar has improvements AND rounds/budget remain. Stop
++on: bar pass + verifier pass (`complete`), budget reserve refusal
+ from `state.py` (`blocked` — the dual budget said no), 2 rounds with no new
+-evidence (`stalled`), or scope drift beyond `--max-scope` (`needs_replan` →
+-back to PLAN once, then stop). Close with:
++evidence (`stalled`), or scope drift past the `--max-scope` budget
++(`needs_replan` → back to PLAN once, then stop). Close with:
+ 
+ ```bash
+ $PY .claude/skills/isolated-mission/state.py terminal --id <ID> --outcome <complete|failed|blocked|stalled> --findings-file tmp/claude/<ID>-FINDINGS.md
+ ```
+ 
++Re-closing an already-terminal mission refuses unless `--force`: it would
++overwrite both FINDINGS.md and the recorded outcome. **That correction is
++legitimate** — a wrong findings document, or an outcome recorded before the last
++round's evidence landed — so re-run the command with `--force` and state in
++FINDINGS.md that it is a correction. What must not happen is the correction
++arriving silently.
++
+ FINDINGS.md = what changed, gate evidence (raw tails), bar result, open
+-improvements, cost by tier. Then report to the user: outcome, pack path, and
+-the remaining improvements if any, with cost split two ways — (a) the pack
+-budget (paid Harness lanes and Jev calls recorded via `--cost`), and (b) Claude
+-spend by tier: subagent tokens from each receipt's `--tokens`, plus
+-`cost_usd` for headless phases. Never report (a) as the mission's total cost.
++improvements, cost, and the isolation mode each phase actually ran in.
++Then report to the user: outcome, pack path, and the remaining improvements if
++any, with cost split two ways — (a) the pack budget (paid Harness lanes and
++Jev calls recorded via `--cost`), and (b) what this session actually cost.
++Inline phases share this session and have no independent cost: record them as 0
++and say so rather than inventing a per-phase figure. Never report (a) as the
++mission's total cost.
+ 
+ ## Rules
+ 
+-- Opus only for orchestration and planning. Scout = Haiku. Execute = Haiku/Sonnet. Verify = Sonnet.
++- Freebuff only. No other agent runtime, no headless prompt runner, no second
++  coding agent; `/isolated-request` is the one place isolation is handed off.
++- One model per session; no phase routing. `--model` labels what ran, it does
++  not choose; `--isolation` records how the phase was isolated. Grading is a
++  separate step from building — and `--isolation` says whether it was also a
++  separate mind, which under `inline` it was not.
+ - Each phase gets only its injection; never forward the whole conversation.
+ - 0-hallucination: bar buckets/actions come from the operator pack; never invent new ones.
+ - Fail ≠ approve. Blocked = exact command + output in FINDINGS, never "will do".
+diff --git a/.claude/skills/isolated-mission/state.py b/.claude/skills/isolated-mission/state.py
+index f03b4b0..2bc031e 100644
+--- a/.claude/skills/isolated-mission/state.py
++++ b/.claude/skills/isolated-mission/state.py
+@@ -7,11 +7,12 @@ execute / evaluate) onto that pack; it never writes pack files itself.
+ 
+ Subcommands (all print one JSON object):
+   init     --id --request --success --max-cost [--reserve] [--in-scope] [--out-of-scope]
+-  receipt  --id --phase --round --model [--cost] [--tokens] --status --summary [--artifact]
+-  artifact --id --name --file
+-  bar      --id --file            # append a `jev-phase` result to jev_evals.jsonl
++  receipt  --id --phase --round --model --isolation inline [--cost] [--tokens]
++           --status --summary [--artifact] [--force]
++  artifact --id --name --file [--force]
++  bar      --id --file [--force]  # append a `jev-phase` result to jev_evals.jsonl
+   show     --id
+-  terminal --id --outcome complete|failed|blocked|stalled --findings-file
++  terminal --id --outcome complete|failed|blocked|stalled --findings-file [--force]
+ Default pack root: tmp/claude/missions (tmp/ is gitignored); override with --root.
+ """
+ from __future__ import annotations
+@@ -56,6 +57,19 @@ def _emit(obj) -> int:
+     return 0
+ 
+ 
++def _refuse(opts, blocked: bool, message: str) -> int:
++    """Refuse a write that would silently lose evidence in the pack.
++
++    ``blocked`` is the caller's condition (terminal mission, artifact name
++    already taken); ``message`` is per-command because what would be lost
++    differs. Returns the exit code: 0 to proceed, 1 after refusing. ``--force``
++    is the deliberate override for either.
++    """
++    if not blocked or opts.force:
++        return 0
++    return _emit({"ok": False, "error": message}) or 1
++
++
+ def cmd_init(opts) -> int:
+     from harness.cli import main as harness_main
+     argv = ["mission", "init", "--id", opts.id, "--request", opts.request,
+@@ -81,9 +95,28 @@ def cmd_init(opts) -> int:
+ 
+ def cmd_receipt(opts) -> int:
+     mr, pack = _pack(opts)
++    # Recording rebuilds resume.json as in_progress, dropping the outcome.
++    rc = _refuse(opts, mr.is_terminal(pack), (
++        f"isolated-mission: mission {opts.id} is terminal; a receipt would "
++        f"reopen it and erase its outcome. Re-run with --force to reopen "
++        f"deliberately."))
++    if rc:
++        return rc
++    if opts.artifact:
++        # A receipt citing evidence the pack does not hold is a claim the
++        # auditor cannot check, so the name must match a stored artifact.
++        rc = _refuse(opts, not (pack.artifacts_dir / Path(opts.artifact).name).is_file(), (
++            f"isolated-mission: receipt names artifact {opts.artifact!r}, which "
++            f"is not in the pack; it would cite evidence that does not exist. "
++            f"Record the artifact first, or pass --force to cite it anyway."))
++        if rc:
++            return rc
+     receipt = {
+         "kind": "attempt" if opts.phase == "execute" else opts.phase,
+         "phase": opts.phase, "round": opts.round, "model": opts.model,
++        # Kept out of `model` on purpose: `model` is a provenance label, so
++        # putting the isolation mode in it would forge provenance.
++        "isolation": opts.isolation,
+         "cost_usd": opts.cost, "tokens": opts.tokens, "status": opts.status,
+         "summary": opts.summary, "artifact": opts.artifact,
+     }
+@@ -102,6 +135,13 @@ def cmd_artifact(opts) -> int:
+     pack.artifacts_dir.mkdir(parents=True, exist_ok=True)
+     name = Path(opts.name).name
+     dest = pack.artifacts_dir / name
++    # copyfile overwrites silently, and a resumed round reuses the name.
++    rc = _refuse(opts, dest.exists(), (
++        f"isolated-mission: artifact {name!r} already exists; overwriting "
++        f"would destroy the earlier round's evidence. Re-run with --force "
++        f"to overwrite deliberately."))
++    if rc:
++        return rc
+     shutil.copyfile(opts.file, dest)
+     _mr_mod.write_status(pack)
+     return _emit({"ok": True, "artifact": str(dest)})
+@@ -109,6 +149,13 @@ def cmd_artifact(opts) -> int:
+ 
+ def cmd_bar(opts) -> int:
+     mr, pack = _pack(opts)
++    # A closed mission's bar record is what an auditor reads; a late append rewrites it.
++    rc = _refuse(opts, mr.is_terminal(pack), (
++        f"isolated-mission: mission {opts.id} is terminal; a bar record "
++        f"would add evidence to a closed mission. Re-run with --force if "
++        f"the bar really does belong to this closed mission."))
++    if rc:
++        return rc
+     with open(opts.file, encoding="utf-8-sig") as fh:
+         text = fh.read()
+     start = text.find("{")
+@@ -145,13 +192,21 @@ def cmd_show(opts) -> int:
+ 
+ def cmd_terminal(opts) -> int:
+     mr, pack = _pack(opts)
++    # mark_terminal overwrites FINDINGS.md and the outcome; correcting one is what --force is for.
++    rc = _refuse(opts, mr.is_terminal(pack), (
++        f"isolated-mission: mission {opts.id} is already terminal; "
++        f"re-running terminal would overwrite FINDINGS.md and the outcome. "
++        f"Re-run with --force to correct a wrong findings document or a "
++        f"wrong outcome deliberately."))
++    if rc:
++        return rc
+     with open(opts.findings_file, encoding="utf-8") as fh:
+         findings = fh.read()
+     resume = mr.mark_terminal(pack, outcome=opts.outcome, findings=findings)
+     return _emit({"ok": True, "resume": resume})
+ 
+ 
+-def main(argv=None) -> int:
++def build_parser() -> argparse.ArgumentParser:
+     ap = argparse.ArgumentParser(description="isolated-mission state (HUL pack)")
+     sub = ap.add_subparsers(dest="cmd", required=True)
+ 
+@@ -170,24 +225,40 @@ def main(argv=None) -> int:
+     p = common(sub.add_parser("receipt"))
+     p.add_argument("--phase", choices=PHASES, required=True)
+     p.add_argument("--round", type=int, required=True)
+-    p.add_argument("--model", required=True)
++    p.add_argument("--model", required=True,
++                   help="provenance label: the model that actually ran")
++    p.add_argument("--isolation", choices=("inline",), required=True,
++                   help="how this phase was isolated; 'inline' is the only mode "
++                        "Freebuff offers (a boundary in this session)")
+     p.add_argument("--cost", type=float, default=0.0)
+     p.add_argument("--tokens", type=int, default=0)
+     p.add_argument("--status", required=True)
+     p.add_argument("--summary", required=True)
+     p.add_argument("--artifact")
++    p.add_argument("--force", action="store_true",
++                   help="record even though the mission is terminal (reopens it)")
+     p = common(sub.add_parser("artifact"))
+     p.add_argument("--name", required=True)
+     p.add_argument("--file", required=True)
++    p.add_argument("--force", action="store_true",
++                   help="overwrite an existing artifact of the same name")
+     p = common(sub.add_parser("bar"))
+     p.add_argument("--file", required=True)
++    p.add_argument("--force", action="store_true",
++                   help="record the bar even though the mission is terminal")
+     common(sub.add_parser("show"))
+     p = common(sub.add_parser("terminal"))
+     p.add_argument("--outcome", choices=("complete", "failed", "blocked", "stalled"),
+                    required=True)
+     p.add_argument("--findings-file", required=True)
++    p.add_argument("--force", action="store_true",
++                   help="re-close a terminal mission (corrects FINDINGS.md/outcome)")
+ 
+-    opts = ap.parse_args(argv)
++    return ap
++
++
++def main(argv=None) -> int:
++    opts = build_parser().parse_args(argv)
+     handler = {"init": cmd_init, "receipt": cmd_receipt, "artifact": cmd_artifact,
+                "bar": cmd_bar, "show": cmd_show, "terminal": cmd_terminal}[opts.cmd]
+     try:
+diff --git a/.claude/skills/isolated-request/SKILL.md b/.claude/skills/isolated-request/SKILL.md
+index 1be744d..18bbf44 100644
+--- a/.claude/skills/isolated-request/SKILL.md
++++ b/.claude/skills/isolated-request/SKILL.md
+@@ -1,73 +1,74 @@
+ ---
+ name: isolated-request
+-description: Run one analysis prompt in a fresh, history-free headless Claude session (claude -p) on the cheapest capable model, read-only by default, and return the result plus its cost. Use for clean-context extraction, scans, and reviews that should not pollute the current session.
+-argument-hint: "[--model haiku|sonnet|opus] [--write] [--budget USD] [--allow RULE] <prompt>"
++description: Run one analysis prompt in a fresh, history-free Freebuff task, read-only by default, and return just the result. Use for clean-context extraction, scans, and reviews that should not pollute the current session.
++argument-hint: "[--model LABEL] [--write] <prompt>"
+ disable-model-invocation: true
+-allowed-tools: Bash(python .claude/skills/isolated-request/run.py *), Bash(.venv/Scripts/python.exe .claude/skills/isolated-request/run.py *), Bash(.venv/bin/python .claude/skills/isolated-request/run.py *), Write, Read
++allowed-tools: Write, Read, Glob, Grep
+ ---
+ 
+ # Isolated Request
+ 
+-Runs `$ARGUMENTS` in a brand-new `claude -p` process: no session history, the
+-project's CLAUDE.md/AGENTS.md loaded fresh, `.claude/settings.json` permissions
+-applied, session not persisted. Only the final result (and its cost) comes back
+-into this conversation.
++Runs `$ARGUMENTS` against a context that never saw this conversation: the
++project's AGENTS.md/CLAUDE.md read fresh, no session history, no carry-over.
++Only the result comes back.
++
++## Execution model
++
++Freebuff is the only runtime, and it cannot spawn a task from inside a task, so
++this skill runs `inline`: you answer from the prompt file in the session you are
++already in. That is a narrow input, not a clear head — the answering session
++already knows whatever the caller knows. `/isolated-mission` § **Freebuff
++execution model** owns the full statement of what that does and does not
++guarantee.
++
++When the answer must be genuinely independent of the conversation that asked
++it, this is the operator's move: they open a new Freebuff task in this worktree
++and hand it the prompt file. Do not claim an independence you did not have —
++report `inline`.
+ 
+ ## Procedure
+ 
+-1. **Split flags from the prompt.** Leading flags you may see in `$ARGUMENTS`:
+-   - `--model haiku|sonnet|opus` — default **sonnet**. Pick the cheapest capable
+-     tier yourself when the user gave none: `haiku` for extraction / listing /
+-     grep-shaped work, `sonnet` for analysis and review, `opus` only when the
+-     user asks for it or the task is architectural judgment.
+-   - `--write` — allow edits (`acceptEdits`). Without it the session is
+-     read-only (`dontAsk`: anything not pre-approved by the project allowlist is
+-     refused, never prompted).
+-   - `--budget USD` — spend cap for the session (default 1.0).
+-   - `--allow 'RULE'` — extra permission rule, repeatable, e.g.
+-     `--allow 'Bash(.venv/Scripts/python.exe -m unittest *)'`.
++1. **Split flags from the prompt.** Leading flags in `$ARGUMENTS`:
++   - `--model LABEL` — a provenance label naming the model the fresh task runs
++     on, for the report. It does **not** route: the model is chosen when the
++     task opens, so choose the model in Freebuff's own task UI, then label what
++     you picked. With no label, record whatever Freebuff reports.
++   - `--write` — allow edits in the fresh task. Without it the task is
++     read-only: it reports, it does not modify.
+    Everything after the flags is the prompt, verbatim.
+ 
+-2. **Write the prompt to a file** with the Write tool (never inline it in the
++2. **Write the prompt to a file** with the file-write tool (never inline it in the
+    shell — no quoting hazards): `tmp/claude/isolated-request-<short-slug>.md`
+-   (`tmp/` is gitignored; Write creates the folder; never write under `.claude/` — it is a protected config dir). Append this line to the prompt so the
+-   isolated session returns data, not chat: `Return only the requested result. No preamble.`
+-
+-3. **Run the helper** from the repo root as ONE plain command — no `&&`, pipes,
+-   `cd`, or shell variables, or the pre-approved permission rule will not match.
+-   Interpreter: plain `python` (the helper is stdlib-only; fall back to
+-   `.venv/Scripts/python.exe` only if `python` is missing):
+-
+-   ```bash
+-   python .claude/skills/isolated-request/run.py --model <tier> [--write] [--budget N] [--allow RULE]... --prompt-file tmp/claude/isolated-request-<slug>.md
+-   ```
++   (`tmp/` is gitignored; Write creates the folder; never write under
++   `.claude/` — it is a protected config dir). Put every fact the task needs in
++   it: paths, ids, constraints. Append this line so the task returns data, not
++   chat: `Return only the requested result. No preamble.`
+ 
+-   Use a Bash timeout of 600000 ms. For work expected to run longer than ~9
+-   minutes, run it with `run_in_background` and wait for the notification.
+-   `--dry-run` prints the exact `claude` command without running it.
++3. **Answer.** Re-read the file and answer from it alone.
+ 
+-4. **Report.** The helper prints one JSON object:
+-   `{ok, result, model, cost_usd, num_turns, duration_ms, session_id, permission_mode, is_error, error}`.
+-   Show the user `result` (formatted), then one line: model, cost, turns,
+-   permission mode. If `ok` is false, show `error` verbatim — do not retry with
+-   broader permissions unless the user asks.
++4. **Report.** Show the result (formatted), then one line: model label,
++   isolation mode (`inline`), write mode, and cost when the task reports it. An
++   `inline` answer has no independent cost — record 0, do not invent a figure.
+ 
+-5. **Mission receipts.** When called from `/isolated-mission`, the caller records
+-   the JSON as a receipt in the mission pack; this skill does not write state.
++5. **Mission receipts.** When called from `/isolated-mission`, the caller
++   records the result as a receipt in the mission pack; this skill does not
++   write state.
+ 
+ ## Examples
+ 
+ ```
+-/isolated-request --model haiku list every public function in harness/jev_packs.py with its one-line docstring as JSON
++/isolated-request list every public function in harness/jev_packs.py with its one-line docstring as JSON
+ /isolated-request scan tracked files for hardcoded secrets or API keys; list file, line, severity (mask values)
+-/isolated-request --allow 'Bash(.venv/Scripts/python.exe -m unittest *)' run tests.test_jev_completion and report failures with the first traceback line
++/isolated-request --write rename the jev pack phase ids to snake_case across harness/ and tests/
+ ```
+ 
+ ## Notes
+ 
+-- Isolation is process-level: the child cannot see this conversation, so put
+-  every fact it needs (paths, IDs, constraints) in the prompt.
+-- Cost comes from the child's own `total_cost_usd`; it is an estimate on
+-  subscription plans.
+-- Read-only sessions can still run commands the project allowlist pre-approves
+-  (hermetic gates, read-only git/gh) — see `.claude/settings.json`.
++- Put every fact in the prompt file: an `inline` answer cannot see why the
++  question is being asked, and nothing in the file will tell it.
++- A quota wall, or a task that never starts, is `blocked`: report the exact
++  command and its output. Never report a pass you did not see. A *denied*
++  command is `blocked` too, but only on a host that has a permission layer —
++  Freebuff has none, so that case cannot arise here.
++- Read-only is the default because an unreviewed edit in a fresh context is
++  expensive to unwind. `--write` is opt-in for the same reason.
+diff --git a/.claude/skills/isolated-request/run.py b/.claude/skills/isolated-request/run.py
+deleted file mode 100644
+index a752f7d..0000000
+--- a/.claude/skills/isolated-request/run.py
++++ /dev/null
+@@ -1,137 +0,0 @@
+-#!/usr/bin/env python3
+-"""Run one prompt in a fresh, history-free headless Claude session.
+-
+-Stdlib only. The prompt travels on stdin (no shell quoting), the session is
+-not persisted, spend is capped with --max-budget-usd, and the default
+-permission mode is read-only (``dontAsk``: anything the project allowlist in
+-.claude/settings.json does not pre-approve is refused, never prompted).
+-
+-Prints ONE JSON object on stdout:
+-  {ok, result, model, cost_usd, num_turns, duration_ms, session_id,
+-   permission_mode, is_error, error}
+-Exit code 0 when the session succeeded, 1 otherwise.
+-"""
+-from __future__ import annotations
+-
+-import argparse
+-import json
+-import os
+-import shutil
+-import subprocess
+-import sys
+-import time
+-
+-MODELS = ("haiku", "sonnet", "opus")
+-DEFAULT_MODEL = "sonnet"
+-DEFAULT_BUDGET_USD = 1.0
+-DEFAULT_TIMEOUT_S = 900
+-
+-
+-def build_command(opts, claude_bin: str) -> list:
+-    mode = "acceptEdits" if opts.write else "dontAsk"
+-    cmd = [
+-        claude_bin, "-p",
+-        "--model", opts.model,
+-        "--output-format", "json",
+-        "--no-session-persistence",
+-        "--max-budget-usd", str(opts.budget),
+-        "--permission-mode", mode,
+-    ]
+-    for rule in opts.allow or []:
+-        cmd += ["--allowedTools", rule]
+-    if opts.json_schema:
+-        cmd += ["--json-schema", opts.json_schema]
+-    return cmd
+-
+-
+-def read_prompt(opts) -> str:
+-    if opts.prompt_file:
+-        with open(opts.prompt_file, encoding="utf-8") as fh:
+-            text = fh.read()
+-    else:
+-        text = " ".join(opts.prompt or [])
+-    text = text.strip()
+-    if not text:
+-        raise SystemExit("isolated-request: empty prompt")
+-    return text
+-
+-
+-def parse_result(stdout: str) -> dict:
+-    """The -p json envelope is the last JSON object on stdout."""
+-    for line in reversed([ln for ln in stdout.splitlines() if ln.strip()]):
+-        try:
+-            data = json.loads(line)
+-        except json.JSONDecodeError:
+-            continue
+-        if isinstance(data, dict):
+-            return data
+-    try:
+-        data = json.loads(stdout)
+-        return data if isinstance(data, dict) else {}
+-    except json.JSONDecodeError:
+-        return {}
+-
+-
+-def main(argv=None) -> int:
+-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+-    ap.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
+-    ap.add_argument("--write", action="store_true",
+-                    help="allow edits (acceptEdits); default is read-only dontAsk")
+-    ap.add_argument("--budget", type=float, default=DEFAULT_BUDGET_USD,
+-                    help="--max-budget-usd for the session")
+-    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
+-    ap.add_argument("--allow", action="append",
+-                    help="extra permission rule for the session, e.g. 'Bash(git log *)'")
+-    ap.add_argument("--json-schema", help="JSON Schema string for structured output")
+-    ap.add_argument("--prompt-file", help="read the prompt from this file")
+-    ap.add_argument("--cwd", default=os.getcwd())
+-    ap.add_argument("--dry-run", action="store_true",
+-                    help="print the command that would run and exit")
+-    ap.add_argument("prompt", nargs=argparse.REMAINDER)
+-    opts = ap.parse_args(argv)
+-
+-    prompt = read_prompt(opts)
+-    claude_bin = shutil.which("claude") or "claude"
+-    cmd = build_command(opts, claude_bin)
+-    if opts.dry_run:
+-        print(json.dumps({"ok": True, "dry_run": True, "command": cmd,
+-                          "prompt_chars": len(prompt)}))
+-        return 0
+-
+-    started = time.monotonic()
+-    try:
+-        proc = subprocess.run(
+-            cmd, input=prompt, capture_output=True, text=True,
+-            encoding="utf-8", errors="replace", cwd=opts.cwd,
+-            timeout=opts.timeout)
+-    except FileNotFoundError:
+-        print(json.dumps({"ok": False, "error": "claude CLI not found on PATH"}))
+-        return 1
+-    except subprocess.TimeoutExpired:
+-        print(json.dumps({"ok": False, "error": f"timed out after {opts.timeout}s"}))
+-        return 1
+-
+-    data = parse_result(proc.stdout)
+-    is_error = bool(data.get("is_error")) or proc.returncode != 0 or not data
+-    out = {
+-        "ok": not is_error,
+-        "result": data.get("result"),
+-        "structured_output": data.get("structured_output"),
+-        "model": opts.model,
+-        "cost_usd": data.get("total_cost_usd"),
+-        "num_turns": data.get("num_turns"),
+-        "duration_ms": data.get("duration_ms")
+-        or int((time.monotonic() - started) * 1000),
+-        "session_id": data.get("session_id"),
+-        "permission_mode": cmd[cmd.index("--permission-mode") + 1],
+-        "is_error": is_error,
+-        "error": None if not is_error else (
+-            data.get("result") or proc.stderr.strip()[-2000:]
+-            or f"claude exited {proc.returncode}"),
+-    }
+-    print(json.dumps(out, ensure_ascii=False))
+-    return 0 if out["ok"] else 1
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main())
+diff --git a/AGENTS.md b/AGENTS.md
+index 147ec97..9453023 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -8,13 +8,13 @@ lane) loads this via `CLAUDE.md`; any other agent reads it directly.
+ | File | Role |
+ |---|---|
+ | **`docs/jev-roadmap.md`** | **CANON** — STATUS, tracker, next slice, DoD. The only operational plan. |
+-| `CLAUDE.md` | Claude Code operating notes (model tiering, skills, gates, MCP) |
++| `CLAUDE.md` | Claude Code operating notes (model choice, skills, gates, MCP) |
+ | `docs/claude-context.md` | Agent-lane context pack: files, trust/permissions, launch recipes, legacy Freebuff notes |
+-| `docs/jev-mission-prompt.md` | Mission prompts (`/isolated-mission`, headless `claude -p`) |
++| `docs/jev-mission-prompt.md` | Mission prompts (`/isolated-mission`; launch recipes are `claude -p`-era and not yet Freebuff-native) |
+ | `docs/system-one-integration.md` | Architecture rationale only (not STATUS) |
+ | `docs/MODEL_SELECTION_HANDOFF_2026-09-13.md` | Model policy evidence |
+ | `.agents/skills/typesafe-ai/SKILL.md` | TypeSafe / System One skill (read before touching `jev*.py`) |
+-| `.claude/skills/`, `.claude/agents/` | `/isolated-mission`, `/isolated-request`, seats `/cto` `/ceo` `/bod`; scout / implementer / verifier tiers |
++| `.claude/skills/`, `.claude/agents/` | `/isolated-mission`, `/isolated-request`, seats `/cto` `/ceo` `/bod`. The skills run as in-session boundaries (Freebuff has no Agent tool); `.claude/agents/` is not wired into them |
+ | `HANDOFF/{CTO,CEO,BOD}_STATE.md` | Seat state (read at seat resume; updated at session close) — not plans |
+ 
+ If a local `docs/jev-roadmap.md` disagrees with `origin/main`, **fetch origin** —
+@@ -68,7 +68,8 @@ Live probe snapshot (2026-09-21, OpenRouter fusion key, small “OK” chat):
+ Operator harness config (`~/.config/harness/config.json`) already arms paid escalation. For tracking runs prefer paid apply/judge via env or config (`HARNESS_USE_FREE=false`, paid pools in `harness/config.py`). The OpenRouter key has a small daily limit (≈$0.75 on 2026-09-22) — keep probes tiny.
+ 
+ The model policy above governs **Harness's own lanes**. The policy for the
+-coding agent's own tiers (Opus orchestrates; Haiku/Sonnet do the work) is in `CLAUDE.md`.
++coding agent's own model choice (one model per session; the skills label what
++ran rather than routing between tiers) is in `CLAUDE.md`.
+ 
+ ## Rules every agent keeps
+ 
+diff --git a/CLAUDE.md b/CLAUDE.md
+index ec8e6f5..80df9d9 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -10,27 +10,27 @@ a parallel plan document.
+ ## Model tiering (cost policy)
+ 
+ The main session (Opus) is for orchestration, design, canon edits, and final
+-review. Delegate everything else to the cheapest capable tier:
++review. Everything else runs cheaper; the cost lever is **which model you open
++the session on**, because Freebuff picks the model when a session or task opens
++and cannot switch it between mission phases.
+ 
+-| Work | Delegate to | Model |
+-|---|---|---|
+-| scope extraction, grep/inventory sweeps, listing | `harness-scout` agent | Haiku |
+-| implementing a written spec / plan phase | `harness-implementer` agent | Sonnet |
+-| gate runs + adversarial review (builder ≠ grader) | `harness-verifier` agent | Sonnet |
+-| one clean-context analysis in a fresh process | `/isolated-request` | Haiku/Sonnet |
+-| multi-round mission with a completion bar | `/isolated-mission` | tiered per phase |
+-
+-In Workflow / Agent calls pass `model: "haiku"` or `"sonnet"` explicitly;
+-leave it unset only for stages that genuinely need Opus judgment.
++`--model` on `/isolated-mission` and `/isolated-request` is a provenance label
++recorded in the pack's receipt, not a router: it names the model that ran and
++cannot move a phase onto a different one. Both skills run their phases `inline`
++— a fresh input, not a fresh mind — and a genuinely independent grade means the
++operator opens a new Freebuff task. The `.claude/agents/` delegation tiers are
++not wired into these skills.
+ 
+ ## Missions and the Jev bar
+ 
+-- `/isolated-mission [--bar PHASE_ID] <mission>` — Haiku scout → Opus plan only
+-  when justified → cheapest execute → separate verifier + Jev bar → loop.
++- `/isolated-mission [--bar PHASE_ID] <mission>` — scout → plan only when
++  justified → execute from injected context → separate verifier + Jev bar → loop.
++  Phases are in-session boundaries; an independent grade is the operator's
++  move, not something the skill arranges.
+   State is a Harness HUL mission pack under `tmp/claude/missions/<id>/`
+   (`python .claude/skills/isolated-mission/state.py show --id <id>`).
+-- `/isolated-request [--model tier] <prompt>` — one fresh `claude -p` session,
+-  read-only by default, returns result + cost.
++- `/isolated-request [--model label] <prompt>` — one analysis prompt in a fresh
++  Freebuff task, read-only by default, returns just the result.
+ - **Jev bar**: `python -m harness.cli jev-phase --phase <ID> --repo-root . --local-only`
+   (add `--all` for the whole board). STATUS may say complete only on bar pass;
+   its `improvements` list (declared sentiment buckets + suggested actions) is the
+diff --git a/docs/claude-context.md b/docs/claude-context.md
+index c4c2e15..520cd80 100644
+--- a/docs/claude-context.md
++++ b/docs/claude-context.md
+@@ -9,15 +9,15 @@ Freebuff lane on 2026-09-22). Canonical STATUS still lives only in
+ 
+ | Path | Status | Purpose |
+ |---|---|---|
+-| `CLAUDE.md` (repo root) | **required** — auto-loaded by Claude Code | Imports `AGENTS.md`; model tiering, missions, gates, MCP |
++| `CLAUDE.md` (repo root) | **required** — auto-loaded by Claude Code | Imports `AGENTS.md`; model choice, missions, gates, MCP |
+ | `AGENTS.md` (repo root) | **required** | Tool-neutral mission truth, model policy, rules |
+ | `.claude/settings.json` | present | Project allowlist (hermetic gates, read-only git/gh); denies reads of key files |
+-| `.claude/skills/isolated-mission/` | present | `/isolated-mission` — tiered mission loop; state = HUL mission pack |
+-| `.claude/skills/isolated-request/` | present | `/isolated-request` — one fresh `claude -p` session, result + cost |
+-| `.claude/agents/harness-{scout,implementer,verifier}.md` | present | Haiku / Sonnet / Sonnet delegation tiers |
++| `.claude/skills/isolated-mission/` | present | `/isolated-mission` — mission loop; state = HUL mission pack |
++| `.claude/skills/isolated-request/` | present | `/isolated-request` — one analysis prompt in a fresh Freebuff task |
++| `.claude/agents/harness-{scout,implementer,verifier}.md` | present but **not wired up** | Claude Code subagent definitions; Freebuff has no Agent tool, and the mission skills no longer reference them |
+ | `.agents/skills/typesafe-ai/SKILL.md` | present | TypeSafe skill (pinned in `skills-lock.json`) |
+ | `docs/jev-roadmap.md` | **CANON** on `origin/main` | STATUS + next slice |
+-| `docs/jev-mission-prompt.md` | on `origin/main` | Mission prompts to paste / run headless |
++| `docs/jev-mission-prompt.md` | on `origin/main` | Mission prompts to paste; its unattended recipes are still `claude -p`-era |
+ 
+ ### Workspace trust (one-time, operator)
+ 
+@@ -43,15 +43,16 @@ Do not implement from a stale local STATUS.
+ 
+ | Goal | How |
+ |---|---|
+-| Interactive mission on the next open row | `/isolated-mission --iterative --bar <ID> <mission>` (see `docs/jev-mission-prompt.md`) |
++| Interactive mission on the next open row | `/isolated-mission --bar <ID> <mission>` (see `docs/jev-mission-prompt.md`) |
+ | Unattended / scheduled mission | `claude -p --model opus --max-budget-usd <N> "/isolated-mission --bar <ID> ..."` from the repo root |
+-| Clean-context scan or extraction | `/isolated-request --model haiku <prompt>` |
++| Clean-context scan or extraction | `/isolated-request <prompt>` |
+ | Whole-board completion check | `python -m harness.cli jev-phase --all --repo-root . --local-only` |
+ | Harness as tools inside Claude | local-scope MCP server (`CLAUDE.md` § Harness MCP) |
+ 
+-Opus orchestrates and plans; Haiku scouts; Sonnet implements and verifies.
+-Mission state (receipts, dual budget, Jev bar evals, FINDINGS) lands in
+-`tmp/claude/missions/<id>/` in the canonical HUL pack format.
++Every phase of a mission runs on the session's one model; there is no per-phase
++tier routing and no subagent delegation. Mission state (receipts, dual budget,
++Jev bar evals, FINDINGS) lands in `tmp/claude/missions/<id>/` in the canonical
++HUL pack format.
+ 
+ ## Model tracking (live evidence)
+ 
+diff --git a/docs/jev-mission-prompt.md b/docs/jev-mission-prompt.md
+index 98e61fc..a7ca3a6 100644
+--- a/docs/jev-mission-prompt.md
++++ b/docs/jev-mission-prompt.md
+@@ -3,10 +3,11 @@
+ **Canon:** [jev-roadmap.md](jev-roadmap.md) only. Trust **origin/main** STATUS;
+ a stale local copy is not evidence.
+ 
+-These run the canon through `/isolated-mission` (Haiku scout → Opus plan only
+-when justified → cheapest execute → separate verifier + Jev bar → loop). Mission
+-state lands in `tmp/claude/missions/<id>/` (HUL pack: receipts, dual budget,
+-Jev bar evals, FINDINGS). Context: [claude-context.md](claude-context.md).
++These run the canon through `/isolated-mission` (scout → plan only when
++justified → execute from injected context → separate verifier + Jev bar → loop).
++Every phase shares the session's one model. Mission state lands in
++`tmp/claude/missions/<id>/` (HUL pack: receipts, dual budget, Jev bar evals,
++FINDINGS). Context: [claude-context.md](claude-context.md).
+ 
+ ---
+ 
+@@ -15,7 +16,7 @@ Jev bar evals, FINDINGS). Context: [claude-context.md](claude-context.md).
+ Interactive (paste into Claude Code at the repo root):
+ 
+ ```text
+-/isolated-mission --iterative --rounds 3 --bar <ROW-ID> --budget 2
++/isolated-mission --rounds 3 --bar <ROW-ID> --budget 2
+ Implement canon row <ROW-ID> from docs/jev-roadmap.md "Next implementation slice".
+ Worktree off origin/main (feat/<slug>); extend the one owner named in the
+ tracker; hermetic tests named in canon; no provider brands in phase code;
+@@ -28,7 +29,7 @@ Unattended (scheduled / cloud / CI shell):
+ 
+ ```bash
+ claude -p --model opus --max-budget-usd 10 --permission-mode acceptEdits \
+-  "/isolated-mission --iterative --rounds 3 --bar <ROW-ID> --budget 2 Implement canon row <ROW-ID> ..."
++  "/isolated-mission --rounds 3 --bar <ROW-ID> --budget 2 Implement canon row <ROW-ID> ..."
+ ```
+ 
+ Headless sessions ignore project allow rules until the workspace trust dialog is
+@@ -39,7 +40,7 @@ accepted once; pass `--allowedTools` for gate commands otherwise.
+ ## Full canon loop (operator)
+ 
+ ```text
+-/isolated-mission --iterative --plan
++/isolated-mission --plan
+ Harness mission. Read docs/jev-roadmap.md only (origin/main). Execute every
+ open STATUS row in "Next implementation slice" order: worktree → gates +
+ audit BAR MET → Jev bar pass → PR → merge only when CI green → post-merge
+diff --git a/tests/test_hul_mission_record.py b/tests/test_hul_mission_record.py
+index efb3c1b..169f7c0 100644
+--- a/tests/test_hul_mission_record.py
++++ b/tests/test_hul_mission_record.py
+@@ -2,11 +2,17 @@
+ 
+ Covers: init layout, schema rejection, STATUS regeneration after simulated
+ attempts, append-only receipts across interrupt/reload, resume.json write +
+-validation, FINDINGS only via terminal helper, budget working_remaining, and
+-the CLI mission surface.
++validation, FINDINGS only via terminal helper, budget working_remaining, the
++CLI mission surface, and the /isolated-mission `state.py` write guards
++(terminal reopen + artifact clobber refuse unless --force).
+ """
++import argparse
++import importlib.util
+ import json
+ import os
++import re
++import subprocess
++import sys
+ import tempfile
+ import unittest
+ from pathlib import Path
+@@ -654,5 +660,467 @@ class MissionErrorPathTests(unittest.TestCase):
+         self.assertEqual(path.read_text(encoding="utf-8"), body)
+ 
+ 
++class SkillStateWriteGuardTests(unittest.TestCase):
++    """`state.py` must never lose a receipt or an artifact silently.
++
++    Driven as a subprocess because the contract under test is the exit code and
++    the message the caller sees, not an internal return value.
++    """
++
++    SCRIPT = Path(__file__).resolve().parents[1] / ".claude" / "skills" / \
++        "isolated-mission" / "state.py"
++
++    MID = "m-guard-1"
++
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.repo = Path(__file__).resolve().parents[1]
++        self.root = Path(self.tmp.name) / "missions"
++        self.root.mkdir(parents=True, exist_ok=True)
++        self.src = Path(self.tmp.name) / "round.json"
++        self.findings = Path(self.tmp.name) / "FINDINGS.md"
++        self.findings.write_text("# FINDINGS\n\nprobe\n", encoding="utf-8")
++        self._state(
++            "init", "--id", self.MID, "--request", "write guard probe",
++            "--success", "a write that would lose evidence refuses",
++            "--max-cost", "0.50", "--reserve", "0.05", "--in-scope", "",
++        )
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def _state(self, *args):
++        return subprocess.run(
++            [sys.executable, str(self.SCRIPT), *args, "--root", str(self.root)],
++            capture_output=True, text=True, encoding="utf-8", errors="replace",
++            cwd=str(self.repo),
++        )
++
++    def _call(self, cmd, *args):
++        return self._state(cmd, "--id", self.MID, *args)
++
++    def _receipt(self, *extra):
++        return self._call("receipt", "--phase", "execute", "--round", "1",
++                          "--model", "some-model", "--isolation", "inline",
++                          "--status", "ok", "--summary", "probe", *extra)
++
++    def _pack(self):
++        return mr.load_mission_pack(self.root, self.MID)
++
++    def _bar_file(self):
++        bar = self.root.parent / "bar.json"
++        bar.write_text(json.dumps({
++            "phase": "MS", "score": 99.0, "can_mark_complete": True,
++            "improvements": [], "semantic": {"is_fallback": True, "cost": 0.0},
++        }), encoding="utf-8")
++        return bar
++
++    def _close(self, *extra):
++        return self._call("terminal", "--outcome", "complete",
++                           "--findings-file", str(self.findings), *extra)
++
++    def test_receipt_after_terminal_refused_and_outcome_survives(self):
++        self.assertEqual(self._receipt().returncode, 0)
++        closed = self._call("terminal", "--outcome", "complete",
++                            "--findings-file", str(self.findings))
++        self.assertEqual(closed.returncode, 0, closed.stderr)
++
++        refused = self._receipt()
++        self.assertNotEqual(refused.returncode, 0)
++        body = json.loads(refused.stdout)
++        self.assertFalse(body["ok"])
++        self.assertIn("terminal", body["error"])
++        self.assertIn("--force", body["error"])
++
++        # the verdict an auditor reads must survive the refused write
++        pack = self._pack()
++        self.assertTrue(mr.is_terminal(pack))
++        self.assertEqual(mr.load_resume(pack)["status"], "complete")
++        self.assertEqual(len(mr.load_receipts(pack)), 1)
++
++    def test_receipt_force_reopens_terminal_mission(self):
++        self._receipt()
++        self._call("terminal", "--outcome", "complete",
++                   "--findings-file", str(self.findings))
++
++        forced = self._receipt("--force")
++        self.assertEqual(forced.returncode, 0, forced.stderr)
++        self.assertTrue(json.loads(forced.stdout)["ok"])
++
++        pack = self._pack()
++        self.assertFalse(mr.is_terminal(pack))
++        self.assertEqual(len(mr.load_receipts(pack)), 2)
++
++    def test_artifact_clobber_refused_and_earlier_evidence_kept(self):
++        self.src.write_text('{"round": 1}', encoding="utf-8")
++        first = self._call("artifact", "--name", "round-1.json",
++                           "--file", str(self.src))
++        self.assertEqual(first.returncode, 0, first.stderr)
++
++        self.src.write_text('{"round": 2}', encoding="utf-8")
++        second = self._call("artifact", "--name", "round-1.json",
++                            "--file", str(self.src))
++        self.assertNotEqual(second.returncode, 0)
++        body = json.loads(second.stdout)
++        self.assertFalse(body["ok"])
++        self.assertIn("--force", body["error"])
++
++        kept = self.root / "m-guard-1" / "artifacts" / "round-1.json"
++        self.assertIn('"round": 1', kept.read_text(encoding="utf-8"))
++
++    def test_bar_on_terminal_mission_refused(self):
++        self._receipt()
++        self.assertEqual(self._close().returncode, 0)
++        before = len(mr.load_jev_evals(self._pack()))
++
++        refused = self._call("bar", "--file", str(self._bar_file()))
++        self.assertNotEqual(refused.returncode, 0)
++        body = json.loads(refused.stdout)
++        self.assertFalse(body["ok"])
++        self.assertIn("--force", body["error"])
++        self.assertEqual(len(mr.load_jev_evals(self._pack())), before)
++        self.assertTrue(mr.is_terminal(self._pack()))
++
++    def test_bar_force_records_on_terminal_mission(self):
++        self._receipt()
++        self._close()
++
++        forced = self._call("bar", "--file", str(self._bar_file()), "--force")
++        self.assertEqual(forced.returncode, 0, forced.stderr)
++        self.assertTrue(json.loads(forced.stdout)["ok"])
++        self.assertEqual(len(mr.load_jev_evals(self._pack())), 1)
++
++    def test_second_terminal_refused_and_findings_survive(self):
++        self._receipt()
++        self.assertEqual(self._close().returncode, 0)
++        findings = self.root / self.MID / "FINDINGS.md"
++        self.assertIn("probe", findings.read_text(encoding="utf-8"))
++
++        self.findings.write_text("# FINDINGS\n\ncorrected\n", encoding="utf-8")
++        refused = self._close()
++        self.assertNotEqual(refused.returncode, 0)
++        body = json.loads(refused.stdout)
++        self.assertFalse(body["ok"])
++        self.assertIn("--force", body["error"])
++        # neither the findings document nor the recorded outcome moved
++        self.assertIn("probe", findings.read_text(encoding="utf-8"))
++        self.assertEqual(mr.load_resume(self._pack())["status"], "complete")
++
++    def test_terminal_force_corrects_findings_and_outcome(self):
++        self._receipt()
++        self._close()
++        self.findings.write_text("# FINDINGS\n\ncorrected\n", encoding="utf-8")
++
++        forced = self._close("--force")
++        self.assertEqual(forced.returncode, 0, forced.stderr)
++        self.assertTrue(json.loads(forced.stdout)["ok"])
++        findings = self.root / self.MID / "FINDINGS.md"
++        self.assertIn("corrected", findings.read_text(encoding="utf-8"))
++        self.assertTrue(mr.is_terminal(self._pack()))
++
++    def test_isolation_is_recorded_separately_from_model(self):
++        # The whole point of the field: a pack reader can tell an `inline` grade
++        # from a `task` grade without parsing the free-text model label.
++        ok = self._receipt()
++        self.assertEqual(ok.returncode, 0, ok.stderr)
++        stored = mr.load_receipts(self._pack())[-1]
++        self.assertEqual(stored["isolation"], "inline")
++        self.assertEqual(stored["model"], "some-model")
++        # the value is also reachable through `show`, which is what a resume reads
++        self.assertEqual(json.loads(self._call("show").stdout)
++                         ["last_receipts"][-1]["isolation"], "inline")
++
++    def test_task_isolation_no_longer_accepted(self):
++        # Freebuff cannot spawn a task from inside a task, so `task` is gone
++        # from the schema rather than left as a mode nothing can drive.
++        refused = self._call("receipt", "--phase", "verify", "--round", "1",
++                             "--model", "other-model", "--isolation", "task",
++                             "--status", "ok", "--summary", "independent grade")
++        self.assertNotEqual(refused.returncode, 0)
++        self.assertIn("--isolation", refused.stderr)
++        self.assertEqual(len(mr.load_receipts(self._pack())), 0)
++
++    def test_receipt_refuses_artifact_it_does_not_hold(self):
++        # A receipt citing evidence the pack lacks is a claim an auditor cannot
++        # check; the name must match a stored artifact.
++        cited = self._call("receipt", "--phase", "verify", "--round", "1",
++                           "--model", "some-model", "--isolation", "inline",
++                           "--status", "ok", "--summary", "graded",
++                           "--artifact", "round-9.json")
++        self.assertNotEqual(cited.returncode, 0)
++        body = json.loads(cited.stdout)
++        self.assertFalse(body["ok"])
++        self.assertIn("--force", body["error"])
++        self.assertEqual(len(mr.load_receipts(self._pack())), 0)
++        shown = json.loads(self._call("show").stdout)
++        self.assertEqual(shown["artifacts"], [])
++
++    def test_receipt_refuses_artifact_until_it_is_stored(self):
++        blocked = self._call("receipt", "--phase", "verify", "--round", "1",
++                             "--model", "some-model", "--isolation", "inline",
++                             "--status", "ok", "--summary", "graded",
++                             "--artifact", "round-1.json")
++        self.assertNotEqual(blocked.returncode, 0)
++        self.src.write_text('{"round": 1}', encoding="utf-8")
++        self.assertEqual(self._call(
++            "artifact", "--name", "round-1.json", "--file", str(self.src)
++        ).returncode, 0)
++
++        ok = self._call("receipt", "--phase", "verify", "--round", "1",
++                        "--model", "some-model", "--isolation", "inline",
++                        "--status", "ok", "--summary", "graded",
++                        "--artifact", "round-1.json")
++        self.assertEqual(ok.returncode, 0, ok.stderr)
++        self.assertEqual(mr.load_receipts(self._pack())[-1]["artifact"],
++                         "round-1.json")
++
++    def test_receipt_force_cites_unstored_artifact(self):
++        forced = self._call("receipt", "--phase", "verify", "--round", "1",
++                            "--model", "some-model", "--isolation", "inline",
++                            "--status", "ok", "--summary", "graded",
++                            "--artifact", "round-9.json", "--force")
++        self.assertEqual(forced.returncode, 0, forced.stderr)
++        self.assertEqual(mr.load_receipts(self._pack())[-1]["artifact"],
++                         "round-9.json")
++
++    def test_receipt_refuses_without_isolation(self):
++        missing = self._call("receipt", "--phase", "execute", "--round", "1",
++                             "--model", "some-model", "--status", "ok",
++                             "--summary", "no mode recorded")
++        self.assertNotEqual(missing.returncode, 0)
++        self.assertIn("--isolation", missing.stderr)
++        self.assertEqual(len(mr.load_receipts(self._pack())), 0)
++
++    def test_receipt_refuses_unknown_isolation_value(self):
++        bad = self._call("receipt", "--phase", "execute", "--round", "1",
++                         "--model", "some-model", "--isolation", "subagent",
++                         "--status", "ok", "--summary", "mode that cannot exist")
++        self.assertNotEqual(bad.returncode, 0)
++        self.assertEqual(len(mr.load_receipts(self._pack())), 0)
++
++    def test_artifact_force_overwrites(self):
++        self.src.write_text('{"round": 1}', encoding="utf-8")
++        self._call("artifact", "--name", "round-1.json", "--file", str(self.src))
++        self.src.write_text('{"round": 2}', encoding="utf-8")
++
++        forced = self._call("artifact", "--name", "round-1.json",
++                            "--file", str(self.src), "--force")
++        self.assertEqual(forced.returncode, 0, forced.stderr)
++        self.assertTrue(json.loads(forced.stdout)["ok"])
++
++        dest = self.root / self.MID / "artifacts" / "round-1.json"
++        self.assertIn('"round": 2', dest.read_text(encoding="utf-8"))
++
++
++class SkillDocsMatchRealSchemaTests(unittest.TestCase):
++    """A flag or value the skills document must be one the tooling accepts.
++
++    This class of drift is invisible to a reader and only shows up when a
++    command runs: a receipt example that omitted `--isolation`, a documented
++    `task` isolation the schema never accepted, flags advertised in the prose
++    that nothing implements. So the documented set is parsed out of the
++    markdown and the real set is read off the live argparse surface -- neither
++    side is hand-listed here, and nothing about prose or formatting is checked.
++    """
++
++    SKILLS = Path(__file__).resolve().parents[1] / ".claude" / "skills"
++    STATE = SKILLS / "isolated-mission" / "state.py"
++    DOCS = {"isolated-mission": SKILLS / "isolated-mission" / "SKILL.md",
++            "isolated-request": SKILLS / "isolated-request" / "SKILL.md"}
++
++    # Any `--flag` token. The only flags in these docs.
++    FLAG_RE = re.compile(r"--[A-Za-z][\w-]*")
++    # `--isolation inline` written either bare (inside a fenced command) or
++    # wrapped in backticks (in the prose). The trailing backtick is what keeps
++    # a bare `--isolation` mention -- which documents no value -- from matching.
++    ISO_VALUE_RE = re.compile(r"--isolation[\s`]+([A-Za-z][\w-]*)`")
++    # `inline` or `task` -- the shape in which the phantom isolation value
++    # survived, with the flag named in one span and the values in another.
++    ISO_ALT_RE = re.compile(r"`([A-Za-z][\w-]*)`\s*(?:,|/|and|or)\s*"
++                            r"`([A-Za-z][\w-]*)`")
++    HINT_RE = re.compile(r'^argument-hint:\s*"(?P<hint>.*)"\s*$', re.M)
++    # The skills document two tools. Flags on a `harness.cli` command line are
++    # that tool's, and this check is about state.py's surface, so they are read
++    # off the line that invokes it instead of being listed here.
++    OTHER_TOOL = "-m harness.cli"
++
++    @classmethod
++    def setUpClass(cls):
++        spec = importlib.util.spec_from_file_location("_ims_state", cls.STATE)
++        module = importlib.util.module_from_spec(spec)
++        spec.loader.exec_module(module)
++        parser = module.build_parser()
++        cls._flags, cls._subcommands = set(), set()
++        cls._required = {}
++        cls._walk(parser, None)
++        receipt = parser._subparsers._group_actions[0].choices["receipt"]
++        cls._isolation = next(a for a in receipt._actions if a.dest == "isolation")
++
++    @classmethod
++    def _walk(cls, parser, subcommand):
++        for action in parser._actions:
++            if isinstance(action, argparse._SubParsersAction):
++                for name, sub in action.choices.items():
++                    cls._subcommands.add(name)
++                    cls._walk(sub, name)
++            else:
++                cls._flags.update(action.option_strings)
++                if subcommand and action.required:
++                    cls._required.setdefault(subcommand, set()).update(
++                        action.option_strings)
++
++    def _fenced_commands(self, text):
++        """-> [(lineno, command text)] for fenced code, continuations joined.
++
++        Only fenced blocks are commands; a backticked fragment in prose is an
++        excerpt and is deliberately not held to the full required-flag set.
++        """
++        out, buf, start, in_fence = [], [], None, False
++        for lineno, line in enumerate(text.splitlines(), 1):
++            if line.startswith("```"):
++                in_fence = not in_fence
++                continue
++            if not in_fence:
++                continue
++            if start is None:
++                start = lineno
++            if line.rstrip().endswith("\\"):
++                buf.append(line.rstrip().rstrip("\\"))
++                continue
++            buf.append(line)
++            out.append((start, " ".join(buf)))
++            buf, start = [], None
++        if buf:
++            out.append((start, " ".join(buf)))
++        return out
++
++    def _code_fragments(self, text):
++        """-> [(lineno, text)] fenced commands and inline code spans.
++
++        A span that opens with a `state.py <sub>` invocation is a command; a
++        span that merely names the script is not.
++        """
++        frags = list(self._fenced_commands(text))
++        in_fence = False
++        for lineno, line in enumerate(text.splitlines(), 1):
++            if line.startswith("```"):
++                in_fence = not in_fence
++                continue
++            if in_fence:
++                continue
++            frags.extend((lineno, span) for span in re.findall(r"`([^`\n]+)`", line))
++        return frags
++
++    def _documented_commands(self, text):
++        """-> [(lineno, subcommand, flags shown)] for documented state.py calls.
++
++        A bare `state.py init` is a cross-reference to a command, not a runnable
++        example; a fragment that also shows flags is the runnable form, and only
++        that form is held to the parser's required set.
++        """
++        found = []
++        for lineno, frag in self._code_fragments(text):
++            match = re.search(r"state\.py\s+([A-Za-z][\w-]*)", frag)
++            if not match or match.group(1) not in self._subcommands:
++                continue
++            flags = set(self.FLAG_RE.findall(frag))
++            if flags:
++                found.append((lineno, match.group(1), flags))
++        return found
++
++    def _documented(self, text):
++        """-> (flag -> lines, isolation value -> lines, flags of the other tool)."""
++        lines = text.splitlines()
++        external = set()
++        for line in lines:
++            if self.OTHER_TOOL in line:
++                external.update(self.FLAG_RE.findall(line))
++        flags, values = {}, {}
++        in_fence = False
++        for lineno, line in enumerate(lines, 1):
++            if line.startswith("```"):
++                in_fence = not in_fence
++                continue
++            if self.OTHER_TOOL in line:
++                continue
++            for flag in self.FLAG_RE.findall(line):
++                flags.setdefault(flag, []).append(lineno)
++            # A value claim is an explicit value next to the flag: in a fenced
++            # command it is a bare word, in prose it sits inside a code span.
++            for match in self.ISO_VALUE_RE.finditer(line):
++                values.setdefault(match.group(1), []).append(lineno)
++            if "--isolation" in line:
++                for match in self.ISO_ALT_RE.finditer(line):
++                    for value in match.groups():
++                        values.setdefault(value, []).append(lineno)
++            if in_fence:
++                for match in re.finditer(r"--isolation\s+([A-Za-z][\w-]*)", line):
++                    values.setdefault(match.group(1), []).append(lineno)
++        return flags, values, external
++
++    def _assert_flags_backed(self, skill, text):
++        hint = self.HINT_RE.search(text)
++        declared = set(self.FLAG_RE.findall(hint.group("hint"))) if hint else set()
++        flags, _, external = self._documented(text)
++        for flag, linenos in sorted(flags.items()):
++            with self.subTest(skill=skill, flag=flag):
++                self.assertTrue(
++                    flag in self._flags or flag in declared or flag in external,
++                    f"{skill}/SKILL.md:{linenos[0]} documents {flag}, which is in "
++                    f"neither state.py's argparse, the skill's argument-hint, nor a "
++                    f"`harness.cli` line. Either implement it or stop claiming it.")
++
++    def _assert_isolation_values_in_schema(self, skill, text):
++        flags, values, _ = self._documented(text)
++        if "--isolation" not in flags:
++            # A skill that never names the flag writes no pack state, so it has
++            # no isolation contract to check against the receipt parser.
++            return
++        self.assertTrue(
++            values, f"{skill}/SKILL.md names --isolation but documents no value "
++                    f"for it, so the required field is undocumented")
++        for value, linenos in sorted(values.items()):
++            with self.subTest(skill=skill, value=value):
++                self.assertIn(
++                    value, self._isolation.choices,
++                    f"{skill}/SKILL.md:{linenos[0]} documents --isolation "
++                    f"{value!r}, which the receipt parser does not accept "
++                    f"(choices: {list(self._isolation.choices)}).")
++
++    def test_every_documented_flag_is_backed_by_a_real_surface(self):
++        for skill, path in self.DOCS.items():
++            with self.subTest(skill=skill):
++                self._assert_flags_backed(skill, path.read_text(encoding="utf-8"))
++
++    def test_documented_isolation_values_are_in_the_schema(self):
++        for skill, path in self.DOCS.items():
++            with self.subTest(skill=skill):
++                self._assert_isolation_values_in_schema(
++                    skill, path.read_text(encoding="utf-8"))
++
++    def test_documented_commands_show_every_required_flag(self):
++        """A documented command must show the flags argparse makes required.
++
++        This is the missing-`--isolation` case: an example that drops a
++        required flag reads as runnable and fails only when it is run.
++        """
++        for skill, path in self.DOCS.items():
++            with self.subTest(skill=skill):
++                for lineno, subcommand, shown in self._documented_commands(
++                        path.read_text(encoding="utf-8")):
++                    missing = self._required.get(subcommand, set()) - shown
++                    self.assertFalse(
++                        missing, f"{skill}/SKILL.md:{lineno} shows "
++                        f"`state.py {subcommand}` without {sorted(missing)}, which "
++                        f"the parser requires")
++
++    def test_isolation_is_required_on_every_receipt(self):
++        """A receipt that omits how it was isolated is the drift this guards."""
++        self.assertTrue(
++            self._isolation.required,
++            "receipt's --isolation must stay required: a pack reader cannot tell "
++            "an inline grade from an independent one if the field is optional")
++
++
+ if __name__ == "__main__":
+     unittest.main()

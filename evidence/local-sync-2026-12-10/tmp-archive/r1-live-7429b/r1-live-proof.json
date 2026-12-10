@@ -1,0 +1,51 @@
+{
+  "executed_home": "C:\\Users\\SCM\\.harness\\driver-watch\\runtime\\7429b54f48d1",
+  "home_pin": "7429b54f48d1d2d47ab73ba61486d226edb42e6b",
+  "watch_pin": "7429b54f48d1d2d47ab73ba61486d226edb42e6b",
+  "runtime_home": "C:\\Users\\SCM\\.harness\\driver-watch\\runtime\\7429b54f48d1",
+  "window": [
+    1800,
+    1131
+  ],
+  "old_region": [
+    650,
+    930,
+    1520,
+    1050
+  ],
+  "old_lines": [
+    "Log in with Bitbl",
+    "Skills",
+    "By logging in or signing"
+  ],
+  "old_composer": "pane-bleed",
+  "old_ad": [
+    "bitbl"
+  ],
+  "old_pane": [
+    "loggingin"
+  ],
+  "band": [
+    630,
+    900,
+    1265,
+    1010
+  ],
+  "band_source": "control-row",
+  "new_lines": [],
+  "new_composer": "empty",
+  "new_ad": [],
+  "measure": {
+    "composer": "empty",
+    "ad": [],
+    "band": [
+      630,
+      900,
+      1265,
+      1010
+    ],
+    "band_source": "control-row",
+    "input_located": true,
+    "control": "running"
+  }
+}

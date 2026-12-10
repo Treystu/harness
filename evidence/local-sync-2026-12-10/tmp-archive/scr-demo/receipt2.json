@@ -1,0 +1,20 @@
+{
+  "status": "ok",
+  "exit_code": 0,
+  "killed": false,
+  "stdout": "fetch False web fetch failed: HTTP Error 403: Forbidden 0\r\nsearch False web search returned no results about 'freeoffgridcalculator' (the results were off-subject) 0\r\n",
+  "stderr": "",
+  "truncated": false,
+  "duration_s": 2.66,
+  "script_path": "C:\\Users\\SCM\\Documents\\GitHub\\Harness\\.harness\\scripts\\f7b8f3b7-1792780369597\\script_f7b8f3b7.py",
+  "script_sha256": "f7b8f3b7f458bc9aa9b077b51f80fc63c0011708fc981847cad58ac1bce7b20e",
+  "goal": "",
+  "root": "C:\\Users\\SCM\\Documents\\GitHub\\Harness",
+  "timeout_s": 30,
+  "policy": {
+    "enabled": true,
+    "timeout_s": 30,
+    "max_output_bytes": 65536,
+    "allow_network": false
+  }
+}

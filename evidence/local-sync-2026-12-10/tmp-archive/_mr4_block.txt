@@ -1,0 +1,20 @@
+## MR-4 — waist plan-verdict contract (paste-ready)
+
+You are designing ONE JSON contract. Output the schema + one filled example
+only, ≤40 lines total, no commentary.
+
+Context: a planning DAG's nodes look like `{"node_id": "task_1",
+"instruction": "...", "target_files": ["a.py"], "dependencies": [],
+"local_gate": "python -m py_compile a.py", "complexity_tier": 1}`. Before
+execution, a frontier model receives a condensed brief (signatures, focused
+file windows, grounded claims, explicit unknowns) and must return a verdict
+that either approves the plan or repairs it. It may request at most K=2
+rounds of additional file windows instead of open-ended reading.
+
+Design the verdict schema: approve | amend (amended nodes) | split
+(node replaces/subdivides) | refuse (reason), plus file-window requests and
+a bounded rationale. Constraints: strict JSON parseable hermetically; every
+amended field re-validates through the same schema as the original; a
+refusal must be honest-evidence (cite the brief section that fails), never
+vibes.
+

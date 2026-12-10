@@ -1,0 +1,138 @@
+[ui] "GET /api/driver/watch/status HTTP/1.1" 401 -
+[ui] "GET /api/driver/watch/status HTTP/1.1" 200 -
+[ui] "POST /api/driver/watch/control HTTP/1.1" 200 -
+[ui] "POST /api/driver/watch/control HTTP/1.1" 400 -
+======================================================================
+ERROR: test_a_branch_head_is_not_admitted_and_a_landed_commit_is (tests.test_runtime_contract.AdmissionRuleTests.test_a_branch_head_is_not_admitted_and_a_landed_commit_is)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 61, in test_a_branch_head_is_not_admitted_and_a_landed_commit_is
+    root, landed, branch = self._repo(tmp)
+                           ~~~~~~~~~~^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 44, in _repo
+    _git(root, "init", "-q")
+    ~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 37, in _git
+    return subprocess.run(["git", *args], cwd=root, check=True,
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          capture_output=True, text=True)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python314\Lib\subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['git', 'init', '-q']' returned non-zero exit status 128.
+
+======================================================================
+ERROR: test_admit_names_the_published_ref_when_it_refuses (tests.test_runtime_contract.AdmissionRuleTests.test_admit_names_the_published_ref_when_it_refuses)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 69, in test_admit_names_the_published_ref_when_it_refuses
+    root, _landed, branch = self._repo(tmp)
+                            ~~~~~~~~~~^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 44, in _repo
+    _git(root, "init", "-q")
+    ~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_runtime_contract.py", line 37, in _git
+    return subprocess.run(["git", *args], cwd=root, check=True,
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          capture_output=True, text=True)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python314\Lib\subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['git', 'init', '-q']' returned non-zero exit status 128.
+
+======================================================================
+ERROR: test_a_landed_commit_is_reachable_and_a_branch_head_is_not (tests.test_freebuff_watch.HeadReachabilityPredicateTests.test_a_landed_commit_is_reachable_and_a_branch_head_is_not)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 4169, in test_a_landed_commit_is_reachable_and_a_branch_head_is_not
+    root, landed, unmerged = self._repo(tmp)
+                             ~~~~~~~~~~^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 4152, in _repo
+    git("init", "-q")
+    ~~~^^^^^^^^^^^^^^
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 4149, in git
+    return subprocess.run(["git", *args], cwd=root, check=True,
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          capture_output=True, text=True)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python314\Lib\subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['git', 'init', '-q']' returned non-zero exit status 128.
+
+======================================================================
+ERROR: test_install_pins_committed_bytes_and_ignores_a_dirty_source (tests.test_freebuff_watch.PinnedRuntimeHomeTests.test_install_pins_committed_bytes_and_ignores_a_dirty_source)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 2749, in test_install_pins_committed_bytes_and_ignores_a_dirty_source
+    subprocess.run(["git", "-C", str(source), *args], check=True,
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                   capture_output=True, text=True)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python314\Lib\subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['git', '-C', 'C:\\Users\\SCM\\AppData\\Local\\Temp\\tmpnw_f3cih\\dev', 'init', '-q']' returned non-zero exit status 128.
+
+======================================================================
+ERROR: test_foreground_blocker_and_edge_paths_hermetic (tests.test_freebuff_watch.SelfRelianceAndComposerCureTests.test_foreground_blocker_and_edge_paths_hermetic)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 1759, in test_foreground_blocker_and_edge_paths_hermetic
+    d.text = dispatch.CONTINUATION
+             ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'CONTINUATION'
+
+======================================================================
+ERROR: test_utf8_bom_prefixed_dispatch_cancellation_and_pause_are_parsed (tests.test_freebuff_watch.SelfRelianceAndComposerCureTests.test_utf8_bom_prefixed_dispatch_cancellation_and_pause_are_parsed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 1788, in test_utf8_bom_prefixed_dispatch_cancellation_and_pause_are_parsed
+    self.assertEqual(parsed["text"], dispatch.CONTINUATION)
+                                     ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'CONTINUATION'
+
+======================================================================
+ERROR: test_empty_autocomplete_tab_ghost_vs_real_foreign_draft_replaced (tests.test_freebuff_watch.Step3OvernightAndStandingTests.test_empty_autocomplete_tab_ghost_vs_real_foreign_draft_replaced)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 2355, in test_empty_autocomplete_tab_ghost_vs_real_foreign_draft_replaced
+    d.text = dispatch.CONTINUATION
+             ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'scripts.windows_freebuff_dispatch' has no attribute 'CONTINUATION'
+
+======================================================================
+FAIL: test_the_published_test_is_the_ancestor_and_a_branch_head_is_not (tests.test_laptop_driver_ctl.UnpublishedHeadTests.test_the_published_test_is_the_ancestor_and_a_branch_head_is_not)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_laptop_driver_ctl.py", line 602, in test_the_published_test_is_the_ancestor_and_a_branch_head_is_not
+    self.assertTrue(published(str(repo), head))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_a_timed_out_hold_parks_naming_the_reason (tests.test_freebuff_watch.ActivityGuardAttributionTests.test_a_timed_out_hold_parks_naming_the_reason)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 2991, in test_a_timed_out_hold_parks_naming_the_reason
+    with self.assertRaises(RuntimeError) as raised:
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: RuntimeError not raised
+
+======================================================================
+FAIL: test_the_dispatch_holds_before_input_instead_of_parking_at_once (tests.test_freebuff_watch.ActivityGuardAttributionTests.test_the_dispatch_holds_before_input_instead_of_parking_at_once)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_freebuff_watch.py", line 2984, in test_the_dispatch_holds_before_input_instead_of_parking_at_once
+    hold.assert_called_once_with()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Python314\Lib\unittest\mock.py", line 997, in assert_called_once_with
+    raise AssertionError(msg)
+AssertionError: Expected 'wait_for_quiet_window' to be called once. Called 0 times.
+
+----------------------------------------------------------------------
+Ran 295 tests in 23.645s
+
+FAILED (failures=3, errors=7)

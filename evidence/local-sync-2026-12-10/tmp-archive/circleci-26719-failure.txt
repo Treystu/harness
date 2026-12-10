@@ -1,0 +1,175 @@
+[audit] A/A1: no-tools payload guard at the one chat seam...
+[audit] A/A1: pass (0.1s, total 0.1s)
+[audit] A/A2: preflight covers reasoning/429 retry slots...
+[audit] A/A2: pass (0.0s, total 0.1s)
+[audit] A/A3: ceiling is a hard raise, lock-guarded...
+[audit] A/A3: pass (0.0s, total 0.1s)
+[audit] A/A4: BYOK denylist + paid-BYOK fail-closed + learned rotation...
+[audit] A/A4: pass (0.0s, total 0.1s)
+[audit] A/A5: key label exact-match gate, no label echo...
+[audit] A/A5: pass (0.0s, total 0.1s)
+[audit] A/A6: gate runner shell-free + timeout...
+[audit] A/A6: pass (0.0s, total 0.1s)
+[audit] A/A7: verify gate preflighted before spend...
+[audit] A/A7: pass (0.1s, total 0.2s)
+[audit] A/A8: atomic write: symlink refusal + mode preservation...
+[audit] A/A8: pass (0.0s, total 0.2s)
+[audit] A/A9: failed-run rewind...
+[audit] A/A9: pass (0.0s, total 0.2s)
+[audit] A/A10: MCP allow_verify/allow_write + allowed_roots...
+[audit] A/A10: pass (0.0s, total 0.2s)
+[audit] A/A11: consent fail-closed on unparseable...
+[audit] A/A11: pass (0.0s, total 0.2s)
+[audit] A/A12: continuation tamper gates before key setup...
+[audit] A/A12: pass (0.9s, total 1.1s)
+[audit] A/A13: hard config ceilings + fail-clean load...
+[audit] A/A13: pass (0.0s, total 1.1s)
+[audit] R/R1: HTTP transient retry (429/5xx, Retry-After)...
+[audit] R/R1: pass (0.0s, total 1.1s)
+[audit] R/R2: reasoning param policy + cost-carrying retry...
+[audit] R/R2: pass (0.0s, total 1.1s)
+[audit] R/R3: output usability is one verdict, protocol conditions...
+[audit] R/R3: pass (0.0s, total 1.1s)
+[audit] R/R4: panel seat rotation + judge fallback + honest tally...
+[audit] R/R4: pass (0.0s, total 1.1s)
+[audit] R/R5: apply rotation on all failure classes + readiness deferral...
+[audit] R/R5: pass (0.0s, total 1.1s)
+[audit] R/R6: broken-gate detector on identical REAL outputs only...
+[audit] R/R6: pass (0.0s, total 1.1s)
+[audit] R/R7: ungated partials never land in the tree...
+[audit] R/R7: pass (0.0s, total 1.1s)
+[audit] R/R8: batch envelope + fail-fast + real shared verdict...
+[audit] R/R8: pass (0.0s, total 1.1s)
+[audit] R/R9: ledger chain: no fork, quarantine, repair (dynamic)...
+[ledger] corrupt line quarantined in /tmp/tmped2yo9zf/ledger.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in /tmp/tmped2yo9zf/ledger.jsonl; run `harness ledger verify` for status.
+[audit] R/R9: pass (0.1s, total 1.2s)
+[audit] R/R10: spend ceiling under concurrency (dynamic)...
+[audit] R/R10: pass (0.0s, total 1.2s)
+[audit] R/R11: config validation ranges + unknown-key warning...
+[audit] R/R11: pass (0.0s, total 1.2s)
+[audit] R/R12: continuation contract refuses all tamper classes (dynamic)...
+[audit] R/R12: pass (0.0s, total 1.2s)
+[audit] R/R13: full suite green hermetically...
+[audit] R/R13: FAIL (381.3s, total 382.5s)
+[audit] R/R14: R13 classifier self-verifies its contract...
+[audit] R/R14: pass (0.0s, total 382.6s)
+[audit] SM/S1: import direction (interfaces on top)...
+[audit] SM/S1: pass (2.1s, total 384.6s)
+[audit] SM/S2: no re-export facades...
+[audit] SM/S2: pass (0.5s, total 385.1s)
+[audit] SM/S3: result vocabulary one def site...
+[audit] SM/S3: pass (2.3s, total 387.4s)
+[audit] SM/S4: engine/router construction one owner...
+[audit] SM/S4: pass (0.5s, total 388.0s)
+[audit] SM/S5: ruff clean...
+[audit] SM/S5: pass (0.0s, total 388.0s)
+[audit] SM/S6: test tree mirrors product tree...
+[audit] SM/S6: pass (0.6s, total 388.5s)
+[audit] SM/S7: one owner per policy (8 sampled)...
+[audit] SM/S7: pass (4.8s, total 393.4s)
+[audit] SM/S8: no dead validators...
+[audit] SM/S8: pass (5.5s, total 398.8s)
+[audit] SD/D1: MCP tool parity with README...
+[audit] SD/D1: pass (0.0s, total 398.8s)
+[audit] SD/D2: CLI surface documented...
+[audit] SD/D2: pass (0.0s, total 398.9s)
+[audit] SD/D3: exit codes consistent...
+[audit] SD/D3: pass (0.0s, total 398.9s)
+[audit] SD/D4: config table keys real...
+[audit] SD/D4: pass (0.0s, total 398.9s)
+[audit] SD/D5: version single-sourced...
+[audit] SD/D5: pass (0.0s, total 398.9s)
+[audit] SD/D6: changelog discipline...
+[audit] SD/D6: pass (0.0s, total 398.9s)
+[audit] SD/D7: docs reference only real modules...
+[audit] SD/D7: pass (0.0s, total 398.9s)
+[audit] SD/D8: shipped model freshness guard (live: opt-in)...
+[audit] SD/D8: pass (0.0s, total 398.9s)
+[audit] SD/D9: dogfood loop documented + wired...
+[audit] SD/D9: pass (0.0s, total 398.9s)
+[audit] SD/D10: CONTRIBUTING current...
+[audit] SD/D10: pass (0.0s, total 398.9s)
+[audit] SD/D11: corpus integrity (SHA-256 pinned)...
+[audit] SD/D11: pass (0.0s, total 398.9s)
+[audit] SD/D12: changed lines suite-executed (coverage)...
+[audit] SD/D12: pass (0.0s, total 398.9s)
+[audit] SD/D13: flush-loop canary suite passes as a gate...
+[audit] SD/D13: pass (0.1s, total 398.9s)
+
+[OK ] A — Security: 10.00/10 (13/13 checks fully satisfied)
+     A1 pass no-tools payload guard at the one chat seam
+     A2 pass preflight covers reasoning/429 retry slots
+     A3 pass ceiling is a hard raise, lock-guarded
+     A4 pass BYOK denylist + paid-BYOK fail-closed + learned rotation
+     A5 pass key label exact-match gate, no label echo
+     A6 pass gate runner shell-free + timeout
+     A7 pass verify gate preflighted before spend
+     A8 pass atomic write: symlink refusal + mode preservation
+     A9 pass failed-run rewind
+    A10 pass MCP allow_verify/allow_write + allowed_roots
+    A11 pass consent fail-closed on unparseable
+    A12 pass continuation tamper gates before key setup
+    A13 pass hard config ceilings + fail-clean load
+
+[LOW] R — Reliability: 9.29/10 (13/14 checks fully satisfied)
+     R1 pass HTTP transient retry (429/5xx, Retry-After)
+     R2 pass reasoning param policy + cost-carrying retry
+     R3 pass output usability is one verdict, protocol conditions
+     R4 pass panel seat rotation + judge fallback + honest tally
+     R5 pass apply rotation on all failure classes + readiness deferral
+     R6 pass broken-gate detector on identical REAL outputs only
+     R7 pass ungated partials never land in the tree
+     R8 pass batch envelope + fail-fast + real shared verdict
+     R9 pass ledger chain: no fork, quarantine, repair (dynamic)
+    R10 pass spend ceiling under concurrency (dynamic)
+    R11 pass config validation ranges + unknown-key warning
+    R12 pass continuation contract refuses all tamper classes (dynamic)
+    R13 FAIL full suite green hermetically
+         -> Traceback (most recent call last):; Traceback (most recent call last):; Traceback (most recent call last):; Traceback (most recent call last):; ERROR: test_a_verified_surface_prepares_and_sends (test_freebuff_restart_reliability.DeliverWhenFreeTests.test_a_verified_surface_prepares_and_sends); Traceback (most recent call last):; ERROR: test_the_live_layout_as_a_synthetic_frame_carries_the_same_chain (test_live_layout.EndToEndCurrentLayoutTests.test_the_live_layout_as_a_synthetic_frame_carries_the_same_chain); Traceback (most recent call last): || ns": 0,
+    "used_output_tokens": 0,
+    "used_
+    R14 pass R13 classifier self-verifies its contract
+
+[OK ] SM — Structural hygiene & maintainability: 10.00/10 (8/8 checks fully satisfied)
+     S1 pass import direction (interfaces on top)
+     S2 pass no re-export facades
+     S3 pass result vocabulary one def site
+     S4 pass engine/router construction one owner
+     S5 pass ruff clean
+     S6 pass test tree mirrors product tree
+     S7 pass one owner per policy (8 sampled)
+     S8 pass no dead validators
+
+[OK ] SD — Documentation & release integrity: 10.00/10 (13/13 checks fully satisfied)
+     D1 pass MCP tool parity with README
+     D2 pass CLI surface documented
+     D3 pass exit codes consistent
+     D4 pass config table keys real
+     D5 pass version single-sourced
+     D6 pass changelog discipline
+     D7 pass docs reference only real modules
+     D8 pass shipped model freshness guard (live: opt-in)
+     D9 pass dogfood loop documented + wired
+    D10 pass CONTRIBUTING current
+    D11 pass corpus integrity (SHA-256 pinned)
+    D12 pass changed lines suite-executed (coverage)
+    D13 pass flush-loop canary suite passes as a gate
+
+=================================================================
+JEV 4-DIMENSION TRUE GATE (authoritative bar >= 9.50/10 on ALL 4 dimensions):
+  jev_level = declared level; deterministic_mean = arithmetic on the
+  checks above; level_source = live | heuristic | not_evaluated.
+  [OK ] A — Security: jev_level 10.00/10 (100.0%) [exemplary — 100% defect-free across all checks (10.0)] | level_source=heuristic | deterministic_mean 10.00/10
+  [LOW] R — Reliability: jev_level 9.29/10 (92.9%) [approaching — minor non-safety gap below threshold (8.5-9.4)] | level_source=heuristic | deterministic_mean 9.29/10
+  [OK ] SM — Structural hygiene & maintainability: jev_level 10.00/10 (100.0%) [exemplary — 100% defect-free across all checks (10.0)] | level_source=heuristic | deterministic_mean 10.00/10
+  [OK ] SD — Documentation & release integrity: jev_level 10.00/10 (100.0%) [exemplary — 100% defect-free across all checks (10.0)] | level_source=heuristic | deterministic_mean 10.00/10
+  Jev Gate Result: FAIL (<95% on one or more dimensions) (is_fallback=True, model=local-heuristic)
+=================================================================
+
+scores: {'A': 10.0, 'R': 9.29, 'SM': 10.0, 'SD': 10.0}  (written to audits/self/round2_scores.json)
+verdict: BAR NOT MET — iterate on the failing checks above
+
+
+Exited with code exit status 1
+

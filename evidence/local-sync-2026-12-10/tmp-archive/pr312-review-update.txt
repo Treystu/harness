@@ -1,0 +1,5 @@
+Independent review found a merge-blocking lifecycle ownership defect at head 750ca4f: fallback chat can overwrite an auto-edit checkpoint after escalation, losing resumability. A local fix is prepared in Harness-install-auth-20261020 (not yet committed/pushed): guard lifecycle writes by lane and request ID, preserve transferred ownership on success/cancellation/failure, and correct README Jev key precedence.
+
+Validation so far: 33 focused hermetic tests pass; changed Python lint and diff checks pass. Full final-snapshot audit and CI remain required before merge. The earlier audit was stopped after source changed; no audit pass is claimed.
+
+Residual to verify: pre-handoff chat cost is ledgered, but returned aggregate/edit checkpoint may omit that cost. No general concurrent-session serialization guarantee is claimed.

@@ -1,0 +1,12 @@
+You are reviewing ONE shipped JSON contract against its original design requirements. Answer in <=120 words: verdict SATISFIED or GAPS + reasons. No restatement of the schema.
+
+Original requirement: a frontier planner reviews a task DAG and returns a verdict: approve | amend (amended nodes) | split (node replaces/subdivides) | refuse (reason, honest-evidence citing the brief section that fails), plus at most K=2 rounds of bounded file-window requests. Strict JSON, hermetically parseable; every amended field re-validates through the same schema as the original.
+
+Shipped contract (parse_waist_verdict, strict _parse_json_object, fail-closed on malformed):
+- {"verdict": "approve"}
+- {"verdict": "amend", "nodes": [...]} -> the FULL replacement node set re-validates through the same TaskDAG schema as the original (unique ids, unknown deps, cycles, instruction length); amend REPLACES the plan, so returning a superset of the original nodes subdivides it (a "split" is an amend whose node set splits one original node into several).
+- {"verdict": "refuse", "reason": ..., "evidence": ...} (both required, non-empty; evidence must cite the brief)
+- {"verdict": "request_windows", "file_window_requests": [...]} bounded to 8/round, max_rounds=2 (K=2), further requests past the budget end the loop with the plan unconfirmed.
+- unknown verdict kind -> HarnessError (fail-closed).
+
+Question: is "split" adequately expressed as amend-with-superset, or does its absence break the requirement? Any other gap vs the requirement?

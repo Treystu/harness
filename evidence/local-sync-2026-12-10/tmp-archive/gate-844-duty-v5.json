@@ -1,0 +1,17 @@
+{
+  "lucas": {
+    "status": "pass",
+    "artifact_sha256": "ea6e669c849e178df0e5a101f4e67bcbcd9ee865a35fb31572d4631b27e51a92"
+  },
+  "product_jev": {
+    "verdict": "escalate",
+    "disposition": "needs_improvement",
+    "supported": 0.26,
+    "margin": 0.2,
+    "model": "jev-1.14.0"
+  },
+  "_meta": {
+    "artifact": "evidence/lane-sessions/lane1-2026-11-22/filings/844-duty-v5.md",
+    "site": "844"
+  }
+}

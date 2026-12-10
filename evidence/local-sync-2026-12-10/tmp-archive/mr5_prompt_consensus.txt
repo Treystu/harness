@@ -1,0 +1,6 @@
+model: x-ai/grok-4.6
+
+RULE: Concurrent nodes always get an isolated git worktree+branch; only non-concurrent nodes share the main tree under the per-path mutex.
+- Merge isolated branches into main in topological order (tie-break by node id) before the stage full-suite gate.
+- Edge case: undeclared writes to shared files (config/tests) cause merge conflicts across isolated branches.
+- Mitigation: on conflict, abort and replay the later node serially on updated main; no forge/PR unless opt-in.

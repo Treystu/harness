@@ -1,0 +1,1327 @@
+[OK] harness UI serving at http://127.0.0.1:8765/ (Ctrl-C to stop)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] Request timed out: TimeoutError('timed out')
+[ui] Request timed out: TimeoutError('timed out')
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.450351 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -

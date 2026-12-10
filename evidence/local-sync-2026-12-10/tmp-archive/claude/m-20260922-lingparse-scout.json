@@ -1,0 +1,30 @@
+{
+  "goal": "DF-LING-1 — Fix Ling model judge unparseable responses",
+  "canon_row": "docs/jev-roadmap.md:366",
+  "files": [
+    {"path": "harness/chat.py", "why": "_extract_json (lines 20-51) gives up after first '{' fails json.loads; _REASONING_HINTS tuple (lines 162-164) lacks 'ling'", "bytes": 12000},
+    {"path": "tests/test_chat.py", "why": "ExtractionTests class lines 10-21: test_reasoning_fallback, test_extraction_garbage; add prose-wrapped JSON case", "bytes": 3000},
+    {"path": "tests/test_extra.py", "why": "test_looks_reasoning_heuristic lines 24-28; add ling assertion, must not break inkling True", "bytes": 4000},
+    {"path": "CHANGELOG.md", "why": "append one [Unreleased] Fixed line", "bytes": 2000}
+  ],
+  "patterns": [
+    "_extract_json current code (lines 20-51): finds first '{' via text.find, walks brace depth with string/escape tracking, on depth==0 tries json.loads(text[start:i+1]); on JSONDecodeError returns None immediately instead of continuing to search for the next '{' after i+1",
+    "_REASONING_HINTS tuple (lines 162-164): (\"reason\", \"thinking\", \"inkling\", \"qwq\", \"r1\", \"o3\", \"o4\", \"o1\", \"gpt-5\", \"deepseek\", \"kimi\", \"glm-4.6\", \"glm-5.2\", \"glm-5.3\", \"glm-5.6\", \"minimax-reason\", \"nemotron\", \"openrouter/free\") — plain substring match against lowercased model id; 'inkling' already present and must keep matching 'thinkingmachines/inkling-small:free' as True; adding 'ling' as a bare substring would ALSO match 'inkling' (which is fine, already True) but must not match unrelated ids that merely contain 'ling' coincidentally in ways not intended — use a boundary-aware hint (e.g. check for 'ling-' or family prefix 'inclusionai/ling') rather than a bare 'ling' substring to stay family-precise",
+    "test_looks_reasoning_heuristic current asserts: deepseek/deepseek-r1 True, thinkingmachines/inkling-small:free True, nvidia/nemotron-3-nano-reasoning:free True, cohere/north-mini-code:free False — add assertTrue for inclusionai/ling-3.0-flash, keep inkling True",
+    "test_chat.py ExtractionTests: existing tests test_reasoning_fallback, test_extraction_garbage — add a case where text = '<think>{draft}</think>{\"verdict\":\"allow\"}' or similar unparseable-first-brace then valid-second-brace, asserting the valid dict is returned"
+  ],
+  "dependencies": ["harness.chat._extract_json -> consumed by apply_policy, attest, capability, consent, convergence, panel, rankings"],
+  "canon_rows": ["DF-LING-1"],
+  "gates": [
+    ".venv/Scripts/python.exe -m ruff check harness tests audits",
+    ".venv/Scripts/python.exe -m compileall -q harness tests",
+    ".venv/Scripts/python.exe -W error::ResourceWarning -m unittest discover -s tests",
+    ".venv/Scripts/python.exe audits/self/audit.py",
+    ".venv/Scripts/python.exe -m harness.cli jev-phase --phase DF-LING-1 --repo-root . --local-only",
+    ".venv/Scripts/python.exe -m unittest tests.test_chat tests.test_extra -v"
+  ],
+  "scope_summary": "Two fixes in harness/chat.py: (1) _extract_json loop over successive '{' candidates instead of returning None on first parse failure; (2) add a family-precise Ling hint to _REASONING_HINTS so looks_reasoning('inclusionai/ling-3.0-flash') is True without breaking existing inkling True / unrelated ids False. Add hermetic tests in test_chat.py and test_extra.py. One CHANGELOG [Unreleased] line. One owner: chat.py.",
+  "out_of_scope": ["Model selection policy (MS-*)", "DF-LING-2 pool changes", "docs/jev-roadmap.md edits"],
+  "estimated_effort": "Small",
+  "context_size_estimate": "~20K"
+}

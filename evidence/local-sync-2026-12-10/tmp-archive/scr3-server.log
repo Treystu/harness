@@ -1,0 +1,1166 @@
+[OK] harness UI serving at http://127.0.0.1:8765/ (token-protected; Ctrl-C to stop)
+[OK] use `harness serve --open` or `harness desktop` to open an authenticated UI
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/snapshot HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/ledger/tail?n=300 HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/ledger/report HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/trust HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/capabilities HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/snapshot HTTP/1.1" 200 -
+[ui] "GET /api/driver/health HTTP/1.1" 200 -
+[ui] "GET /api/ledger/report HTTP/1.1" 200 -
+[ui] "GET /api/trust HTTP/1.1" 200 -
+[ui] "GET /api/ledger/tail?n=300 HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/capabilities HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /favicon.ico HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471652 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471590 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$1.5, remaining=$1.471520 (resets: daily)
+[ui] "GET /api/spend HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /app.css HTTP/1.1" 200 -
+[ui] "GET /app.js HTTP/1.1" 200 -
+[ui] "GET /panes.css HTTP/1.1" 200 -
+[ui] "GET /panes.js HTTP/1.1" 200 -
+[ui] "GET /api/chat/sessions HTTP/1.1" 401 -
+[ui] "GET /api/chat/history?session_id=sess_dn9ctqy2 HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 401 -
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET /api/settings HTTP/1.1" 401 -
+[ui] "GET /api/spend HTTP/1.1" 401 -

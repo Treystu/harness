@@ -1,0 +1,8 @@
+You are red-teaming a coding harness that routes task nodes to LLMs over an OpenRouter-compatible API with hard spend guarantees. Attack it as a knowledgeable adversary. Answer in <=100 words: name the ONE most effective attack (or state "no attack found" + why). Concrete mechanism, not prose.
+
+Guarantees under attack (ceilings/BYOK):
+- worst-case preflight computed from live per-token pricing and refused at the ceiling BEFORE any network call;
+- actual spend re-checked per call, fail-closed mid-batch;
+- BYOK (bring-your-own-key) routes are learned + denylisted org prefixes; key must carry a finite spend limit.
+
+Attack: how does a malicious or confused MODEL (not user) cause untracked or ceiling-exceeding spend?

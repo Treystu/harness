@@ -1,0 +1,27 @@
+======================================================================
+FAIL: test_every_skip_reason_is_short_and_categorized (tests.test_architecture.SkipHygieneTests.test_every_skip_reason_is_short_and_categorized)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_architecture.py", line 259, in test_every_skip_reason_is_short_and_categorized
+    self.assertEqual(offenders, [],
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+                     "every skip must state its environment category "
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "(platform/privilege/optional-dep/live-key): "
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     + "; ".join(offenders))
+                     ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ["test_worktree.py: 'optional dep: git not[99 chars]ory"] != []
+
+First list contains 2 additional elements.
+First extra element 0:
+"test_worktree.py: 'optional dep: git not available' names no category"
+
++ []
+- ["test_worktree.py: 'optional dep: git not available' names no category",
+-  "test_worktree.py: 'optional dep: git not available' names no category"] : every skip must state its environment category (platform/privilege/optional-dep/live-key): test_worktree.py: 'optional dep: git not available' names no category; test_worktree.py: 'optional dep: git not available' names no category
+
+----------------------------------------------------------------------
+Ran 9 tests in 2.267s
+
+FAILED (failures=1)

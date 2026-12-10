@@ -1,0 +1,12 @@
+{
+  "max_cost_usd": 0.5,
+  "mission_id": "m-20260922-lingparse",
+  "phase": "attempt",
+  "phase_ceiling": 0.45,
+  "phase_remaining": 0.45,
+  "spent": 0.0,
+  "terminal_available": 0.5,
+  "terminal_reserve_cost_usd": 0.05,
+  "updated_at": "2026-09-23T01:37:54+00:00",
+  "working_remaining": 0.45
+}

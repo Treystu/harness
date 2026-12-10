@@ -1,0 +1,76 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: REJECT - The proposal respects cost-bounded tiers, separation of builder/grader, and tool-neutral adapters, but it fails to specify participant consent and the required verifiable hash-chained ledger recording of every model participation per the Sovereignty and consent doctrine.",
+      "finish_reason": "stop",
+      "cost": 0.0008249175,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - The revised proposal satisfies every doctrine point: it enforces sovereignty via the AGENTS.md canon with consent-based participation, uses cheapest-capable rung first with the most capable tier reserved for orchestration and verdicts, maintains a single policy owner per concern, keeps builder and grader separate with declared IDs and fail-closed semantics, and is fully tool-neutral with thin adapters and no vendor brand hardcoding, all while reusing the existing HUL mission-pack format rather than creating a parallel one.",
+      "finish_reason": "stop",
+      "cost": 3.885651e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - The proposal is tool-neutral, cost-tiered with separate builder and grader, and reuses the existing HUL mission-pack format, satisfying the doctrine\u2019s brand-neutral, cheapest-capable, no-fork, and fail-closed requirements.",
+      "finish_reason": "stop",
+      "cost": 0.0011853072,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: APPROVE - The proposal adheres to the doctrine by maintaining a tool-neutral approach and ensuring clear separation of roles, thereby enhancing modularity and verifiability.",
+      "finish_reason": "stop",
+      "cost": 6.87555e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"medium\", \"confidence\": 0.7, \"disagreements\": [\"openai/gpt-5-mini votes REJECT on grounds that the proposal omits participant consent and the required verifiable hash-chained ledger recording of model participation under the sovereignty/consent doctrine; inclusionai/ling-3.0-flash explicitly asserts the opposite, that consent-based participation is satisfied via the AGENTS.md canon; the other two approving models do not address the consent/ledger requirement at all, leaving that doctrinal point contested rather than independently confirmed\", \"All four models agree on tool-neutrality, cost-tiered cheapest-capable selection, builder/grader separation, and reuse of the HUL mission-pack format; the sole substantive dispute is the sovereignty/consent compliance claimed by the dissenting model\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "medium",
+    "confidence": 0.7,
+    "disagreements": [
+      "openai/gpt-5-mini votes REJECT on grounds that the proposal omits participant consent and the required verifiable hash-chained ledger recording of model participation under the sovereignty/consent doctrine; inclusionai/ling-3.0-flash explicitly asserts the opposite, that consent-based participation is satisfied via the AGENTS.md canon; the other two approving models do not address the consent/ledger requirement at all, leaving that doctrinal point contested rather than independently confirmed",
+      "All four models agree on tool-neutrality, cost-tiered cheapest-capable selection, builder/grader separation, and reuse of the HUL mission-pack format; the sole substantive dispute is the sovereignty/consent compliance claimed by the dissenting model"
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.090747495,
+  "actual_cost": 0.0026574857100000004,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.0011853072,
+    "openai/gpt-5-mini": 0.0008249175,
+    "z-ai/glm-5.3-flash": 0.000539649,
+    "openai/gpt-4o-mini": 6.87555e-05,
+    "inclusionai/ling-3.0-flash": 3.885651e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

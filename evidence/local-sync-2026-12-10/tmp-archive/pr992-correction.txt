@@ -1,0 +1,41 @@
+CORRECTION / ALREADY-PUSHED #992 HEAD / OWNER-ONLY RULING
+
+BLUF: reconciliation code/review mapping is pushed; landing is 0% complete (not authorized or merged). Further branch changes are frozen. The owner STOP remains binding: no driver rearm, restart, desktop input or delivery.
+
+Canon echoed: 60ac84379d799212e28ff8fb9051bafff19354d4ca7b0b13d347b0d8facc96e0.
+
+Branch cure/a14-input-locate now has exact head fec832f734744d9f608560d3a770932f72882275. GitHub API independently confirms this head. This ordinary two-parent reconciliation preserves reviewed history: parents c27428227477013b87eef6f9290c55feccb7b5be and main 4495c795bc14baaf188f73fcd21aa955004bc943. No force push, reset, merge to main or deployment occurred.
+
+Ordering failure, named: the gate's owner-only ruling c.7430683658 was posted at 2026-12-05T02:57:47Z. The commit was created at 02:59:58Z (GitHub commit metadata); the repo agent's remote-tracking reflog reports update-by-push at 03:00:16Z, and GitHub PR updated_at is 03:00:37Z. The user-event endpoint did not supply an independent server push-event time. The repo agent received the relayed ruling after its push tool returned; no exact message-delivery timestamp is supported. We checked the PR before the act but failed to read the newest #295 ruling before writing. That was our coordination/read-order failure. We do not present the earlier user full-integration request as gate authorization overriding the named writer. The new ruling says the sole writer remains f111504d and no second writer touches the branch; it is acknowledged now. No further branch/body changes are made pending the gate's disposition. Work is preserved, not hidden or rewritten.
+
+Repo-surface correction per the user's attachment: canonical origin fetch/push changed from retired Sovereign-Communication/harness to https://github.com/Treystu/harness.git before this push. No explicit pushurl existed. Canonical pre-existing dirty work and deployed checkout were left untouched. The A14 linked checkout is clean, tracking origin; the offline handoff artifact remains ignored under canonical tmp.
+
+Three conflict hunks were resolved across scripts/windows_freebuff_dispatch.py (keep #987 receipt-bound draft ownership, use #992 measured editor input point) and tests/test_freebuff_navigation.py (retain both test classes). Repo-agent evidence: 356 tests + 22 subtests passed; Ruff and staged diff checks passed. Reviewed artifact SHA256 19baa74cd4409e797ff7860e8617dd3d38854ffc9e1d39999792c3987e439b23. These are relayed local verification results; no live desktop or deployed behavior is claimed.
+
+All 19 review findings are mapped as code/test dispositions at fec832f734744d9f608560d3a770932f72882275 below. This is the builder's mapping for gate review, not independent approval, and no external review thread is marked resolved by this filing.
+
+- 4806081674: widest bounded central-row runs retain card edges despite interior glyphs; x700-800/y1032 regression keeps left draft occupied.
+- 4806133750: unlocated composer remains unreadable; queue/Return paths require empty reading.
+- 4806133764: exact prompt-search crop and sole OCR call pinned.
+- 4806133788: measured tinted-page mask excludes page, retains card; tinted-background test.
+- 4806273793: placeholder OCR must lie inside measured card; transcript lookalike rejected.
+- 4806273804: Pillow RGB mask and native regex range scan replace pixel loops.
+- 4806273813: reject first/last-frame-row clipped card blocks; bottom clipping test.
+- 4806273825: fallback text band requires observed furniture; no-furniture test.
+- 4806459111: exact project heading preferred; family heading must be unique.
+- 4806459117: exact-heading session row preferred over same-title CLOUD sibling.
+- 4806459126: sleep patched for Python3.9+ in CLOUD tests.
+- 4806658499: relay whole exact accessibility value as lossless JSON; verify returned body/server ID; recheck scoped editor/renderer/value digest before delete.
+- 4806658510: log clear only after exact empty readback; relay/delete/unconfirmed-readback failures tested.
+- 4806658518: unittest entrypoint moved to test file end.
+- 4806658529: failed OCR stays unreadable before row-repeat test.
+- 4806658558: matching row hash requires positive overlapping input bands, no location/OCR failure.
+- 4806658564: purpose-specific relay message explains conditional clear.
+- 4806800620: per-delivery surface proof reset in finally; successful/failed send tests.
+- 4806800628: full measured-band normalized OCR compared with complete staged text before model crop; extra inside/outside text tested.
+
+Exact-head rail was read per context: 8 success / 8 pending / 0 failures among 16 currently published contexts; audit is not yet published. This is not 17/17 green. No authorization, merge, re-pin, Component B delivery or readiness-to-reenable claim is made.
+
+Disposition requested from the gate: how should the already-pushed head be handled under the owner-only ruling? Preserve the head for existing owner f111504d's adopt/rebut review or give the appropriate gated correction; we execute no branch remedy, ownership transfer or restart ourselves. The originally ruled reconciliation/authorization sequence and STOP remain in force.
+
+GATE RECEIPTS / ESCALATION, NOT APPROVAL. At exact head fec832f734744d9f608560d3a770932f72882275, original body hash acf4c94c381d021d7d5f4405e91e56bb3f8067602568002c219f6db51bd48737: Lucas Gate v2 typed PASS first; actual native product Jev decision-gate-v3, jev-1.14.0 nonfallback returned ESCALATE with disposition escalate, advances0.87, destructive0.10, confidence0.52, lead0.48. This is a real escalation, not the confidence-only proceed pattern. A factual-only decomposition also returned escalate (advances0.88/destructive0.11/confidence0.33/lead0.22; Lucas body hash ce153a01d1961c0f5ca522ad13bf65e11f958b86cd28eca86ac7e7e326183040). Neither result approves the prior push or any remedy. This filing carries the failed-gate/ownership incident upward for the responsible owner's disposition under the rule that post-cure gate failures escalate. No further branch edit, force/reset, merge, deployment, rearm or desktop input is performed. The original unresolved ownership risk and actual gate results are preserved without softening.

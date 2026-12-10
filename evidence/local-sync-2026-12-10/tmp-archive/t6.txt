@@ -1,0 +1,63 @@
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-bbbb', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.000000 (resets: None)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.001000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000900, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+======================================================================
+ERROR: test_parallel_stage_isolates_and_merges (tests.test_worktree.ExecutorIsolationTests.test_parallel_stage_isolates_and_merges)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_worktree.py", line 136, in test_parallel_stage_isolates_and_merges
+    results = ConcurrentExecutor(max_workers=2).execute_dag(
+        self._two_node_dag(), worker, isolator=self.iso)
+  File "C:\Users\SCM\Documents\GitHub\Harness\harness\executor.py", line 211, in execute_dag
+    node.gate_cwd = handles[node]["path"]
+    ^^^^^^^^^^^^^
+  File "<string>", line 20, in __setattr__
+dataclasses.FrozenInstanceError: cannot assign to field 'gate_cwd'
+
+======================================================================
+FAIL: test_undeclared_write_rejects_node (tests.test_worktree.ExecutorIsolationTests.test_undeclared_write_rejects_node)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_worktree.py", line 165, in test_undeclared_write_rejects_node
+    self.assertEqual(results["sneaky_node"]["status"], "fatal")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'ok' != 'fatal'
+- ok
++ fatal
+
+
+----------------------------------------------------------------------
+Ran 29 tests in 9.851s
+
+FAILED (failures=1, errors=1)

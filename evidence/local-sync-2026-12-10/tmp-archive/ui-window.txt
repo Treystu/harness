@@ -1,0 +1,9 @@
+pub fn decrypt(&mut self, message_number: u32) -> Result<Vec<u8>> {
+    if let Some(key) = self.skipped_keys.get(&message_number) {
+        return Ok(key);
+    }
+    let mut cloned = (*self).clone();
+    let message_key = cloned.get_message_key(message_number)?;
+    *self = cloned;
+    Ok(message_key)
+}

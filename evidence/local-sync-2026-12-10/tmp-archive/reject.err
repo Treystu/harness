@@ -1,0 +1,1 @@
+[claims-lint] ERROR ungrounded-assertion: claim uses a load-bearing word (no cap / unbounded / never / always / only) but cites no source_refs: an absence/universal assertion must point at the line(s) that justify it.

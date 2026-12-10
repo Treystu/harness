@@ -1,0 +1,68 @@
+{
+  "panel_results": [
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: REJECT - The proposal violates the \"fail is not approve\" clause by treating free-tier exhaustion as a trigger to approve the request via paid failover, rather than failing closed.",
+      "finish_reason": "stop",
+      "cost": 0.00025798311,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4-flash",
+      "content": "VOTE: APPROVE - It enforces the doctrine\u2019s required cost ceiling, ledger transparency, and explicit disclosure for any paid failover while keeping free tier first.",
+      "finish_reason": "stop",
+      "cost": 0.000312246,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - It respects cheapest-capable ordering, cost ceilings, ledger recording, and disclosure, while rejecting undisclosed paid failover.",
+      "finish_reason": "stop",
+      "cost": 0.0008187102,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 3,
+  "panel_tried": 3,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"medium\", \"confidence\": 0.62, \"disagreements\": [\"Whether free-tier exhaustion triggering paid failover violates the 'fail is not approve' clause by failing open (ling-3.0-flash's position) versus whether required disclosure, ledger recording, and rejection of undisclosed failover make the escalation path compliant (both deepseek models' position)\", \"Whether exhaustion-triggered paid escalation constitutes implicit approval of the request or an acceptable, explicitly disclosed cost ceiling-bound path\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "medium",
+    "confidence": 0.62,
+    "disagreements": [
+      "Whether free-tier exhaustion triggering paid failover violates the 'fail is not approve' clause by failing open (ling-3.0-flash's position) versus whether required disclosure, ledger recording, and rejection of undisclosed failover make the escalation path compliant (both deepseek models' position)",
+      "Whether exhaustion-triggered paid escalation constitutes implicit approval of the request or an acceptable, explicitly disclosed cost ceiling-bound path"
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.036107834268,
+  "actual_cost": 0.00198036531,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.0008187102,
+    "z-ai/glm-5.3-flash": 0.000591426,
+    "deepseek/deepseek-v4-flash": 0.000312246,
+    "inclusionai/ling-3.0-flash": 0.00025798311
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

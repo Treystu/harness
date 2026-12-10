@@ -1,0 +1,75 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: APPROVE - The proposal preserves fail-closed and anti\u2011spoofing principles by forcing explicit decomposition=heuristic labeling, loud stderr notice, forbidding confirmed/verified plan status, and keeping execute gates, aligning with the doctrine's transparency and safety requirements.",
+      "finish_reason": "stop",
+      "cost": 0.0006704775,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - The proposal maintains fail-closed behavior by prohibiting confirmed/verified status for heuristic decompositions, ensures transparency via explicit labeling and stderr notes, and uses the cheapest capable fallback only after the frontier is exhausted, fully aligning with all five doctrine principles.",
+      "finish_reason": "stop",
+      "cost": 2.8777518e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - The heuristic fallback is explicitly labeled, loudly warned, never confirmed/verified, and still gated, so it remains an honest fail-closed fallback rather than a fake complete.",
+      "finish_reason": "stop",
+      "cost": 0.0007385994,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: REJECT - The proposal introduces ambiguity by allowing heuristic decompositions while compromising the assurance of confirmed or verified statuses, violating the principle of \"fail closed.\"",
+      "finish_reason": "stop",
+      "cost": 6.16275e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"high\", \"confidence\": 0.78, \"disagreements\": [\"openai/gpt-4o-mini rejects the proposal, arguing that permitting heuristic decompositions introduces ambiguity and violates the fail-closed principle; the other three models counter that fail-closed behavior is preserved because heuristic fallbacks are explicitly labeled, loudly warned on stderr, can never be marked confirmed/verified, and remain subject to execute gates, making it an honest fallback rather than a fake complete\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.78,
+    "disagreements": [
+      "openai/gpt-4o-mini rejects the proposal, arguing that permitting heuristic decompositions introduces ambiguity and violates the fail-closed principle; the other three models counter that fail-closed behavior is preserved because heuristic fallbacks are explicitly labeled, loudly warned on stderr, can never be marked confirmed/verified, and remain subject to execute gates, making it an honest fallback rather than a fake complete"
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.09063722700000003,
+  "actual_cost": 0.001896471918,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.0007385994,
+    "openai/gpt-5-mini": 0.0006704775,
+    "z-ai/glm-5.3-flash": 0.00039699,
+    "openai/gpt-4o-mini": 6.16275e-05,
+    "inclusionai/ling-3.0-flash": 2.8777518e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

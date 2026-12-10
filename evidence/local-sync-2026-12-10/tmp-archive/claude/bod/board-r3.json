@@ -1,0 +1,75 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: APPROVE - It enforces consented, preflighted changes with verifiable green CI, preventing unreviewed failing direct pushes (as occurred on 2026-09-22) and upholding the doctrine's \"fail closed\" and preflight principles.",
+      "finish_reason": "stop",
+      "cost": 0.00079336125,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - The proposal enforces fail-closed gatekeeping (green CI required) and eliminates direct pushes that bypass consent and review, directly remedying the documented violation where unvetted STATUS commits left main CI red.",
+      "finish_reason": "stop",
+      "cost": 2.7642384e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - It enforces the fail-closed, no-fake-complete principle by requiring green CI before any main-branch change, preventing direct STATUS/doc edits from leaving main red.",
+      "finish_reason": "stop",
+      "cost": 0.0001556478,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: REJECT - Allowing direct pushes to the main branch violates the principle of \u201cno forks\u201d and undermines the requirement for consensus and verifiable participation in governance, which is essential for maintaining integrity in the shared codebase.",
+      "finish_reason": "stop",
+      "cost": 6.5934e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"medium\", \"confidence\": 0.8, \"disagreements\": [\"openai/gpt-4o-mini rejects on the grounds that the proposal permits direct pushes to main that bypass consensus and the 'no forks' principle, whereas the three approving models read the proposal as a fail-closed green-CI gate that prevents direct pushes (e.g., the 2026-09-22 unvetted STATUS commits leaving main red) \u2014 a dispute over what the proposal actually permits rather than over the underlying fail-closed principle\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "medium",
+    "confidence": 0.8,
+    "disagreements": [
+      "openai/gpt-4o-mini rejects on the grounds that the proposal permits direct pushes to main that bypass consensus and the 'no forks' principle, whereas the three approving models read the proposal as a fail-closed green-CI gate that prevents direct pushes (e.g., the 2026-09-22 unvetted STATUS commits leaving main red) \u2014 a dispute over what the proposal actually permits rather than over the underlying fail-closed principle"
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.09051164399999995,
+  "actual_cost": 0.001486996434,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "openai/gpt-5-mini": 0.00079336125,
+    "z-ai/glm-5.3-flash": 0.000444411,
+    "deepseek/deepseek-v4.1-flash": 0.0001556478,
+    "openai/gpt-4o-mini": 6.5934e-05,
+    "inclusionai/ling-3.0-flash": 2.7642384e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

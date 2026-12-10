@@ -1,0 +1,17 @@
+{
+  "lucas": {
+    "status": "pass",
+    "artifact_sha256": "4bffbae3e5d823788a76e5fa3016f7b1231aeecdf621e6019c064a7439c3e111"
+  },
+  "product_jev": {
+    "verdict": "investigate",
+    "disposition": "proceed",
+    "supported": 0.06,
+    "margin": 0.2,
+    "model": "jev-1.14.0"
+  },
+  "_meta": {
+    "artifact": "tmp/addendum.md",
+    "site": "295"
+  }
+}

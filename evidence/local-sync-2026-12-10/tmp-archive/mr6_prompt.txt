@@ -1,0 +1,7 @@
+You are reviewing ONE concurrency-safety design for cost guarantees. Do not restate the context; answer in <=120 words.
+
+Context: a SpendGovernor enforces worst-case cost: preflight(prompt_text, calls) refuses BEFORE dispatch if the worst-case would exceed the remaining ceiling; record_actual(cost, label) is called after each response with the billed amount. A parallel DAG executor (ThreadPoolExecutor, per-stage batches) dispatches up to W worker calls CONCURRENTLY; each worker preflights its own call then records its own actual. Panel code elsewhere already serializes concurrent calls through reservation slots (a fixed set of slots acquired before dispatch). The worst case per call is computable from pricing x max_tokens before the call.
+
+Question: is thread-safe per-call preflight+record sufficient for the DAG executor, or must the executor reserve W x per-call worst case at stage start (slots) and reconcile after? If per-call is sufficient, name the reason (e.g. preflight is atomic under a lock and each worker's reserve is real); if not, name the exact interleaving that overspends the ceiling.
+
+Answer contract: first line exactly "VERDICT: per-call sufficient" or "VERDICT: stage-start slots required"; then at most 3 bullets including the proof obligation as a hermetic test name + its key assertion. No restatement.

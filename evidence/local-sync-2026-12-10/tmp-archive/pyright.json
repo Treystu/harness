@@ -1,0 +1,1614 @@
+{
+    "version": "1.1.414",
+    "time": "1793304708078",
+    "generalDiagnostics": [
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 357,
+                    "character": 60
+                },
+                "end": {
+                    "line": 357,
+                    "character": 62
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 358,
+                    "character": 30
+                },
+                "end": {
+                    "line": 358,
+                    "character": 36
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor.py",
+            "severity": "error",
+            "message": "\"dry_run\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 358,
+                    "character": 53
+                },
+                "end": {
+                    "line": 358,
+                    "character": 60
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 364,
+                    "character": 48
+                },
+                "end": {
+                    "line": 364,
+                    "character": 54
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 365,
+                    "character": 42
+                },
+                "end": {
+                    "line": 365,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\executor_registry.py",
+            "severity": "error",
+            "message": "Argument of type \"float\" cannot be assigned to parameter \"timeout\" of type \"int\" in function \"run\"\n  \"float\" is not assignable to \"int\"",
+            "range": {
+                "start": {
+                    "line": 371,
+                    "character": 36
+                },
+                "end": {
+                    "line": 371,
+                    "character": 49
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\server.py",
+            "severity": "error",
+            "message": "Method \"log_message\" overrides class \"BaseHTTPRequestHandler\" in an incompatible manner\n  Parameter 2 name mismatch: base parameter is named \"format\", override parameter is named \"fmt\"",
+            "range": {
+                "start": {
+                    "line": 350,
+                    "character": 8
+                },
+                "end": {
+                    "line": 350,
+                    "character": 19
+                }
+            },
+            "rule": "reportIncompatibleMethodOverride"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\server.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"service\" for class \"BaseServer\"\n  Attribute \"service\" is unknown",
+            "range": {
+                "start": {
+                    "line": 367,
+                    "character": 31
+                },
+                "end": {
+                    "line": 367,
+                    "character": 38
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\server.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"service\" for class \"BaseServer\"\n  Attribute \"service\" is unknown",
+            "range": {
+                "start": {
+                    "line": 419,
+                    "character": 30
+                },
+                "end": {
+                    "line": 419,
+                    "character": 37
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\server.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"service\" for class \"BaseServer\"\n  Attribute \"service\" is unknown",
+            "range": {
+                "start": {
+                    "line": 437,
+                    "character": 30
+                },
+                "end": {
+                    "line": 437,
+                    "character": 37
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\driver_core\\server.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"service\" for class \"ThreadingHTTPServer\"\n  Attribute \"service\" is unknown",
+            "range": {
+                "start": {
+                    "line": 468,
+                    "character": 10
+                },
+                "end": {
+                    "line": 468,
+                    "character": 17
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "\"fixture\" is possibly unbound",
+            "range": {
+                "start": {
+                    "line": 334,
+                    "character": 20
+                },
+                "end": {
+                    "line": 334,
+                    "character": 27
+                }
+            },
+            "rule": "reportPossiblyUnboundVariable"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"get\" for class \"list[Unknown]\"\n  Attribute \"get\" is unknown",
+            "range": {
+                "start": {
+                    "line": 381,
+                    "character": 50
+                },
+                "end": {
+                    "line": 381,
+                    "character": 53
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"list[str] | list[Unknown]\" cannot be assigned to parameter \"value\" of type \"dict[str, Unknown]\" in function \"__setitem__\"\n  Type \"list[str] | list[Unknown]\" is not assignable to type \"dict[str, Unknown]\"\n    \"list[str]\" is not assignable to \"dict[str, Unknown]\"",
+            "range": {
+                "start": {
+                    "line": 416,
+                    "character": 8
+                },
+                "end": {
+                    "line": 416,
+                    "character": 31
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"bool\" cannot be assigned to parameter \"value\" of type \"dict[str, Unknown]\" in function \"__setitem__\"\n  \"bool\" is not assignable to \"dict[str, Unknown]\"",
+            "range": {
+                "start": {
+                    "line": 417,
+                    "character": 8
+                },
+                "end": {
+                    "line": 417,
+                    "character": 17
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['ok', 'incomplete']\" cannot be assigned to parameter \"value\" of type \"dict[str, Unknown]\" in function \"__setitem__\"\n  Type \"Literal['ok', 'incomplete']\" is not assignable to type \"dict[str, Unknown]\"\n    \"Literal['incomplete']\" is not assignable to \"dict[str, Unknown]\"",
+            "range": {
+                "start": {
+                    "line": 418,
+                    "character": 4
+                },
+                "end": {
+                    "line": 418,
+                    "character": 17
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"JevPolicy\" cannot be assigned to parameter \"value\" of type \"None\" in function \"__setitem__\"\n  \"JevPolicy\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 645,
+                    "character": 16
+                },
+                "end": {
+                    "line": 645,
+                    "character": 31
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"SpendGovernor\" cannot be assigned to parameter \"value\" of type \"None\" in function \"__setitem__\"\n  \"SpendGovernor\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 657,
+                    "character": 12
+                },
+                "end": {
+                    "line": 657,
+                    "character": 24
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"JevPolicy\" cannot be assigned to parameter \"value\" of type \"None\" in function \"__setitem__\"\n  \"JevPolicy\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 658,
+                    "character": 12
+                },
+                "end": {
+                    "line": 658,
+                    "character": 27
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"list[Any | str | None]\" cannot be assigned to parameter \"exclude\" of type \"List[str] | None\" in function \"analyze_repo\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"\n  Type \"str | Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 692,
+                    "character": 16
+                },
+                "end": {
+                    "line": 693,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Object of type \"None\" cannot be used as iterable value",
+            "range": {
+                "start": {
+                    "line": 854,
+                    "character": 17
+                },
+                "end": {
+                    "line": 854,
+                    "character": 47
+                }
+            },
+            "rule": "reportOptionalIterable"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"dict[str, float]\" cannot be assigned to parameter \"value\" of type \"float\" in function \"__setitem__\"\n  \"dict[str, float]\" is not assignable to \"float\"",
+            "range": {
+                "start": {
+                    "line": 880,
+                    "character": 4
+                },
+                "end": {
+                    "line": 880,
+                    "character": 21
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Object of type \"None\" cannot be used as iterable value",
+            "range": {
+                "start": {
+                    "line": 1170,
+                    "character": 36
+                },
+                "end": {
+                    "line": 1170,
+                    "character": 66
+                }
+            },
+            "rule": "reportOptionalIterable"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"Any | None\" cannot be assigned to parameter \"path\" of type \"str\" in function \"persist_state\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1419,
+                    "character": 12
+                },
+                "end": {
+                    "line": 1419,
+                    "character": 22
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"Any | None\" cannot be assigned to parameter \"phase_id\" of type \"str\" in function \"dogfood_phase\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1601,
+                    "character": 8
+                },
+                "end": {
+                    "line": 1601,
+                    "character": 13
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"get\" for class \"StepResult\"\n  Attribute \"get\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1822,
+                    "character": 35
+                },
+                "end": {
+                    "line": 1822,
+                    "character": 38
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"get\" for class \"StepResult\"\n  Attribute \"get\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1822,
+                    "character": 60
+                },
+                "end": {
+                    "line": 1822,
+                    "character": 63
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"get\" for class \"StepResult\"\n  Attribute \"get\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1823,
+                    "character": 32
+                },
+                "end": {
+                    "line": 1823,
+                    "character": 35
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"get\" for class \"StepResult\"\n  Attribute \"get\" is unknown",
+            "range": {
+                "start": {
+                    "line": 1823,
+                    "character": 50
+                },
+                "end": {
+                    "line": 1823,
+                    "character": 53
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\cli.py",
+            "severity": "error",
+            "message": "Argument of type \"Any | None\" cannot be assigned to parameter \"family\" of type \"str\" in function \"valid_family\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1951,
+                    "character": 32
+                },
+                "end": {
+                    "line": 1951,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\jev_assessment.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 152,
+                    "character": 15
+                },
+                "end": {
+                    "line": 152,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "\"get\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 458,
+                    "character": 21
+                },
+                "end": {
+                    "line": 458,
+                    "character": 24
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "\"get\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 497,
+                    "character": 25
+                },
+                "end": {
+                    "line": 497,
+                    "character": 28
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"prompt\" of type \"str\" in function \"run_prompt\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 600,
+                    "character": 23
+                },
+                "end": {
+                    "line": 600,
+                    "character": 29
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"prompt\" of type \"str\" in function \"is_site_check_prompt\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 605,
+                    "character": 40
+                },
+                "end": {
+                    "line": 605,
+                    "character": 46
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"prompt\" of type \"str\" in function \"run_prompt\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 615,
+                    "character": 23
+                },
+                "end": {
+                    "line": 615,
+                    "character": 29
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"log_text\" of type \"str\" in function \"analyze_log\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1041,
+                    "character": 16
+                },
+                "end": {
+                    "line": 1041,
+                    "character": 24
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"mission_id\" of type \"str\" in function \"load_mission_pack\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1061,
+                    "character": 46
+                },
+                "end": {
+                    "line": 1061,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"phase_id\" of type \"str\" in function \"dogfood_phase\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1091,
+                    "character": 49
+                },
+                "end": {
+                    "line": 1091,
+                    "character": 54
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"str | None\" cannot be assigned to parameter \"goal\" of type \"str\" in function \"plan_provision\"\n  Type \"str | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 1468,
+                    "character": 37
+                },
+                "end": {
+                    "line": 1468,
+                    "character": 41
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"int | float\" cannot be assigned to parameter \"max_panelists\" of type \"int\" in function \"__init__\"\n  Type \"int | float\" is not assignable to type \"int\"\n    \"float\" is not assignable to \"int\"",
+            "range": {
+                "start": {
+                    "line": 1635,
+                    "character": 52
+                },
+                "end": {
+                    "line": 1635,
+                    "character": 74
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\mission_record.py",
+            "severity": "error",
+            "message": "Argument of type \"Any | None\" cannot be assigned to parameter \"mission_id\" of type \"str\" in function \"validate_mission_id\"\n  Type \"Any | None\" is not assignable to type \"str\"\n    \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 214,
+                    "character": 37
+                },
+                "end": {
+                    "line": 214,
+                    "character": 50
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\repo_summary.py",
+            "severity": "error",
+            "message": "Argument of type \"list[Any | None]\" cannot be assigned to parameter \"iterable\" of type \"Iterable[SupportsRichComparisonT@min]\" in function \"min\"\n  \"list[Any | None]\" is not assignable to \"Iterable[SupportsRichComparisonT@min]\"\n    Type parameter \"_T_co@Iterable\" is covariant, but \"Any | None\" is not a subtype of \"SupportsRichComparisonT@min\"\n      Type \"Any | None\" is not assignable to type \"SupportsRichComparison\"\n        Type \"Any | None\" is not assignable to type \"SupportsRichComparison\"\n          Type \"None\" is not assignable to type \"SupportsRichComparison\"",
+            "range": {
+                "start": {
+                    "line": 205,
+                    "character": 38
+                },
+                "end": {
+                    "line": 205,
+                    "character": 45
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 118,
+                    "character": 35
+                },
+                "end": {
+                    "line": 118,
+                    "character": 37
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 139,
+                    "character": 30
+                },
+                "end": {
+                    "line": 139,
+                    "character": 32
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 157,
+                    "character": 32
+                },
+                "end": {
+                    "line": 157,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 171,
+                    "character": 31
+                },
+                "end": {
+                    "line": 171,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"dry_run\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 172,
+                    "character": 31
+                },
+                "end": {
+                    "line": 172,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"supported_kinds\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 320,
+                    "character": 33
+                },
+                "end": {
+                    "line": 320,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 500,
+                    "character": 31
+                },
+                "end": {
+                    "line": 500,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 511,
+                    "character": 32
+                },
+                "end": {
+                    "line": 511,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 512,
+                    "character": 54
+                },
+                "end": {
+                    "line": 512,
+                    "character": 60
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 520,
+                    "character": 31
+                },
+                "end": {
+                    "line": 520,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 588,
+                    "character": 42
+                },
+                "end": {
+                    "line": 588,
+                    "character": 44
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_consent.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 598,
+                    "character": 41
+                },
+                "end": {
+                    "line": 598,
+                    "character": 43
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_declarations.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"lineno\" for class \"AST\"\n  Attribute \"lineno\" is unknown",
+            "range": {
+                "start": {
+                    "line": 90,
+                    "character": 55
+                },
+                "end": {
+                    "line": 90,
+                    "character": 61
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_declarations.py",
+            "severity": "error",
+            "message": "Argument missing for parameter \"audit\"",
+            "range": {
+                "start": {
+                    "line": 358,
+                    "character": 12
+                },
+                "end": {
+                    "line": 358,
+                    "character": 64
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_declarations.py",
+            "severity": "error",
+            "message": "Argument missing for parameter \"audit\"",
+            "range": {
+                "start": {
+                    "line": 362,
+                    "character": 12
+                },
+                "end": {
+                    "line": 362,
+                    "character": 20
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_service.py",
+            "severity": "error",
+            "message": "\"action\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 126,
+                    "character": 42
+                },
+                "end": {
+                    "line": 126,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_tier_chain.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"capture\" for class \"ExplodingScreen\"\n  Type \"(target: Unknown | None = None) -> Capture\" is not assignable to type \"(target: Unknown | None = None) -> NoReturn\"\n    Function return type \"Capture\" is incompatible with type \"NoReturn\"\n      Type \"Capture\" is not assignable to type \"NoReturn\"",
+            "range": {
+                "start": {
+                    "line": 114,
+                    "character": 25
+                },
+                "end": {
+                    "line": 115,
+                    "character": 53
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_tier_chain.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"capture\" for class \"ExplodingScreen\"\n  Type \"(target: Unknown | None = None) -> Capture\" is not assignable to type \"(target: Unknown | None = None) -> NoReturn\"\n    Function return type \"Capture\" is incompatible with type \"NoReturn\"\n      Type \"Capture\" is not assignable to type \"NoReturn\"",
+            "range": {
+                "start": {
+                    "line": 123,
+                    "character": 25
+                },
+                "end": {
+                    "line": 124,
+                    "character": 53
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_tier_chain.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"capture\" for class \"ExplodingScreen\"\n  Type \"(target: Unknown | None = None) -> Capture\" is not assignable to type \"(target: Unknown | None = None) -> NoReturn\"\n    Function return type \"Capture\" is incompatible with type \"NoReturn\"\n      Type \"Capture\" is not assignable to type \"NoReturn\"",
+            "range": {
+                "start": {
+                    "line": 201,
+                    "character": 25
+                },
+                "end": {
+                    "line": 202,
+                    "character": 34
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_tier_chain.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"capture\" for class \"ExplodingScreen\"\n  Type \"(target: Unknown | None = None) -> Capture\" is not assignable to type \"(target: Unknown | None = None) -> NoReturn\"\n    Function return type \"Capture\" is incompatible with type \"NoReturn\"\n      Type \"Capture\" is not assignable to type \"NoReturn\"",
+            "range": {
+                "start": {
+                    "line": 215,
+                    "character": 25
+                },
+                "end": {
+                    "line": 216,
+                    "character": 34
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_driver_core\\test_tier_chain.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 362,
+                    "character": 25
+                },
+                "end": {
+                    "line": 362,
+                    "character": 44
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_hul_mission_record.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['bad']\" cannot be assigned to parameter \"max_cost_usd\" of type \"float\" in function \"working_remaining\"\n  \"Literal['bad']\" is not assignable to \"float\"",
+            "range": {
+                "start": {
+                    "line": 656,
+                    "character": 33
+                },
+                "end": {
+                    "line": 656,
+                    "character": 38
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 42,
+                    "character": 31
+                },
+                "end": {
+                    "line": 42,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 42,
+                    "character": 42
+                },
+                "end": {
+                    "line": 42,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 43,
+                    "character": 25
+                },
+                "end": {
+                    "line": 43,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 43,
+                    "character": 32
+                },
+                "end": {
+                    "line": 43,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 44,
+                    "character": 34
+                },
+                "end": {
+                    "line": 44,
+                    "character": 47
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 44,
+                    "character": 41
+                },
+                "end": {
+                    "line": 44,
+                    "character": 47
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 45,
+                    "character": 25
+                },
+                "end": {
+                    "line": 45,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 45,
+                    "character": 32
+                },
+                "end": {
+                    "line": 45,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 61,
+                    "character": 31
+                },
+                "end": {
+                    "line": 61,
+                    "character": 33
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 61,
+                    "character": 42
+                },
+                "end": {
+                    "line": 61,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 62,
+                    "character": 25
+                },
+                "end": {
+                    "line": 62,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"output\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 62,
+                    "character": 32
+                },
+                "end": {
+                    "line": 62,
+                    "character": 38
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 68,
+                    "character": 32
+                },
+                "end": {
+                    "line": 68,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 69,
+                    "character": 48
+                },
+                "end": {
+                    "line": 69,
+                    "character": 54
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 76,
+                    "character": 32
+                },
+                "end": {
+                    "line": 76,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 77,
+                    "character": 42
+                },
+                "end": {
+                    "line": 77,
+                    "character": 48
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"ok\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 82,
+                    "character": 32
+                },
+                "end": {
+                    "line": 82,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "\"detail\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 83,
+                    "character": 46
+                },
+                "end": {
+                    "line": 83,
+                    "character": 52
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_issue439_read_only_probe.py",
+            "severity": "error",
+            "message": "Argument of type \"None\" cannot be assigned to parameter \"consent\" of type \"Consent\" in function \"execute\"\n  \"None\" is not assignable to \"Consent\"",
+            "range": {
+                "start": {
+                    "line": 107,
+                    "character": 69
+                },
+                "end": {
+                    "line": 107,
+                    "character": 73
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_assessment.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal[91]\" cannot be assigned to parameter \"value\" of type \"dict[str, float]\" in function \"__setitem__\"\n  \"Literal[91]\" is not assignable to \"dict[str, float]\"",
+            "range": {
+                "start": {
+                    "line": 218,
+                    "character": 8
+                },
+                "end": {
+                    "line": 218,
+                    "character": 50
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_repo_envelope.py",
+            "severity": "error",
+            "message": "Argument of type \"list[str | None]\" cannot be assigned to parameter \"exclude\" of type \"List[str] | None\" in function \"analyze_repo\"\n  \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 559,
+                    "character": 43
+                },
+                "end": {
+                    "line": 559,
+                    "character": 47
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_repo_envelope.py",
+            "severity": "error",
+            "message": "\"governor\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 671,
+                    "character": 36
+                },
+                "end": {
+                    "line": 671,
+                    "character": 44
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_repo_envelope.py",
+            "severity": "error",
+            "message": "\"governor\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 672,
+                    "character": 36
+                },
+                "end": {
+                    "line": 672,
+                    "character": 44
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_repo_envelope.py",
+            "severity": "error",
+            "message": "\"max_cost\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 672,
+                    "character": 45
+                },
+                "end": {
+                    "line": 672,
+                    "character": 53
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_jev_repo_envelope.py",
+            "severity": "error",
+            "message": "\"keyed\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 684,
+                    "character": 32
+                },
+                "end": {
+                    "line": 684,
+                    "character": 37
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_mcp.py",
+            "severity": "error",
+            "message": "Cannot assign to attribute \"_call_tool\" for class \"McpServer\"\n  Type \"(message: Unknown) -> (dict[str, Unknown] | Unknown)\" is not assignable to type \"(msg: Unknown) -> (dict[str, Unknown] | Unknown)\"\n    Parameter name mismatch: \"msg\" versus \"message\"",
+            "range": {
+                "start": {
+                    "line": 847,
+                    "character": 28
+                },
+                "end": {
+                    "line": 847,
+                    "character": 40
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_mcp.py",
+            "severity": "error",
+            "message": "Argument of type \"dict[Any, Any]\" cannot be assigned to parameter \"hdrs\" of type \"Message[str, str]\" in function \"__init__\"",
+            "range": {
+                "start": {
+                    "line": 931,
+                    "character": 54
+                },
+                "end": {
+                    "line": 931,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_mcp.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 1943,
+                    "character": 17
+                },
+                "end": {
+                    "line": 1943,
+                    "character": 22
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "\"read\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 81,
+                    "character": 33
+                },
+                "end": {
+                    "line": 81,
+                    "character": 37
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "\"close\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 87,
+                    "character": 23
+                },
+                "end": {
+                    "line": 87,
+                    "character": 28
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "\"close\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 88,
+                    "character": 24
+                },
+                "end": {
+                    "line": 88,
+                    "character": 29
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "\"close\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 89,
+                    "character": 24
+                },
+                "end": {
+                    "line": 89,
+                    "character": 29
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "Argument of type \"None\" cannot be assigned to parameter \"newline\" of type \"str\" in function \"atomic_write_text\"\n  \"None\" is not assignable to \"str\"",
+            "range": {
+                "start": {
+                    "line": 164,
+                    "character": 52
+                },
+                "end": {
+                    "line": 164,
+                    "character": 56
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "\"decode\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 224,
+                    "character": 44
+                },
+                "end": {
+                    "line": 224,
+                    "character": 50
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_osal.py",
+            "severity": "error",
+            "message": "Method \"read1\" overrides class \"BytesIO\" in an incompatible manner\n  Parameter 2 type mismatch: base parameter is type \"int | None\", override parameter is type \"int\"\n    Type \"int | None\" is not assignable to type \"int\"\n      \"None\" is not assignable to \"int\"",
+            "range": {
+                "start": {
+                    "line": 239,
+                    "character": 16
+                },
+                "end": {
+                    "line": 239,
+                    "character": 21
+                }
+            },
+            "rule": "reportIncompatibleMethodOverride"
+        }
+    ],
+    "summary": {
+        "filesAnalyzed": 29,
+        "errorCount": 100,
+        "warningCount": 0,
+        "informationCount": 0,
+        "timeInSec": 6.776
+    }
+}
+

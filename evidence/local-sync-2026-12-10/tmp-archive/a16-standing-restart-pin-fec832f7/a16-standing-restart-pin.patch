@@ -1,0 +1,177 @@
+--- a/scripts/windows_freebuff_watch.py
++++ b/scripts/windows_freebuff_watch.py
+@@ -3660,6 +3660,18 @@
+     return True
+ 
+ 
++def _standing_restart_mission(lane, dispatch, item):
++    return {
++        "thread": lane,
++        "dispatch": dispatch,
++        "standing": True,
++        "skip_pre_ack": True,
++        "phase_timeout": dynamic_phase_timeout(item),
++        # The runner independently checks this stamp against its loaded home.
++        "pin": claim_receipt.pin_of(runtime_root()),
++    }
++
++
+ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=None,
+                                     idle_minutes=30, cooldown_minutes=20):
+     """Standing Rule 7183684276: autonomous in-place restart when continuous burndown is still."""
+@@ -3703,13 +3715,7 @@
+         deferred = False
+         try:
+             out.mkdir(parents=True, exist_ok=True)
+-            mission = {
+-                "thread": lane,
+-                "dispatch": "standing-7183684276",
+-                "standing": True,
+-                "skip_pre_ack": True,
+-                "phase_timeout": dynamic_phase_timeout(item),
+-            }
++            mission = _standing_restart_mission(lane, "standing-7183684276", item)
+             digest = hashlib.sha256(f"{item}:standing-7183684276".encode()).hexdigest()
+             outcome = {}
+             made = execute(out, item, mission, digest, (), outcome=outcome)
+@@ -3830,9 +3836,7 @@
+         out = state_dir / item
+         try:
+             out.mkdir(parents=True, exist_ok=True)
+-            mission = {"thread": lane, "dispatch": "standing-liveness",
+-                       "standing": True, "skip_pre_ack": True,
+-                       "phase_timeout": dynamic_phase_timeout(item)}
++            mission = _standing_restart_mission(lane, "standing-liveness", item)
+             digest = hashlib.sha256(f"{item}:standing-liveness".encode()).hexdigest()
+             outcome = {}
+             made = execute(out, item, mission, digest, (), outcome=outcome)
+--- a/tests/test_claim_receipt.py
++++ b/tests/test_claim_receipt.py
+@@ -13,11 +13,16 @@
+   can launder it into an accept.
+ """
+ import json
++import os
+ import tempfile
+ import unittest
++from contextlib import ExitStack
+ from pathlib import Path
++from unittest.mock import Mock, patch
+ 
+ from scripts import claim_receipt, driver_runtime_home
++from scripts import windows_freebuff_runner as runner
++from scripts import windows_freebuff_watch as watch
+ 
+ 
+ def pinned_home(folder, sha="a" * 40):
+@@ -139,5 +144,110 @@
+         self.assertIn("no desktop action taken", source)
+ 
+ 
++class StandingMissionPinTests(unittest.TestCase):
++    paths = ("burndown", "liveness")
++
++    def setUp(self):
++        folder = tempfile.TemporaryDirectory()
++        self.addCleanup(folder.cleanup)
++        self.root = Path(folder.name)
++        self.original, self.original_sha = pinned_home(folder.name, "a" * 40)
++        self.adopted, self.adopted_sha = pinned_home(folder.name, "b" * 40)
++
++    def run_at_pin_gate(self, path, watch_home, runner_home, expected_refusal=None):
++        class PinAccepted(AssertionError):
++            """Stop this test at the boundary before any desktop work."""
++
++        def stop_before_desktop(*args, **kwargs):
++            if kwargs.get("step_id") == "claim-pin-verified":
++                raise PinAccepted
++
++        audit = Mock()
++        audit.append.side_effect = stop_before_desktop
++        no_effects = {
++            "pause_requested": None,
++            "_sync_issue_comments": [],
++            "_stop_killswitch_active": False,
++            "_standing_lane_still": True,
++            "_monitor_enabled": False,
++            "require_driver_runtime": None,
++            "desktop_idle": True,
++            "foreground_blocker": None,
++            "guard_approval": None,
++            "duty_lanes_pending": {watch.THREAD: 1},
++            "lane_liveness": {"state": "idle"},
++            "clear_lane_holds": [],
++            "heartbeat": None,
++            "checkpoint": None,
++            "issue_comment": None,
++            "_clear_comments_etag": None,
++        }
++        control = {
++            "continuous_burndown": True, "enabled": True,
++            "watched_lanes": (watch.THREAD,),
++        }
++        poll = (watch.poll_standing_burndown_restarts if path == "burndown"
++                else watch.poll_lane_liveness_restarts)
++        with ExitStack() as stack:
++            stack.enter_context(patch.dict(os.environ, {
++                "LOCALAPPDATA": str(self.root),
++                "HARNESS_DRIVER_RUNTIME_ROOT": str(watch_home),
++            }))
++            for name, value in no_effects.items():
++                stack.enter_context(patch.object(watch, name, return_value=value))
++            stack.enter_context(patch.object(
++                claim_receipt, "__file__", str(runner_home / "scripts" / "claim_receipt.py")))
++            stack.enter_context(patch.object(runner, "store_claim_state", return_value=(True, "")))
++            stack.enter_context(patch.object(runner, "AuditLog", return_value=audit))
++            window = stack.enter_context(patch.object(
++                runner, "FreeBuffWindow", side_effect=AssertionError("desktop is outside this test")))
++            execute = stack.enter_context(patch.object(watch, "execute", wraps=runner.execute))
++            if expected_refusal is None:
++                with self.assertRaises(PinAccepted):
++                    poll(set(), control=control)
++            else:
++                self.assertTrue(poll(set(), control=control))
++            window.assert_not_called()
++            execute.assert_called_once()
++            mission = execute.call_args.args[2]
++        outcomes = [call.kwargs for call in audit.append.call_args_list
++                    if call.kwargs.get("step_id") in ("claim-pin-verified", "claim-pin-refused")]
++        self.assertEqual(len(outcomes), 1)
++        self.assertEqual(outcomes[0]["state"], expected_refusal or "stamped")
++        return mission["pin"]
++
++    def test_both_paths_follow_the_verified_pin_after_adoption(self):
++        for path in self.paths:
++            with self.subTest(path=path):
++                old = self.run_at_pin_gate(path, self.original, self.original)
++                new = self.run_at_pin_gate(path, self.adopted, self.adopted)
++                self.assertEqual(old["head_sha"], self.original_sha)
++                self.assertEqual(new["head_sha"], self.adopted_sha)
++                self.assertEqual(new["runtime_home"], str(self.adopted))
++                self.assertTrue(new["verified"])
++
++    def test_neither_path_runs_when_only_watch_has_adopted_the_pin(self):
++        for path in self.paths:
++            with self.subTest(path=path):
++                stamp = self.run_at_pin_gate(
++                    path, self.adopted, self.original, claim_receipt.PIN_MISMATCH)
++                self.assertEqual(stamp["head_sha"], self.adopted_sha)
++
++    def test_neither_path_runs_when_its_home_bytes_fail_verification(self):
++        (self.adopted / "scripts" / "windows_freebuff_watch.py").write_text(
++            "# changed after pinning\n", encoding="utf-8")
++        for path in self.paths:
++            with self.subTest(path=path):
++                stamp = self.run_at_pin_gate(
++                    path, self.adopted, self.original, claim_receipt.PIN_UNKNOWN)
++                self.assertFalse(stamp["verified"])
++
++    def test_neither_path_runs_when_the_runner_pin_is_unreadable(self):
++        for path in self.paths:
++            with self.subTest(path=path):
++                stamp = self.run_at_pin_gate(
++                    path, self.adopted, self.root / "missing", claim_receipt.PIN_UNKNOWN)
++                self.assertTrue(stamp["verified"])
++
+ if __name__ == "__main__":
+     unittest.main()

@@ -1,0 +1,5 @@
+model: openai/gpt-6-astra
+
+**Parallel-call budget race (if preflight lacks atomic reservations):** Model emits multiple independent task nodes. With $1 remaining, two concurrent calls each have a $0.60 worst-case cost. Both preflights read $1 available and pass before either charge posts; total spend reaches $1.20. Post-call checks cannot undo already-incurred charges, and stopping the batch cannot stop already-billed calls. BYOK restrictions are irrelevant.
+
+If preflight atomically reserves each call’s worst-case cost against one shared budget—including in-flight calls—this attack fails; the stated guarantees do not specify that synchronization.

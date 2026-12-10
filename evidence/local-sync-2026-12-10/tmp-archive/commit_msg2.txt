@@ -1,0 +1,34 @@
+feat(attest,brief): second verifier enforced before every write (M4 phase 2) + harness brief builder (MR-8) + R3 flake defused
+
+M4 phase 2 (operator: second verifier, cost acceptable, keep minimal):
+write_candidate now consults the LLM diff verifier BEFORE any bytes land
+when the run opts in (--require-attestation on CLI apply/continue/
+dogfood, require_diff_authorization on MCP apply_edit). The verifier
+(default: the router's judge model) sees the EXACT resulting content
+plus both content hashes and must return a parsed allow; deny,
+unparseable output, and transport errors all refuse the write
+fail-closed - intent approval is never a fallback. The attestation is
+hash-bound to those exact bytes, ledgered as diff_attestation
+(response_sha256 records what the verifier said - a ledger digest, not a
+signature), created and consumed inside one gate call so replay is
+structurally impossible.
+
+harness brief (MR-8 spec): build_brief emits cited file windows pinned
+to per-source content sha256, truncates honestly (labeled head excerpts
+whose cited span covers only the bytes shown), and asserts nothing
+beyond the goal - grounding.claims/unknowns start empty for the
+frontier consumer to fill under the same rule. validate_brief is the
+grounding lint: drifted sources, non-span windows, unknown citations,
+and uncited claims are all rejected. `harness brief <goal> --file ...
+--validate` builds and lints in one step, hermetically.
+
+R3 flake caught and defused: the battery flaked once under load; a
+focused MCP soak reproduced it first try - tool_timeout=0.05 could
+expire during the worker's lazy apply-chain construction, tripping the
+deadline before the first POST and starving the test's 60s gate wait.
+Both deadline tests now use 1.5s (30x margin, every asserted behavior
+unchanged); wait_gated names the post count it saw on failure. Four
+consecutive clean module soaks after the fix.
+
+978 tests OK, ruff clean, audit BAR MET (A/R/SM/SD all 10.0), baseline
+refreshed (62 modules, 10289 lines).

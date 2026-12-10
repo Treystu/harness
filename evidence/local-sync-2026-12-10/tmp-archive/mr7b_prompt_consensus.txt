@@ -1,0 +1,3 @@
+model: x-ai/grok-4.6
+
+**Bait-and-switch (unbound probe).** Consent is a round-level enum, not HMAC/hash-bound to `(path, bytes, tool)`. Probe shows benign diff → user `accept` → dispatch different payload (swap buffer/path/encoding). Ledger stores truthful `accept` + prior hash, so it neither fails closed nor looks tampered—it lies about *what* was approved. (Full JSONL rewrite also forges history: tamper-evident only vs an external snapshot.)

@@ -1,0 +1,3 @@
+mock watch tick
+shim-drift: installed shim missing != pin 785eeed91d86 and it could not be rewritten: PermissionError: [WinError 5] Access is denied: 'C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-shim-proof-681f0zo7\\driver-watch\\run-watch.py.tmp.6336' -> 'C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-shim-proof-681f0zo7\\driver-watch\\run-watch.py' (expected 785eeed91d86, found missing)
+shim-drift: installed shim missing != pin 785eeed91d86 and it could not be rewritten: PermissionError: [WinError 5] Access is denied: 'C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-shim-proof-8_zgvv35\\driver-watch\\run-watch.py.tmp.6336' -> 'C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-shim-proof-8_zgvv35\\driver-watch\\run-watch.py' (expected 785eeed91d86, found missing)

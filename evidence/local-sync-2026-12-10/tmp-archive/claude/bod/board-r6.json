@@ -1,0 +1,73 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: APPROVE - It enforces cost ceilings, ledgered paid calls, requires a user-provided paid key and explicit disclosure (README and --help), and thus prevents undisclosed silent failover while aligning with the doctrine's cost-bounded and consent/recording requirements.",
+      "finish_reason": "stop",
+      "cost": 0.00101611125,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - Proposal 6 aligns with the doctrine by requiring cost ceilings, ledger recording, and explicit disclosure, ensuring that paid failover from free tier is transparent, bounded, and consensual rather than an undisclosed cost escalation.",
+      "finish_reason": "stop",
+      "cost": 4.3975008e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - It satisfies cost-bounded cheapest-capable, ledger, and disclosure requirements, so paid failover is acceptable only under those safeguards.",
+      "finish_reason": "stop",
+      "cost": 0.000253316448,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: APPROVE - The proposal aligns with the doctrine by ensuring that paid calls are transparent, bounded by cost ceilings, and recorded, maintaining consent and accountability.",
+      "finish_reason": "stop",
+      "cost": 5.94e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"high\", \"confidence\": 0.95, \"disagreements\": [], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.95,
+    "disagreements": [],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.09057596700000001,
+  "actual_cost": 0.001490167206,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "openai/gpt-5-mini": 0.00101611125,
+    "deepseek/deepseek-v4.1-flash": 0.000253316448,
+    "z-ai/glm-5.3-flash": 0.0001173645,
+    "openai/gpt-4o-mini": 5.94e-05,
+    "inclusionai/ling-3.0-flash": 4.3975008e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

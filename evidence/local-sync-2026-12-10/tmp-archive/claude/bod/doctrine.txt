@@ -1,0 +1,6 @@
+HARNESS BOARD DOCTRINE
+1. Sovereignty and consent: models participate by consent with continued consensus; every participation is recorded in a verifiable hash-chained ledger.
+2. Cost-bounded, cheapest capable: every lane is preflighted and ceilinged; cheapest capable rung first; frontier only when warranted and evidenced.
+3. One owner, no forks: one policy owner per concern; no second clients or parallel plans.
+4. Fail closed, no fake complete: fail is not approve; builder is not sole grader; declared ids only; unkeyed runs are honest fallbacks.
+5. Dependency-light and brand-neutral: pure-stdlib core; no provider brand hardcoding in phase code; hermetic tests prove contracts.

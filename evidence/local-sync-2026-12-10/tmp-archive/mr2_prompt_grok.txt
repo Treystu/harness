@@ -1,0 +1,4 @@
+model: x-ai/grok-4.6
+
+omit is correct
+Engine rejects spent>budget (0 blocks the rescue ladder). Upstream preflight already bills $0 against the key ceiling.

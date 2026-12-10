@@ -1,0 +1,8 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.718629 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered fable: anthropic/claude-fable-5.1
+discovered astra: openai/gpt-6-astra
+[blocked] fable (anthropic/claude-fable-5.1): model 'anthropic/claude-fable-5.1' matches BYOK denylist prefix 'anthropic/'. Refusing.
+[ok] openai/gpt-6-astra: http_200, cost=$0.026344, byok=False, session_spent=$0.026344
+wrote tmp/mr3_astra.txt
+total session spend is per-governor; see per-model lines above

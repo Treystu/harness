@@ -1,0 +1,7 @@
+You are deciding ONE execution-isolation policy for a coding harness. Do not restate the context; answer in <=150 words.
+
+Context: a DAG executor runs independent task nodes in parallel threads over ONE working tree. A per-path mutex (process-internal, sorted acquisition order) prevents same-file write races but NOT semantic interference (two nodes each pass their local gate, but the composition is red). Nodes carry declared target_files only; undeclared writes are possible. Git is installed; PR/forge creation must be opt-in; the harness is stdlib-only (git via subprocess is acceptable host tooling). A later full-suite gate can run at stage boundaries.
+
+Question: define the partition rule - when do parallel nodes share the tree (mutex only) vs get an isolated `git worktree` + branch per node? Consider: partition by declared-file overlap vs isolation-by-default; merge ordering for isolated nodes; the single edge case (undeclared writes to shared files like config/tests? lock-file contention? merge conflicts between isolated branches?) that most threatens the rule.
+
+Answer contract: first line exactly "RULE:" followed by the rule in one sentence; then at most 3 bullets including the edge case and its mitigation. No code. No restatement.

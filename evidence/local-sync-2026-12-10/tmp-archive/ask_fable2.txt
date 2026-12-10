@@ -1,0 +1,6 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.666446 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered consensus: anthropic/claude-fable-5.1
+[ok] anthropic/claude-fable-5.1: http_200, cost=$0.035323, byok=False, session_spent=$0.035323
+wrote tmp/mr3_consensus.txt
+total session spend is per-governor; see per-model lines above

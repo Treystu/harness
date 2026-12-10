@@ -1,0 +1,7 @@
+test_available_in_repo (tests.test_worktree.WorktreeIsolationTests.test_available_in_repo) ... ok
+test_create_and_audit_undeclared_writes (tests.test_worktree.WorktreeIsolationTests.test_create_and_audit_undeclared_writes) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.930s
+
+OK

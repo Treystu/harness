@@ -1,0 +1,15 @@
+test_conflicting_merge_raises (tests.test_worktree.WorktreeIsolationTests.test_conflicting_merge_raises) ... FAIL
+
+======================================================================
+FAIL: test_conflicting_merge_raises (tests.test_worktree.WorktreeIsolationTests.test_conflicting_merge_raises)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\SCM\Documents\GitHub\Harness\tests\test_worktree.py", line 95, in test_conflicting_merge_raises
+    with self.assertRaises(HarnessError):
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: HarnessError not raised
+
+----------------------------------------------------------------------
+Ran 1 test in 1.301s
+
+FAILED (failures=1)

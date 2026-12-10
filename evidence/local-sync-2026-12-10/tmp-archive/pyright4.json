@@ -1,0 +1,158 @@
+{
+    "version": "1.1.414",
+    "time": "1793305731201",
+    "generalDiagnostics": [
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"killpg\" is not a known attribute of module \"os\"",
+            "range": {
+                "start": {
+                    "line": 240,
+                    "character": 15
+                },
+                "end": {
+                    "line": 240,
+                    "character": 21
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"getpgid\" is not a known attribute of module \"os\"",
+            "range": {
+                "start": {
+                    "line": 240,
+                    "character": 25
+                },
+                "end": {
+                    "line": 240,
+                    "character": 32
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"close\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 313,
+                    "character": 29
+                },
+                "end": {
+                    "line": 313,
+                    "character": 34
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"out\" is possibly unbound",
+            "range": {
+                "start": {
+                    "line": 355,
+                    "character": 26
+                },
+                "end": {
+                    "line": 355,
+                    "character": 29
+                }
+            },
+            "rule": "reportPossiblyUnboundVariable"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"decode\" for class \"str\"\n  Attribute \"decode\" is unknown",
+            "range": {
+                "start": {
+                    "line": 355,
+                    "character": 38
+                },
+                "end": {
+                    "line": 355,
+                    "character": 44
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"err\" is possibly unbound",
+            "range": {
+                "start": {
+                    "line": 356,
+                    "character": 26
+                },
+                "end": {
+                    "line": 356,
+                    "character": 29
+                }
+            },
+            "rule": "reportPossiblyUnboundVariable"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "Cannot access attribute \"decode\" for class \"str\"\n  Attribute \"decode\" is unknown",
+            "range": {
+                "start": {
+                    "line": 356,
+                    "character": 38
+                },
+                "end": {
+                    "line": 356,
+                    "character": 44
+                }
+            },
+            "rule": "reportAttributeAccessIssue"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\harness\\osal.py",
+            "severity": "error",
+            "message": "\"read\" is not a known attribute of \"None\"",
+            "range": {
+                "start": {
+                    "line": 395,
+                    "character": 78
+                },
+                "end": {
+                    "line": 395,
+                    "character": 82
+                }
+            },
+            "rule": "reportOptionalMemberAccess"
+        },
+        {
+            "file": "c:\\Users\\SCM\\Documents\\GitHub\\Harness\\tests\\test_mcp.py",
+            "severity": "error",
+            "message": "Object of type \"None\" is not subscriptable",
+            "range": {
+                "start": {
+                    "line": 1945,
+                    "character": 17
+                },
+                "end": {
+                    "line": 1945,
+                    "character": 22
+                }
+            },
+            "rule": "reportOptionalSubscript"
+        }
+    ],
+    "summary": {
+        "filesAnalyzed": 30,
+        "errorCount": 9,
+        "warningCount": 0,
+        "informationCount": 0,
+        "timeInSec": 6.284
+    }
+}
+

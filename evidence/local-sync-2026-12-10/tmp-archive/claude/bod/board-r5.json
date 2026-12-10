@@ -1,0 +1,75 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: APPROVE - This follows the doctrine by failing closed on a misbehaving model, requiring cheap evidence-based preflight and operator sign-off before restoration, and ensuring the exclusion is recorded.",
+      "finish_reason": "stop",
+      "cost": 0.0006521625,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - The proposal enforces fail-closed exclusion of Ling until a fix is evidenced by a cheap dogfood run and operator sign-off is recorded, which aligns with all five doctrine pillars (consent/consensus, cost-bounded cheapest-capable, single-owner policy, fail-closed grading, and brand-neutral governance).",
+      "finish_reason": "stop",
+      "cost": 4.070682e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: APPROVE - It fails closed and requires live parseable-edit evidence before restoring Ling, aligning with cheapest-capable, evidenced restoration, and no fake-complete doctrine.",
+      "finish_reason": "stop",
+      "cost": 0.0002532222,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: REJECT - Keeping the Ling model family out of the free apply pool does not align with the principles of consent and consensus, as participants should have access to all capabilities while the issue is being resolved.",
+      "finish_reason": "stop",
+      "cost": 6.57855e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE \u2014 exclude the Ling model family fail-closed until restoration is supported by cheap, live evidence (parseable-edit/dogfood preflight run) with recorded operator sign-off.\", \"agreement\": \"high\", \"confidence\": 0.85, \"disagreements\": [\"gpt-4o-mini rejects the proposal, arguing that excluding Ling from the free apply pool violates consent/consensus because participants should retain access to all capabilities while the issue is outstanding; the three approving models counter that fail-closed exclusion with cheap, evidence-based restoration and recorded exclusion better satisfies the doctrine (cost-bounded cheapest-capable, fail-closed grading, no fake-complete, single-owner policy).\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE \u2014 exclude the Ling model family fail-closed until restoration is supported by cheap, live evidence (parseable-edit/dogfood preflight run) with recorded operator sign-off.",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.85,
+    "disagreements": [
+      "gpt-4o-mini rejects the proposal, arguing that excluding Ling from the free apply pool violates consent/consensus because participants should retain access to all capabilities while the issue is outstanding; the three approving models counter that fail-closed exclusion with cheap, evidence-based restoration and recorded exclusion better satisfies the doctrine (cost-bounded cheapest-capable, fail-closed grading, no fake-complete, single-owner policy)."
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.09059434499999999,
+  "actual_cost": 0.00152791452,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "openai/gpt-5-mini": 0.0006521625,
+    "z-ai/glm-5.3-flash": 0.0005160375,
+    "deepseek/deepseek-v4.1-flash": 0.0002532222,
+    "openai/gpt-4o-mini": 6.57855e-05,
+    "inclusionai/ling-3.0-flash": 4.070682e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

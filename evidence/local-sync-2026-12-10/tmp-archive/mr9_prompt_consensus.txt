@@ -1,0 +1,61 @@
+model: openai/gpt-6-astra
+
+{
+  "schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "verifier_id",
+      "verdict",
+      "diff_sha256",
+      "base_sha256",
+      "round_nonce",
+      "expires_at",
+      "signature"
+    ],
+    "properties": {
+      "verifier_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "description": "Required; identifies an independently trusted verifier whose public key is pinned outside the brief pipeline."
+      },
+      "verdict": {
+        "type": "string",
+        "enum": ["allow", "deny"],
+        "description": "Required; authorizes or rejects only the exact bound diff."
+      },
+      "diff_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Required; SHA-256 of the complete immutable proposed diff bytes, never a summary or intent."
+      },
+      "base_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Required; SHA-256 of the harness-defined canonical workspace snapshot against which the diff applies."
+      },
+      "round_nonce": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Required; harness-generated unpredictable single-use nonce for this proposal in this round."
+      },
+      "expires_at": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "description": "Required; exclusive expiration time in Unix seconds, checked using the trusted harness clock."
+      },
+      "signature": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{128}$",
+        "description": "Required; lowercase hexadecimal Ed25519 signature binding every other field."
+      }
+    }
+  },
+  "binding_rules": [
+    "Only a verifier operationally independent of both the brief pipeline and apply model may attest. Its identity, key, policy, and authorization cannot be supplied or changed by either. It must examine the complete proposed diff under trusted policy and reject insufficient evidence; a brief, plan approval, or intent probe is not evidence of authorization. Verify the signature over UTF-8 newline-joined values, without a trailing newline: sovereign-diff-v1, verifier_id, verdict, diff_sha256, base_sha256, round_nonce, expires_at (canonical decimal integer).",
+    "Before any target write in every round, freeze the complete diff, including paths, operations, metadata, and exact resulting bytes. Recompute its hash and the base snapshot hash; require matching signed values, the current outstanding nonce, unexpired attestation, and verdict allow. Hold the base stable through atomic application, consume the nonce, and apply only those immutable bytes; any regeneration or modification requires new authorization.",
+    "Reject duplicate JSON keys and any missing, malformed, extra, unverifiable, untrusted, mismatched, expired, replayed, or otherwise stale attestation. Verifier failure, timeout, or absent evidence also rejects. Rejection performs no target writes and permits no fallback to intent approval, brief approval, cached authorization, or partial application."
+  ]
+}

@@ -1,0 +1,5 @@
+model: x-ai/grok-4.6
+
+Grounding rules for the pack’s own claims. Auto-`brief` otherwise injects unsourced narrator facts (poison), so packs cannot be reused safely. Size budget and prose contracts already exist; dates on the ledger do not bind claims.
+
+Minimal shape: required `grounding` object — `sources: [{id, path, sha, span|quote}]`, `claims: [{text, source_ids}]`, `unknowns: [str]`; uncited assertions are invalid (drop or list as unknown); models may use only cited windows.

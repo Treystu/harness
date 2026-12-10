@@ -1,0 +1,1 @@
+{"claims": [{"id": "c_bad", "text": "UNBOUNDED GAP: there is no upper bound on the message_number gap here, so a hostile peer could force storing a very large number of skipped keys (memory DoS)."}]}

@@ -1,0 +1,1 @@
+{"aspects":{"completeness":{"probabilities":{">=90":0.9,"85-89":0.05,"<85":0.05}},"confidence":{"probabilities":{">=90":0.9,"85-89":0.05,"<85":0.05}},"correctness":{"probabilities":{">=90":0.9,"85-89":0.05,"<85":0.05}},"no_regression":{"probabilities":{">=90":0.9,"85-89":0.05,"<85":0.05}},"evidence_quality":{"probabilities":{">=90":0.4,"85-89":0.5,"<85":0.1}}}}

@@ -1,0 +1,18 @@
+id: m-20260922-lingparse
+request: "Implement canon row DF-LING-1: fix chat.py _extract_json to loop over successive '{' candidates instead of giving up after the first failed parse, and add a family-precise Ling reasoning hint to _REASONING_HINTS so looks_reasoning('inclusionai/ling-3.0-flash') is True without matching unrelated ids like 'inkling'."
+scope:
+  in_scope:
+    - harness/chat.py
+    - tests/test_chat.py
+    - tests/test_extra.py
+    - CHANGELOG.md
+  out_of_scope: []
+success_definition: tests/test_chat.py extract cases and tests/test_extra.py test_looks_reasoning_heuristic pass; ruff/compileall/unittest/audit bar met/jev-phase --all --local-only false_complete empty; PR opened, not merged
+limits:
+  max_cost_usd: 0.5
+terminal_reserve:
+  cost_usd: 0.05
+persistence:
+  root: tmp/claude/missions
+verifier:
+  kind: claude-isolated-mission

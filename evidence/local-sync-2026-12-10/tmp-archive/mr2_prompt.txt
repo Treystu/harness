@@ -1,0 +1,5 @@
+You are deciding ONE cost-policy question. Answer in <=100 words: verdict + <=2 reasons. No restatement.
+
+Context: a coding harness routes task nodes to tier ladders. Tier ceilings on the paid tier bind the per-task budget (today: scout $0.01, standard $0.04, frontier $0.10). On the free tier every model bills $0.00, so the computed tier ceiling is 0.0 - and the implementation deliberately does NOT pass a $0.0 per-task budget, because the engine refuses any state where `spent_so_far > budget` and would refuse the escalation ladder it needs to rescue a hard node (escalation would need negative spend). Instead free-tier discipline is enforced upstream: every attempt is preflighted and billed $0.0 against the governor's key-level ceiling.
+
+Question: is omitting the $0.0 ceiling correct, or should free-tier nodes get an explicit escalation budget knob (e.g. allow N paid-escalation dollars per node, default 0, operator-set)? Verdict: "omit is correct" or "add the knob".

@@ -1,0 +1,6 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.673551 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered consensus: openai/gpt-6-astra
+[ok] openai/gpt-6-astra: http_200, cost=$0.022225, byok=False, session_spent=$0.022225
+wrote tmp/mr6_prompt_consensus.txt
+total session spend is per-governor; see per-model lines above

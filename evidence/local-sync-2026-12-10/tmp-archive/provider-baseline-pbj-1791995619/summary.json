@@ -1,0 +1,30 @@
+{
+  "commit": "7b0fad695e7b34a82ee519c33eda423b0a6fd409",
+  "run_dir": "tmp\\provider-baseline-pbj-1791995619",
+  "prompt": "How do I make a peanut butter and jelly sandwich? Give me a concise numbered list.",
+  "intent": "conversation",
+  "status": "ok",
+  "model": "openai/gpt-4o-mini",
+  "result_cost": 0.000125,
+  "wall_s": 5.396,
+  "provider_posts": 1,
+  "jev_calls": 0,
+  "allow_escalation": false,
+  "shared_ceiling": 0.005,
+  "response": "1. Gather ingredients: bread, peanut butter, jelly, and a butter knife.\n2. Place two slices of bread on a clean surface.\n3. Use the butter knife to spread peanut butter evenly on one slice of bread.\n4. Clean the knife or use a different one to spread jelly evenly on the other slice.\n5. Press the two slices together, with the peanut butter and jelly sides facing each other.\n6. (Optional) Cut the sandwich in half if desired.\n7. Serve and enjoy!",
+  "post": {
+    "status": 200,
+    "elapsed_s": 4.041,
+    "wire_model": "openai/gpt-4o-mini:floor",
+    "max_tokens": 256,
+    "reasoning_sent": false,
+    "prompt_tokens": 433,
+    "completion_tokens": 103,
+    "total_tokens": 536,
+    "cost": 0.0001254825,
+    "cost_estimated": false,
+    "finish_reason": "stop"
+  },
+  "history_file": "tmp\\provider-baseline-pbj-1791995619\\history\\pbj-baseline.jsonl",
+  "ledger_file_exists": false
+}

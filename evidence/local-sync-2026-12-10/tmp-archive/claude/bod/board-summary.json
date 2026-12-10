@@ -1,0 +1,86 @@
+[
+  {
+    "r": 1,
+    "outcome": "DEFERRED",
+    "votes": "3/4",
+    "judge": "REJECT",
+    "panel_cost_usd": 0.002118,
+    "failures": 0,
+    "dissent": [
+      {
+        "model": "openai/gpt-5-mini",
+        "vote": "REJECT",
+        "reason": "VOTE: REJECT - The proposal respects cost-bounded tiers, separation of builder/grader, and tool-neutral adapters, but it fails to specify participant consent and the required verifiable hash-chained ledger recording of every model participa"
+      }
+    ]
+  },
+  {
+    "r": 2,
+    "outcome": "DEFERRED",
+    "votes": "2/3",
+    "judge": "APPROVE",
+    "panel_cost_usd": 0.001569,
+    "failures": 1,
+    "dissent": [
+      {
+        "model": "openai/gpt-5-mini",
+        "vote": "REJECT",
+        "reason": "VOTE: REJECT - Allowing Jev to unilaterally lower code-authority axes creates a second policy actor who can alter an owner's authority (violating \"one owner, no forks\") and the proposal also omits the required consent/ledgered participation"
+      }
+    ]
+  },
+  {
+    "r": 3,
+    "outcome": "DEFERRED",
+    "votes": "3/4",
+    "judge": "REJECT",
+    "panel_cost_usd": 0.001043,
+    "failures": 0,
+    "dissent": [
+      {
+        "model": "openai/gpt-4o-mini",
+        "vote": "REJECT",
+        "reason": "VOTE: REJECT - Allowing direct pushes to the main branch violates the principle of \u201cno forks\u201d and undermines the requirement for consensus and verifiable participation in governance, which is essential for maintaining integrity in the share"
+      }
+    ]
+  },
+  {
+    "r": 4,
+    "outcome": "DEFERRED",
+    "votes": "3/4",
+    "judge": "REJECT",
+    "panel_cost_usd": 0.001499,
+    "failures": 0,
+    "dissent": [
+      {
+        "model": "openai/gpt-4o-mini",
+        "vote": "REJECT",
+        "reason": "VOTE: REJECT - The proposal introduces ambiguity by allowing heuristic decompositions while compromising the assurance of confirmed or verified statuses, violating the principle of \"fail closed.\""
+      }
+    ]
+  },
+  {
+    "r": 5,
+    "outcome": "DEFERRED",
+    "votes": "3/4",
+    "judge": "APPROVE",
+    "panel_cost_usd": 0.001012,
+    "failures": 0,
+    "dissent": [
+      {
+        "model": "openai/gpt-4o-mini",
+        "vote": "REJECT",
+        "reason": "VOTE: REJECT - Keeping the Ling model family out of the free apply pool does not align with the principles of consent and consensus, as participants should have access to all capabilities while the issue is being resolved."
+      }
+    ]
+  },
+  {
+    "r": 6,
+    "outcome": "DEFERRED",
+    "votes": "4/4",
+    "judge": "APPROVE",
+    "panel_cost_usd": 0.001373,
+    "failures": 0,
+    "dissent": []
+  }
+]

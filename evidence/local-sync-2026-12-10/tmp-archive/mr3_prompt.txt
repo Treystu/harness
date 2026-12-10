@@ -1,0 +1,7 @@
+You are answering ONE narrow question about a cost-routing design. Do not restate the context; answer in <=120 words total.
+
+Context: In a coding harness, a keyword heuristic classifies each decomposed task node into tiers: tier 0 (scout, $0.01 cost ceiling), tier 1 (standard, $0.04), tier 2 (frontier, $0.10). Classification starts at 0.20 and adjusts: frontier keywords +0.25 each (cap +0.50); standard keywords +0.10 each (cap +0.30); scout keywords -0.15 each (cap -0.30); more than 3 target files +0.25; more than 150-line churn +0.25; dependency depth +0.10/+0.20; each prior failure +0.30 (cap +0.60). Score >= 0.65 or 2+ failures -> tier 2; >= 0.35 -> tier 1; else tier 0. As of today the chosen tier's model ladder and ceiling are actually ENFORCED at execution (previously computed and discarded). A planned "waist" step would have a frontier model confirm/repair the whole plan before execution (M2); wiring a cheap-model LLM decomposition with schema validation is M1.
+
+Question: given this heuristic now decides which ladder spends real money, what is the highest-probability misclassification that matters (a tier-2-worthy node silently running on a tier-1 budget), and does that make M1 a strict prerequisite for M2 - or can M2 safely ship on the heuristic? 
+
+Answer contract: first line exactly one of "M1 first" or "M2 on heuristic is safe"; then at most 3 bullets, including the single decisive reason. No code. No restatement of the context.

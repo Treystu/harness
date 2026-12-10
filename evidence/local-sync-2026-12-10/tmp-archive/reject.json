@@ -1,0 +1,16 @@
+{
+  "status": "rejected",
+  "lint": {
+    "ok": false,
+    "issues": [
+      {
+        "claim_id": "c_bad",
+        "code": "ungrounded-assertion",
+        "severity": "error",
+        "message": "claim uses a load-bearing word (no cap / unbounded / never / always / only) but cites no source_refs: an absence/universal assertion must point at the line(s) that justify it."
+      }
+    ],
+    "expansions": [],
+    "expanded_source": "pub fn decrypt(&mut self, message_number: u32) -> Result<Vec<u8>> {\n    if let Some(key) = self.skipped_keys.get(&message_number) {\n        return Ok(key);\n    }\n    let mut cloned = (*self).clone();\n    let message_key = cloned.get_message_key(message_number)?;\n    *self = cloned;\n    Ok(message_key)\n}\n"
+  }
+}

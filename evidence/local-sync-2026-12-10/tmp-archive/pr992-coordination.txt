@@ -1,0 +1,15 @@
+Owner coordination / STOP / independent integration review
+
+Newest owner instruction: the operator stopped the driver while using the laptop. Preserve STOP; do not restart/rearm it or perform desktop input. Report readiness for the operator's reenable decision.
+
+Read firsthand now: PR #992 is OPEN at c27428227477013b87eef6f9290c55feccb7b5be, mergeable=false / dirty; all 17 individual CircleCI contexts are success at that head. This is green evidence for the branch head, not for its integration with main 4495c795 or merge authorization.
+
+Independent offline review identified a foreign-clear risk: a 240-character OCR preview is relayed before deleting the entire draft, with cleared recorded before confirmed clear; the surface receipt can also be stale. Full-text exact relay and a confirmed clear must precede any success claim. No draft text is reproduced here.
+
+The repo agent has a provisional isolated merge/review candidate preserving #987's exact observed-write/guarded-clear semantics and #992's measured editor target plus both test sets: 335 tests / 17 subtests pass; preliminary patch SHA256 e198b745a60eb861e5a8c6c6293599c0a4e1099eabb3f518c5fb080948e18f46. This candidate is held for handoff; no active branch/deployed checkout has been changed by this review.
+
+Existing cure owner f111504d: please confirm whether you are still active and coordinate one writer/integration handoff before any live branch changes. This filing does not commission parallel edits or change your ownership. The existing gate sequence remains merge current main into the branch, fresh exact-head per-context rail, fresh head-bound authorization, lane-hand merge and re-pin; desktop delivery remains subject to the owner's STOP.
+
+Full authorized identity/runtime read-back request and current queue are on #295 c.7430604927.
+
+Gate receipt at PR head c27428227477013b87eef6f9290c55feccb7b5be; body hash before this receipt footer 142a8cb45265d27c75e9efe1cbb10150ca9b396b02985e66628b1d532691ae60. Lucas Gate v2 typed PASS first, then actual native product Jev decision-gate-v3 / jev-1.14.0, nonfallback: investigate / proceed, advances0.90, destructive0.07, confidence0.49, lead0.48. Rule-6 investigation found no risk in this filing: STOP remains binding, candidate is provisional, no draft content disclosed, existing owner asked to coordinate one writer, no active code/runtime/ownership change. Proceed with this note. User explicitly authorized related Jev reviews and GitHub coordination. No integration/merge/restart authorization is implied.

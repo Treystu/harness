@@ -1,0 +1,6 @@
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.692285 (resets: daily)
+key label: sk-or-v1-361...a57 (limit $0.75)
+discovered consensus: x-ai/grok-4.6
+[ok] x-ai/grok-4.6: http_200, cost=$0.025839, byok=False, session_spent=$0.025839
+wrote tmp/mr3_consensus.txt
+total session spend is per-governor; see per-model lines above

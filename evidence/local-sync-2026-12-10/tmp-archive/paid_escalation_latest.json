@@ -1,0 +1,439 @@
+{
+  "case": "paid-1",
+  "paid_model": "z-ai/glm-5.3-flash",
+  "models": [
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "openrouter/free",
+      "free"
+    ],
+    [
+      "google/gemma-4-26b-a4b-it:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "z-ai/glm-5.3-flash",
+      "z-ai"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ]
+  ],
+  "status": "ok",
+  "envelope": {
+    "escalated_from_defer": "free model capability defer",
+    "escalated_model": "z-ai/glm-5.3-flash",
+    "escalated_from_model": "openrouter/free",
+    "escalation_family": "z-ai",
+    "escalation_rungs": [
+      "z-ai/glm-5.3-flash"
+    ],
+    "cost": 6e-06,
+    "status": "ok"
+  },
+  "results": [
+    {
+      "status": "ok",
+      "task_id": "4e0c5ce6",
+      "rounds": [
+        {
+          "phase": "escalation",
+          "rung": 0,
+          "model": "z-ai/glm-5.3-flash",
+          "status": "ok",
+          "cost": 1e-06,
+          "content": "value = 2\n"
+        },
+        {
+          "round": "escalation",
+          "model": "z-ai/glm-5.3-flash",
+          "status": "ok",
+          "cost": 1e-06,
+          "verify_output": "",
+          "changed": true,
+          "verify_passed": true
+        }
+      ],
+      "cost": 5.999999999999999e-06,
+      "rotations": 4,
+      "backend": "harness",
+      "changed": true,
+      "backup": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-backups\\4e0c5ce6-resc-4120-826c3bcb-target.py",
+      "verify": {
+        "command": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-ppkoz7p9\\target.py\"",
+        "passed": true
+      },
+      "escalated": true,
+      "file": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-ppkoz7p9\\target.py",
+      "diff": "--- a\n+++ b\n@@ -1 +1 @@\n-value = 1\n+value = 2\n",
+      "escalated_to": "z-ai/glm-5.3-flash",
+      "escalated_from": "openrouter/free",
+      "escalation_rungs": [
+        "z-ai/glm-5.3-flash"
+      ],
+      "escalation_family": "z-ai",
+      "escalated_from_family": "free",
+      "escalation_family_changed": true,
+      "node_id": "task_1"
+    }
+  ],
+  "file": "value = 2\n"
+}
+{
+  "case": "paid-2",
+  "paid_model": "z-ai/glm-5.3-flash",
+  "models": [
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "openrouter/free",
+      "free"
+    ],
+    [
+      "google/gemma-4-26b-a4b-it:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "z-ai/glm-5.3-flash",
+      "z-ai"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ]
+  ],
+  "status": "ok",
+  "envelope": {
+    "escalated_from_defer": "free model capability defer",
+    "escalated_model": "z-ai/glm-5.3-flash",
+    "escalated_from_model": "openrouter/free",
+    "escalation_family": "z-ai",
+    "escalation_rungs": [
+      "z-ai/glm-5.3-flash"
+    ],
+    "cost": 6e-06,
+    "status": "ok"
+  },
+  "results": [
+    {
+      "status": "ok",
+      "task_id": "419a23e1",
+      "rounds": [
+        {
+          "phase": "escalation",
+          "rung": 0,
+          "model": "z-ai/glm-5.3-flash",
+          "status": "ok",
+          "cost": 1e-06,
+          "content": "value = 2\n"
+        },
+        {
+          "round": "escalation",
+          "model": "z-ai/glm-5.3-flash",
+          "status": "ok",
+          "cost": 1e-06,
+          "verify_output": "",
+          "changed": true,
+          "verify_passed": true
+        }
+      ],
+      "cost": 5.999999999999999e-06,
+      "rotations": 4,
+      "backend": "harness",
+      "changed": true,
+      "backup": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-backups\\419a23e1-resc-4120-b8b85863-target.py",
+      "verify": {
+        "command": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-xi0ra864\\target.py\"",
+        "passed": true
+      },
+      "escalated": true,
+      "file": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-xi0ra864\\target.py",
+      "diff": "--- a\n+++ b\n@@ -1 +1 @@\n-value = 1\n+value = 2\n",
+      "escalated_to": "z-ai/glm-5.3-flash",
+      "escalated_from": "openrouter/free",
+      "escalation_rungs": [
+        "z-ai/glm-5.3-flash"
+      ],
+      "escalation_family": "z-ai",
+      "escalated_from_family": "free",
+      "escalation_family_changed": true,
+      "node_id": "task_1"
+    }
+  ],
+  "file": "value = 2\n"
+}
+{
+  "case": "free-only",
+  "paid_model": "z-ai/glm-5.3-flash",
+  "models": [
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "openrouter/free",
+      "free"
+    ],
+    [
+      "google/gemma-4-26b-a4b-it:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "openrouter/free",
+      "free"
+    ],
+    [
+      "google/gemma-4-26b-a4b-it:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "openrouter/free",
+      "free"
+    ],
+    [
+      "google/gemma-4-26b-a4b-it:free",
+      "free"
+    ],
+    [
+      "google/gemma-4-31b-it:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ],
+    [
+      "inclusionai/ling-3.0-flash-fin:free",
+      "free"
+    ]
+  ],
+  "status": "failed",
+  "envelope": {
+    "cost": 5.5e-05,
+    "status": "failed"
+  },
+  "results": [
+    {
+      "status": "deferred",
+      "task_id": "5041aeef",
+      "rounds": [
+        {
+          "round": 1,
+          "model": "openrouter/free",
+          "status": "deferred",
+          "cost": 0.0,
+          "verify_output": "",
+          "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+        }
+      ],
+      "cost": 4.9999999999999996e-06,
+      "rotations": null,
+      "backend": "harness",
+      "verify_only": false,
+      "category": "readiness",
+      "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+      "file": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+      "remaining_scope": "edit target.py and change value from 1 to 2",
+      "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+      "verify_gate_id": "ee8e636e2ff50fb1",
+      "verification_required": true,
+      "continuation": {
+        "schema_version": 1,
+        "file_path": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+        "target_hash": "f05a65413338d4d74cc2e7115db156601cfcb7838936e091cb74c7ecf0609277",
+        "task_id": "5041aeef",
+        "backend": "harness",
+        "verify_only": false,
+        "max_lines": 500,
+        "edit_snippet": null,
+        "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+        "verify_gate_id": "ee8e636e2ff50fb1",
+        "verification_required": true,
+        "remaining_scope": "edit target.py and change value from 1 to 2",
+        "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+        "history": [
+          {
+            "round": 1,
+            "model": "openrouter/free",
+            "status": "deferred",
+            "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+          }
+        ]
+      },
+      "node_id": "task_1"
+    },
+    {
+      "status": "deferred",
+      "task_id": "c36fe5df",
+      "rounds": [
+        {
+          "round": 1,
+          "model": "openrouter/free",
+          "status": "deferred",
+          "cost": 0.0,
+          "verify_output": "",
+          "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+        }
+      ],
+      "cost": 1.5000000000000002e-05,
+      "rotations": null,
+      "backend": "harness",
+      "verify_only": false,
+      "category": "readiness",
+      "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+      "file": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+      "remaining_scope": "one or more execution nodes did not complete",
+      "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+      "verify_gate_id": "ee8e636e2ff50fb1",
+      "verification_required": true,
+      "continuation": {
+        "schema_version": 1,
+        "file_path": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+        "target_hash": "f05a65413338d4d74cc2e7115db156601cfcb7838936e091cb74c7ecf0609277",
+        "task_id": "c36fe5df",
+        "backend": "harness",
+        "verify_only": false,
+        "max_lines": 500,
+        "edit_snippet": null,
+        "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+        "verify_gate_id": "ee8e636e2ff50fb1",
+        "verification_required": true,
+        "remaining_scope": "one or more execution nodes did not complete",
+        "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+        "history": [
+          {
+            "round": 1,
+            "model": "openrouter/free",
+            "status": "deferred",
+            "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+          }
+        ]
+      },
+      "node_id": "task_1"
+    },
+    {
+      "status": "deferred",
+      "task_id": "d5187c24",
+      "rounds": [
+        {
+          "round": 1,
+          "model": "openrouter/free",
+          "status": "deferred",
+          "cost": 0.0,
+          "verify_output": "",
+          "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+        }
+      ],
+      "cost": 3.499999999999999e-05,
+      "rotations": null,
+      "backend": "harness",
+      "verify_only": false,
+      "category": "readiness",
+      "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+      "file": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+      "remaining_scope": "one or more execution nodes did not complete",
+      "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+      "verify_gate_id": "ee8e636e2ff50fb1",
+      "verification_required": true,
+      "continuation": {
+        "schema_version": 1,
+        "file_path": "C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py",
+        "target_hash": "f05a65413338d4d74cc2e7115db156601cfcb7838936e091cb74c7ecf0609277",
+        "task_id": "d5187c24",
+        "backend": "harness",
+        "verify_only": false,
+        "max_lines": 500,
+        "edit_snippet": null,
+        "verify_cmd": "python -m py_compile \"C:\\Users\\SCM\\AppData\\Local\\Temp\\harness-paid-f55qolzj\\target.py\"",
+        "verify_gate_id": "ee8e636e2ff50fb1",
+        "verification_required": true,
+        "remaining_scope": "one or more execution nodes did not complete",
+        "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}",
+        "history": [
+          {
+            "round": 1,
+            "model": "openrouter/free",
+            "status": "deferred",
+            "reason": "{\"reason\":\"deliberately vacuous\",\"remaining_scope\":\"set value = 2\"}"
+          }
+        ]
+      },
+      "node_id": "task_1"
+    }
+  ],
+  "file": "value = 1\n"
+}

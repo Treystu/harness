@@ -1,0 +1,1565 @@
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat FAILED: HTTP 429: rate limited -- rotating.
+[apply] cohere/north-mini-code:free did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat declares HARNESS_READY: defer (not qualified) -- rotating.
+[apply] cohere/north-mini-code:free declares HARNESS_READY: defer (still not qualified) -- rotating.
+[apply] deepseek/deepseek-chat declares HARNESS_READY: defer (cannot verify timing safety) -- rotating.
+[apply] deepseek/deepseek-chat returned no content (reasoning-only); rotating.
+[apply] cohere/north-mini-code:free did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat FAILED: HTTP 429: rate limited -- rotating.
+[apply] cohere/north-mini-code:free did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[apply] deepseek/deepseek-chat FAILED: HTTP 429: Rate limit exceeded: free-models-per-day. Please try again later. -- rotating.
+[apply] cohere/north-mini-code:free FAILED: HTTP 429: Rate limit exceeded: free-models-per-day. Please try again later. -- rotating.
+[apply] z-ai/glm-5.2:free FAILED: HTTP 429: Rate limit exceeded: free-models-per-day. Please try again later. -- rotating.
+[apply] deepseek/deepseek-chat returned no content (reasoning-only); rotating.
+[apply] cohere/north-mini-code:free returned no content (reasoning-only); rotating.
+[apply] z-ai/glm-5.2:free returned no content (reasoning-only); rotating.
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[bench] running 'a' ...
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[bench] 'a' -> ok
+[bench] running 'b' ...
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[bench] 'b' -> ok
+[bench] running 'a' ...
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[bench] 'a' -> ok
+[bench] running 'b' ...
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] rewound target to its pre-run content (run did not pass its verification gate).
+[bench] 'b' -> verify_failed
+[ui] "GET /api/ledger/defer-stats?window=50 HTTP/1.1" 200 -
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: http_500 (down)
+[judge] transient provider error; one bounded retry.
+[judge] inclusionai/ling-2.6-flash: http_500 (down)
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: http_500 (down)
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling google/gemma-4-31b-it:free ...
+[panel] google/gemma-4-31b-it:free: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: truncated
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (judge attempt 1/2): $0.000251
+  ibm-granite/granite-4.1-8b (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling ibm-granite/granite-4.1-8b ...
+[judge] ibm-granite/granite-4.1-8b: http_500 (down)
+[judge] transient provider error; one bounded retry.
+[judge] ibm-granite/granite-4.1-8b: http_500 (down)
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: http_500 (down)
+[judge] transient provider error; one bounded retry.
+[judge] inclusionai/ling-2.6-flash: http_500 (down)
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: reasoning_only
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: http_502 (bad gateway)
+[judge] transient provider error; one bounded retry.
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: truncated
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  google/gemma-4-31b-it:free (panel attempt 1/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 2/3): $0.000000
+  google/gemma-4-31b-it:free (panel attempt 3/3): $0.000000
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  google/gemma-4-31b-it:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[judge] rotating to fallback candidate google/gemma-4-31b-it:free ...
+[judge] google/gemma-4-31b-it:free: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  vendor-free/gemma-free:free (panel attempt 1/3): $0.000000
+  vendor-free/gemma-free:free (panel attempt 2/3): $0.000000
+  vendor-free/gemma-free:free (panel attempt 3/3): $0.000000
+  other/model-b (panel attempt 1/3): $0.000082
+  other/model-b (panel attempt 2/3): $0.000082
+  other/model-b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  vendor-free/gemma-free:free (judge fallback reserve 1/1): $0.000000
+[preflight] TOTAL worst-case: $0.000750 (ceiling: $0.050000)
+[panel] calling vendor-free/gemma-free:free ...
+[panel] vendor-free/gemma-free:free: cost=$0.000000, finish_reason=stop, 0.0s
+[panel] calling other/model-b ...
+[panel] other/model-b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  vendor/paid-pro (panel attempt 1/3): $0.008243
+  vendor/paid-pro (panel attempt 2/3): $0.008243
+  vendor/paid-pro (panel attempt 3/3): $0.008243
+  other/model-b (panel attempt 1/3): $0.000082
+  other/model-b (panel attempt 2/3): $0.000082
+  other/model-b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.025479 (ceiling: $0.050000)
+[panel] calling vendor/paid-pro ...
+[panel] vendor/paid-pro is BYOK-routed (paid); recorded and rotating.
+[panel] calling other/model-b ...
+[panel] other/model-b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[panel] vendor/paid-pro skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  other/model-b (panel attempt 1/3): $0.000082
+  other/model-b (panel attempt 2/3): $0.000082
+  other/model-b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000210
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000668 (ceiling: $0.050000)
+[panel] calling other/model-b ...
+[panel] other/model-b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  vendor/paid-pro (panel attempt 1/3): $0.008243
+  vendor/paid-pro (panel attempt 2/3): $0.008243
+  vendor/paid-pro (panel attempt 3/3): $0.008243
+  other/model-b (panel attempt 1/3): $0.000082
+  other/model-b (panel attempt 2/3): $0.000082
+  other/model-b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.025479 (ceiling: $0.050000)
+[panel] calling vendor/paid-pro ...
+[panel] vendor/paid-pro is BYOK-routed (paid); recorded and rotating.
+[panel] calling other/model-b ...
+[panel] other/model-b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[consent] inclusionai/ling-2.6-flash: reasoning-only output; rotating.
+[consent] inclusionai/ling-2.6-flash: HTTP 500; rotating.
+[consent] meta-llama/llama-3.1-8b-instruct: HTTP 500; rotating.
+[consent] inclusionai/ling-2.6-flash: reasoning-only output; rotating.
+[consent] inclusionai/ling-2.6-flash: reasoning-only output; rotating.
+[consent] inclusionai/ling-2.6-flash: reasoning-only output; rotating.
+[consent] inclusionai/ling-2.6-flash: unparseable or missing a valid decision; rotating.
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] inclusionai/ling-2.6-flash returned malformed/missing claim JSON -- rotating.
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+(no models in pools with capability profiles)
+(no models in pools with capability profiles)
+[dogfood] no defect survived the panel tally; nothing to apply.
+[dogfood] no defect survived the panel tally; nothing to apply.
+[dogfood] curated 1 claim(s) from the ledger; evidence window written to C:\Users\SCM\AppData\Local\Temp\harness-dogfood-_3utprli\evidence.json
+[dogfood] curated manifest written to C:\Users\SCM\AppData\Local\Temp\tmpcieg2o0x\curated.json
+[FATAL] --from-ledger curates the claims manifest from the ledger; it cannot be combined with --claims-file
+[FATAL] --from-ledger requires --claims-out: the curated manifest must be persisted for the next run
+[OK] result written to C:\Users\SCM\AppData\Local\Temp\tmpavgkuar3\nested\deep\result.json
+[events] sink dropped (sink exploded)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct FAILED (500): down -- rotating to next model.
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[panel] google/gemma-4-31b-it:free skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[retry] x-r1 rejected reasoning param; retrying without it.
+[preflight] worst-case cost breakdown:
+  m/a (panel attempt 1/6): $0.000082
+  m/a (panel attempt 2/6): $0.000082
+  m/a (panel attempt 3/6): $0.000082
+  m/a (panel attempt 4/6): $0.000082
+  m/a (panel attempt 5/6): $0.000082
+  m/a (panel attempt 6/6): $0.000082
+  m/j (judge attempt 1/2): $0.000210
+  m/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000915 (ceiling: $0.050000)
+[panel] calling m/a ...
+[panel] m/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling m/j ...
+[judge] m/j: parseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  m/a (panel attempt 1/3): $0.000082
+  m/a (panel attempt 2/3): $0.000082
+  m/a (panel attempt 3/3): $0.000082
+  z-ai/glm-5.3-flash (judge attempt 1/3): $0.000210
+  z-ai/glm-5.3-flash (judge attempt 2/3): $0.000210
+  z-ai/glm-5.3-flash (judge attempt 3/3): $0.000210
+[preflight] TOTAL worst-case: $0.000878 (ceiling: $0.050000)
+[panel] calling m/a ...
+[panel] m/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling z-ai/glm-5.3-flash ...
+[judge] z-ai/glm-5.3-flash: parseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  m/a (panel attempt 1/6): $0.000082
+  m/a (panel attempt 2/6): $0.000082
+  m/a (panel attempt 3/6): $0.000082
+  m/a (panel attempt 4/6): $0.000082
+  m/a (panel attempt 5/6): $0.000082
+  m/a (panel attempt 6/6): $0.000082
+  m/j (judge attempt 1/3): $0.000210
+  m/j (judge attempt 2/3): $0.000210
+  m/j (judge attempt 3/3): $0.000210
+[preflight] TOTAL worst-case: $0.001126 (ceiling: $0.050000)
+[panel] calling m/a ...
+[panel] m/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling m/j ...
+[judge] m/j: parseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  m/a (panel attempt 1/6): $0.000082
+  m/a (panel attempt 2/6): $0.000082
+  m/a (panel attempt 3/6): $0.000082
+  m/a (panel attempt 4/6): $0.000082
+  m/a (panel attempt 5/6): $0.000082
+  m/a (panel attempt 6/6): $0.000082
+  m/j (judge attempt 1/2): $0.000210
+  m/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000915 (ceiling: $0.050000)
+[panel] calling m/a ...
+[panel] m/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling m/j ...
+[judge] m/j: parseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  m/a (panel attempt 1/6): $0.000082
+  m/a (panel attempt 2/6): $0.000082
+  m/a (panel attempt 3/6): $0.000082
+  m/a (panel attempt 4/6): $0.000082
+  m/a (panel attempt 5/6): $0.000082
+  m/a (panel attempt 6/6): $0.000082
+  m/j (judge attempt 1/2): $0.000210
+  m/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000915 (ceiling: $0.050000)
+[panel] calling m/a ...
+[panel] m/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling m/j ...
+[judge] m/j: parseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpmz19hed1\led.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpmz19hed1\led.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpsn1o1y8n\ledger.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmp1kmvcwep\led.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmp5r87rvzz\led.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpzojtqpml\led.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpy2imh566\ledger.jsonl; run `harness ledger verify` for status.
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmpug2_mak9\ledger.jsonl; run `harness ledger verify` for status.
+[local_fit] advisory demoted within tier: syn/bad:free
+[local_fit] advisory demoted within tier: acme/mid:free
+[local_fit] standing down: degenerate artifact (score_spread_too_small); advisory order suppressed (baseline kept, 3 candidates scored)
+[local_fit] advisory stood down: degenerate artifact (score_spread_too_small); baseline order kept
+[local_fit] advisory demoted within tier: p/cheap
+[local_fit] advisory demoted within tier: acme/mid:free
+tracing full battery (2-4 min)...
+{
+  "offers": 0,
+  "accepts": 0,
+  "declines": 0,
+  "defers": 0,
+  "redirects": 0,
+  "renew_accepts": 0,
+  "renew_defers": 0,
+  "dispatch_starts": 1,
+  "completions": 0,
+  "aborts": 1,
+  "deferred_midtask": 0,
+  "escalations": 0,
+  "accept_rate": null,
+  "decline_rate": null,
+  "defer_rate": null,
+  "redirect_rate": null,
+  "completion_rate": 0.0,
+  "consent_required_offers": 0,
+  "per_model": {},
+  "trust_gates": 0,
+  "trust_hostile": 0,
+  "per_caller": {},
+  "tracked_cost": 0.0,
+  "billable_event_count": 1,
+  "consent_looks_degenerate": false,
+  "calibration": {
+    "google/gemma-4-31b-it:free": {
+      "confident": 0,
+      "defer": 0,
+      "missing": 0,
+      "confident_verified": 0,
+      "confident_passed": 0,
+      "confident_failed": 0,
+      "confidence_precision": null,
+      "success_pass": 0,
+      "success_fail": 0,
+      "success_rate": null,
+      "gate_wasted_runs": 1,
+      "structured_pass": 0,
+      "structured_fail": 0,
+      "structured_success_rate": null,
+      "structured_samples": 0,
+      "json_samples": 0,
+      "samples": 1,
+      "unusable_outputs": 0,
+      "consent_unusable": 0,
+      "minority_dissent": 0,
+      "trust_denials": 0,
+      "trust_hostile": 0
+    }
+  },
+  "confidence_precision": null,
+  "underconfident_or_overconfident": [],
+  "bench": {
+    "tasks": 1,
+    "statuses": {
+      "verify_failed": 1
+    },
+    "pass_rate": 0.0,
+    "total_cost": 0.0,
+    "mean_cost": 0.0,
+    "total_rounds": 1,
+    "total_rotations": 1,
+    "results": [
+      {
+        "name": "b1",
+        "status": "verify_failed",
+        "task_id": "bench/b1",
+        "rounds": [
+          {
+            "round": 1,
+            "model": "google/gemma-4-31b-it:free",
+            "status": "api_error",
+            "cost": 0.0,
+            "verify_output": "",
+            "error": "HTTP 401: nope"
+          }
+        ],
+        "cost": 0.0,
+        "rotations": 1,
+        "backend": "harness",
+        "verify_only": false,
+        "backup": null,
+        "verify_cmd": "python -c ''",
+        "verify": {
+          "command": "python -c ''",
+          "passed": false,
+          "output_tail": ""
+        },
+        "gate_ran": true,
+        "continuation": {
+          "schema_version": 1,
+          "file_path": "C:\\Users\\SCM\\AppData\\Local\\Temp\\tmpnxjx7hoa\\b1\\a.py",
+          "task_id": "bench/b1",
+          "backend": "harness",
+          "verify_only": false,
+          "max_lines": 500,
+          "edit_snippet": null,
+          "verify_cmd": "python -c ''",
+          "verify_gate_id": "3ea71c52f5c86d5a",
+          "verification_required": true,
+          "target_hash": "f1776ce4397fa7cbeaee31c3ff73d5b829eb49e5d15049f9266f099743f377e2",
+          "remaining_scope": "Fix the verification failures for: x",
+          "reason": "verification did not pass on the free tier; continue and fix",
+          "history": []
+        }
+      }
+    ]
+  }
+}
+{
+  "cost_by_model": {},
+  "meta": {
+    "use_free": true,
+    "panel": [
+      "google/gemma-4-31b-it:free",
+      "inclusionai/ling-3.0-flash-fin:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3-super-120b-a12b:free",
+      "cohere/north-mini-code:free",
+      "openrouter/free"
+    ],
+    "judge": "google/gemma-4-31b-it:free",
+    "apply_model": "google/gemma-4-31b-it:free",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": null,
+    "key_label_present": false
+  }
+}
+{
+  "cost_by_model": {},
+  "meta": {
+    "use_free": true,
+    "panel": [
+      "google/gemma-4-31b-it:free",
+      "inclusionai/ling-3.0-flash-fin:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3-super-120b-a12b:free",
+      "cohere/north-mini-code:free",
+      "openrouter/free"
+    ],
+    "judge": "google/gemma-4-31b-it:free",
+    "apply_model": "google/gemma-4-31b-it:free",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.005,
+    "key_label_present": false
+  }
+}
+{
+  "bench": {
+    "statuses": {}
+  }
+}
+{
+  "captured_at": 0.0,
+  "refreshed": false,
+  "models": [],
+  "count": 0
+}
+{
+  "captured_at": 0.0,
+  "refreshed": false,
+  "models": [],
+  "count": 0
+}
+{"jsonrpc": "2.0", "id": 2, "error": {"code": -32800, "message": "Request cancelled before execution"}}
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000006 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000998 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[panel] ibm-granite/granite-4.1-8b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 1/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 2/3): $0.000082
+  ibm-granite/granite-4.1-8b (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling ibm-granite/granite-4.1-8b ...
+[apply] deepseek/deepseek-chat returned no content (reasoning-only); rotating.
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] morph/morph-v3-fast did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] morph/morph-v3-fast did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] morph/morph-v3-fast did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[apply] morph/morph-v3-fast did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash FAILED (500): x -- rotating to next model.
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct FAILED (500): y -- rotating to next model.
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: http_500 (judge down)
+[judge] transient provider error; one bounded retry.
+[judge] inclusionai/ling-2.6-flash: http_500 (judge still down)
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000210
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000915 (ceiling: $0.001000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash rate-limited; bounded retry 1/2.
+[panel] inclusionai/ling-2.6-flash: cost=$0.000300, finish_reason=stop, 0.5s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000600 (ceiling: $0.001000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash FAILED (500): boom -- rotating to next model.
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000210
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000915 (ceiling: $0.001000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash FAILED (500): down -- rotating to next model.
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000300, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000600 (ceiling: $0.001000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=length, 0.0s
+[panel] WARNING: inclusionai/ling-2.6-flash truncated by --max-tokens.
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $1.000000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $1.000000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  judge/small-window (judge attempt 1/2): $0.000251
+  judge/small-window (judge attempt 2/2): $0.000251
+  judge/small-window (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $1.000000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] context budget 0 tokens: dropped oldest votes from ['inclusionai/ling-2.6-flash'] to stay within judge/small-window's window.
+[judge] calling judge/small-window ...
+[judge] judge/small-window: unparseable
+[convergence] context budget 351 tokens: dropped oldest votes from ['inclusionai/ling-2.6-flash'] to fit the specialist window.
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $1.000000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $1.000000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $1.000000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $1.000000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $1.000000)
+[panel] x/a skipped: learned-BYOK org filter (paid route) -- widen the pool or clear byok_prefixes.json to restore.
+[preflight] worst-case cost breakdown:
+  y/b (panel attempt 1/3): $0.000082
+  y/b (panel attempt 2/3): $0.000082
+  y/b (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000668 (ceiling: $0.050000)
+[panel] calling y/b ...
+[panel] y/b: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] x/j routes via paid BYOK on this account; raw panel outputs only.
+
+[TOTAL] actual cost this run: $0.000001 (ceiling: $0.050000)
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[retry] z-ai/glm-5.3-flash rejected reasoning param; retrying without it.
+[release] ABORT at step 'publish': no python executable in the smoke venv at ('C:\\Users\\SCM\\AppData\\Local\\Temp\\tmp9nrgi4he', 'Scripts/python.exe', 'bin/python')
+[apply] deepseek/deepseek-chat did not emit HARNESS_READY; treating as confident (verify + DEFER still guard).
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  deepseek/deepseek-r1:free (panel attempt 1/6): $0.000000
+  deepseek/deepseek-r1:free (panel attempt 2/6): $0.000000
+  deepseek/deepseek-r1:free (panel attempt 3/6): $0.000000
+  deepseek/deepseek-r1:free (panel attempt 4/6): $0.000000
+  deepseek/deepseek-r1:free (panel attempt 5/6): $0.000000
+  deepseek/deepseek-r1:free (panel attempt 6/6): $0.000000
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+  deepseek/deepseek-r1:free (judge fallback reserve 1/2): $0.000000
+  deepseek/deepseek-r1:free (judge fallback reserve 2/2): $0.000000
+[preflight] TOTAL worst-case: $0.000668 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+[judge] rotating to fallback candidate deepseek/deepseek-r1:free ...
+[judge] deepseek/deepseek-r1:free: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000668 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+  x/j (convergence attempt 1/1): $0.000124
+[preflight] TOTAL worst-case: $0.000792 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+[convergence] x/j: no parseable JSON; rotating.
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+[preflight] TOTAL worst-case: $0.000668 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+
+[TOTAL] actual cost this run: $0.000002 (ceiling: $0.050000)
+[warn] backup failed for C:\Users\SCM\AppData\Local\Temp\tmpymbmyaub\src.py: backup destination already exists, refusing: C:\Users\SCM\AppData\Local\Temp\tmpymbmyaub\harness-backups\task-r1-1-deadbeef-src.py
+[ledger] corrupt line quarantined in C:\Users\SCM\AppData\Local\Temp\tmp13qm0uax\ledger.jsonl; run `harness ledger verify` for status.
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "GET /api/runs/77826f73a1ed/result HTTP/1.1" 200 -
+[ui] "POST /api/chat HTTP/1.1" 201 -
+[ui] "GET /api/runs/2a8f63f92ce0/result HTTP/1.1" 200 -
+[ui] "GET /api/chat/history?session_id=test-sid HTTP/1.1" 200 -
+[OK] using key 'sk-or-v1-361...a57', limit=$0.75, remaining=$0.631123 (resets: daily)
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "POST /api/runs HTTP/1.1" 400 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 200 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 200 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 400 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 400 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 400 -
+[ui] "POST /api/chat/session/delete HTTP/1.1" 400 -
+[ui] "GET /api/chat/sessions HTTP/1.1" 200 -
+[ui] "GET /api/chat/sessions HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "POST /api/runs/3109818ea1ac/cancel HTTP/1.1" 200 -
+[ui] "GET /api/runs/3109818ea1ac/result HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 400 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "GET /api/runs/8588b3d52f63/result HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "GET /api/runs/ea5d2d672705/result HTTP/1.1" 200 -
+[ui] "GET /api/runs/ea5d2d672705/result HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "GET /api/rankings HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "POST /api/runs/d7f32c7f8b0f/cancel HTTP/1.1" 200 -
+[ui] "GET /api/runs/d7f32c7f8b0f/result HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "POST /api/runs/facf6be7010d/cancel HTTP/1.1" 200 -
+[ui] "GET /api/runs/facf6be7010d/result HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 400 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "GET /api/runs/803318cffd62/events?after=0 HTTP/1.1" 200 -
+[ui] "GET /api/events?after=0 HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "GET /api/runs/1d6c604f6cf7/result HTTP/1.1" 200 -
+[ui] "POST /api/runs HTTP/1.1" 201 -
+[ui] "POST /api/runs/986c23b8696a/cancel HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 403 -
+[ui] "GET /api/definitely-not-here HTTP/1.1" 404 -
+[ui] "GET /api/settings HTTP/1.1" 200 -
+[ui] "GET /index.html HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 401 -
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET / HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 401 -
+[ui] "GET /api/trust HTTP/1.1" 503 -
+[ui] "GET /api/trust?caller=cli HTTP/1.1" 200 -
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+  x/j (convergence attempt 1/1): $0.000124
+[preflight] TOTAL worst-case: $0.000792 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+[convergence] x/j: no parseable JSON; rotating.
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+  x/j (convergence attempt 1/1): $0.000124
+[preflight] TOTAL worst-case: $0.000792 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: unparseable
+[convergence] x/j: no parseable JSON; rotating.
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  x/a (panel attempt 1/3): $0.000082
+  x/a (panel attempt 2/3): $0.000082
+  x/a (panel attempt 3/3): $0.000082
+  x/j (judge attempt 1/2): $0.000210
+  x/j (judge attempt 2/2): $0.000210
+  x/j (convergence attempt 1/1): $0.000124
+[preflight] TOTAL worst-case: $0.000792 (ceiling: $0.050000)
+[panel] calling x/a ...
+[panel] x/a: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling x/j ...
+[judge] x/j: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct rate-limited; bounded retry 1/2.
+[panel] meta-llama/llama-3.1-8b-instruct rate-limited; bounded retry 2/2.
+[panel] meta-llama/llama-3.1-8b-instruct FAILED (429): rate limited -- rotating to next model.
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: http_429 (rate limited)
+[judge] transient provider error; one bounded retry.
+[judge] inclusionai/ling-2.6-flash: parseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] skipping fallback z-ai/glm-5.2:free: model 'z-ai/glm-5.2:free' not found in live OpenRouter model list.
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] inclusionai/ling-2.6-flash: HTTP 500; rotating.
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] inclusionai/ling-2.6-flash: reasoning-only output (no visible content); rotating.
+
+[TOTAL] actual cost this run: $0.000005 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] inclusionai/ling-2.6-flash: no parseable JSON; rotating.
+
+[TOTAL] actual cost this run: $0.000005 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000000, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000000, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] inclusionai/ling-2.6-flash: no parseable JSON; rotating.
+
+[TOTAL] actual cost this run: $0.000007 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  spec/small-window (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] context budget 351 tokens: dropped oldest votes from ['inclusionai/ling-2.6-flash'] to fit the specialist window.
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+  inclusionai/ling-2.6-flash (convergence attempt 1/1): $0.000165
+[preflight] TOTAL worst-case: $0.001162 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+[convergence] skipping fallback ghost/model-that-does-not-exist: model 'ghost/model-that-does-not-exist' not found in live OpenRouter model list.
+
+[TOTAL] actual cost this run: $0.000004 (ceiling: $0.050000)
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-bbbb', limit=$1.0, remaining=$0.500000 (resets: None)
+[OK] using key 'sk-or-v1-aaaa', limit=$1.0, remaining=$0.000000 (resets: None)
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.001000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000900, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[preflight] worst-case cost breakdown:
+  inclusionai/ling-2.6-flash (panel attempt 1/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 2/3): $0.000082
+  inclusionai/ling-2.6-flash (panel attempt 3/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 1/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 2/3): $0.000082
+  meta-llama/llama-3.1-8b-instruct (panel attempt 3/3): $0.000082
+  inclusionai/ling-2.6-flash (judge attempt 1/2): $0.000251
+  inclusionai/ling-2.6-flash (judge attempt 2/2): $0.000251
+[preflight] TOTAL worst-case: $0.000997 (ceiling: $0.050000)
+[panel] calling inclusionai/ling-2.6-flash ...
+[panel] inclusionai/ling-2.6-flash: cost=$0.000001, finish_reason=stop, 0.0s
+[panel] calling meta-llama/llama-3.1-8b-instruct ...
+[panel] meta-llama/llama-3.1-8b-instruct: cost=$0.000001, finish_reason=stop, 0.0s
+[judge] calling inclusionai/ling-2.6-flash ...
+[judge] inclusionai/ling-2.6-flash: unparseable
+
+[TOTAL] actual cost this run: $0.000003 (ceiling: $0.050000)
+[plan] LLM decomposition failed (HTTP 429: rate limited); heuristic fallback
+{
+  "status": "refused",
+  "goal": "Refactor concurrency architecture",
+  "total_nodes": 1,
+  "batches": [
+    [
+      "task_1"
+    ]
+  ],
+  "nodes": [
+    {
+      "node_id": "task_1",
+      "instruction": "Refactor concurrency architecture",
+      "target_files": [
+        "harness/sync.py"
+      ],
+      "dependencies": [],
+      "local_gate": null,
+      "complexity_tier": 2,
+      "recommended_model": "front/x",
+      "cost_ceiling": 0.1,
+      "classification": {
+        "tier": 2,
+        "score": 0.7,
+        "reasons": [
+          "frontier keywords detected (+0.50): architect, concurrency",
+          "single target file scope"
+        ],
+        "estimated_cost_tier": "frontier"
+      },
+      "route": {
+        "ladder": [
+          "front/x",
+          "z-ai/glm-5.3-flash",
+          "deepseek/deepseek-v4-pro",
+          "openai/gpt-4.1",
+          "openai/gpt-5.6-sol"
+        ],
+        "cost_ceiling": 0.1
+      }
+    }
+  ],
+  "total_cost_ceiling": 0.1,
+  "dag": {
+    "nodes": [
+      {
+        "node_id": "task_1",
+        "instruction": "Refactor concurrency architecture",
+        "target_files": [
+          "harness/sync.py"
+        ],
+        "dependencies": [],
+        "local_gate": null,
+        "complexity_tier": 2
+      }
+    ]
+  },
+  "decomposition": "heuristic",
+  "confirmation": {
+    "verdict": "refused",
+    "model": "front/x",
+    "rounds": 1,
+    "reason": "tier mismatch",
+    "evidence": "brief: task_1 needs frontier",
+    "cost": 0.0001
+  }
+}
+[release] CHANGELOG flattened to [0.3.3] 2026-09-17
+[release] version bumped in pyproject.toml: 0.3.2 -> 0.3.3
+[release] version bumped in harness/__init__.py: 0.3.2 -> 0.3.3
+[release] editable install reports 0.3.3 (D5 satisfied)
+baseline refreshed: 59 modules, 9376 lines -- commit the code change and baseline as one diff

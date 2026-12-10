@@ -1,0 +1,139 @@
+{
+  "status": "planned",
+  "goal": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing",
+  "total_nodes": 3,
+  "batches": [
+    [
+      "task_1",
+      "task_2",
+      "task_3"
+    ]
+  ],
+  "nodes": [
+    {
+      "node_id": "task_1",
+      "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/dag.py",
+      "target_files": [
+        "harness/dag.py"
+      ],
+      "dependencies": [],
+      "local_gate": null,
+      "complexity_tier": 0,
+      "recommended_model": "inclusionai/ling-3.0-flash-fin:free",
+      "cost_ceiling": 0.0,
+      "classification": {
+        "tier": 0,
+        "score": 0.05,
+        "reasons": [
+          "scout/formatting keywords detected (-0.15): lint",
+          "single target file scope"
+        ],
+        "estimated_cost_tier": "free"
+      },
+      "route": {
+        "ladder": [
+          "inclusionai/ling-3.0-flash-fin:free",
+          "google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-31b-it:free",
+          "openrouter/free"
+        ],
+        "cost_ceiling": 0.0
+      }
+    },
+    {
+      "node_id": "task_2",
+      "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/condenser.py",
+      "target_files": [
+        "harness/condenser.py"
+      ],
+      "dependencies": [],
+      "local_gate": null,
+      "complexity_tier": 0,
+      "recommended_model": "inclusionai/ling-3.0-flash-fin:free",
+      "cost_ceiling": 0.0,
+      "classification": {
+        "tier": 0,
+        "score": 0.05,
+        "reasons": [
+          "scout/formatting keywords detected (-0.15): lint",
+          "single target file scope"
+        ],
+        "estimated_cost_tier": "free"
+      },
+      "route": {
+        "ladder": [
+          "inclusionai/ling-3.0-flash-fin:free",
+          "google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-31b-it:free",
+          "openrouter/free"
+        ],
+        "cost_ceiling": 0.0
+      }
+    },
+    {
+      "node_id": "task_3",
+      "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/escalation.py",
+      "target_files": [
+        "harness/escalation.py"
+      ],
+      "dependencies": [],
+      "local_gate": null,
+      "complexity_tier": 0,
+      "recommended_model": "inclusionai/ling-3.0-flash-fin:free",
+      "cost_ceiling": 0.0,
+      "classification": {
+        "tier": 0,
+        "score": 0.05,
+        "reasons": [
+          "scout/formatting keywords detected (-0.15): lint",
+          "single target file scope"
+        ],
+        "estimated_cost_tier": "free"
+      },
+      "route": {
+        "ladder": [
+          "inclusionai/ling-3.0-flash-fin:free",
+          "google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-31b-it:free",
+          "openrouter/free"
+        ],
+        "cost_ceiling": 0.0
+      }
+    }
+  ],
+  "total_cost_ceiling": 0.0,
+  "dag": {
+    "nodes": [
+      {
+        "node_id": "task_1",
+        "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/dag.py",
+        "target_files": [
+          "harness/dag.py"
+        ],
+        "dependencies": [],
+        "local_gate": null,
+        "complexity_tier": 0
+      },
+      {
+        "node_id": "task_2",
+        "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/condenser.py",
+        "target_files": [
+          "harness/condenser.py"
+        ],
+        "dependencies": [],
+        "local_gate": null,
+        "complexity_tier": 0
+      },
+      {
+        "node_id": "task_3",
+        "instruction": "Wire schema-validated LLM decomposition into plan_task (M1): cheap model authors the DAG via build_decomposition_prompt/parse_decomposition_response, heuristic fallback stays; then M2 waist: assemble frontier confirmation brief from condenser MicroBrief + claims lint + failure evidence, bounded file-window round-trips, structured approve/amend/split/refuse verdict, waist re-tiering honored by node_apply_kwargs routing for harness/escalation.py",
+        "target_files": [
+          "harness/escalation.py"
+        ],
+        "dependencies": [],
+        "local_gate": null,
+        "complexity_tier": 0
+      }
+    ]
+  }
+}

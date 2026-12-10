@@ -1,0 +1,6 @@
+model: openai/gpt-6-astra
+
+M2 on heuristic is safe
+- Likeliest miss: a small but semantically difficult node—e.g., concurrency correctness—with one frontier keyword and no size/depth signals. It scores 0.45: tier 1 despite warranting tier 2. Without recognized keywords, it can fall even lower.
+- **Decisive reason:** M1 changes decomposition, not routing correctness; it is not a strict prerequisite. M2’s frontier review can identify under-tiered nodes directly.
+- Safety condition: M2 must explicitly promote such nodes, and execution must honor those promotions. Merely repairing plan prose and rerunning the same heuristic is insufficient; unchanged heuristic-only routing is not demonstrably safe.

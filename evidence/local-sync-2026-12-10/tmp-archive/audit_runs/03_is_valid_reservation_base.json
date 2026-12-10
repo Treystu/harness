@@ -1,0 +1,197 @@
+{
+  "panel_results": [
+    {
+      "model": "nvidia/nemotron-3-super-120b-a12b:free",
+      "content": "{\n  \"C1\": {\"real\": true, \"severity\": \"medium\", \"confidence\": 0.95, \"why\": \"Missing reachability/dialability check before accepting address\"},\n  \"C2\": {\"real\": true, \"severity\": \"info\", \"confidence\": 0.99, \"why\": \"Returns false if any P2pCircuit protocol found\"},\n  \"C3\": {\"real\": true, \"severity\": \"info\", \"confidence\": 0.99, \"why\": \"Delegates self-endpoint check to is_self_endpoint function\"}\n}",
+      "finish_reason": "stop",
+      "cost": 0,
+      "truncated": false
+    },
+    {
+      "model": "google/gemma-4-26b-a4b-it:free",
+      "content": "```json\n{\n  \"C1\": {\n    \"real\": false,\n    \"severity\": \"info\",\n    \"confidence\": 0.8,\n    \"why\": \"The function is a validation check for reservation bases, not a connectivity tester; reachability is usually checked during the dial phase.\"\n  },\n  \"C2\": {\n    \"real\": true,\n    \"severity\": \"info\",\n    \"confidence\": 1.0,\n    \"why\": \"Lines 4-9 explicitly iterate through protocols and return false if P2pCircuit is found.\"\n  },\n  \"C3\": {\n    \"real\": true,\n    \"severity\": \"info\",\n    \"confidence\": 1.0,\n    \"why\": \"The function calls is_self_endpoint on line 16 to handle the identity/self check.\"\n  }\n}\n```",
+      "finish_reason": "stop",
+      "cost": 0,
+      "truncated": false
+    },
+    {
+      "model": "google/gemma-4-31b-it:free",
+      "content": "```json\n{\n  \"C1\": {\n    \"real\": false,\n    \"severity\": \"info\",\n    \"confidence\": 0.9,\n    \"why\": \"Validation functions typically check for structural/policy correctness; reachability is a runtime property checked during the actual dial attempt.\"\n  },\n  \"C2\": {\n    \"real\": true,\n    \"severity\": \"info\",\n    \"confidence\": 1.0,\n    \"why\": \"The loop and matches! call correctly identify and reject any P2pCircuit protocols in the multiaddr.\"\n  },\n  \"C3\": {\n    \"real\": true,\n    \"severity\": \"info\",\n    \"confidence\": 1.0,\n    \"why\": \"Line 16 explicitly calls is_self_endpoint with the required arguments to perform the check.\"\n  }\n}\n```",
+      "finish_reason": "stop",
+      "cost": 0,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 3,
+  "panel_tried": 3,
+  "judge_model": "google/gemma-4-31b-it:free",
+  "judge_synthesis": "```json\n{\n  \"verdict\": \"C1: Not a vulnerability; C2: Real (Info); C3: Real (Info)\",\n  \"agreement\": \"medium\",\n  \"confidence\": 0.85,\n  \"disagreements\": [\n    \"C1: One model claims it is a medium severity vulnerability due to missing reachability checks, while two models claim it is not a vulnerability because reachability is a runtime property handled during dialing.\"\n  ],\n  \"defer\": false\n}\n```",
+  "judge_synthesis_status": "parseable",
+  "verdict": "Deterministic panel tally: C1=not_real (3/3)",
+  "consensus": {
+    "agreement": "low",
+    "confidence": 0.0,
+    "disagreements": [
+      "C1"
+    ],
+    "defer": true,
+    "panel_shortfall": false,
+    "missing_votes": 0,
+    "voted_by": 3,
+    "of_panel": 3,
+    "responder_converged": false,
+    "gate_converged": false,
+    "defer_reason": "responder_disagreement",
+    "judge_verdict": "C1: Not a vulnerability; C2: Real (Info); C3: Real (Info)"
+  },
+  "estimated_worst_case_cost": 0.0,
+  "actual_cost": 0.0,
+  "max_cost_ceiling": 0.02,
+  "convergence": {
+    "status": "ok",
+    "model": "google/gemma-4-26b-a4b-it:free",
+    "specialist": {
+      "converged": false,
+      "agreement": "medium",
+      "confidence": 0.85,
+      "claims": {
+        "C1": {
+          "verdict": "not_real",
+          "converged": false,
+          "confidence": 0.85
+        },
+        "C2": {
+          "verdict": "real",
+          "converged": true,
+          "confidence": 1.0
+        },
+        "C3": {
+          "verdict": "real",
+          "converged": true,
+          "confidence": 1.0
+        }
+      },
+      "escalation": {
+        "needed": true,
+        "reason": "Conflict on C1: One model identifies a missing reachability check as a defect, while others argue that reachability is out-of-scope for a structural validation function.",
+        "condensed_context": "The panel is split on C1. Model 1 (Nemotron) claims the function is defective because it lacks a reachability/dialability check. Models 2 and 3 (Gemma) argue that the function's purpose is validation of reservation bases/structural correctness, and connectivity checks are a separate runtime concern during the dial phase. Resolution requires determining if 'reachability' is an implicit requirement of this specific validation logic or a separate concern.",
+        "target_rung": 0
+      },
+      "plan": {
+        "steps": [
+          "Analyze the definition and intended scope of the function containing C1.",
+          "Determine if 'reachability' is a required property for a 'reservation base validation' function.",
+          "Check if connectivity is handled downstream in the dial/connection phase.",
+          "Re-evaluate C1 based on the functional scope."
+        ],
+        "target_tier": "paid"
+      }
+    },
+    "raw": "{\n  \"converged\": false,\n  \"agreement\": \"medium\",\n  \"confidence\": 0.85,\n  \"claims\": {\n    \"C1\": {\n      \"verdict\": \"not_real\",\n      \"converged\": false,\n      \"confidence\": 0.85\n    },\n    \"C2\": {\n      \"verdict\": \"real\",\n      \"converged\": true,\n      \"confidence\": 1.0\n    },\n    \"C3\": {\n      \"verdict\": \"real\",\n      \"converged\": true,\n      \"confidence\": 1.0\n    }\n  },\n  \"escalation\": {\n    \"needed\": true,\n    \"reason\": \"Conflict on C1: One model identifies a missing reachability check as a defect, while others argue that reachability is out-of-scope for a structural validation function.\",\n    \"condensed_context\": \"The panel is split on C1. Model 1 (Nemotron) claims the function is defective because it lacks a reachability/dialability check. Models 2 and 3 (Gemma) argue that the function's purpose is validation of reservation bases/structural correctness, and connectivity checks are a separate runtime concern during the dial phase. Resolution requires determining if 'reachability' is an implicit requirement of this specific validation logic or a separate concern.\",\n    \"target_rung\": 0\n  },\n  \"plan\": {\n    \"steps\": [\n      \"Analyze the definition and intended scope of the function containing C1.\",\n      \"Determine if 'reachability' is a required property for a 'reservation base validation' function.\",\n      \"Check if connectivity is handled downstream in the dial/connection phase.\",\n      \"Re-evaluate C1 based on the functional scope.\"\n    ],\n    \"target_tier\": \"paid\"\n  }\n}",
+    "cost": 0.0,
+    "error": null,
+    "attempts": [
+      {
+        "model": "google/gemma-4-31b-it:free",
+        "status": "error",
+        "error": "Provider returned error",
+        "cost": 0.0
+      },
+      {
+        "model": "google/gemma-4-26b-a4b-it:free",
+        "status": "ok",
+        "cost": 0
+      }
+    ],
+    "dropped_votes_from_prompt": [],
+    "tally": {
+      "converged": false,
+      "responder_converged": false,
+      "converged_claims": 0,
+      "responder_converged_claims": 0,
+      "total_claims": 1,
+      "convergence_rate": 0.0,
+      "gate_convergence_rate": 0.0,
+      "disagreement": true,
+      "disagreement_claims": [
+        "C1"
+      ],
+      "panel_shortfall": false,
+      "missing_votes": 0,
+      "shortfall": null,
+      "voted_by": 3,
+      "of_panel": 3,
+      "responding_models": [
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-31b-it:free"
+      ],
+      "claims": {
+        "C1": {
+          "verdict": "not_real",
+          "unanimous": false,
+          "responder_unanimous": false,
+          "converged": false,
+          "gate_unanimous": false,
+          "voted_by": 3,
+          "of_panel": 3,
+          "confidence": 0.883,
+          "votes": {
+            "real": 1,
+            "not_real": 2
+          },
+          "missing_votes": 0,
+          "panel_shortfall": false
+        }
+      },
+      "reassurance": {
+        "C2": {
+          "verdict": "real",
+          "unanimous": true,
+          "responder_unanimous": true,
+          "converged": true,
+          "gate_unanimous": true,
+          "voted_by": 3,
+          "of_panel": 3,
+          "confidence": 0.997,
+          "votes": {
+            "real": 3,
+            "not_real": 0
+          },
+          "missing_votes": 0,
+          "panel_shortfall": false,
+          "note": "reassurance claim: reported separately and excluded from the defect convergence gate"
+        },
+        "C3": {
+          "verdict": "real",
+          "unanimous": true,
+          "responder_unanimous": true,
+          "converged": true,
+          "gate_unanimous": true,
+          "voted_by": 3,
+          "of_panel": 3,
+          "confidence": 0.997,
+          "votes": {
+            "real": 3,
+            "not_real": 0
+          },
+          "missing_votes": 0,
+          "panel_shortfall": false,
+          "note": "reassurance claim: reported separately and excluded from the defect convergence gate"
+        }
+      }
+    }
+  },
+  "cost_by_model": {
+    "nvidia/nemotron-3-super-120b-a12b:free": 0.0,
+    "google/gemma-4-26b-a4b-it:free": 0.0,
+    "google/gemma-4-31b-it:free": 0.0
+  },
+  "claims_grounding": {
+    "ok": true,
+    "issues": [],
+    "expansions": []
+  }
+}

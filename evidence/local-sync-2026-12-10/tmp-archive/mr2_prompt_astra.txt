@@ -1,0 +1,6 @@
+model: openai/gpt-6-astra
+
+**omit is correct**
+
+1. A $0.0 per-task ceiling would block required escalation without adding cost protection: every free-tier attempt costs $0.00 and is preflighted by the governor.
+2. A paid-escalation knob would introduce a separate paid-fallback policy, not fix free-tier budgeting. It is warranted only if free-tier nodes are intentionally allowed to invoke paid models.

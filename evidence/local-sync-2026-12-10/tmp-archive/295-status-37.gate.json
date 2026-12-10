@@ -1,0 +1,17 @@
+{
+  "lucas": {
+    "status": "pass",
+    "artifact_sha256": "7c7c8b78ff223c83b7c3b2f5df294e90220ebcbca5aeb4caf9e165c20ff88523"
+  },
+  "product_jev": {
+    "verdict": "escalate",
+    "disposition": "escalate",
+    "supported": 0.17,
+    "margin": 0.2,
+    "model": "jev-1.14.0"
+  },
+  "_meta": {
+    "artifact": "evidence/lane-sessions/lane1-2026-11-22/filings/295-status-37.md",
+    "site": "295"
+  }
+}

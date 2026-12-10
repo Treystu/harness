@@ -1,0 +1,7 @@
+model: openai/gpt-6-astra
+
+VIOLATION — invariant (4) is not satisfied. Truthy non-mapping `node_detail` or `route` values raise on `.get()` instead of falling back to previous behavior. A non-iterable `ladder` likewise raises; a string ladder becomes individual characters, and arbitrary entries are stringified into purported model IDs rather than rejected. These are malformed-data paths, not safe degradation.
+
+Additionally, `float("inf")` is accepted as a task ceiling without a finiteness check.
+
+Explicit pins appear respected. Passing a ladder as `apply_pool` does not itself establish prohibited pre-ordering. Governor preflight and post-call spend enforcement cannot be verified from this diff.

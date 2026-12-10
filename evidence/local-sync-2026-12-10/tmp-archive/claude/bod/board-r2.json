@@ -1,0 +1,78 @@
+{
+  "panel_results": [
+    {
+      "model": "openai/gpt-5-mini",
+      "content": "VOTE: REJECT - Allowing Jev to unilaterally lower code-authority axes creates a second policy actor who can alter an owner's authority (violating \"one owner, no forks\") and the proposal also omits the required consent/ledgered participation mandated by \"sovereignty and consent.\"",
+      "finish_reason": "stop",
+      "cost": 0.001459755,
+      "truncated": false
+    },
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: APPROVE - Proposal 2 enforces fail-closed completion by letting Jev only lower code-authority axes (never raise), preserves single ownership with the code owner as the primary authority, and requires bar pass plus green CI before STATUS can declare complete, all of which align with the doctrine's constraints on consent, fail-closed grading, and no fake completeness.",
+      "finish_reason": "stop",
+      "cost": 4.8611178e-05,
+      "truncated": false
+    },
+    {
+      "model": "openai/gpt-4o-mini",
+      "content": "VOTE: APPROVE - The proposal aligns with the doctrine's emphasis on verifiable completion criteria and accountability through evidence-based metrics, ensuring that all phases adhere to strict standards.",
+      "finish_reason": "stop",
+      "cost": 6.07365e-05,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "reason": "reasoning-only output (no visible content)",
+      "status": "invalid_output",
+      "cost": 0.0020306385,
+      "retries": 0
+    }
+  ],
+  "required_panelists": 4,
+  "panel_tried": 4,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"APPROVE\", \"agreement\": \"medium\", \"confidence\": 0.6, \"disagreements\": [\"Whether Jev's ability to unilaterally lower code-authority axes creates a second policy actor who can alter an owner's authority, violating 'one owner, no forks' (gpt-5-mini: REJECT), or preserves single ownership because Jev can only lower axes and never raise them (ling-3.0-flash: APPROVE)\", \"Whether the proposal satisfies the 'sovereignty and consent' doctrine requirement for consent/ledgered participation \u2014 gpt-5-mini says it is omitted; ling-3.0-flash claims alignment; gpt-4o-mini does not address it\", \"Scrutiny depth: gpt-4o-mini's approval is generic and does not engage the specific ownership or consent objections raised by the dissent, leaving the rebuttal to ling-3.0-flash alone\"], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "APPROVE",
+  "consensus": {
+    "agreement": "medium",
+    "confidence": 0.6,
+    "disagreements": [
+      "Whether Jev's ability to unilaterally lower code-authority axes creates a second policy actor who can alter an owner's authority, violating 'one owner, no forks' (gpt-5-mini: REJECT), or preserves single ownership because Jev can only lower axes and never raise them (ling-3.0-flash: APPROVE)",
+      "Whether the proposal satisfies the 'sovereignty and consent' doctrine requirement for consent/ledgered participation \u2014 gpt-5-mini says it is omitted; ling-3.0-flash claims alignment; gpt-4o-mini does not address it",
+      "Scrutiny depth: gpt-4o-mini's approval is generic and does not engage the specific ownership or consent objections raised by the dissent, leaving the rebuttal to ling-3.0-flash alone"
+    ],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.09059434499999999,
+  "actual_cost": 0.004131351378,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.0020306385,
+    "openai/gpt-5-mini": 0.001459755,
+    "z-ai/glm-5.3-flash": 0.0005316102,
+    "openai/gpt-4o-mini": 6.07365e-05,
+    "inclusionai/ling-3.0-flash": 4.8611178e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

@@ -1,0 +1,10 @@
+model: anthropic/claude-fable-5.1
+
+[NOTE] model returned no content; showing reasoning trace instead.
+
+I'm working through where the highest-probability misclassification would occur — a node that deserves tier 2 but gets scored as tier 1. Starting from a 0.20 baseline, tier 2 requires 0.65, and I'm testing how frontier keyword bonuses stack, then considering a trickier case: subtle cross-cutting complexity dressed in neutral language like "update" or "fix" spanning a few files, which could easily slip under the threshold.
+
+The real danger case is semantic difficulty (concurrency, invariants, migrations) that lacks the trigger vocabulary, or gets offset when a scout word like "small" cancels out a frontier keyword. But for the tier-1 budget scenario specifically, a single frontier keyword with a small file count lands at 0.45 on first attempt, and if it fails, the +0.30 penalty pushes it to 0.75, forcing tier 2 on retry — so the failure-escalation ladder acts as a safety net costing only one cheap wasted attempt, with two failures guaranteeing escalation regardless.
+
+I'm also considering whether M1 needs to run before M2: since M2 is the frontier waist reviewing the whole plan, it can correct tier misassignments directly, making heuristic-based M2 safe because the escalator bounds the downside. M1's cheap-model decomposition doesn't fix classification itself, though it could potentially emit a tier hint field validated by schema.
+

@@ -1,0 +1,65 @@
+{
+  "panel_results": [
+    {
+      "model": "inclusionai/ling-3.0-flash",
+      "content": "VOTE: REJECT - The proposal hardcodes a specific provider brand (Claude/Anthropic) as the primary implementer lane, directly violating the doctrine's requirement for brand-neutrality and no provider brand hardcoding in phase code.",
+      "finish_reason": "stop",
+      "cost": 4.681908e-05,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4-flash",
+      "content": "VOTE: REJECT - Naming Claude Code hardcodes a specific provider brand, violating the doctrine\u2019s brand-neutral, dependency-light requirement.",
+      "finish_reason": "stop",
+      "cost": 0.00017239662,
+      "truncated": false
+    },
+    {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "content": "VOTE: REJECT - It hardcodes a provider-branded primary implementer lane, violating the doctrine\u2019s brand-neutral/no provider-brand-hardcoding requirement.",
+      "finish_reason": "stop",
+      "cost": 0.000525492,
+      "truncated": false
+    }
+  ],
+  "trimmed_for_judge": [],
+  "panel_failures": [],
+  "required_panelists": 3,
+  "panel_tried": 3,
+  "judge_model": "z-ai/glm-5.3-flash",
+  "judge_synthesis": "{\"verdict\": \"REJECT - the proposal hardcodes a specific provider brand (Claude/Anthropic) as the primary implementer lane, violating the doctrine's brand-neutrality/no-provider-brand-hardcoding requirement; revise to use a brand-neutral implementer lane\", \"agreement\": \"high\", \"confidence\": 0.97, \"disagreements\": [], \"defer\": false}",
+  "judge_synthesis_status": "parseable",
+  "verdict": "REJECT - the proposal hardcodes a specific provider brand (Claude/Anthropic) as the primary implementer lane, violating the doctrine's brand-neutrality/no-provider-brand-hardcoding requirement; revise to use a brand-neutral implementer lane",
+  "consensus": {
+    "agreement": "high",
+    "confidence": 0.97,
+    "disagreements": [],
+    "defer": false
+  },
+  "estimated_worst_case_cost": 0.036112768175999996,
+  "actual_cost": 0.0009058797000000001,
+  "max_cost_ceiling": 0.1,
+  "cost_by_model": {
+    "deepseek/deepseek-v4.1-flash": 0.000525492,
+    "deepseek/deepseek-v4-flash": 0.00017239662,
+    "z-ai/glm-5.3-flash": 0.000161172,
+    "inclusionai/ling-3.0-flash": 4.681908e-05
+  },
+  "meta": {
+    "use_free": false,
+    "panel": [
+      "deepseek/deepseek-v4-flash",
+      "deepseek/deepseek-v4.1-flash",
+      "inclusionai/ling-3.0-flash",
+      "openai/gpt-4o-mini",
+      "openai/gpt-5-mini",
+      "openai/gpt-5.6-luna",
+      "google/gemini-3.8-flash"
+    ],
+    "judge": "z-ai/glm-5.3-flash",
+    "apply_model": "deepseek/deepseek-v4.1-flash",
+    "reasoning_effort": "auto",
+    "max_cost_ceiling": 0.1,
+    "key_label_present": false
+  }
+}

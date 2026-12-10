@@ -1,0 +1,29 @@
+feat(waist,attest): split verdict kind (MR-4) + sovereign-diff-v1 attestation phase 1 (MR-9/M4)
+
+MR-4 frontier review (Grok, $0.0080) found the shipped verdict contract
+breaking the four-way enum at exactly the kind a subdividing planner
+emits: verdict:"split" fail-closed on the three-way parser. split now
+parses and re-validates exactly like amend (full node-set replacement
+through the same schema as the original) and gets its own plan_verdict
+ledger kind and confirmation verdict. Documented deviation: amend/split
+replace rather than delta-merge (full re-validation is the stronger
+guarantee); K=2 window rounds matched the shipped MAX_WAIST_ROUNDS.
+
+MR-9 (Astra, $0.0571) drafted the M4 contract; phase 1 ships it as
+harness/attest.py: sovereign-diff-v1 canonical signing payload (frozen),
+compute_diff_sha256, parse_attestation (strict JSON, duplicate keys
+rejected, exact-field schema, allow-only, diff/base/nonce binding,
+exclusive expiry, pinned-verifier signature seam), require_attestation
+(the one-call gate for the phase-2 apply-loop enforcement). Fail-closed
+by construction: no verifier configured = refuse; an attestation bound
+to the real diff never validates against a summarized one.
+
+Two independent red-team tracks (MR-7b Grok, MR-7c Astra) converged on
+this control; the contract survives both named attacks. Phase 2 (wiring
+require_attestation into the apply loop before every write) is the next
+milestone and stays an operator decision.
+
+959 tests OK, ruff clean, audit BAR MET (A/R/SM/SD all 10.0), baseline
+refreshed (61 modules, 10093 lines). One battery flake observed once
+under load, did not reproduce (R3 class). Frontier spend this tranche:
+$0.0973.
