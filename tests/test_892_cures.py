@@ -701,5 +701,30 @@ class DirectKeySurfacePatchTests(unittest.TestCase):
         self.assertIn("Z.ai key missing", str(ctx.exception))
 
 
+# ---------------------------------------------------------------------------
+# F-892-28: the free-preset isolated-home fixture clears EVERY
+# HARNESS_*_KEY resolver alias, not five of the ten.
+# ---------------------------------------------------------------------------
+
+class IsolatedHomeAliasTests(unittest.TestCase):
+    ALIASES = ("HARNESS_GROQ_KEY", "HARNESS_CEREBRAS_KEY",
+               "HARNESS_KILO_KEY", "HARNESS_FIREWORKS_KEY",
+               "HARNESS_META_KEY")
+
+    def test_fixture_clears_and_restores_every_key_alias(self):
+        from tests.test_free_preset import _IsolatedHome
+        case = _IsolatedHome()
+        planted = {name: "fake-value" for name in self.ALIASES}
+        with mock.patch.dict(os.environ, planted):
+            case.setUp()
+            try:
+                for name in self.ALIASES:
+                    self.assertNotIn(name, os.environ)
+            finally:
+                case.tearDown()
+            for name in self.ALIASES:
+                self.assertEqual(os.environ[name], "fake-value")
+
+
 if __name__ == "__main__":
     unittest.main()

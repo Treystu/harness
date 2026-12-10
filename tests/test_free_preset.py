@@ -55,14 +55,18 @@ class _IsolatedHome(unittest.TestCase):
     def setUp(self):
         self._env = dict(os.environ)
         for name in ("HARNESS_MODEL_PRESET", "OPENROUTER_API_KEY",
-                     "GROQ_API_KEY", "CEREBRAS_API_KEY", "KILO_API_KEY",
+                     "GROQ_API_KEY", "HARNESS_GROQ_KEY",
+                     "CEREBRAS_API_KEY", "HARNESS_CEREBRAS_KEY",
+                     "KILO_API_KEY", "HARNESS_KILO_KEY",
                      "TOKENROUTER_API_KEY", "HARNESS_TOKENROUTER_KEY",
                      "NVIDIA_API_KEY", "HARNESS_NVIDIA_KEY",
                      "ZAI_API_KEY", "HARNESS_ZAI_KEY",
                      "CLOUDFLARE_API_TOKEN", "HARNESS_CLOUDFLARE_KEY",
                      "CLOUDFLARE_ACCOUNT_ID",
                      "GOOGLE_API_KEY", "HARNESS_GOOGLE_KEY",
-                     "FIREWORKS_API_KEY", "META_API_KEY", "MUSE_API_KEY"):
+                     "FIREWORKS_API_KEY", "HARNESS_FIREWORKS_KEY",
+                     "META_API_KEY", "HARNESS_META_KEY",
+                     "MUSE_API_KEY"):
             os.environ.pop(name, None)
         # The key resolvers also read ~/.config/scmorc via expanduser,
         # which the CONFIG_DIR patch below does not cover: point HOME
