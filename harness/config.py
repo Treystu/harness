@@ -250,16 +250,71 @@ def is_stealth_alpha_id(label):
     return any(code in low for code in STEALTH_CODENAMES)
 
 
+#: Committed OpenRouter catalog snapshot: per-token pricing captured from
+#: OpenRouter's live catalog (OPENROUTER_MODELS_URL) at the ``captured_at``
+#: stamped inside the file, committed as evidence under packs/. The
+#: committed-price gate below consults it for OpenRouter ids the ``:free``
+#: suffix does not mark: a suffix-less id the catalog itself prices at
+#: exactly $0/$0 (a stealth drop, e.g. ``stealth/tinsel-alpha``) is
+#: genuinely free, and the snapshot is the proof. It is point-in-time
+#: evidence only -- no network lookup happens at admission or dispatch;
+#: an id absent from the snapshot has no committed price from this
+#: source, and a missing/malformed file or entry fails closed.
+OPENROUTER_CATALOG_SNAPSHOT_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "packs", "openrouter_catalog.snapshot.json")
+
+#: The snapshot's model table, loaded lazily ({} when unusable).
+_openrouter_catalog_snapshot = None
+
+
+def _load_openrouter_catalog_snapshot():
+    """Load the committed OpenRouter catalog snapshot's model table.
+
+    Returns {} on any failure (missing file, malformed JSON, wrong
+    shape) so callers fail closed rather than price on a guess.
+    """
+    global _openrouter_catalog_snapshot
+    if _openrouter_catalog_snapshot is None:
+        try:
+            with open(OPENROUTER_CATALOG_SNAPSHOT_PATH,
+                      encoding="utf-8") as fh:
+                raw = json.load(fh)
+            models = raw.get("models") if isinstance(raw, dict) else None
+            _openrouter_catalog_snapshot = (
+                models if isinstance(models, dict) else {})
+        except (OSError, ValueError):
+            _openrouter_catalog_snapshot = {}
+    return _openrouter_catalog_snapshot
+
+
+def _openrouter_catalog_price(model):
+    """The snapshot's committed (prompt, completion) price for an id.
+
+    None when the id is absent from the snapshot or its entry carries a
+    missing/unparseable price component (fail closed).
+    """
+    entry = _load_openrouter_catalog_snapshot().get(model)
+    if not isinstance(entry, dict):
+        return None
+    try:
+        return (float(entry.get("prompt_per_token")),
+                float(entry.get("completion_per_token")))
+    except (TypeError, ValueError):
+        return None
+
+
 def _stealth_committed_price(model):
     """The committed (prompt, completion) per-token price for a model id,
     or None when no committed price exists (gate 2 fails closed on None).
 
     Direct backends price from their committed offers (an uncommitted
     direct id has no price and is refused); Meta and Fireworks price from
-    their committed offers/pack. An OpenRouter id prices at exactly $0
-    only when it carries the ``:free`` suffix -- OpenRouter's own $0
-    catalog marking. Any other OpenRouter id has no committed price here
-    and is refused rather than priced on a guess.
+    their committed offers/pack. An OpenRouter id prices from
+    OpenRouter's own markings: exactly $0 when it carries the ``:free``
+    suffix, otherwise the committed catalog snapshot's price for the id
+    (see ``_openrouter_catalog_price``). Any other OpenRouter id has no
+    committed price here and is refused rather than priced on a guess.
     """
     if not isinstance(model, str):
         return None
@@ -286,23 +341,44 @@ def _stealth_committed_price(model):
         return (offer.price.prompt, offer.price.completion)
     if model.endswith(":free"):
         return (0.0, 0.0)
-    return None
+    return _openrouter_catalog_price(model)
 
 
 def stealth_qualifies(model):
     """True when a model may dispatch under the stealth preset: gate 1
     (stealth/alpha identity) AND gate 2 (committed price exactly $0/$0).
 
-    As of 2026-11-29 the only qualifying model is
-    ``kilo/stealth/glyph-cluster``. Zero OpenRouter models qualify -- no
-    live OpenRouter stealth id exists, and a ``:free`` id that is not a
-    stealth model fails gate 1 -- so the OpenRouter key idles under this
-    gate until a stealth drop lands. That is intended.
+    The qualifying set is whatever the committed sources price at $0:
+    ``kilo/stealth/glyph-cluster`` from the direct offers, and any
+    OpenRouter stealth id the committed catalog snapshot prices at
+    exactly $0/$0 (``stealth/tinsel-alpha`` is the first such drop). A
+    ``:free`` id that is not a stealth model fails gate 1.
     """
     if not is_stealth_alpha_id(model):
         return False
     price = _stealth_committed_price(model)
     return price is not None and price[0] == 0.0 and price[1] == 0.0
+
+
+def stealth_qualifying_pool():
+    """The committed stealth qualifying set, as an ordered pool.
+
+    ONE home for the set every stealth surface composes from: the UNION
+    of the Kilo pool ids passing ``stealth_qualifies`` (Kilo's committed
+    $0/$0 stealth lane, in DEFAULT_KILO_POOL order, first) and the
+    OpenRouter catalog snapshot ids passing ``stealth_qualifies``
+    (stealth identity AND a committed $0/$0 price), sorted for
+    determinism. Kilo is always composed in; an OpenRouter-only
+    narrowing is a settings choice, never this code.
+    """
+    pool = []
+    for _mid in DEFAULT_KILO_POOL:
+        if _mid not in pool and stealth_qualifies(_mid):
+            pool.append(_mid)
+    for _mid in sorted(_load_openrouter_catalog_snapshot()):
+        if _mid not in pool and stealth_qualifies(_mid):
+            pool.append(_mid)
+    return pool
 
 
 def stealth_preset_active(settings=None):
@@ -2441,12 +2517,19 @@ def load_settings(overrides=None):
         # saturation is added under this preset, whatever keys exist, and
         # _enforce_stealth_allowlist below fails the load if any override
         # names a non-qualifying model.
-        default_panel = list(DEFAULT_KILO_POOL)
-        default_judge = DEFAULT_KILO_POOL[0]
-        default_judge_top = DEFAULT_KILO_POOL[0]
-        default_apply_pool = list(DEFAULT_KILO_POOL)
-        default_specialist_pool = list(DEFAULT_KILO_POOL)
-        default_escalation_pool = list(DEFAULT_KILO_POOL)
+        # The qualifying set is computed, not frozen: the Kilo pool ids
+        # passing stealth_qualifies, UNION the OpenRouter ids the committed
+        # catalog snapshot prices at exactly $0/$0 with a stealth identity
+        # (local eval change: the shipped composition named only the Kilo
+        # pool, so a qualifying OpenRouter drop could dispatch when named
+        # explicitly yet never entered a ladder). Kilo stays composed in.
+        stealth_pool = stealth_qualifying_pool()
+        default_panel = list(stealth_pool)
+        default_judge = stealth_pool[0]
+        default_judge_top = stealth_pool[0]
+        default_apply_pool = list(stealth_pool)
+        default_specialist_pool = list(stealth_pool)
+        default_escalation_pool = list(stealth_pool)
     elif use_free_opt:
         # Free-optimization preset defaults: every surface is the shipped
         # free ladder (FREE_OPTIMIZED_POOL) -- Tier 1 stealth first, then
@@ -2573,10 +2656,10 @@ def load_settings(overrides=None):
     # when use_local_pool opts in; otherwise the panel_pool ladder is used.
     if use_stealth:
         # Under the stealth preset the local pool is the qualifying set
-        # only: no other backend's ids and no :free rungs are composed in,
-        # whatever keys happen to be installed.
-        local_pool = laptop_local_pool(kilo_key=kilo_key or None,
-                                       free_pool=[])
+        # only: the Kilo pool UNION the qualifying OpenRouter set from the
+        # surfaces above -- no other backend's ids and no :free rungs are
+        # composed in, whatever keys happen to be installed.
+        local_pool = list(stealth_pool)
     elif use_free_opt:
         # Under the free preset the local pool is exactly the shipped
         # ladder: no paid direct ids (Groq/Cerebras committed offers are

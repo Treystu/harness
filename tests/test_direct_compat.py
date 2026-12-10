@@ -1193,15 +1193,19 @@ class StealthGateTests(_IsolatedHome):
         self.assertEqual(transport.calls, [])
 
     def test_load_settings_under_the_preset(self):
-        from harness.config import load_settings
+        from harness.config import load_settings, stealth_qualifying_pool
         settings = load_settings(overrides={"model_preset": "stealth"})
         self.assertEqual(settings.model_preset, "stealth")
         self.assertEqual(settings.max_cost, 0.0)
         self.assertEqual(settings.task_max_cost, 0.0)
         self.assertFalse(settings.allow_escalation)
-        self.assertEqual(settings.apply_pool, [KILO_ID])
-        self.assertEqual(settings.panel_pool, [KILO_ID])
-        self.assertEqual(settings.local_pool, [KILO_ID])
+        # General form (Patch 3 rework): every surface is exactly the
+        # committed qualifying set -- Kilo pool UNION qualifying OpenRouter
+        # ids. Was [KILO_ID] before the rework.
+        self.assertEqual(settings.apply_pool, stealth_qualifying_pool())
+        self.assertEqual(settings.panel_pool, stealth_qualifying_pool())
+        self.assertEqual(settings.local_pool, stealth_qualifying_pool())
+        self.assertIn(KILO_ID, settings.apply_pool)
 
     def test_load_settings_refuses_a_non_qualifying_pool_override(self):
         from harness.config import load_settings

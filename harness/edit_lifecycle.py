@@ -68,6 +68,7 @@ class AutoEditLifecycleMixin:
         escalation_note: Optional[str] = None,
         use_jev_completion: bool = False,
         lifecycle_state=None,
+        verify_only: bool = False,
     ) -> Dict[str, Any]:
         # Handle code edit/refactor requests: the orchestrator drives the
         # hourglass -- relevance triage over the whole repo, DAG decomposition
@@ -88,7 +89,12 @@ class AutoEditLifecycleMixin:
         hourglass = resolve_hourglass(self.settings)
         adapter = adapter_for(self.lifecycle, "auto_edit")
         state = lifecycle_state or adapter.begin(
-            session_id, prompt, data={"auto_apply": bool(auto_apply)})
+            session_id, prompt, data={"auto_apply": bool(auto_apply),
+                                      "verify_only": bool(verify_only)})
+        # A resumed run keeps the mode it was offered under; the trust
+        # gate's own remedy (preview runs that earn trust) is only
+        # reachable if this flag survives into the engine call.
+        verify_only = bool(verify_only or state["data"].get("verify_only"))
         ensure_offered_task_id(
             agent_ledger,
             state["request_id"], model="(agent)", required=False,
@@ -608,8 +614,29 @@ class AutoEditLifecycleMixin:
                     route_kwargs.setdefault("backend", "diff")
 
             apply_kwargs = dict(route_kwargs)
+            # #456 greenfield creation, threaded like PlanExecutor does:
+            # a target the plan explicitly marked create_files is created;
+            # this lane's direct apply_edit call must carry the marking
+            # itself or the engine refuses the missing file it was asked
+            # to create.
+            _creates = tuple(getattr(node, "create_files", None) or ())
+            if _creates and target is not None and (
+                    target in _creates
+                    or engine_target in {str(self.root_dir / rel)
+                                         for rel in _creates}):
+                apply_kwargs["create"] = True
             if execution_budget is not None:
                 apply_kwargs["token_budget"] = execution_budget
+                # Consent is a run-level governance cost: the probes draw
+                # on the run budget, not the execution stage ceiling that
+                # is sized for the node's own calls.
+                apply_kwargs["consent_token_budget"] = run_token_budget
+            if verify_only:
+                # Preview mode: the engine proposes without writing, and
+                # the clean preview is the trust evidence the gate asks
+                # for. Without this the chat lane could never honor the
+                # trust gate's own "re-send with verify_only" remedy.
+                apply_kwargs["verify_only"] = True
             # Consent is bound to this exact node assignment and source pins.
             # Pin contents are represented by digests; no prior chat history
             # or web response bodies enter the consent prompt.

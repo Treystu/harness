@@ -86,10 +86,30 @@ def _fidelity_ok(text, required, forbidden):
     body = _norm(text)
     if required not in body:
         return False
+    # Coordination pass (#1087): one negation can govern a list of
+    # forbidden terms ("does not use a database or a web server"), which
+    # the per-term loop below cannot see -- each term is checked
+    # independently, so the second conjunct would survive as a false
+    # hit. Strip a negation governing two or more forbidden terms
+    # joined only by commas / "and" / "or" (a comma may precede the
+    # conjunction, Oxford style), each conjunct carrying at most one
+    # determiner. Any intervening clause material breaks the match, so
+    # the pass is clause-bounded and cannot swallow real claims.
+    _det = r"(?:a\s+|an\s+|the\s+|any\s+)?"
+    _neg = (r"(?:no|not|never|without|does not use|doesn't use|has no|"
+            r"is no)")
+    _sep = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+    _terms = sorted((re.escape(t) for t in forbidden), key=len,
+                    reverse=True)
+    _any_term = "(?:" + "|".join(_terms) + ")"
+    body = re.sub(
+        rf"{_neg}\s+{_det}{_any_term}(?:{_sep}{_det}{_any_term})+",
+        "", body)
     for term in forbidden:
         stripped = re.sub(
             rf"(no|not|never|without|does not use|doesn't use|has no|"
-            rf"is no)\s+(a\s+|an\s+|the\s+)?{re.escape(term)}", "", body)
+            rf"is no)\s+(a\s+|an\s+|the\s+|any\s+)?{re.escape(term)}",
+            "", body)
         # Word boundaries: a forbidden term matches as a word, never as a
         # substring -- "gui" must not fire on "guide".
         if re.search(rf"\b{re.escape(term)}\b", stripped):

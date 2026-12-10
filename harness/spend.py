@@ -737,6 +737,17 @@ class SpendGovernor:
         """
         from .jev import jev_cost
         worst = jev_cost(input_tokens)
+        from .config import free_preset_active, stealth_preset_active
+        if stealth_preset_active() or free_preset_active():
+            # Zero-spend preset: the ceiling is the MODEL-spend ceiling,
+            # hard-zeroed by the preset itself. Jev is verifier spend on
+            # its own account, recorded in the ledger at the call site --
+            # not model spend. Testing it against $0 makes a keyed Jev
+            # unusable alongside every zero-cost model, the exact
+            # composition (free stealth models, Jev as verifier) the
+            # preset exists to serve. Other configurations keep the
+            # ceiling test below.
+            return worst
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             if self.spent + self._outstanding + worst > ceiling:
@@ -801,6 +812,15 @@ class SpendGovernor:
                 self._record_refusal(site="preflight", reason=reason,
                                      requested=total)
             raise HarnessError(reason)
+        if _stealth or _free_opt:
+            # The $0 test above is the preset's fence for model calls:
+            # total is exactly $0 here. The ceiling test below compares
+            # against a ceiling the preset hard-zeroed, with `spent`
+            # carrying Jev verifier spend -- so it would refuse every
+            # $0 model call after the first Jev evaluation. Verifier
+            # spend is not model spend; skip the ceiling test under a
+            # zero-spend preset.
+            return total, breakdown
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             if self.spent + self._outstanding + total > ceiling:
@@ -854,9 +874,11 @@ class SpendGovernor:
         hand (no snapshot) via :meth:`_token_targets`.
         """
         amount = finite_number(amount or 0.0, "reservation", 0.0)
+        from .config import free_preset_active, stealth_preset_active
+        _preset_zero = stealth_preset_active() or free_preset_active()
         with self._spend_lock:
             ceiling = self._phase_ceiling()
-            if self.spent + self._outstanding + amount > ceiling:
+            if not _preset_zero and self.spent + self._outstanding + amount > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     reason = (
@@ -982,9 +1004,12 @@ class SpendGovernor:
             raise HarnessError(f"invalid reported cost {actual!r} (after '{label}').") from None
         with self._spend_lock:
             ceiling = self._phase_ceiling()
+            from .config import free_preset_active, stealth_preset_active
+            _preset_zero = (stealth_preset_active()
+                            or free_preset_active())
             # A zero settlement can never breach a ceiling (even one already
             # exceeded by a booked overrun), so it is never refused.
-            if actual_f > 0.0 and self.spent + actual_f > ceiling:
+            if not _preset_zero and actual_f > 0.0 and self.spent + actual_f > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     raise HarnessError(
@@ -994,7 +1019,7 @@ class SpendGovernor:
                 raise HarnessError(
                     f"actual running cost ${self.spent + actual_f:.6f} would exceed ceiling "
                     f"${ceiling:.6f} (after '{label}'; phase={self._phase}). Aborting.")
-            if actual_f > 0.0:
+            if actual_f > 0.0 and not _preset_zero:
                 self._refuse_over_scope(targets, actual_f,
                                         f"actual running cost (after '{label}')",
                                         count_outstanding=False,
@@ -1134,7 +1159,10 @@ class SpendGovernor:
                         f"Meta spend ${projected:.6f} would exceed the local "
                         f"budget ${self.meta_budget_usd:.6f} after '{label}'. "
                         "Aborting.")
-            if actual > 0.0 and self.spent + self._outstanding + actual > ceiling:
+            from .config import free_preset_active, stealth_preset_active
+            _preset_zero = (stealth_preset_active()
+                            or free_preset_active())
+            if not _preset_zero and actual > 0.0 and self.spent + self._outstanding + actual > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     reason = (
@@ -1155,7 +1183,7 @@ class SpendGovernor:
                 raise HarnessError(reason)
             bound = self._resolve_scope(scope)
             targets = self._scope_targets(bound)
-            if actual > 0.0:
+            if actual > 0.0 and not _preset_zero:
                 self._refuse_over_scope(targets, actual,
                                         f"actual running cost (after '{label}')",
                                         ending="Aborting.", dispatched=True)

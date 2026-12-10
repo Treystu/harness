@@ -5,6 +5,7 @@ response; no network, no provider key. The preset tests mirror the
 stealth gate tests in test_direct_compat.py; the baseline tests drive
 harness.free_baseline with completers that answer from ground truth.
 """
+import json
 import os
 import shutil
 import tempfile
@@ -366,7 +367,61 @@ class FreePresetTests(_IsolatedHome):
 
     def test_stealth_preset_still_stricter(self):
         settings = load_settings(overrides={"model_preset": "stealth"})
-        self.assertEqual(settings.apply_pool, [KILO_ID])
+        # General form (Patch 3 rework): every surface is exactly the
+        # committed qualifying set -- Kilo pool UNION qualifying OpenRouter
+        # ids -- still stricter than the free preset (qualifying-only,
+        # $0-only, no paid saturation). Was [KILO_ID] before the rework.
+        self.assertEqual(settings.apply_pool,
+                         config.stealth_qualifying_pool())
+        self.assertIn(KILO_ID, settings.apply_pool)
+
+
+class StealthCompositionTests(_IsolatedHome):
+    """Patch 3 pinning tests: the stealth surfaces compose the UNION of
+    the Kilo pool qualifiers and the qualifying OpenRouter ids from the
+    committed catalog snapshot -- never one side alone.
+
+    Snapshot-derived, not live-derived: the expected OpenRouter ids are
+    computed from the committed snapshot (the same source the code
+    reads), so the test passes whether or not any drop is still live.
+    The snapshot's only qualifying OpenRouter id today is
+    ``stealth/tinsel-alpha`` (expiration 2026-12-08); if a later
+    re-capture drops it, the Kilo half still pins the union and the
+    OpenRouter half follows the snapshot.
+    """
+
+    def _expected_openrouter_ids(self):
+        return [mid for mid in
+                sorted(config._load_openrouter_catalog_snapshot())
+                if config.stealth_qualifies(mid)
+                and mid not in config.DEFAULT_KILO_POOL]
+
+    def test_qualifying_pool_is_kilo_union_openrouter(self):
+        pool = config.stealth_qualifying_pool()
+        self.assertIn(KILO_ID, pool)
+        expected_or = self._expected_openrouter_ids()
+        self.assertTrue(
+            expected_or,
+            "snapshot has no qualifying OpenRouter id to pin")
+        for mid in expected_or:
+            self.assertIn(mid, pool)
+        # Order is load-bearing too: Kilo first, then sorted OpenRouter.
+        self.assertEqual(pool, [KILO_ID] + expected_or)
+
+    def test_stealth_preset_surfaces_contain_both_sides(self):
+        settings = load_settings(overrides={"model_preset": "stealth"})
+        expected_or = self._expected_openrouter_ids()
+        self.assertTrue(
+            expected_or,
+            "snapshot has no qualifying OpenRouter id to pin")
+        for surface in (settings.panel, settings.panel_pool,
+                        settings.apply_pool, settings.specialist_pool,
+                        settings.escalation_pool, settings.local_pool):
+            self.assertIn(KILO_ID, surface)
+            for mid in expected_or:
+                self.assertIn(mid, surface)
+        self.assertEqual(settings.judge, KILO_ID)
+        self.assertEqual(settings.judge_top, KILO_ID)
 
 
 class LoadedPresetRecordTests(_IsolatedHome):
@@ -604,6 +659,101 @@ class GeneratedCodeProbeTests(unittest.TestCase):
         self.assertFalse(_run_generated_code(loop, "clamp", _CLAMP_CASES))
         self.assertLess(time.monotonic() - started,
                         GENERATED_CODE_TIMEOUT_S + 10)
+
+
+class CatalogSnapshotPriceTests(_IsolatedHome):
+    """The committed OpenRouter catalog snapshot as a price source.
+
+    Hermetic: each test points OPENROUTER_CATALOG_SNAPSHOT_PATH at a
+    fixture file in a temp dir and resets the loader cache, so the
+    shipped snapshot is consulted only by the one test that names it.
+    """
+
+    ZERO_ID = "acme/alpha-zero"      # stealth identity, snapshot $0/$0
+    PAID_ID = "acme/alpha-paid"      # stealth identity, snapshot nonzero
+    DYNAMIC_ID = "acme/alpha-dynamic"  # stealth identity, snapshot -1
+    BROKEN_ID = "acme/alpha-broken"  # stealth identity, malformed price
+
+    def _point_at(self, payload):
+        """Patch the snapshot path at a fixture; payload None = no file,
+        a str payload is written raw (malformed-JSON cases)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "snapshot.json")
+        if payload is not None:
+            with open(path, "w", encoding="utf-8") as fh:
+                if isinstance(payload, str):
+                    fh.write(payload)
+                else:
+                    json.dump(payload, fh)
+        patcher = mock.patch.object(
+            config, "OPENROUTER_CATALOG_SNAPSHOT_PATH", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        config._openrouter_catalog_snapshot = None
+        self.addCleanup(setattr, config,
+                        "_openrouter_catalog_snapshot", None)
+
+    def test_snapshot_zero_price_admits(self):
+        self._point_at({"models": {
+            self.ZERO_ID: {"prompt_per_token": 0,
+                           "completion_per_token": 0}}})
+        self.assertEqual(
+            config._stealth_committed_price(self.ZERO_ID), (0.0, 0.0))
+        self.assertTrue(config.stealth_qualifies(self.ZERO_ID))
+        self.assertTrue(free_qualifies(self.ZERO_ID))
+
+    def test_snapshot_absent_id_refuses(self):
+        self._point_at({"models": {
+            "acme/other": {"prompt_per_token": 0,
+                           "completion_per_token": 0}}})
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self.assertFalse(config.stealth_qualifies(self.ZERO_ID))
+        self.assertFalse(free_qualifies(self.ZERO_ID))
+
+    def test_snapshot_nonzero_price_refuses(self):
+        self._point_at({"models": {
+            self.PAID_ID: {"prompt_per_token": 0,
+                           "completion_per_token": 0.000001},
+            self.DYNAMIC_ID: {"prompt_per_token": -1,
+                              "completion_per_token": -1}}})
+        for model in (self.PAID_ID, self.DYNAMIC_ID):
+            self.assertFalse(config.stealth_qualifies(model), model)
+            self.assertFalse(free_qualifies(model), model)
+
+    def test_snapshot_malformed_pricing_refuses(self):
+        self._point_at({"models": {
+            self.BROKEN_ID: {"prompt_per_token": "free",
+                             "completion_per_token": 0},
+            "acme/alpha-missing": {"prompt_per_token": 0},
+            "acme/alpha-null": {"prompt_per_token": None,
+                                "completion_per_token": 0},
+            "acme/alpha-string-entry": "zero"}})
+        for model in (self.BROKEN_ID, "acme/alpha-missing",
+                      "acme/alpha-null", "acme/alpha-string-entry"):
+            self.assertIsNone(
+                config._stealth_committed_price(model), model)
+            self.assertFalse(free_qualifies(model), model)
+
+    def test_snapshot_file_missing_or_malformed_refuses(self):
+        self._point_at(None)
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self._point_at("{not json")
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self._point_at({"models": ["not", "a", "table"]})
+        self.assertIsNone(config._stealth_committed_price(self.ZERO_ID))
+        self.assertFalse(config.stealth_qualifies(self.ZERO_ID))
+
+    def test_shipped_snapshot_prices_tinsel_alpha(self):
+        # The committed snapshot itself: the suffix-less stealth drop it
+        # was captured for prices at exactly $0/$0 and admits under both
+        # presets; a paid catalog id still refuses.
+        self.assertEqual(
+            config._stealth_committed_price("stealth/tinsel-alpha"),
+            (0.0, 0.0))
+        self.assertTrue(config.stealth_qualifies("stealth/tinsel-alpha"))
+        self.assertTrue(free_qualifies("stealth/tinsel-alpha"))
+        self.assertFalse(free_qualifies("openai/gpt-4o-mini"))
 
 
 if __name__ == "__main__":
