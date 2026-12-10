@@ -19,6 +19,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -233,6 +234,25 @@ STEALTH_CODENAMES = frozenset({
 #: consulted too; this records the config-file/override route.
 _LOADED_MODEL_PRESET = ""
 
+#: Guards _LOADED_MODEL_PRESET (F-892-30): the write at the end of
+#: load_settings and the settings-less readers both go through this
+#: lock, so a dispatch reader on another thread can never observe the
+#: recorded preset mid-transition during a concurrent load.
+_LOADED_MODEL_PRESET_LOCK = threading.Lock()
+
+
+def _record_loaded_model_preset(preset):
+    """Record the preset a fully-validated load resolved (locked)."""
+    global _LOADED_MODEL_PRESET
+    with _LOADED_MODEL_PRESET_LOCK:
+        _LOADED_MODEL_PRESET = preset
+
+
+def _loaded_model_preset():
+    """The recorded preset, read under the same lock as its write."""
+    with _LOADED_MODEL_PRESET_LOCK:
+        return _LOADED_MODEL_PRESET
+
 
 def is_stealth_alpha_id(label):
     """True when a model id names a stealth/alpha model (gate 1 identity).
@@ -394,7 +414,7 @@ def stealth_preset_active(settings=None):
     env_preset = os.environ.get("HARNESS_MODEL_PRESET", "").strip().lower()
     if env_preset:
         return env_preset == STEALTH_MODEL_PRESET
-    return _LOADED_MODEL_PRESET == STEALTH_MODEL_PRESET
+    return _loaded_model_preset() == STEALTH_MODEL_PRESET
 
 
 def assert_stealth_gate(model, settings=None):
@@ -913,7 +933,7 @@ def free_preset_active(settings=None):
     env_preset = os.environ.get("HARNESS_MODEL_PRESET", "").strip().lower()
     if env_preset:
         return env_preset == FREE_MODEL_PRESET
-    return _LOADED_MODEL_PRESET == FREE_MODEL_PRESET
+    return _loaded_model_preset() == FREE_MODEL_PRESET
 
 
 def assert_free_gate(model, settings=None):
@@ -2477,11 +2497,11 @@ def load_settings(overrides=None):
     use_meta = _as_bool(get("use_meta", False)) or model_preset == "muse"
     use_stealth = model_preset == STEALTH_MODEL_PRESET
     use_free_opt = model_preset == FREE_MODEL_PRESET
-    global _LOADED_MODEL_PRESET
     # _LOADED_MODEL_PRESET is recorded at the END of this function, once
     # every validation below has passed: recording it here would let a
     # refused load poison later settings-less dispatches with a preset
-    # that never validated.
+    # that never validated. The recording itself goes through
+    # _record_loaded_model_preset (locked, F-892-30).
     meta_key = str(get("meta_key", "") or "").strip() or resolve_meta_key()
     # Direct-backend keys (W0.5 #510) resolve the same way but never raise:
     # a missing key only excludes that backend's ids from the laptop-local
@@ -2791,7 +2811,7 @@ def load_settings(overrides=None):
         _enforce_free_allowlist(settings)
     # The load has fully validated; only now does the resolved preset
     # become the recorded one settings-less dispatches consult.
-    _LOADED_MODEL_PRESET = model_preset
+    _record_loaded_model_preset(model_preset)
     return settings
 
 

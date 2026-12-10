@@ -760,5 +760,62 @@ class SupersededClaimsRecordsTests(unittest.TestCase):
         self.assertEqual(len(tier2), 7)
 
 
+# ---------------------------------------------------------------------------
+# F-892-30: _LOADED_MODEL_PRESET's write and its settings-less readers
+# are synchronized under one lock.
+# ---------------------------------------------------------------------------
+
+import threading  # noqa: E402
+
+
+class LoadedPresetLockTests(unittest.TestCase):
+    def setUp(self):
+        self._saved = config._LOADED_MODEL_PRESET
+        self._saved_env = os.environ.pop("HARNESS_MODEL_PRESET", None)
+
+    def tearDown(self):
+        config._record_loaded_model_preset(self._saved)
+        if self._saved_env is not None:
+            os.environ["HARNESS_MODEL_PRESET"] = self._saved_env
+
+    def test_record_and_read_round_trip_through_the_lock(self):
+        config._record_loaded_model_preset("free")
+        self.assertEqual(config._loaded_model_preset(), "free")
+        self.assertTrue(config.free_preset_active())
+        self.assertFalse(config.stealth_preset_active())
+        config._record_loaded_model_preset("")
+        self.assertFalse(config.free_preset_active())
+
+    def test_concurrent_writers_and_readers_never_see_a_foreign_value(self):
+        values = {"", "free", "stealth", "muse"}
+        seen = []
+        errors = []
+
+        def writer(value):
+            try:
+                for _ in range(200):
+                    config._record_loaded_model_preset(value)
+            except Exception as exc:  # pragma: no cover - failure path
+                errors.append(exc)
+
+        def reader():
+            try:
+                for _ in range(400):
+                    seen.append(config._loaded_model_preset())
+            except Exception as exc:  # pragma: no cover - failure path
+                errors.append(exc)
+
+        threads = ([threading.Thread(target=writer, args=(v,))
+                    for v in ("free", "stealth", "muse")]
+                   + [threading.Thread(target=reader) for _ in range(3)])
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertTrue(seen)
+        self.assertLessEqual(set(seen), values)
+
+
 if __name__ == "__main__":
     unittest.main()
