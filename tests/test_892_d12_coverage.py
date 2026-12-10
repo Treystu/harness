@@ -144,3 +144,55 @@ class ConfigKeyResolverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- spend
+
+class SpendPresetPreflightTests(_PresetGuard):
+    FREE_ID = "google/gemma-4-31b-it:free"
+
+    def _governor(self, models, max_cost=1.0):
+        from harness.spend import SpendGovernor
+        from tests._fake import FakeTransport
+        return SpendGovernor(FakeTransport(models=models), "sk-test",
+                             max_cost=max_cost)
+
+    def test_jev_preflight_returns_worst_case_under_stealth_preset(self):
+        from harness.config import load_settings
+        from harness.jev import jev_cost
+        with _env(HARNESS_MODEL_PRESET=None):
+            load_settings(overrides={"model_preset": "stealth"})
+            gov = self._governor([], max_cost=0.10)
+            # Without the preset branch this worst case exceeds the
+            # governor's ceiling and refuses; under the zero-spend
+            # preset the Jev component is verifier spend and the
+            # preflight returns the worst case untested.
+            self.assertEqual(gov.preflight_jev(100000), jev_cost(100000))
+
+    def test_free_preset_preflight_refuses_a_nonzero_worst_case(self):
+        from harness.config import load_settings
+        from harness.errors import HarnessError
+        from tests._fake import m
+        with _env(HARNESS_MODEL_PRESET=None):
+            load_settings(overrides={"model_preset": "free"})
+            # The id carries a committed $0 price (the free gate passes
+            # it), but the governor's fetched pricing is nonzero, so the
+            # zero-spend refusal fires and is recorded under the lock.
+            gov = self._governor([m(self.FREE_ID, prompt="0.000001",
+                                    completion="0.000001")])
+            with self.assertRaises(HarnessError) as ctx:
+                gov.preflight("plan the work",
+                              [("apply", self.FREE_ID, 2000, 0)])
+            self.assertIn("zero-spend preset refuses preflight",
+                          str(ctx.exception))
+
+    def test_free_preset_preflight_admits_a_zero_worst_case(self):
+        from harness.config import load_settings
+        from tests._fake import m
+        with _env(HARNESS_MODEL_PRESET=None):
+            load_settings(overrides={"model_preset": "free"})
+            gov = self._governor([m(self.FREE_ID, prompt="0",
+                                    completion="0")])
+            # Exactly $0 worst case: the free gate loop runs and the
+            # preflight proceeds without a refusal.
+            gov.preflight("plan the work", [("apply", self.FREE_ID, 2000, 0)])
