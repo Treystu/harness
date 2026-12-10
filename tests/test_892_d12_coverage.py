@@ -391,3 +391,70 @@ class PlanEvidenceExclusionTests(unittest.TestCase):
             "ship the change", ["gone.py", "ok.py"], reader=reader,
             allowance_tokens=100000)
         self.assertIsNotNone(pack)
+
+
+# ----------------------------------------------------------- edit_lifecycle
+
+class EditVerifyOnlyThreadingTests(unittest.TestCase):
+    def test_verify_only_reaches_the_engine_call(self):
+        from unittest.mock import MagicMock, patch
+
+        from harness.agent import AutonomousAgent
+        from harness.config import (DEFAULT_MAX_COST, DEFAULT_TASK_MAX_COST,
+                                    load_settings)
+        from harness.errors import HarnessError
+
+        # The agent-lane settings form tests/test_agent.py pins: the
+        # hourglass disarmed explicitly, no live Jev key.
+        settings = load_settings()
+        settings.max_cost = DEFAULT_MAX_COST
+        settings.task_max_cost = DEFAULT_TASK_MAX_COST
+        settings.jev_api_key = ""
+        settings.hourglass_confirm = False
+        settings.hourglass_isolate = False
+        settings.hourglass_parallel = False
+        settings.hourglass_require_attestation = False
+        settings.hourglass_stages = ["context", "execution", "verification"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "harness").mkdir()
+            (root / "harness" / "calc.py").write_text(
+                "def add(a, b): return a + b\n", encoding="utf-8")
+            agent = AutonomousAgent(settings=settings, root_dir=root,
+                                    history_dir=root)
+            seen = []
+
+            def fake_apply_edit(file_path, instruction, **kwargs):
+                seen.append(kwargs)
+                content = "def add(a: int, b: int) -> int: return a + b\n"
+                return {"status": "ok", "cost": 0.0, "content": content,
+                        "diff": "--- a/harness/calc.py\n"
+                                "+++ b/harness/calc.py\n@@ -1 +1 @@\n"
+                                "-def add(a, b): return a + b\n"
+                                "+def add(a: int, b: int) -> int: "
+                                "return a + b\n"}
+
+            mock_engine = MagicMock()
+            mock_engine.apply_edit.side_effect = fake_apply_edit
+            # The governor seams the agent-lane suites patch: no key
+            # verification and no provider call can happen from here.
+            with patch("harness.edit_lifecycle.governor_for",
+                       return_value=(None, MagicMock())), \
+                 patch("harness.spend.SpendGovernor.verify_key",
+                       return_value=None), \
+                 _env(HARNESS_JEV_DISABLE="1"), \
+                 patch("harness.edit_lifecycle.apply_session",
+                       return_value=mock_engine), \
+                 patch.object(AutonomousAgent, "_orchestrator_chat_fn",
+                              side_effect=HarnessError("hermetic test")):
+                res = agent._handle_edit(
+                    "Update harness/calc.py with type annotations",
+                    "d12-verify", True, verify_only=True)
+            self.assertEqual(res["status"], "ok")
+            self.assertTrue(seen, "the engine was called")
+            # The F9 threading: a preview run's flag survives into the
+            # engine call itself, or the trust gate's own remedy
+            # ("re-send with verify_only") is unreachable.
+            self.assertTrue(all(k.get("verify_only") is True for k in seen),
+                            seen)
