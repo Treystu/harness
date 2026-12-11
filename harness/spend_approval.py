@@ -12,6 +12,8 @@ the spend governor asks of that record:
 * Approval records -- a ``spend_approval`` ledger row, written through
   :func:`record_spend_approval`, is the only approval the fence honors.
   :func:`load_spend_approvals` returns only chain-verified rows: the
+  ledger's own chain verification (``ledger.verify()``) must pass over
+  the row -- rows at or after a broken link are dropped -- and the
   row's ``receipt_id`` must equal its own chain ``hash``, so a populated
   receipt field on an unverifiable row is worth nothing. A record covers
   a dispatch only when it names the actual model (or ``*``), its
@@ -317,15 +319,35 @@ def _parse_approval_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def load_spend_approvals(ledger) -> List[Dict[str, Any]]:
     """The chain-verified approval records in ``ledger`` (possibly none).
 
-    Rows that fail verification -- a receipt id that is not the row's own
-    chain hash, a missing approver, a non-positive cap, an unparseable
-    expiry -- are dropped silently here and can never cover a dispatch;
-    the fence's currency check runs again at decision time.
+    The ledger's own chain verification gates extraction first: when
+    ``ledger.verify()`` fails, only the valid prefix ahead of the first
+    bad seq is read -- a row at or after a broken link is dropped no
+    matter how well-formed it is, because a receipt stamp matching the
+    row's own hash does not establish that the chain around it is
+    intact. A ledger whose verification cannot name the bad seq yields
+    no approvals at all (fail closed, like an unreadable ledger).
+    Stand-ins without a ``verify`` method (unit-test doubles) keep the
+    per-row stamp check only.
+
+    Rows that fail the per-row verification -- a receipt id that is not
+    the row's own chain hash, a missing approver, a non-positive cap, an
+    unparseable expiry -- are dropped silently here and can never cover
+    a dispatch; the fence's currency check runs again at decision time.
     """
     out: List[Dict[str, Any]] = []
     if ledger is None:
         return out
-    for row in ledger.entries():
+    rows = ledger.entries()
+    verify = getattr(ledger, "verify", None)
+    if callable(verify):
+        ok, bad_seq = verify()
+        if not ok:
+            if bad_seq is None:
+                return out
+            rows = [row for row in rows
+                    if isinstance(row.get("seq"), int)
+                    and row["seq"] < bad_seq]
+    for row in rows:
         parsed = _parse_approval_row(row)
         if parsed is not None:
             out.append(parsed)

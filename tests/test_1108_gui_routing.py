@@ -170,6 +170,60 @@ class SpendApprovalRecordTests(unittest.TestCase):
                 approvals, GEMINI, 16.67))
 
 
+class ChainIntegrityLoaderTests(unittest.TestCase):
+    """Patrol P1 (PR #1113, r4882244470): the loader must verify the
+    ledger's hash chain before extracting approvals -- a row whose
+    receipt stamp matches its own hash is not chain integrity when the
+    linkage around it is broken."""
+
+    def _rewrite_without(self, path, drop_seq):
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()
+        kept = [ln for ln in lines
+                if json.loads(ln).get("seq") != drop_seq]
+        self.assertEqual(len(kept), len(lines) - 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.writelines(kept)
+
+    def test_deleted_predecessor_yields_no_approvals(self):
+        # The patrol's construction: an offer followed by a stamped
+        # approval, then the offer line is deleted from the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.jsonl")
+            ledger = AutonomyLedger(path)
+            offer = ledger.append("offer", task_id="t1", model=GPT4O_MINI)
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            self.assertEqual(len(load_spend_approvals(ledger)), 1)
+            self._rewrite_without(path, offer["seq"])
+            reloaded = AutonomyLedger(path)
+            ok, _bad = reloaded.verify()
+            self.assertFalse(ok)
+            self.assertEqual(load_spend_approvals(reloaded), [])
+
+    def test_break_after_an_approval_keeps_only_the_valid_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.jsonl")
+            ledger = AutonomyLedger(path)
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            filler = ledger.append("offer", task_id="t1",
+                                    model=GPT4O_MINI)
+            record_spend_approval(
+                ledger, model=GEMINI, max_multiplier=25.0,
+                approver="second", expires_at=future_expiry())
+            self.assertEqual(len(load_spend_approvals(ledger)), 2)
+            self._rewrite_without(path, filler["seq"])
+            reloaded = AutonomyLedger(path)
+            ok, _bad = reloaded.verify()
+            self.assertFalse(ok)
+            approvals = load_spend_approvals(reloaded)
+            self.assertEqual([a["approver"] for a in approvals],
+                             ["oversight"])
+
+
 class _StaticLedger:
     """Minimal entries() stand-in for loader unit tests."""
 
