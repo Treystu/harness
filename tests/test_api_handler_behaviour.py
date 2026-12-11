@@ -107,6 +107,21 @@ class UncoveredHandlerTests(ServerCase):
                 self.assertIsInstance(payload, dict)
                 self.assertIn(key, payload)
 
+    def test_economics_refuses_on_a_stale_snapshot(self):
+        # GD-1 (#1110), D12 coverage (PR #1115 landing): with the tiers
+        # snapshot stale, /api/economics fails closed with a refused
+        # envelope instead of serving the report.
+        with mock.patch(
+                "harness.routing_table.check_tier_snapshot_freshness",
+                return_value={"ok": False, "fresh": False,
+                              "captured_at": "2026-11-03", "age_days": 38.0,
+                              "max_age_days": 14,
+                              "warning": "stale (stubbed)"}):
+            status, payload = self.call("GET", "/api/economics")
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload.get("status"), "refused")
+        self.assertIn("fails closed", payload.get("error", ""))
+
     def test_the_ledger_verify_handler_reports_a_chain_claim(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))

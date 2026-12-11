@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 from .errors import HarnessError
 from . import osal
+from .plan_contracts import STAGE_ORDER
 from .output import eprint
 from .paths import get_config_dir
 from .validation import finite_number
@@ -1069,13 +1070,14 @@ DEFAULT_TOKEN_BUDGET_OUTPUT = 64000
 HARD_TOKEN_BUDGET_INPUT = 4000000
 HARD_TOKEN_BUDGET_OUTPUT = 1000000
 
-# Composable run stages (HV-4). Declared here as the *default set*; the
-# composition owner is harness/waist.py (resolve_stages), which is what
-# refuses an unknown stage name -- config only decides what an operator
-# asks for by default, and the default is every stage, which is exactly how
-# the lanes behaved before composition was selectable.
-DEFAULT_HOURGLASS_STAGES = ("context", "planning", "execution",
-                            "verification")
+# Composable run stages (HV-4). The *default set* is plan_contracts'
+# STAGE_ORDER itself -- the stage vocabulary's one home (#308) -- not a
+# restated tuple: the composition owner is harness/waist.py
+# (resolve_stages), which is what refuses an unknown stage name; config
+# only decides what an operator asks for by default, and the default is
+# every stage, which is exactly how the lanes behaved before composition
+# was selectable.
+DEFAULT_HOURGLASS_STAGES = STAGE_ORDER
 
 # ---- lane budgets and reasoning modes (ONE policy owner) -------------------
 # Task-shaped token budgets (2026-09-13 operator ruling: "stop using reasoning
@@ -1314,7 +1316,12 @@ SPECIALIST_POOL_PAID = [
 ESCALATION_POOL_FREE = [
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "recursive/flint-v1.0:free",
+    # flint-v1.1, not v1.0: v1.0 is delisted (see the free-pool refresh
+    # note above; succeeded by v1.1, which the other pools already
+    # carry). Landing interaction (#1115 x #892, 2026-12-10): the
+    # stale v1.0 id was the pool's last shipped-but-unspecced member
+    # under S8 (#1110).
+    "recursive/flint-v1.1:free",
 ]
 
 # Paid escalation ladder: cheapest -> most capable. qwen3.8-max is the

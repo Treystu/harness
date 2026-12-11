@@ -175,16 +175,24 @@ class SpendPresetPreflightTests(_PresetGuard):
         from tests._fake import m
         with _env(HARNESS_MODEL_PRESET=None):
             load_settings(overrides={"model_preset": "free"})
-            # The id carries a committed $0 price (the free gate passes
-            # it), but the governor's fetched pricing is nonzero, so the
-            # zero-spend refusal fires and is recorded under the lock.
-            gov = self._governor([m(self.FREE_ID, prompt="0.000001",
+            # Landing interaction (#1115 x #892, 2026-12-10): this case
+            # originally pinned the fetched-pricing second check (a $0
+            # id whose live-fetched price was nonzero). GD-1 (#1110)
+            # superseded that mechanism: packs/tiers.snapshot.json is
+            # the single price table of record and fetched pricing is
+            # never a runtime source, so a :free id prices (0, 0) from
+            # the table by construction. The invariant that survives --
+            # a zero-spend preset refuses a nonzero-priced candidate
+            # before dispatch -- is now enforced at the free gate, and
+            # is pinned here in that form: deepseek-v4-flash carries a
+            # nonzero price in the table of record.
+            paid_id = "deepseek/deepseek-v4-flash"
+            gov = self._governor([m(paid_id, prompt="0.000001",
                                     completion="0.000001")])
             with self.assertRaises(HarnessError) as ctx:
                 gov.preflight("plan the work",
-                              [("apply", self.FREE_ID, 2000, 0)])
-            self.assertIn("zero-spend preset refuses preflight",
-                          str(ctx.exception))
+                              [("apply", paid_id, 2000, 0)])
+            self.assertIn("refuses model", str(ctx.exception))
 
     def test_free_preset_preflight_admits_a_zero_worst_case(self):
         from harness.config import load_settings
