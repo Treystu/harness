@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -1431,6 +1432,14 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             try:
                 sys.stdout = buf
                 sys.stderr = buf
+                # Pinned identity: the tick executes scripts/ from the runtime
+                # home the pin installed. Drop any "scripts" already loaded
+                # from an ambient PYTHONPATH first, so the import below cannot
+                # run another tree's code while every surface reads this pin
+                # (measured 2026-12-11). execute_root is sys.path[0] here.
+                for _stale in [k for k in list(sys.modules)
+                               if k == "scripts" or k.startswith("scripts.")]:
+                    del sys.modules[_stale]
                 from scripts import windows_freebuff_watch
                 result = windows_freebuff_watch.main()
                 if isinstance(result, int):
@@ -1555,6 +1564,60 @@ exit $LASTEXITCODE
 """
 
 
+def _scripts_import(name: str, root: str = ""):
+    """Import ``scripts.<name>`` from the checkout that owns this code.
+
+    The ctl runs with the watch directory as its cwd (the scheduled task's
+    launcher does), so a bare ``from scripts import ...`` resolves only when a
+    checkout happens to be on ``sys.path``, and then it may be the wrong one:
+    an ambient ``PYTHONPATH`` puts another tree's ``scripts`` package in
+    ``sys.modules`` first, and the queue read or the tick then uses code that
+    no pin installed. Measured 2026-12-11: both call sites depended on that
+    accident.
+
+    ``root`` names the tree to import from. When it is empty, the checkout
+    that holds this module wins, then the control record's ``driver_root``,
+    then ``HARNESS_DRIVER_RUNTIME_ROOT``. A ``scripts`` package loaded from a
+    different tree is dropped before the import, so the named tree is the one
+    that loads. Every root tried is named when none carries the module.
+    """
+    candidates = []
+    if root:
+        candidates.append(str(root))
+    else:
+        candidates.append(str(Path(__file__).resolve().parent.parent))
+        # No control read here: this helper runs inside dispatch_issue, and the
+        # stop-generation rule counts the reads a start performs. The runtime
+        # root the tick published is the only other tree it may need.
+        runtime = os.environ.get("HARNESS_DRIVER_RUNTIME_ROOT", "").strip()
+        if runtime:
+            candidates.append(runtime)
+    tried = []
+    for candidate in candidates:
+        if not (Path(candidate) / "scripts" / "__init__.py").is_file():
+            tried.append(f"{candidate} (no scripts/__init__.py)")
+            continue
+        loaded = sys.modules.get("scripts")
+        loaded_root = ""
+        if loaded is not None and getattr(loaded, "__file__", None):
+            loaded_root = str(Path(loaded.__file__).resolve().parent.parent)
+        if loaded_root != str(Path(candidate).resolve()):
+            for key in [k for k in list(sys.modules)
+                        if k == "scripts" or k.startswith("scripts.")]:
+                del sys.modules[key]
+        saved = list(sys.path)
+        sys.path.insert(0, candidate)
+        try:
+            return importlib.import_module(f"scripts.{name}")
+        except ModuleNotFoundError as exc:
+            tried.append(f"{candidate} ({exc})")
+        finally:
+            sys.path[:] = saved
+    raise ModuleNotFoundError(
+        f"scripts.{name} is in no known root: " + ("; ".join(tried) or "none given"),
+        name=f"scripts.{name}")
+
+
 def dispatch_issue(control: dict) -> str:
     """The live dispatch queue id, or "" when nothing is designated.
 
@@ -1570,7 +1633,7 @@ def dispatch_issue(control: dict) -> str:
     The acting paths (``freebuff_queue.queue_id``/``claim_ids``/``post``) are
     where absence refuses by name.
     """
-    from scripts import freebuff_queue
+    freebuff_queue = _scripts_import("freebuff_queue")
     try:
         return str(freebuff_queue.queue_id())
     except freebuff_queue.QueueStateMissing:
