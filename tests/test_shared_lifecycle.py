@@ -1165,7 +1165,7 @@ class VerifierReconcileSeamTests(unittest.TestCase):
 
     def _run_lane(self, tmp, engine, *, session_id, rounds,
                   before_round=None, read_bytes=None,
-                  reconcile_error=None):
+                  reconcile_error=None, seed_state=None):
         from contextlib import ExitStack
         root = Path(tmp)
         (root / "app.py").write_text("value = 1\n", encoding="utf-8")
@@ -1231,10 +1231,17 @@ class VerifierReconcileSeamTests(unittest.TestCase):
             patches.append(patch.object(
                 agent.lifecycle, "reconcile_effect",
                 side_effect=reconcile_error))
+        seeded = None
+        if seed_state is not None:
+            from harness.lifecycle import adapter_for
+            seeded = adapter_for(agent.lifecycle, "auto_edit").begin(
+                session_id, "update app.py")
+            seed_state(agent, seeded)
         with ExitStack() as stack:
             for item in patches:
                 stack.enter_context(item)
-            result = agent._handle_edit("update app.py", session_id, True)
+            result = agent._handle_edit("update app.py", session_id, True,
+                                        lifecycle_state=seeded)
         return agent, result
 
     def _node_effect(self, state):
@@ -1320,6 +1327,49 @@ class VerifierReconcileSeamTests(unittest.TestCase):
         self.assertEqual(effect["status"], "unknown")
         self.assertIn(prefix + "1",
                       state["execution"]["requires_reconciliation"])
+
+    def test_the_repeated_flake_sequence_reaches_the_unknown_attempt(self):
+        """Dot's keying gap, at the recomposed seam: attempt 1 already
+        reconciled-failed and attempt 2 still unknown when a fresh
+        entry begins. The entry must step aside at the settled id,
+        reconcile the outstanding unknown from disk truth, and run the
+        node under the next attempt id -- not defer on attempt 1."""
+        from harness.edit_lifecycle import target_fingerprint
+        engine = _VerifierRefusalEngine(0)
+
+        def seed(agent, state):
+            target = str(Path(agent.root_dir) / "app.py")
+            approval = {"required": True,
+                        "target": target_fingerprint(target)}
+            prefix = "edit:" + state["request_id"] + ":edit-1:"
+            agent.lifecycle.begin_effect(
+                state, prefix + "1", "auto_edit.apply",
+                approval_state=dict(approval))
+            agent.lifecycle.unknown_effect(state, prefix + "1")
+            agent.lifecycle.reconcile_effect(
+                state, prefix + "1", applied=False,
+                result={"status": "failed", "reconciled": "seeded"})
+            agent.lifecycle.begin_effect(
+                state, prefix + "2", "auto_edit.apply",
+                approval_state=dict(approval))
+            agent.lifecycle.unknown_effect(state, prefix + "2")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, engine, session_id="seam-repeated-flake", rounds=1,
+                seed_state=seed)
+            state = agent.lifecycle.load("seam-repeated-flake")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(engine.calls), 1)
+        prefix = "edit:" + state["request_id"] + ":edit-1:"
+        effects = state["execution"]["effects"]
+        self.assertEqual(effects[prefix + "1"]["status"], "failed")
+        self.assertEqual(effects[prefix + "2"]["status"], "failed")
+        self.assertTrue(effects[prefix + "2"]["reconciled"])
+        self.assertEqual(effects[prefix + "3"]["status"], "completed")
+        self.assertEqual(state["execution"]["requires_reconciliation"], [])
+
+
 class ReconciledRetryBudgetTests(unittest.TestCase):
     """#1129 budget cure: a reconciled retry draws on a fresh
     execution-stage child of the run budget, so spend from the failed
@@ -1396,6 +1446,13 @@ class _RetrySpendEngine:
         if outcome == "refuse":
             raise AssertionError(
                 "the run budget admitted a call it should have refused")
+        if outcome == "refuse_after_spend":
+            # A later reservation in the SAME attempt refuses after this
+            # spend already settled: the refusal is mid-flight, not
+            # pre-dispatch (Dot's BudgetRefusal staged case).
+            from harness.token_budget import BudgetRefusal
+            raise BudgetRefusal(
+                "call input exceeds the execution remaining allowance")
         Path(kwargs["file_path"]).write_text("value = 2\n", encoding="utf-8")
         return {"status": "ok", "diff": "-value = 1\n+value = 2\n",
                 "content": "value = 2\n", "cost": 0.001,
@@ -1516,10 +1573,10 @@ class ReconciledRetryReceiptTests(unittest.TestCase):
         # stage keeps a name that cannot be read as a total.
         self.assertEqual(res["token_usage"]["label"], "edit")
         self.assertEqual(res["token_usage"]["used_input_tokens"], 800)
-        self.assertEqual(res["execution_stage_token_usage"]["label"],
+        self.assertEqual(res["original_execution_stage_token_usage"]["label"],
                          "execution")
         self.assertEqual(
-            res["execution_stage_token_usage"]["used_input_tokens"], 500)
+            res["original_execution_stage_token_usage"]["used_input_tokens"], 500)
 
     def test_a_retry_refused_by_run_headroom_spends_nothing(self):
         from harness.token_budget import TokenBudget
@@ -1589,6 +1646,38 @@ class ReconciledRetryReceiptTests(unittest.TestCase):
             self.assertEqual(record["token_usage"]["parent"], "execution")
             self.assertEqual(record["token_usage"]["max_input_tokens"], 1_280)
 
+
+    def test_a_refusal_after_spend_is_not_a_pre_dispatch_settlement(self):
+        """Dot's BudgetRefusal precondition, staged: the reconciled
+        retry settles nonzero usage and THEN a reservation refuses.
+        The effect must go unknown -- never terminally failed without
+        fingerprint proof -- and only reconciliation may settle it."""
+        from harness.token_budget import TokenBudget
+        run = TokenBudget("edit", max_input_tokens=4_000,
+                          max_output_tokens=1_024)
+        engine = _RetrySpendEngine([(500, 64, "fail"),
+                                    (300, 64, "refuse_after_spend"),
+                                    (200, 64, "ok")])
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, run, engine, session_id="retry-staged-refusal",
+                rounds=3, final_all_ok=True)
+            state = agent.lifecycle.load("retry-staged-refusal")
+        self.assertEqual(result["status"], "ok")
+        prefix = "edit:" + state["request_id"] + ":edit-1:"
+        effects = state["execution"]["effects"]
+        # Attempt 2 was settled by reconciliation (fingerprint proof),
+        # not by the refusal handler: its record is a proof-carrying
+        # reconciliation, and attempt 3 completed the node.
+        self.assertEqual(effects[prefix + "2"]["status"], "failed")
+        self.assertTrue(effects[prefix + "2"]["reconciled"])
+        self.assertIn("proof", effects[prefix + "2"]["result"])
+        self.assertEqual(effects[prefix + "3"]["status"], "completed")
+        records = result["results"][0]["execution_attempts"]
+        by_attempt = {r["attempt"]: r for r in records}
+        self.assertEqual(by_attempt[2]["status"], "failed")
+        self.assertEqual(
+            by_attempt[2]["token_usage"]["used_input_tokens"], 300)
 
 
 if __name__ == "__main__":

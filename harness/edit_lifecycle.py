@@ -1010,16 +1010,26 @@ class AutoEditLifecycleMixin:
                         **call_kwargs,
                     )
                 except BudgetRefusal as exc:
-                    # Refused BEFORE dispatch by a budget in the chain -- on
-                    # a reconciled retry, the run budget's own headroom.
-                    # Nothing was dispatched and nothing was billed, so the
-                    # receipt says "refused" with zero spend and the
-                    # reconciled effect settles failed, not unknown.
+                    # A budget refusal settles the effect failed ONLY when
+                    # it is genuinely pre-dispatch: the attempt budget
+                    # settled nothing, so no call was dispatched and no
+                    # write can have landed. A refusal raised after the
+                    # attempt already settled usage (an editor call
+                    # charged, then a later reservation refused) is a
+                    # mid-flight failure like any other: the write's
+                    # landing is unproven, so the effect goes unknown
+                    # and only fingerprint proof may settle it (Dot's
+                    # BudgetRefusal precondition on PR #1131).
+                    usage = (attempt_budget.snapshot()
+                             if attempt_budget is not None else {})
+                    dispatched = any(int(usage.get(key) or 0)
+                                     for key in _TOKEN_COUNTERS)
                     _record_attempt(
                         effect_id, reconciled_retry=reconciled_pending,
-                        status="refused", budget=attempt_budget,
+                        status="failed" if dispatched else "refused",
+                        budget=attempt_budget,
                         before=before, error=exc)
-                    if reconciled_pending:
+                    if reconciled_pending and not dispatched:
                         self.lifecycle.fail_effect(
                             state, effect_id,
                             {"status": "failed", "refused": True,
@@ -1065,12 +1075,16 @@ class AutoEditLifecycleMixin:
                 # The request's whole token cost, not the failed execution
                 # stage's snapshot: planning and every stage share the run
                 # budget. A field named `token_usage` must not read as a
-                # total while reporting one stage, so the stage's own
-                # snapshot is carried under a name that says so.
+                # total while reporting one stage. The stage snapshot is
+                # carried as `original_execution_stage_token_usage`: it is
+                # the ORIGINAL stage's counters only -- not an attempt
+                # metric and not a total. Per-attempt spend lives in
+                # `execution_attempts`; the request total is `token_usage`
+                # (Dot's label cure on PR #1131).
                 if run_token_budget is not None:
                     res["token_usage"] = run_token_budget.snapshot()
                 if execution_budget is not None:
-                    res["execution_stage_token_usage"] = (
+                    res["original_execution_stage_token_usage"] = (
                         execution_budget.snapshot())
 
             # The shared engine gate owns Jev when it was composed normally.
