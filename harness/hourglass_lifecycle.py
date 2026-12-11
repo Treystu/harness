@@ -21,6 +21,7 @@ from .chat_policy import (
     _MAX_WORKSPACE_REVIEW_CHARS,
     _MAX_WORKSPACE_REVIEW_FILES,
     _MAX_WORKSPACE_REVIEW_TOKENS,
+    _NO_EVIDENCE_NOTE,
     _NO_WEB_DISCLOSURE,
     _EVIDENCE_LEGEND,
     _WEB_CAPABILITY_NOTE
@@ -338,7 +339,15 @@ class HourglassLifecycleMixin:
                 hosts = "any public website (SSRF-guarded)"
             else:
                 hosts = ", ".join(sorted(_allowed)) or "(none configured)"
-            system += "\n\n" + _WEB_CAPABILITY_NOTE.format(hosts=hosts)
+            # D3 (#1118): the capability note asserts results follow below.
+            # Attach it only when evidence is actually attached; over an
+            # empty evidence set the plain no-evidence note takes its place,
+            # so the model is told the true state instead of discovering an
+            # absence the prompt denied.
+            if any(source.get("ok") for source in (web_sources or [])):
+                system += "\n\n" + _WEB_CAPABILITY_NOTE.format(hosts=hosts)
+            else:
+                system += "\n\n" + _NO_EVIDENCE_NOTE
             lines = []
             for source in (web_sources or []):
                 if source.get("ok"):

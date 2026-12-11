@@ -16,6 +16,24 @@ _EVIDENCE_LEGEND = (
     "page content."
 )
 
+# D3 (#1118): the note that replaces the capability note when web tools ran
+# but no evidence was admitted into the prompt. The capability note asserts
+# results follow below; attaching it over an empty evidence set told the
+# model evidence existed, and its instructed response to finding none was a
+# deferral the system then reported as a routing fact.
+_NO_EVIDENCE_NOTE = (
+    "[Capability note] Web tools WERE attached this run and a web search "
+    "ran, but no web evidence is attached to this prompt: nothing the "
+    "search gathered was admitted as evidence (the result block below, "
+    "when present, states the exact outcome). Do not claim or imply that "
+    "you have web evidence, and do not say you lack the ability to search "
+    "-- the search happened; its results simply were not admitted. If you "
+    "can answer from your own knowledge, do so and label it as your own "
+    "knowledge, not as researched findings; if the request cannot honestly "
+    "be answered without the evidence, say plainly what the search "
+    "returned and that none of it was admitted."
+)
+
 _WEB_CAPABILITY_NOTE = (
     "[Capability note] Web tools ARE attached this run: one web search, plus "
     "page fetch for the built-in hosts ({hosts}) AND for any public site the "

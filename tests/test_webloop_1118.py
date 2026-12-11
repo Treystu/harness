@@ -137,5 +137,74 @@ class TwoStepPlanTests(unittest.TestCase):
         self.assertEqual(len(snippets), 1)
 
 
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from harness.agent import AutonomousAgent
+from harness.config import load_settings
+from tests._researchplan import AcceptingPlanPolicy
+
+
+class _ExcludingPolicy(AcceptingPlanPolicy):
+    """Accepts the plan; the result reviewer admits nothing."""
+
+    def evaluate_result_relevance(self, prompt, results, *, site, task_id):
+        return None, {"results": [
+            {"url": str(item.get("url") or ""), "verdict": "rejected",
+             "probability": 0.05, "reason": "stub exclusion"}
+            for item in results], "cost": 0.0}
+
+
+class _AdmittingPolicy(AcceptingPlanPolicy):
+    pass
+
+
+def _conversation_system_prompt(policy, results):
+    reply = {"choices": [{"message": {"content": "answer"}}],
+             "usage": {"cost": 0.0}}
+    with tempfile.TemporaryDirectory() as tmp:
+        agent = AutonomousAgent(settings=load_settings(),
+                                root_dir=Path(tmp), history_dir=Path(tmp))
+        with patch("harness.jev_policy.policy_for", return_value=policy), \
+             patch("harness.web.search_web", return_value=results), \
+             patch("harness.web.fetch_url",
+                   return_value={"url": results[0]["url"], "title": "T",
+                                 "text": "page body"}), \
+             patch("harness.conversation_lifecycle.chat_routed",
+                   return_value=(200, reply)) as routed, \
+             patch("harness.conversation_lifecycle.governor_for",
+                   return_value=(None, MagicMock())), \
+             patch("harness.conversation_lifecycle.ledger_for",
+                   return_value=MagicMock()):
+            agent._handle_conversation(
+                "search for the riemann bound", "d3-sid", web=True,
+                lifecycle_state=None)
+            messages = routed.call_args[1]["messages"]
+    return "\n\n".join(m["content"] for m in messages
+                       if m["role"] == "system")
+
+
+class CapabilityNoteTests(unittest.TestCase):
+    """D3: the capability note is attached only when evidence is."""
+
+    _RESULTS = [{"title": "Bound moved", "url": "https://e.example/a",
+                 "snippet": "zero-free region extended"}]
+
+    def test_no_evidence_gets_the_plain_note_not_the_capability_note(self):
+        system = _conversation_system_prompt(
+            _ExcludingPolicy(), list(self._RESULTS))
+        self.assertNotIn("Web tools ARE attached this run", system)
+        self.assertIn("no web evidence is attached", system)
+        # The D1 marker's disclosure rides along in the evidence block.
+        self.assertIn("admitted 0", system)
+
+    def test_admitted_evidence_gets_the_capability_note(self):
+        system = _conversation_system_prompt(
+            _AdmittingPolicy(), list(self._RESULTS))
+        self.assertIn("Web tools ARE attached this run", system)
+        self.assertNotIn("no web evidence is attached", system)
+
+
 if __name__ == "__main__":
     unittest.main()

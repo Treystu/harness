@@ -14,6 +14,7 @@ from .chat_policy import (
     _SCRIPT_CAPABILITY_NOTE,
     _UNTRUSTED_SCRIPT_NOTE,
     _EVIDENCE_LEGEND,
+    _NO_EVIDENCE_NOTE,
     _WEB_CAPABILITY_NOTE,
 )
 from . import script as _script
@@ -188,8 +189,13 @@ class ConversationLifecycleMixin:
                     hosts = "any public website (SSRF-guarded)"
                 else:
                     hosts = ", ".join(sorted(_allowed)) or "(none configured)"
-                system_prompt += "\n\n" + _WEB_CAPABILITY_NOTE.format(
-                    hosts=hosts)
+                # D3 (#1118): same conditioning as the hourglass lane --
+                # the capability note only when evidence is attached.
+                if any(s.get("ok") for s in web_sources):
+                    system_prompt += "\n\n" + _WEB_CAPABILITY_NOTE.format(
+                        hosts=hosts)
+                else:
+                    system_prompt += "\n\n" + _NO_EVIDENCE_NOTE
                 context_lines = []
                 for s in web_sources:
                     if s.get("kind") == "reviewer":
