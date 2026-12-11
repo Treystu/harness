@@ -508,6 +508,24 @@ class LifecycleCoordinator:
         self.save(state)
 
     @_serialized_transition
+    def record_attempt(self, state: LifecycleState, effect_id: str,
+                       record: Dict[str, Any]) -> LifecycleState:
+        """Persist one dispatched attempt's receipt against its effect id.
+
+        An attempt's own token usage and the run-budget charge it caused are
+        only knowable when the attempt returns or raises. Keeping the receipt
+        on the request state -- not only in the node result that a failed
+        attempt never returns -- lets a later round or a resumed run serialize
+        the whole attempt path, including the failed round whose spend is
+        still charged at run level. Keyed by effect id (which carries the
+        attempt number), so a re-run overwrites at most its own receipt.
+        """
+        attempts = state["execution"].setdefault("attempts", {})
+        attempts[effect_id] = dict(record)
+        self.save(state)
+        return state
+
+    @_serialized_transition
     def fail_effect(self, state: LifecycleState, effect_id: str, result: Any = None):
         effect = state["execution"]["effects"].get(effect_id)
         if effect is None or effect.get("status") != "started":

@@ -35,13 +35,19 @@ from .session import (
     apply_session, attest_model_for, ensure_offered_task_id, governor_for,
     jev_for, maybe_ledger_for as ledger_for,
 )
-from .token_budget import budget_from_settings
+from .token_budget import BudgetRefusal, budget_from_settings
 from .waist import STAGE_EXECUTION
 from .workspace import (
     WORKSPACE_GATE_MESSAGE,
     require_workspace,
 )
 
+
+# The usage counters every budget snapshot carries. An attempt's run-level
+# charge is read from these, so the receipt and the run total agree without
+# the reader doing arithmetic.
+_TOKEN_COUNTERS = ("used_input_tokens", "used_output_tokens",
+                   "used_reasoning_tokens", "used_cached_tokens")
 
 EXECUTION_PHRASES = frozenset({
     "execute the plan", "execute plan", "run the plan", "run plan",
@@ -146,6 +152,13 @@ def reconciled_retry_kwargs(apply_kwargs, *, run_token_budget,
     attempt, and the round budget still bounds the run. Without an
     execution budget there is no stage seam to refresh, and the kwargs
     pass through unchanged.
+
+    The stage cap binds EACH attempt, not the stage's aggregate: N
+    reconciled retries can draw N stage caps against the run budget,
+    because each retry re-runs work the composition already sized once.
+    Only the run budget bounds the total. That is the intent, and the
+    node result's per-attempt receipts make the drawn caps and the run
+    delta checkable.
     """
     if execution_budget is None or run_token_budget is None:
         return apply_kwargs
@@ -844,8 +857,90 @@ class AutoEditLifecycleMixin:
                 return "retry", ""
 
             active_kwargs = {"kwargs": apply_kwargs}
+            attempt_prefix = (f"edit:{state['request_id']}:"
+                              f"{node.node_id}:")
+
+            def _run_counters():
+                snap = (run_token_budget.snapshot()
+                        if run_token_budget is not None else {})
+                return {key: int(snap.get(key) or 0)
+                        for key in _TOKEN_COUNTERS}
+
+            def _attempt_budget(base):
+                # Each dispatched attempt draws on its own child of the
+                # current stage budget. The child's snapshot is that
+                # attempt's own spend, never the stage's; the stage and the
+                # run still bound what the attempt may take, through the
+                # chain the child checks on every reservation.
+                if base is None:
+                    return None
+                return base.stage(
+                    f"{base.label}:attempt{attempt['number']}",
+                    max_input_tokens=base.max_input_tokens,
+                    max_output_tokens=base.max_output_tokens)
+
+            def _record_attempt(effect_id, *, reconciled_retry, status,
+                                budget, before, error=None):
+                after = _run_counters()
+                usage = budget.snapshot() if budget is not None else None
+                # The charge this attempt pushed up to the run. The attempt
+                # budget is a child of the run budget, so every settled token
+                # counted here also reached the run; the sum over attempts is
+                # therefore the run-level spend they caused. Only a dispatch
+                # that got no budget falls back to the observed movement.
+                if usage is not None:
+                    run_delta = {key: int(usage.get(key) or 0)
+                                 for key in _TOKEN_COUNTERS}
+                else:
+                    run_delta = {key: after[key] - before[key]
+                                 for key in _TOKEN_COUNTERS}
+                record = {
+                    "attempt": attempt["number"],
+                    "effect_id": effect_id,
+                    "reconciled_retry": bool(reconciled_retry),
+                    "status": status,
+                    "token_usage": usage,
+                    "run_delta": dict(
+                        run_delta,
+                        run_used_before=dict(before),
+                        run_used_after=dict(after)),
+                }
+                if error is not None:
+                    record["error"] = str(error)
+                self.lifecycle.record_attempt(state, effect_id, record)
+                return record
+
+            def _attempts_for_node():
+                stored = state["execution"].get("attempts") or {}
+                rows = [(int(effect_id.rsplit(":", 1)[-1]), dict(record))
+                        for effect_id, record in stored.items()
+                        if effect_id.startswith(attempt_prefix)]
+                rows.sort(key=lambda item: item[0])
+                return [record for _, record in rows]
+
+            def _attempt_summary(records):
+                run_delta = {
+                    key: sum(int((record.get("run_delta") or {}).get(key) or 0)
+                             for record in records)
+                    for key in _TOKEN_COUNTERS}
+                before = records[0]["run_delta"]["run_used_before"]
+                after = records[-1]["run_delta"]["run_used_after"]
+                movement = {key: after[key] - before[key]
+                            for key in _TOKEN_COUNTERS}
+                return {
+                    "attempts": len(records),
+                    "reconciled_retries": sum(
+                        1 for record in records
+                        if record.get("reconciled_retry")),
+                    "run_delta": run_delta,
+                    "run_used_before": before,
+                    "run_used_after": after,
+                    "run_movement": movement,
+                    "run_delta_matches_movement": run_delta == movement,
+                }
 
             def run_apply(instruction):
+                reconciled_pending = False
                 while True:
                     attempt["number"] += 1
                     effect_id = (f"edit:{state['request_id']}:{node.node_id}:"
@@ -869,6 +964,16 @@ class AutoEditLifecycleMixin:
                                 apply_kwargs,
                                 run_token_budget=run_token_budget,
                                 execution_budget=execution_budget)
+                            reconciled_pending = True
+                            continue
+                        prior_status = ((state["execution"]["effects"].get(
+                            effect_id) or {}).get("status"))
+                        if prior_status == "failed":
+                            # A failed attempt id is terminal evidence, not a
+                            # side effect still waiting to be reconciled. The
+                            # next attempt takes the next id; replaying this
+                            # one would defer a run that has nothing to
+                            # reconcile.
                             continue
                         error = ("a previous edit attempt has unknown "
                                  "completion; not replayed")
@@ -886,6 +991,12 @@ class AutoEditLifecycleMixin:
                             "reconciliation_blocked": True,
                         }
                     break
+                attempt_budget = _attempt_budget(
+                    active_kwargs["kwargs"].get("token_budget"))
+                call_kwargs = dict(active_kwargs["kwargs"])
+                if attempt_budget is not None:
+                    call_kwargs["token_budget"] = attempt_budget
+                before = _run_counters()
                 try:
                     value = engine.apply_edit(
                         file_path=engine_target,
@@ -895,13 +1006,44 @@ class AutoEditLifecycleMixin:
                         require_consent=True,
                         require_diff_authorization=hourglass[
                             "require_diff_authorization"],
-                        **active_kwargs["kwargs"],
+                        **call_kwargs,
                     )
+                except BudgetRefusal as exc:
+                    # Refused BEFORE dispatch by a budget in the chain -- on
+                    # a reconciled retry, the run budget's own headroom.
+                    # Nothing was dispatched and nothing was billed, so the
+                    # receipt says "refused" with zero spend and the
+                    # reconciled effect settles failed, not unknown.
+                    _record_attempt(
+                        effect_id, reconciled_retry=reconciled_pending,
+                        status="refused", budget=attempt_budget,
+                        before=before, error=exc)
+                    if reconciled_pending:
+                        self.lifecycle.fail_effect(
+                            state, effect_id,
+                            {"status": "failed", "refused": True,
+                             "error": str(exc),
+                             "reconciled": "the reconciled retry was refused "
+                                           "before dispatch by run-budget "
+                                           "headroom"})
+                        return {"status": "failed", "error": str(exc),
+                                "budget_refused": True,
+                                "node_id": node.node_id}
+                    self.lifecycle.unknown_effect(state, effect_id)
+                    self.lifecycle.interrupt(state, exc)
+                    raise
                 except BaseException as exc:
+                    _record_attempt(
+                        effect_id, reconciled_retry=reconciled_pending,
+                        status="failed", budget=attempt_budget,
+                        before=before, error=exc)
                     self.lifecycle.unknown_effect(state, effect_id)
                     if isinstance(exc, Exception):
                         self.lifecycle.interrupt(state, exc)
                     raise
+                _record_attempt(
+                    effect_id, reconciled_retry=reconciled_pending,
+                    status="completed", budget=attempt_budget, before=before)
                 self.lifecycle.complete_effect(state, effect_id, value)
                 return value
 
@@ -911,8 +1053,24 @@ class AutoEditLifecycleMixin:
                 res.setdefault("assignment_digest", hashlib.sha256(
                     json.dumps(assignment, sort_keys=True, separators=(",", ":"),
                                default=str).encode("utf-8")).hexdigest())
+                attempts = _attempts_for_node()
+                if attempts:
+                    # One record per dispatched attempt, including the
+                    # failed round whose result never returned, with the run
+                    # delta each attempt caused beside its own usage.
+                    res["execution_attempts"] = attempts
+                    res["execution_attempt_run_delta"] = _attempt_summary(
+                        attempts)
+                # The request's whole token cost, not the failed execution
+                # stage's snapshot: planning and every stage share the run
+                # budget. A field named `token_usage` must not read as a
+                # total while reporting one stage, so the stage's own
+                # snapshot is carried under a name that says so.
+                if run_token_budget is not None:
+                    res["token_usage"] = run_token_budget.snapshot()
                 if execution_budget is not None:
-                    res["token_usage"] = execution_budget.snapshot()
+                    res["execution_stage_token_usage"] = (
+                        execution_budget.snapshot())
 
             # The shared engine gate owns Jev when it was composed normally.
             # A lightweight injected engine (used by library callers/tests)
@@ -947,12 +1105,15 @@ class AutoEditLifecycleMixin:
                         res["cost"] = round(prior_cost + float(res.get("cost", 0.0) or 0.0), 6)
                         res["structural"] = structural
 
-            # Self-healing retry on verification failure. A reconciliation
-            # block is not a verification failure: the node's prior attempt
-            # has unknown completion, so a retry in place would replay work
-            # whose outcome was never proven.
+            # Self-healing retry on verification failure. Two results are
+            # not verification failures: a reconciliation block (the prior
+            # attempt has unknown completion, so a retry in place would
+            # replay work whose outcome was never proven) and a budget
+            # refusal before dispatch (retrying would only draw another
+            # refusal).
             if (res.get("status") not in SUCCESS_STATUSES and res.get("error")
-                    and not res.get("reconciliation_blocked")):
+                    and not res.get("reconciliation_blocked")
+                    and not res.get("budget_refused")):
                 prior_cost = float(res.get("cost", 0.0) or 0.0)
                 condensed_err = condense_error_log(str(res.get("error")))
                 emit("subtask_retry", node_id=node.node_id, error=condensed_err[:120])
