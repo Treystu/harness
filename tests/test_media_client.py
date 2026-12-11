@@ -589,7 +589,7 @@ class MediaEndpointIdentityTests(unittest.TestCase):
         # #655: the UI port has one owner, so the check resolves it rather
         # than pinning a literal in make_server's signature.
         from harness import config
-        self.assertEqual(config.ui_port(), 8767)
+        self.assertEqual(config.ui_port(), 8765)
         self.assertIn("8765", DEFAULT_BASE)
         media_port = int(DEFAULT_BASE.rsplit(":", 1)[1])
         self.assertNotEqual(config.ui_port(), media_port)

@@ -26,7 +26,7 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
     def test_ui_acceptance_doc_covers_ports_auth_pairing_and_recovery(self):
         doc = _read("docs/ui-acceptance.md")
         self.assertIn("127.0.0.1:8765", doc)
-        self.assertIn("127.0.0.1:8767", doc)
+        self.assertNotIn("127.0.0.1:8767", doc)
         self.assertIn("8800", doc)
         self.assertIn("401", doc)
         self.assertIn("200", doc)
@@ -41,26 +41,27 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
             self.assertIn(required, doc, required)
 
     def test_ui_acceptance_port_map_keeps_role_and_address_together(self):
-        """#566: both 8765 and 8767 are legitimate, so the role must ride with
-        the address -- a bare-number assertion passes with the roles reversed.
+        """#566: more than one loopback number is legitimate, so the role must
+        ride with the address -- a bare-number assertion passes with the roles
+        reversed.
         """
         doc = _read("docs/ui-acceptance.md")
         rows = [line for line in doc.splitlines() if line.startswith("|")]
         serve = next(r for r in rows if "`harness serve`" in r)
         media = next(r for r in rows if "media serve" in r)
         desktop = next(r for r in rows if "`harness desktop`" in r)
-        self.assertIn("127.0.0.1:8767", serve)
-        self.assertNotIn("127.0.0.1:8765", serve)
+        self.assertIn("127.0.0.1:8765", serve)
+        self.assertNotIn("127.0.0.1:8767", serve)
         self.assertIn("127.0.0.1:8765", media)
         self.assertNotIn("127.0.0.1:8767", media)
         # #655: desktop runs the same server, so it takes the same port.
-        self.assertIn("127.0.0.1:8767", desktop)
+        self.assertIn("127.0.0.1:8765", desktop)
         self.assertNotIn("8766", doc)
 
     def test_media_doc_states_the_port_map_and_the_ui_mismatch(self):
         doc = _read("docs/media.md")
         self.assertIn("127.0.0.1:8765", doc)
-        self.assertIn("127.0.0.1:8767", doc)
+        self.assertNotIn("127.0.0.1:8767", doc)
         self.assertIn("MediaEndpointMismatch", doc)
 
     def test_releasing_doc_separates_static_assets_from_auth_api(self):
@@ -80,16 +81,19 @@ class LoopbackUiPortTests(unittest.TestCase):
     def test_default_and_override_live_in_one_place(self):
         from harness import config
 
-        self.assertEqual(config.DEFAULT_UI_PORT, 8767)
+        # The owner's saved URL and the live service on Adam both use 8765;
+        # this equality is what fails if the default drifts back to 8767.
+        self.assertEqual(config.DEFAULT_UI_PORT, 8765)
+        self.assertNotEqual(config.DEFAULT_UI_PORT, 8767)
         stripped = {k: v for k, v in os.environ.items()
                     if k != "HARNESS_UI_PORT"}
         with mock.patch.dict(os.environ, stripped, clear=True):
-            self.assertEqual(config.ui_port(), 8767)
+            self.assertEqual(config.ui_port(), 8765)
         with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": "8899"}):
             self.assertEqual(config.ui_port(), 8899)
         for bad in ("", "not-a-port", "0", "70000"):
             with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": bad}):
-                self.assertEqual(config.ui_port(), 8767)
+                self.assertEqual(config.ui_port(), 8765)
 
     def test_make_server_takes_the_one_owner_when_no_port_is_given(self):
         from harness import server
