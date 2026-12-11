@@ -6,13 +6,40 @@ the owner line.
 Hermetic throughout: settings resolve from overrides, transports are
 fakes, pricing records are fixtures. No network, no real spend.
 """
+import json
+import os
+import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import harness.config as config
+from harness.ledger import AutonomyLedger
+from harness.routing_table import load_tier_snapshot
+from harness.spend import SpendGovernor
+from harness.spend_approval import (find_covering_approval,
+                                    load_spend_approvals, multiplier_status,
+                                    record_spend_approval)
+from tests._fake import FakeTransport, comp, m
 
 
 GEMINI = "google/gemini-3.8-flash"
 KEY = {"openrouter_api_key": "test-key-not-a-secret"}
+GPT4O_MINI = "openai/gpt-4o-mini"
+
+
+def fresh_price_record():
+    """The committed snapshot's real price table with a fresh capture
+    stamp: the record's prices, inside its freshness window."""
+    record = load_tier_snapshot()
+    record["captured_at"] = datetime.now(timezone.utc).isoformat(
+        timespec="seconds")
+    record["max_age_days"] = 14
+    return record
+
+
+def future_expiry(days=7):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(
+        timespec="seconds")
 
 
 class PoolCompositionHonestyTests(unittest.TestCase):
@@ -54,6 +81,244 @@ class PoolCompositionHonestyTests(unittest.TestCase):
         s = config.load_settings(overrides=dict(KEY))
         self.assertFalse(s.paid_failover)
         self.assertFalse(s.owner_tier)
+
+
+class LedgerReceiptStampTests(unittest.TestCase):
+    """(b) receipt_id is the row's own chain hash, ledger-assigned."""
+
+    def test_stamped_row_receipt_id_is_its_hash_and_chain_verifies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.jsonl")
+            ledger = AutonomyLedger(path)
+            ledger.append("offer", task_id="t1", model="m/one")
+            row = ledger.append("model_result", task_id="t1",
+                                stamp_receipt=True, model="m/one",
+                                status="ok")
+            self.assertEqual(row["receipt_id"], row["hash"])
+            ledger.append("model_result", task_id="t1", model="m/one",
+                          status="ok")  # unstamped rows still fine
+            ok, bad = AutonomyLedger(path).verify()
+            self.assertTrue(ok, f"chain must verify with stamped rows ({bad})")
+
+    def test_caller_injected_receipt_id_is_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            row = ledger.append("model_result", receipt_id="f" * 64,
+                                model="m/one", status="ok")
+            self.assertNotIn("receipt_id", row)
+
+
+class SpendApprovalRecordTests(unittest.TestCase):
+    """(b/c) approval records: only chain-verified rows can cover."""
+
+    def _ledger_with_approval(self, tmp, **kw):
+        ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+        kw.setdefault("model", GPT4O_MINI)
+        kw.setdefault("max_multiplier", 5.0)
+        kw.setdefault("approver", "oversight")
+        kw.setdefault("expires_at", future_expiry())
+        row = record_spend_approval(ledger, **kw)
+        return ledger, row
+
+    def test_record_round_trips_through_the_verified_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, row = self._ledger_with_approval(tmp)
+            self.assertEqual(row["receipt_id"], row["hash"])
+            approvals = load_spend_approvals(ledger)
+            self.assertEqual(len(approvals), 1)
+            self.assertEqual(approvals[0]["approver"], "oversight")
+            cover = find_covering_approval(approvals, GPT4O_MINI, 3.33)
+            self.assertIsNotNone(cover)
+
+    def test_forged_receipt_id_never_covers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, row = self._ledger_with_approval(tmp)
+            forged = dict(row)
+            forged["receipt_id"] = "0" * 64
+            self.assertEqual(load_spend_approvals(
+                _StaticLedger([forged])), [])
+            self.assertIsNone(find_covering_approval(
+                load_spend_approvals(_StaticLedger([forged])),
+                GPT4O_MINI, 3.33))
+
+    def test_expired_and_under_cap_and_wrong_model_do_not_cover(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, _row = self._ledger_with_approval(
+                tmp, max_multiplier=2.0)
+            approvals = load_spend_approvals(ledger)
+            self.assertIsNone(find_covering_approval(
+                approvals, GPT4O_MINI, 3.33))       # cap below the rate
+            self.assertIsNone(find_covering_approval(
+                approvals, GEMINI, 1.5))            # different model
+            self.assertIsNotNone(find_covering_approval(
+                approvals, GPT4O_MINI, 1.5))
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, _row = self._ledger_with_approval(
+                tmp, expires_at=future_expiry(days=-1))
+            approvals = load_spend_approvals(ledger)
+            self.assertIsNone(find_covering_approval(
+                approvals, GPT4O_MINI, 3.33))       # expired
+
+    def test_wildcard_record_covers_any_model_up_to_its_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, _row = self._ledger_with_approval(
+                tmp, model="*", max_multiplier=4.0)
+            approvals = load_spend_approvals(ledger)
+            self.assertIsNotNone(find_covering_approval(
+                approvals, GPT4O_MINI, 3.33))
+            self.assertIsNone(find_covering_approval(
+                approvals, GEMINI, 16.67))
+
+
+class _StaticLedger:
+    """Minimal entries() stand-in for loader unit tests."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def entries(self):
+        return list(self._rows)
+
+
+class MultiplierStatusTests(unittest.TestCase):
+    """(b/c) the multiplier arithmetic against the record."""
+
+    def setUp(self):
+        self.table = load_tier_snapshot()["price_table"]
+
+    def test_gemini_multiplier_matches_the_record(self):
+        status, mult = multiplier_status(GEMINI, self.table)
+        self.assertEqual(status, "priced")
+        self.assertAlmostEqual(mult, 16.67, places=2)
+
+    def test_floor_variant_prices_as_its_canonical_model(self):
+        status, mult = multiplier_status(GEMINI + ":floor", self.table)
+        self.assertEqual(status, "priced")
+        self.assertAlmostEqual(mult, 16.67, places=2)
+
+    def test_free_forms_are_zero(self):
+        for model in ("google/gemma-4-31b-it:free", "openrouter/free"):
+            status, mult = multiplier_status(model, self.table)
+            self.assertEqual((status, mult), ("free", 0.0), model)
+
+    def test_baseline_is_one_and_cheaper_paid_is_below_one(self):
+        self.assertEqual(
+            multiplier_status("deepseek/deepseek-v4.1-flash", self.table),
+            ("priced", 1.0))
+        status, mult = multiplier_status(
+            "inclusionai/ling-3.0-flash", self.table)
+        self.assertEqual(status, "priced")
+        self.assertLess(mult, 1.0)
+
+    def test_unknown_governed_model_is_unpriced(self):
+        status, mult = multiplier_status("acme/not-in-the-record",
+                                         self.table)
+        self.assertEqual((status, mult), ("unpriced", None))
+
+    def test_routes_with_their_own_records_are_not_governed(self):
+        for model in ("muse-spark-1.3", "accounts/fireworks/models/x",
+                      "groq/openai/gpt-oss-120b"):
+            status, mult = multiplier_status(model, self.table)
+            self.assertEqual((status, mult), ("not_governed", None), model)
+
+
+class _PanelFake(FakeTransport):
+    """Answers one panel model's vote and the judge synthesis; the rest
+    of the FakeTransport catalog machinery prices the preflight."""
+
+    def __init__(self, models, answer_model):
+        super().__init__(models=models)
+        self.answer_model = answer_model
+        self.posts = []
+
+    def post(self, url, api_key, payload, timeout=45):
+        model = payload.get("model")
+        self.posts.append(model)
+        content = ""
+        try:
+            content = payload["messages"][-1]["content"]
+        except Exception:
+            pass
+        if "independent models were asked the same question" in content:
+            return 200, comp(json.dumps(
+                {"verdict": "agree", "agreement": "high",
+                 "confidence": 0.9, "disagreements": [], "defer": False}),
+                cost=0.0)
+        base = str(model or "").split(":floor")[0]
+        if base == self.answer_model:
+            return 200, comp("a usable vote", cost=0.001)
+        return 500, {"error": {"message": "simulated provider failure"}}
+
+
+class PanelReceiptTests(unittest.TestCase):
+    """(b) a panel dispatch's row carries multiplier + receipt + approver."""
+
+    def test_panel_row_is_stamped(self):
+        from harness.panel import panel_judge
+        judge = "google/gemma-4-31b-it:free"
+        fake = _PanelFake(
+            models=[m(GEMINI, prompt="0.000000825",
+                      completion="0.000004125"),
+                    m(judge, prompt="0", completion="0")],
+            answer_model=GEMINI)
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
+                            price_record=fresh_price_record(),
+                            owner_tier=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            ledger.ensure_offered_task_id("t-1108", source="test")
+            result = panel_judge(
+                transport=fake, api_key="sk-test", governor=gov,
+                prompt="Should this ship?", panel=[GEMINI], judge=judge,
+                max_panelists=1, ledger=ledger, task_id="t-1108")
+            self.assertEqual([r["model"] for r in result["panel_results"]],
+                             [GEMINI])
+            rows = [e for e in ledger.entries()
+                    if e.get("event") == "model_result"
+                    and e.get("model") == GEMINI]
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertAlmostEqual(row["multiplier"], 16.67, places=2)
+            self.assertEqual(row["receipt_id"], row["hash"])
+            self.assertEqual(row["approver"], "owner_tier")
+
+
+class HourglassReceiptTests(unittest.TestCase):
+    """(b) the hourglass answer ladder writes model_result rows."""
+
+    def test_answer_attempt_writes_a_stamped_row(self):
+        from unittest.mock import patch
+        from harness.agent import AutonomousAgent
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            settings = config.load_settings(overrides={
+                **KEY, "panel_pool": GPT4O_MINI, "judge": "j1",
+                "convergence_model": "c1", "escalation_pool": "e1",
+                "ledger_path": ledger_path})
+            agent = AutonomousAgent(settings=settings, root_dir=tmp,
+                                    history_dir=tmp)
+            fake = FakeTransport(models=[
+                m(GPT4O_MINI, prompt="0.00000015",
+                  completion="0.0000006")])
+            gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
+                                price_record=fresh_price_record())
+            answer = (200, {"choices": [{"message": {
+                "content": "the answer"}, "finish_reason": "stop"}],
+                "usage": {"cost": 0.001}})
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       return_value=answer):
+                result = agent._hourglass_answer_once(
+                    "q", "context", governor=gov, api_key="sk-test")
+            self.assertEqual(result["model"], GPT4O_MINI)
+            rows = [e for e in AutonomyLedger(ledger_path).entries()
+                    if e.get("event") == "model_result"]
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row["event_note"], "hourglass")
+            self.assertEqual(row["status"], "ok")
+            self.assertAlmostEqual(row["multiplier"], 3.33, places=2)
+            self.assertEqual(row["receipt_id"], row["hash"])
+            self.assertEqual(row["approver"], "automatic:hourglass")
 
 
 if __name__ == "__main__":

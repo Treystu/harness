@@ -283,6 +283,29 @@ class ConversationLifecycleMixin:
         )
 
         _ledger = _availability()
+        # #1108: the chat ladder writes a model_result row per attempt,
+        # like the panel and hourglass lanes -- its dispatches previously
+        # left only the terminal deferred row. Rows carry the governor's
+        # receipt fields; the ledger stamps the receipt id.
+        _result_ledger = (ledger_for(self.settings, caller="agent")
+                          if getattr(self.settings, "ledger_path", None)
+                          else None)
+
+        def _record_attempt(model, status, cost, error=None,
+                            reported_cost=None):
+            if _result_ledger is None:
+                return
+            fields = dict(event_note="chat", model=model,
+                          task_type="chat", json_expected=False,
+                          json_ok=None, status=status, cost=cost)
+            fields.update(gov.receipt_fields(model, "chat"))
+            if error:
+                fields["error"] = error
+            if reported_cost is not None:
+                fields["reported_cost"] = reported_cost
+            _result_ledger.append("model_result", stamp_receipt=True,
+                                  **fields)
+
         _prefer_free = bool(getattr(self.settings, "use_free", False))
         _local_pool = getattr(self.settings, "local_pool", None)
         configured_ladder = self._chat_ladder(self.settings)
@@ -303,6 +326,7 @@ class ConversationLifecycleMixin:
                 raise ToolCancelled("Prompt execution was cancelled by user")
             note = None
             content, cost = None, 0.0
+            row_cost, row_reported = None, None
             allocated_tokens = _resolve_lane_max_tokens(
                 gov, model, prompt, target_tokens, token_budget=token_budget
             )
@@ -348,6 +372,7 @@ class ConversationLifecycleMixin:
                     content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
                     if is_byok:
                         gov.record_byok(model)
+                        row_cost, row_reported = 0.0, cost
                         note = (
                             f"response for {model} was BYOK-routed; "
                             "spend is not tracked on this key"
@@ -376,7 +401,11 @@ class ConversationLifecycleMixin:
             if note is None:
                 answered = (model, content or "", cost)
                 _ledger.record_success(model)
+                _record_attempt(model, "ok", cost)
                 break
+            _record_attempt(model, "error",
+                            cost if row_cost is None else row_cost,
+                            error=note, reported_cost=row_reported)
             attempts.append(f"{model}: {note}")
             emit("rotation", model=model, reason="chat_ladder_advance", note=note)
         if answered is None and best_truncated is not None:
@@ -457,12 +486,14 @@ class ConversationLifecycleMixin:
             ledger_for(self.settings).append(
                 "model_result",
                 task_id=session_id or "(chat)",
+                stamp_receipt=True,
                 event_note="chat",
                 status="deferred",
                 category="capability",
                 model=model,
                 reason=defer_reason,
                 cost=round(cost, 6),
+                **gov.receipt_fields(model, "chat"),
             )
             # AUTO-ESCALATION: a capability defer with the paid key armed does
             # not stop at a handoff note -- the request routes itself into the
