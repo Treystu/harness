@@ -52,7 +52,8 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
         desktop = next(r for r in rows if "`harness desktop`" in r)
         self.assertIn("127.0.0.1:8765", serve)
         self.assertNotIn("127.0.0.1:8767", serve)
-        self.assertIn("127.0.0.1:8765", media)
+        self.assertIn("127.0.0.1:8769", media)
+        self.assertNotIn("127.0.0.1:8765", media)
         self.assertNotIn("127.0.0.1:8767", media)
         # #655: desktop runs the same server, so it takes the same port.
         self.assertIn("127.0.0.1:8765", desktop)
@@ -60,7 +61,7 @@ class GuiAcceptanceDocsTests(unittest.TestCase):
 
     def test_media_doc_states_the_port_map_and_the_ui_mismatch(self):
         doc = _read("docs/media.md")
-        self.assertIn("127.0.0.1:8765", doc)
+        self.assertIn("127.0.0.1:8769", doc)
         self.assertNotIn("127.0.0.1:8767", doc)
         self.assertIn("MediaEndpointMismatch", doc)
 

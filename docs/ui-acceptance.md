@@ -11,7 +11,7 @@ recovery, and loopback serving across `harness serve` and `harness desktop`
 |---|---|---|---|
 | `harness serve` (`harness/server.py`, `make_server`) | `127.0.0.1:8765` | Required for all `/api/*` routes (`401` unauthenticated, `200` authenticated) | `--port <port>` (e.g. `--port 8800`) or `HARNESS_UI_PORT` |
 | `harness desktop` / `harness-desktop` (`harness/ui.py`) | `127.0.0.1:8765` | Required for all `/api/*` routes (reuses owner token via URL fragment) | `--port <port>` or `HARNESS_UI_PORT` |
-| External `media serve` (when run separately) | `127.0.0.1:8765` | Optional bearer token (`MEDIA_TOKEN`) | `MEDIA_BASE_URL` or server `--port` |
+| External `media serve` (when run separately) | `127.0.0.1:8769` | Optional bearer token (`MEDIA_TOKEN`) | `MEDIA_BASE_URL` or server `--port` |
 
 Key endpoint and default-port facts:
 
@@ -23,8 +23,9 @@ Key endpoint and default-port facts:
 - **`harness desktop` takes the same port as `harness serve`:** the desktop
   shell runs the same server, so the two agree. Run one at a time, or give the
   second instance its own `--port` (for example `--port 8768`).
-- **Media keeps its own number (`#566`):** external `media serve` owns a
-  different port, set by `MEDIA_BASE_URL`, so the UI and the media service can
+- **Media keeps its own number (`#566`):** external `media serve` owns
+  `127.0.0.1:8769` by default (override with `MEDIA_BASE_URL`), so the UI and
+  the media service can
   run together. An older or explicitly configured Harness UI that answers at
   the media address is caught by `harness/media_client.py` before a media
   operation or token is sent (`MediaEndpointMismatch`); point `MEDIA_BASE_URL`

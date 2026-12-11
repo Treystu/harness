@@ -42,10 +42,11 @@ from .paths import get_config_dir
 # order: explicit constructor args > config file > env vars > loopback
 # default. The default is a *local* fallback (not a brand), matching the
 # `media serve` quickstart in docs/media.md.
-#: The media service's own loopback default. It stays on 8765 while the
-#: harness UI owns 8765 too in this commit; the next commit in this series
-#: moves media off it so the two can run together.
-DEFAULT_BASE = os.environ.get("MEDIA_BASE_URL", "http://127.0.0.1:8765")
+#: The media service's own loopback default, 8769 (#566 separation, kept when
+#: the harness UI took 8765): no other listener on Adam uses 8769, so the media
+#: service and the UI can run together and neither can be mistaken for the
+#: other. Overridable by MEDIA_BASE_URL, the config file, or constructor args.
+DEFAULT_BASE = os.environ.get("MEDIA_BASE_URL", "http://127.0.0.1:8769")
 CONFIG_PATH = os.environ.get(
     "MEDIA_CONFIG_PATH",
     os.path.join(get_config_dir(), "media.json"),
@@ -193,9 +194,9 @@ class MediaAdapter:
             raise MediaEndpointMismatch(
                 "the endpoint at {} answered as the Harness web UI, not the "
                 "media service; no media operation or token was sent. "
-                "`harness serve` defaults to 127.0.0.1:8765, "
-                "so an older or explicitly configured Harness UI is on this "
-                "port. Remedy: point MEDIA_BASE_URL (or "
+                "`harness serve` defaults to 127.0.0.1:8765 and media serve "
+                "to 127.0.0.1:8769, so a Harness UI is answering at the media "
+                "address. Remedy: point MEDIA_BASE_URL (or "
                 "~/.config/harness/media.json) at the media service, or stop "
                 "the Harness UI on this port.".format(self.base))
         if kind != "media":
