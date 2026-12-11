@@ -571,6 +571,21 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
     """
     from .chat import (chat_routed, extract_content_and_cost, _extract_json,
                        _reported_cost, _chat_reservation_slots)
+
+    def _receipt_fields(model):
+        # #1108: a probe call is an automatic dispatch; its row carries
+        # the receipt fields like every other lane's. This lane tolerates
+        # partial governor doubles (check_byok-only), so the lookup is
+        # guarded exactly like record_byok/record_actual below.
+        receipt_fields = getattr(governor, "receipt_fields", None)
+        if receipt_fields is None:
+            return {}
+        try:
+            fields = receipt_fields(model, "capability")
+        except Exception:
+            return {}
+        return fields if isinstance(fields, dict) else {}
+
     results = {}
     generated_task_id = task_id is None
     tid = "bench/probe" if generated_task_id else task_id
@@ -674,11 +689,11 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                 calls += skipped
                 if ledger is not None:
                     ledger.append(
-                        "model_result", task_id=tid,
+                        "model_result", task_id=tid, stamp_receipt=True,
                         event_note="probe", model=m,
                         task_type="structured", json_expected=True,
                         json_ok=False, correct=False, status="error",
-                        error=error_message)
+                        error=error_message, **_receipt_fields(m))
                 break
             if status == 200:
                 try:
@@ -700,10 +715,11 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                 correct += 1
             if ledger is not None:
                 ledger.append("model_result", task_id=tid, event_note="probe",
+                              stamp_receipt=True,
                               model=m, task_type="structured", json_expected=True,
                               json_ok=ok, correct=corr,
                               status="ok" if status == 200 and ok else "error",
-                              error=error_message)
+                              error=error_message, **_receipt_fields(m))
         results[m] = {
             "calls": calls, "errors": errors,
             "json_ok_rate": round(json_ok / calls, 3) if calls else None,

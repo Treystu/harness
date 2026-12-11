@@ -120,6 +120,17 @@ class ApplyEngineMixin:
                      call_id="apply.rotation",
                      spec_ref="apply_policy._record_billable")
 
+    def _receipt_fields(self, model_id, lane):
+        """#1108 receipt fields for one automatic dispatch on this lane
+        (the governor's multiplier + approver for the model). Best-effort
+        like the lane's other evidence: a governor that cannot answer
+        never fails the attempt the row records."""
+        try:
+            fields = self.governor.receipt_fields(model_id, lane)
+        except Exception:
+            return {}
+        return fields if isinstance(fields, dict) else {}
+
     def _record_billable(self, req, model_id, amount, status, **fields):
         """Record every billable apply attempt, including rotated failures."""
         try:
@@ -132,6 +143,12 @@ class ApplyEngineMixin:
             "tracked_cost": amount, "backend": req.backend,
         }
         event_fields.update(fields)
+        # #1108: every automatic dispatch's row carries its receipt
+        # fields; the ledger stamps the receipt id (its own chain hash).
+        # Escalation attempts billed through this funnel are the
+        # escalation lane's dispatches and stamp under that name.
+        event_fields.update(self._receipt_fields(
+            model_id, "escalation" if fields.get("escalation") else "apply"))
         try:
             self.governor.record_actual(amount, model_id)
         except HarnessError:
@@ -144,9 +161,11 @@ class ApplyEngineMixin:
             rejected["tracked_cost"] = 0.0
             rejected["reported_cost"] = amount
             self.ledger.append("model_result", task_id=req.task_id,
+                               stamp_receipt=True,
                                event_note="apply", **rejected)
             raise
         self.ledger.append("model_result", task_id=req.task_id,
+                           stamp_receipt=True,
                            event_note="apply", **event_fields)
         self._record_attempt(req, model_id, status, fields)
         if self.governor.spent - req.task_start_spent > req.task_max_cost:
@@ -563,9 +582,12 @@ class ApplyEngineMixin:
                     self.governor.record_byok(attempt_model)
                     self.ledger.append(
                         "model_result", task_id=req.task_id, event_note="apply",
+                        stamp_receipt=True,
                         model=attempt_model, task_type="code", json_expected=False,
                         json_ok=None, status="error", cost=0.0, tracked_cost=0.0,
-                        reported_cost=cost, backend=req.backend,                        reason="paid BYOK route")
+                        reported_cost=cost, backend=req.backend,
+                        reason="paid BYOK route",
+                        **self._receipt_fields(attempt_model, "apply"))
                     # Billing stays exactly as it was (no tracked charge); the
                     # routing trace still records that this candidate WAS
                     # tried, so per-candidate histories are complete (row 60).
@@ -916,9 +938,12 @@ class ApplyEngineMixin:
             self.governor.record_byok(esc["model"])
             self.ledger.append(
                 "model_result", task_id=req.task_id, event_note="escalation",
+                stamp_receipt=True,
                 model=esc["model"], task_type="code", json_expected=False,
                 json_ok=None, status="error", cost=0.0, tracked_cost=0.0,
-                reported_cost=cost, backend=req.backend, reason="paid BYOK route")
+                reported_cost=cost, backend=req.backend,
+                reason="paid BYOK route",
+                **self._receipt_fields(esc["model"], "escalation"))
             content = None
             cost = 0.0
         else:
