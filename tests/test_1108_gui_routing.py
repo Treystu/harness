@@ -526,6 +526,20 @@ class InvertedReplicationTests(unittest.TestCase):
 class SessionWiringTests(unittest.TestCase):
     """(c) session construction always wires the fence."""
 
+    def test_fence_kwargs_tolerates_a_stub_settings_object(self):
+        # The economics branch-coverage suite drives governor_for with a
+        # bare Mock settings object whose ledger_path auto-vivifies to a
+        # non-path value. The fence wiring must read that as "no verified
+        # approvals" (fail-closed for above-1x), never as a construction
+        # crash -- session construction behaves as it did pre-cure.
+        from unittest.mock import Mock
+
+        from harness.session import _fence_kwargs
+        kwargs = _fence_kwargs(Mock())
+        self.assertEqual(kwargs["spend_approvals"], ())
+        self.assertIs(kwargs["owner_tier"], False)
+        self.assertIsNotNone(kwargs["price_record"])
+
     def test_governor_for_carries_the_record_and_ledger_approvals(self):
         from harness.session import governor_for
         with tempfile.TemporaryDirectory() as tmp:

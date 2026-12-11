@@ -59,10 +59,21 @@ def _fence_kwargs(settings):
     here does."""
     from .routing_table import load_tier_snapshot
     from .spend_approval import load_spend_approvals
-    ledger = maybe_ledger_for(settings, caller="session")
+    try:
+        ledger = maybe_ledger_for(settings, caller="session")
+        approvals = load_spend_approvals(ledger)
+    except Exception:
+        # Approvals are an admission input: an unreadable ledger (a stub
+        # settings object, a ledger-free facade) means NO verified
+        # approvals -- the fence then refuses above-1x, which is the
+        # fail-closed direction. Session construction itself must behave
+        # exactly as it did before the fence existed; a broken real
+        # ledger still surfaces at the session's first ledger write,
+        # which goes through ledger_for as before.
+        approvals = ()
     return {
         "price_record": load_tier_snapshot(),
-        "spend_approvals": load_spend_approvals(ledger),
+        "spend_approvals": approvals,
         "owner_tier": _flag(settings, "owner_tier"),
     }
 
