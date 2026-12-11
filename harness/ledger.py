@@ -10,6 +10,7 @@ acceptance is a warning, not a success).
 import hashlib
 import json
 import os
+from pathlib import PurePath
 import re
 import threading
 import time
@@ -81,7 +82,24 @@ class AutonomyLedger(LedgerAnalytics):
     record; ledger_analytics reads it.
     """
     def __init__(self, path, caller=None):
-        self.path = path
+        # A ledger path is a filesystem path, never a file descriptor or a
+        # stand-in object. Measured 2026-12-11 (PR #1113's EBADF bisect):
+        # a stub settings object whose ledger_path was a MagicMock reached
+        # _load, whose open() interpreted the stand-in as fd 1
+        # (int(MagicMock) == 1) and whose with-block then CLOSED the
+        # process's stdout -- every later test in a single-process suite
+        # run died with OSError [Errno 9] on print. Refuse non-path objects
+        # at the boundary so a caller's stub fails here, by name, instead
+        # of corrupting the process's standard streams.
+        # isinstance against os.PathLike is NOT a sufficient check here:
+        # a MagicMock's dynamic subclass grows a __fspath__ and passes it,
+        # which is exactly the stand-in this guard exists to refuse. The
+        # stdlib path types are str, bytes and pathlib.PurePath.
+        if not isinstance(path, (str, bytes, PurePath)):
+            raise TypeError(
+                "ledger path must be a filesystem path (str, bytes or "
+                f"pathlib path), got {type(path).__name__}")
+        self.path = os.fspath(path)
         # Session authorship for the evidence loop (e.g. "cli",
         # "mcp:peer/1.0"): stamped onto every appended event unless the
         # call site names one explicitly. Unset (None) leaves history
