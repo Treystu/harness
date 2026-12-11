@@ -190,6 +190,11 @@ class SpendGovernor:
         self._price_record = price_record
         self._spend_approvals = list(spend_approvals or ())
         self._owner_tier = bool(owner_tier)
+        # #1108 receipt integrity (patrol P2, PR #1113): the fence
+        # decision captured at admission (preflight), per model. Receipt
+        # fields read this first -- an approval expiring mid-request
+        # must not rewrite who admitted the dispatch.
+        self._fence_admissions = {}
         self._phase = PHASE_ATTEMPT
         # Nested per-task scopes; each carries its own spent/outstanding/
         # unknown ledger, and the stack narrows enforcement min-over-stack.
@@ -835,8 +840,21 @@ class SpendGovernor:
         when the owner's session flag admitted it, or the honest
         ``automatic:<lane>`` when no human approved anything. The row's
         receipt id is stamped by the ledger itself (its own chain hash).
+
+        The decision is the one captured at admission (preflight) when
+        this governor admitted the model: the fence's inputs are
+        time-sensitive (an approval can expire while the provider
+        request runs), and re-deciding at receipt time would record the
+        re-decision's outcome -- a refusal, discarded here -- instead of
+        the admission that actually let the call through (patrol P2,
+        PR #1113). A governor that never preflighted the model computes
+        the decision on the spot, as before.
         """
-        mult, approver, _refusal = self._fence_decision(model_id)
+        admitted = self._fence_admissions.get(model_id)
+        if admitted is not None:
+            mult, approver = admitted
+        else:
+            mult, approver, _refusal = self._fence_decision(model_id)
         return {"multiplier": mult,
                 "approver": approver or f"automatic:{lane}"}
 
@@ -870,6 +888,7 @@ class SpendGovernor:
                     self._record_refusal(site="tier_fence", reason=refusal,
                                          label=_label)
                     raise HarnessError(refusal)
+                self._fence_admissions[_model] = (_mult, _approver)
         models = [m_ for _, m_, _, _ in calls]
         pricing = self.fetch_pricing(models)
         prompt_tokens = estimate_prompt_tokens(prompt_text)

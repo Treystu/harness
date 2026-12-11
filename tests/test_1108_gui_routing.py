@@ -443,6 +443,42 @@ class TierFenceTests(unittest.TestCase):
             self.assertEqual(fields["approver"], "oversight")
             self.assertAlmostEqual(fields["multiplier"], 3.33, places=2)
 
+    def test_receipt_keeps_the_admission_approver_after_cover_lapses(self):
+        # Patrol P2 (PR #1113, r4882244485): the receipt must state who
+        # admitted the dispatch. A cover that no longer validates at
+        # receipt time -- an approval expiring mid-request is the named
+        # case -- must not rewrite the approver to automatic:{lane}.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            fake = self._fake(m(GPT4O_MINI, prompt="0.00000015",
+                                completion="0.0000006"))
+            gov = self._gov(fake,
+                            spend_approvals=load_spend_approvals(ledger))
+            gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
+            gov._spend_approvals = []  # the cover has lapsed by now
+            fields = gov.receipt_fields(GPT4O_MINI, "panel")
+            self.assertEqual(fields["approver"], "oversight")
+            self.assertAlmostEqual(fields["multiplier"], 3.33, places=2)
+
+    def test_receipt_without_preflight_still_recomputes(self):
+        # Behavior preserved for recorders whose governor never
+        # preflighted this model: the decision is computed on the spot
+        # from the approvals the governor currently holds.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            fake = self._fake(m(GPT4O_MINI, prompt="0.00000015",
+                                completion="0.0000006"))
+            gov = self._gov(fake,
+                            spend_approvals=load_spend_approvals(ledger))
+            fields = gov.receipt_fields(GPT4O_MINI, "panel")
+            self.assertEqual(fields["approver"], "oversight")
+
     def test_expired_approval_does_not_admit(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
