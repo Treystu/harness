@@ -33,8 +33,8 @@ Open Claude Code interactively in the repo once and accept the dialog. Skill
 The operator `main` worktree can lag `origin/main`. **Always:**
 
 ```powershell
-git -C C:\Users\SCM\Documents\GitHub\Harness fetch origin
-git -C C:\Users\SCM\Documents\GitHub\Harness show origin/main:docs/jev-roadmap.md
+git -C <harness-checkout> fetch origin
+git -C <harness-checkout> show origin/main:docs/jev-roadmap.md
 ```
 
 Do not implement from a stale local STATUS.

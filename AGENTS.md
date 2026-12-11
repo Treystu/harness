@@ -62,9 +62,9 @@ a sibling repository. Every other row in those families is complete.
 ## Worktrees
 
 `git worktree list` is authoritative. Convention: one worktree per phase PR at
-`C:\Users\SCM\Documents\GitHub\Harness-<slug>` on its feature branch, created
+`<harness-checkout>-<slug>` on its feature branch, created
 off `origin/main`; remove it after the PR merges. The operator tree
-`C:\Users\SCM\Documents\GitHub\Harness` stays on `main`. Worktrees whose tip is
+`<harness-checkout>` stays on `main`. Worktrees whose tip is
 already an ancestor of `origin/main` are historical — leave them alone or prune.
 `.freebuff/worktrees/*` are legacy Freebuff session trees (gitignored).
 

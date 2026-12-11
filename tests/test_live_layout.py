@@ -26,11 +26,11 @@ from scripts import windows_freebuff_dispatch as dispatch
 from scripts import windows_freebuff_watch as watch
 
 LIVE_FRAME = Path(os.environ.get("HARNESS_LIVE_FRAME") or (
-    "C:/Users/SCM/AppData/Local/harness-freebuff-runner/"
-    "dyn-7304663989-918dad1a/after-freebuff.png"))
+    Path.home() / "AppData/Local/harness-freebuff-runner"
+    / "dyn-7304663989-918dad1a/after-freebuff.png"))
 LEGACY_FRAME = Path(os.environ.get("HARNESS_LEGACY_FRAME") or (
-    "C:/Users/SCM/AppData/Local/harness-freebuff-runner/attempts/"
-    "dyn-7251861405-315608d2-2026-11-29T110800Z/after-freebuff.png"))
+    Path.home() / "AppData/Local/harness-freebuff-runner" / "attempts"
+    / "dyn-7251861405-315608d2-2026-11-29T110800Z/after-freebuff.png"))
 
 PAGE = (246, 232, 228)     # the page behind the card: not "card light"
 CARD = (252, 250, 248)     # the composer card

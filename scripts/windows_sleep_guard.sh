@@ -3,7 +3,7 @@
 #
 # Installed as ~/bin/sleep, which precedes /usr/bin on this host's PATH
 # (measured 2026-11-29: a shim at the head of PATH intercepted both `sleep 1`
-# and `sleep 45` from a fresh shell, and capped the 45; /c/Users/SCM/bin is the
+# and `sleep 45` from a fresh shell, and capped the 45; ~/bin is the
 # third PATH entry and is writable). The shim is a pass-through unless
 # HARNESS_LANE_SLEEP_GUARD is set, so the owner's own shells keep stock
 # behaviour and nothing outside a lane can be surprised by it.

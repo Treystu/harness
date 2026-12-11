@@ -55,8 +55,8 @@ FRESHNESS_SECONDS = 30 * 60  # 30 minutes
 SAMPLER_INTERVAL_SECONDS = 6.0  # must exceed sampler's own interval
 SAMPLER_IDENTITY_TOKEN = "sampler"
 SAMPLER_OUTPUT_DIR = Path(
-    os.environ.get("BATTERY_SAMPLER_OUTPUT_DIR",
-                   "C:/Users/SCM/Documents/GitHub/process-watch-work"))
+    os.environ.get("BATTERY_SAMPLER_OUTPUT_DIR")
+    or (Path.home() / "Documents" / "GitHub" / "process-watch-work"))
 CREATION_CONSISTENCY_SECONDS = 24 * 3600  # process must predate arming within this
 
 
@@ -124,7 +124,7 @@ def _read_host_pin() -> dict:
     out = {"control_head_sha": None, "runtime_home_sha": None,
            "control_path": None, "runtime_home_path": None,
            "discrepancy": None, "canonical_pin": None}
-    control_path = Path("C:/Users/SCM/.harness/driver-watch/control.json")
+    control_path = Path.home() / ".harness" / "driver-watch" / "control.json"
     if control_path.is_file():
         try:
             data = json.loads(control_path.read_text(encoding="utf-8"))
@@ -135,7 +135,7 @@ def _read_host_pin() -> dict:
 
     if out["control_head_sha"]:
         home_name = str(out["control_head_sha"])[:12]
-        pin_path = (Path("C:/Users/SCM/.harness/driver-watch/runtime")
+        pin_path = (Path.home() / ".harness" / "driver-watch" / "runtime"
                     / home_name / ".runtime-pin.json")
         if pin_path.is_file():
             try:
@@ -545,8 +545,8 @@ def probe_readiness() -> tuple[bool, dict]:
         detail["invoked_at"] = _utc_now_iso()
         return False, detail
 
-    control_file = "C:/Users/SCM/.harness/driver-watch/control.json"
-    launcher = "C:/Users/SCM/.harness/driver-watch/watch-hidden.vbs"
+    control_file = str(Path.home() / ".harness" / "driver-watch" / "control.json")
+    launcher = str(Path.home() / ".harness" / "driver-watch" / "watch-hidden.vbs")
     detail["arguments"] = {"control_file": control_file, "launcher": launcher}
     detail["invoked_at"] = _utc_now_iso()
     try:

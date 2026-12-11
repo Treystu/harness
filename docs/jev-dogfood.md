@@ -26,15 +26,15 @@ operator config).
 
 ```powershell
 # A — with Jev (key resolved; structural gate + ledger jev_eval)
-$env:PYTHONPATH = "C:\Users\SCM\Documents\GitHub\Harness-p4"
+$env:PYTHONPATH = "<harness-checkout>-p4"
 # ensure HARNESS_JEV_DISABLE is NOT set
-C:\Users\SCM\Documents\GitHub\Harness\.venv\Scripts\python.exe -m harness.cli `
+<harness-checkout>\.venv\Scripts\python.exe -m harness.cli `
   apply --file <target> --instruction "<instruction>" `
   --verify "<gate>" --max-cost 0.05 --out p4_dogfood_with_jev.json
 
 # B — without Jev (explicit fallback path)
 $env:HARNESS_JEV_DISABLE = "1"
-C:\Users\SCM\Documents\GitHub\Harness\.venv\Scripts\python.exe -m harness.cli `
+<harness-checkout>\.venv\Scripts\python.exe -m harness.cli `
   apply --file <target> --instruction "<instruction>" `
   --verify "<gate>" --max-cost 0.05 --out p4_dogfood_without_jev.json
 Remove-Item Env:HARNESS_JEV_DISABLE
@@ -134,8 +134,8 @@ print(freeze_jev_settings(s, jev_model="jev-1.13.0", min_confidence=0.70))
 
 ```powershell
 $env:HARNESS_JEV_LIVE_SMOKE = "1"
-$env:PYTHONPATH = "C:\Users\SCM\Documents\GitHub\Harness-p4"
-C:\Users\SCM\Documents\GitHub\Harness\.venv\Scripts\python.exe -m unittest `
+$env:PYTHONPATH = "<harness-checkout>-p4"
+<harness-checkout>\.venv\Scripts\python.exe -m unittest `
   tests.test_jev_smoke.LiveJevSmokeTests -v
 ```
 
