@@ -1009,5 +1009,62 @@ class SharedLaneBehaviorTests(unittest.TestCase):
             self.assertEqual(state["execution"]["effects"], {})
 
 
+class EffectReconciliationTests(unittest.TestCase):
+    """#1129: an unknown-completion effect is settled from observed
+    truth by reconcile_effect -- it leaves requires_reconciliation and
+    takes a terminal status -- instead of blocking every later attempt
+    for the life of the request. What cannot be proven is never
+    reconciled: only an unknown effect can settle this way."""
+
+    def _unknown_effect(self, tmp):
+        coordinator = LifecycleCoordinator(history_dir=Path(tmp))
+        state = coordinator.begin("auto_edit", "recon-1", "edit files")
+        action, _ = coordinator.begin_effect(
+            state, "edit:recon-1:task_1:1", "auto_edit.apply",
+            approval_state={"required": True})
+        self.assertEqual(action, "run")
+        coordinator.unknown_effect(state, "edit:recon-1:task_1:1")
+        return coordinator, state
+
+    def test_an_unknown_effect_settles_failed_and_unblocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            coordinator, state = self._unknown_effect(tmp)
+            self.assertIn("edit:recon-1:task_1:1",
+                          state["execution"]["requires_reconciliation"])
+            coordinator.reconcile_effect(
+                state, "edit:recon-1:task_1:1", applied=False,
+                result={"status": "failed", "reconciled": "target unchanged"})
+            saved = coordinator.load("recon-1")
+            effect = saved["execution"]["effects"]["edit:recon-1:task_1:1"]
+            self.assertEqual(effect["status"], "failed")
+            self.assertTrue(effect["reconciled"])
+            self.assertNotIn("edit:recon-1:task_1:1",
+                             saved["execution"]["requires_reconciliation"])
+            # And the request can finish on its own terms again.
+            finished = coordinator.finish(saved, "complete")
+            self.assertEqual(finished["status"], "complete")
+
+    def test_an_unknown_effect_settles_completed_with_its_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            coordinator, state = self._unknown_effect(tmp)
+            coordinator.reconcile_effect(
+                state, "edit:recon-1:task_1:1", applied=True,
+                result={"status": "ok", "reconciled": "write observed"})
+            action, saved = coordinator.begin_effect(
+                state, "edit:recon-1:task_1:1", "auto_edit.apply")
+            self.assertEqual(action, "completed")
+            self.assertEqual(saved["status"], "ok")
+
+    def test_a_started_effect_cannot_be_reconciled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            coordinator = LifecycleCoordinator(history_dir=Path(tmp))
+            state = coordinator.begin("auto_edit", "recon-2", "edit files")
+            coordinator.begin_effect(state, "edit:recon-2:task_1:1",
+                                     "auto_edit.apply")
+            with self.assertRaises(HarnessError):
+                coordinator.reconcile_effect(
+                    state, "edit:recon-2:task_1:1", applied=False)
+
+
 if __name__ == "__main__":
     unittest.main()

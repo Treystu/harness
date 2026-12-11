@@ -693,27 +693,76 @@ class AutoEditLifecycleMixin:
 
             attempt = {"number": 0}
 
+            def _target_fingerprint():
+                # The target's state BEFORE an attempt begins: the base a
+                # later reconciliation compares the disk against.
+                if not engine_target:
+                    return {"path": "", "exists": False, "sha256": ""}
+                p = Path(engine_target)
+                if not p.is_file():
+                    return {"path": str(engine_target), "exists": False,
+                            "sha256": ""}
+                try:
+                    digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    return {"path": str(engine_target), "exists": True,
+                            "sha256": "unreadable"}
+                return {"path": str(engine_target), "exists": True,
+                        "sha256": digest}
+
+            def _reconcile_blocked(effect_id):
+                """Settle a blocked (unknown-completion) prior attempt from
+                disk truth. Returns "retry" when the target provably still
+                holds its pre-attempt state -- the attempt did not land
+                (the measured #1129 case: the diff verifier refused BEFORE
+                the write) -- and the effect settles failed so a fresh
+                attempt may run. Any other observed state (the file
+                changed, appeared, or vanished against its base) cannot
+                prove what landed, so the block stands: fail-closed."""
+                prior = state["execution"]["effects"].get(effect_id) or {}
+                if prior.get("status") != "unknown":
+                    return "blocked"
+                base = (prior.get("approval_state") or {}).get("target") or {}
+                if not base or base.get("path") != str(engine_target or ""):
+                    return "blocked"
+                now = _target_fingerprint()
+                if (now["exists"], now["sha256"]) != \
+                        (bool(base.get("exists")), str(base.get("sha256") or "")):
+                    return "blocked"
+                self.lifecycle.reconcile_effect(
+                    state, effect_id, applied=False,
+                    result={"status": "failed",
+                            "reconciled": "target unchanged from its "
+                                          "pre-attempt state; the attempt "
+                                          "provably did not land"})
+                return "retry"
+
             def run_apply(instruction):
-                attempt["number"] += 1
-                effect_id = (f"edit:{state['request_id']}:{node.node_id}:"
-                             f"{attempt['number']}")
-                approval = {
-                    "required": True,
-                    "assignment_id": assignment["assignment_id"],
-                    "require_diff_authorization": bool(
-                        hourglass["require_diff_authorization"]),
-                }
-                action, saved = self.lifecycle.begin_effect(
-                    state, effect_id, "auto_edit.apply",
-                    approval_state=approval)
-                if action == "completed":
-                    return saved
-                if action == "blocked":
-                    return {
-                        "status": "deferred",
-                        "error": "a previous edit attempt has unknown completion; not replayed",
-                        "node_id": node.node_id,
+                while True:
+                    attempt["number"] += 1
+                    effect_id = (f"edit:{state['request_id']}:{node.node_id}:"
+                                 f"{attempt['number']}")
+                    approval = {
+                        "required": True,
+                        "assignment_id": assignment["assignment_id"],
+                        "require_diff_authorization": bool(
+                            hourglass["require_diff_authorization"]),
+                        "target": _target_fingerprint(),
                     }
+                    action, saved = self.lifecycle.begin_effect(
+                        state, effect_id, "auto_edit.apply",
+                        approval_state=approval)
+                    if action == "completed":
+                        return saved
+                    if action == "blocked":
+                        if _reconcile_blocked(effect_id) == "retry":
+                            continue
+                        return {
+                            "status": "deferred",
+                            "error": "a previous edit attempt has unknown completion; not replayed",
+                            "node_id": node.node_id,
+                        }
+                    break
                 try:
                     value = engine.apply_edit(
                         file_path=engine_target,

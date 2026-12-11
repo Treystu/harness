@@ -527,6 +527,30 @@ class LifecycleCoordinator:
         self.save(state)
 
     @_serialized_transition
+    def reconcile_effect(self, state: LifecycleState, effect_id: str,
+                         *, applied: bool, result: Any = None):
+        """Settle an unknown-completion effect from observed truth.
+
+        The caller has re-read the effect's target and decided which of
+        the two provable outcomes holds: the effect landed (``applied``)
+        or it provably did not. An effect that cannot be proven either
+        way is never passed here -- it stays unknown and blocked. The
+        settlement is recorded on the effect so the reconciliation is
+        auditable, and the effect leaves ``requires_reconciliation``.
+        """
+        effect = state["execution"]["effects"].get(effect_id)
+        if effect is None or effect["status"] != "unknown":
+            raise HarnessError(
+                "effect reconciliation has no matching unknown effect")
+        effect["status"] = "completed" if applied else "failed"
+        effect["result"] = result
+        effect["reconciled"] = True
+        pending = state["execution"]["requires_reconciliation"]
+        if effect_id in pending:
+            pending.remove(effect_id)
+        self.save(state)
+
+    @_serialized_transition
     def finish(self, state: LifecycleState, status: Literal["complete", "deferred", "failed"],
                *, candidate=None, result=None, resumable: bool = False):
         if status not in ("complete", "deferred", "failed"):
