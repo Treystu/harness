@@ -289,6 +289,28 @@ class ContractualLiteralFidelityTests(unittest.TestCase):
             "Refactor the parser")
         self.assertEqual(len(dag.nodes), 1)
 
+    def test_a_well_formed_substituting_salvage_is_refused(self):
+        """The repair door (#541) is held to the same rule as the direct
+        path: a well-formed body the strict gate refuses for its literal
+        may not be recovered by salvage and re-admitted."""
+        from harness.plan_decompose import _salvage_decomposition
+        from harness.errors import HarnessError
+        bad = self._dag_json(
+            "Create hello.py as a minimal runnable Python script that "
+            "prints 'Hello, world!' to standard output.")
+        with self.assertRaises(HarnessError) as ctx:
+            _salvage_decomposition(bad, goal=self.GOAL)
+        self.assertIn("contractual literal", str(ctx.exception))
+        self.assertIn("hello from tinsel", str(ctx.exception))
+        self.assertIn("salvage", str(ctx.exception))
+
+    def test_a_carrying_salvage_is_still_accepted(self):
+        from harness.plan_decompose import _salvage_decomposition
+        good = self._dag_json(
+            "Create hello.py that prints exactly: hello from tinsel.")
+        dag = _salvage_decomposition(good, goal=self.GOAL)
+        self.assertEqual(len(dag.nodes), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

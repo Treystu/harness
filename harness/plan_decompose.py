@@ -278,7 +278,7 @@ def parse_decomposition_response(response_text: str) -> TaskDAG:
     data = _parse_json_object(response_text, "task decomposition")
     return TaskDAG.from_dict(data)
 
-def _salvage_decomposition(response_text: str) -> Optional[TaskDAG]:
+def _salvage_structure(response_text: str) -> Optional[TaskDAG]:
     """Deterministic salvage of a malformed decomposition body (#541).
 
     The bounded repair for a parse failure: recover the structure the model
@@ -335,6 +335,26 @@ def _salvage_decomposition(response_text: str) -> Optional[TaskDAG]:
         if dag is not None and dag.nodes:
             return dag
     return None
+
+def _salvage_decomposition(
+    response_text: str,
+    goal: Optional[str] = None,
+) -> Optional[TaskDAG]:
+    """Salvage a malformed body, under the same admission rule as the
+    direct parse path (#541, #1126 site 2).
+
+    ``goal`` is optional only for a caller that holds no goal. When it is
+    given, a salvaged DAG that drops a literal the goal marked exact raises
+    the same harness refusal the direct path raises, instead of being
+    re-admitted through the repair door: a well-formed substitution is not
+    repaired into the plan. The refusal names the literal, so the caller
+    keeps it on the run record; nothing is accepted silently.
+    """
+    dag = _salvage_structure(response_text)
+    if dag is not None and goal:
+        _refuse_missing_contractual_literal(
+            goal, dag, "LLM decomposition salvage")
+    return dag
 
 def decomposition_repair_record(exc: Exception, raw: str) -> Dict[str, Any]:
     """The run-record evidence for one decomposition repair attempt (#541).
@@ -483,6 +503,27 @@ def _decomposition_drops_contractual_literal(goal: str, dag) -> Optional[str]:
     return None
 
 
+def _refuse_missing_contractual_literal(
+    goal: str,
+    dag,
+    source: str,
+) -> None:
+    """The ONE admission check both DAG doors call (#1126 site 2).
+
+    The direct parse gate and the salvage repair gate both admit a
+    model-authored DAG, so both ask this question and both answer it with
+    the same named refusal. ``source`` names the door, never the rule.
+    """
+    dropped = _decomposition_drops_contractual_literal(goal, dag)
+    if dropped is None:
+        return
+    raise HarnessError(
+        f"{source} dropped the goal's contractual literal {dropped!r} "
+        f"(marked exact in the goal; no node instruction carries it) -- "
+        f"refusing the decomposition; the caller's heuristic fallback "
+        f"carries the goal verbatim")
+
+
 def decompose_via_llm(
     chat_fn,
     goal: str,
@@ -511,11 +552,5 @@ def decompose_via_llm(
             raise HarnessError(
                 f"LLM decomposition node {node.node_id!r} instruction exceeds "
                 f"{MAX_INSTRUCTION_CHARS} chars (would fail apply validation)")
-    dropped = _decomposition_drops_contractual_literal(goal, dag)
-    if dropped is not None:
-        raise HarnessError(
-            f"LLM decomposition dropped the goal's contractual literal "
-            f"{dropped!r} (marked exact in the goal; no node instruction "
-            f"carries it) -- refusing the decomposition; the caller's "
-            f"heuristic fallback carries the goal verbatim")
+    _refuse_missing_contractual_literal(goal, dag, "LLM decomposition")
     return dag

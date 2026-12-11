@@ -514,7 +514,17 @@ def compose_plan(*, transport, api_key, governor, ledger, opts_goal,
             # ONE bounded repair before the heuristic (#541): salvage the
             # structure already paid for, at strictly less cost than a second
             # full decomposition call.
-            salvaged = _salvage_decomposition(raw_output)
+            # #1126 site 2: the repair door admits a DAG by the SAME rule as
+            # the direct path -- the goal travels with the body, so a
+            # well-formed substitution is refused here, not re-admitted.
+            try:
+                salvaged = _salvage_decomposition(raw_output, goal=plan_goal)
+            except HarnessError as exc:
+                salvaged = None
+                prior = last_exc
+                last_exc = HarnessError(f"{exc} [salvaged from a failed "
+                                        f"attempt: {prior}]")
+                eprint(f"[plan] salvaged decomposition refused ({exc})")
             if salvaged is not None and salvaged.nodes:
                 decomposed = salvaged
                 decomposition = (f"llm-salvage:{active_model}"
