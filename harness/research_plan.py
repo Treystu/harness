@@ -417,13 +417,20 @@ def validate_plan(plan: Optional[ResearchPlan], *,
             "request_hash", "the plan was not built for this request text")
     available = _capability_set(capabilities)
     declared = _capability_set(plan.capabilities)
-    missing = sorted(
-        {q.kind for q in plan.queries} - available)
+    exercised = {q.kind for q in plan.queries}
+    if int(getattr(plan, "fetch_top", 0) or 0) > 0:
+        # D2's derived fetch is a step of the plan the approval judged:
+        # executing the plan invokes fetch, so "fetch" is a capability
+        # the plan exercises and BOTH capability checks must see it --
+        # a search-only lane must not validate a plan that then fetches
+        # (Codex patrol, PR #1122 r4884986156).
+        exercised.add("fetch")
+    missing = sorted(exercised - available)
     if missing:
         return PlanCheck.reject(
             "capability_missing",
             "the request lane cannot " + "/".join(missing))
-    undeclared = sorted({q.kind for q in plan.queries} - declared)
+    undeclared = sorted(exercised - declared)
     if undeclared:
         return PlanCheck.reject(
             "capability_undeclared",

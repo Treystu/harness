@@ -630,9 +630,16 @@ class PlanProposalTests(unittest.TestCase):
     def test_proposal_alone_authorizes_nothing(self):
         plan, _why = propose_plan("latest Python release",
                                   request_id=REQUEST_ID)
+        # The proposal is two-step (fetch_top > 0), so the validating
+        # lane must offer fetch for the capability checks to pass and
+        # the missing approval to be the failing condition (patrol fix
+        # r4884986156: the derived fetch is part of the validated
+        # capability set; against a search-only lane this same plan is
+        # capability_missing, as it should be).
         check = validate_plan(plan, request_id=REQUEST_ID,
                               prompt="latest Python release",
-                              capabilities=("search",), approval=None)
+                              capabilities=("search", "fetch"),
+                              approval=None)
         self.assertFalse(check.ok)
         self.assertEqual(check.code, "approval_missing")
 

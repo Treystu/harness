@@ -606,5 +606,63 @@ class DerivedFetchAttemptBudgetTests(unittest.TestCase):
         self.assertEqual(execution.fetch_calls, 2)
 
 
+from harness.research_plan import approval_from_judgment, validate_plan
+
+
+class DerivedFetchCapabilityTests(unittest.TestCase):
+    """Codex patrol r4884986156 (PR #1122): validate_plan accounts for
+    the derived fetch step in both capability checks."""
+
+    def _reapproved(self, plan):
+        return approval_from_judgment(plan, {
+            "decision": "accept", "native": True, "confidence": 0.9,
+            "query_verdicts": [True] * len(plan.queries)})
+
+    def _undeclared_plan(self):
+        plan, _approval = accepted_plan(_RESEARCH_PROMPT,
+                                        request_id="req-d2")
+        payload = plan.payload()
+        payload["capabilities"] = ["search"]
+        undeclared = ResearchPlan.from_payload(payload)
+        self.assertIsNotNone(undeclared)
+        return undeclared
+
+    def test_a_plan_that_fetches_must_declare_fetch(self):
+        undeclared_plan = self._undeclared_plan()
+        check = validate_plan(
+            undeclared_plan, request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search", "fetch"),
+            approval=self._reapproved(undeclared_plan))
+        self.assertFalse(check.ok)
+        self.assertEqual(check.code, "capability_undeclared")
+
+    def test_a_search_only_lane_cannot_validate_a_fetching_plan(self):
+        plan, approval = accepted_plan(_RESEARCH_PROMPT,
+                                       request_id="req-d2")
+        check = validate_plan(
+            plan, request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search",), approval=approval)
+        self.assertFalse(check.ok)
+        self.assertEqual(check.code, "capability_missing")
+
+    def test_an_undeclared_plan_never_reaches_fetch_at_execution(self):
+        undeclared_plan = self._undeclared_plan()
+        fetch_calls = []
+
+        def fetch_fn(url):
+            fetch_calls.append(url)
+            return {"url": url, "title": "page", "text": "body"}
+
+        execution = execute_plan(
+            undeclared_plan, self._reapproved(undeclared_plan),
+            request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search", "fetch"),
+            search_fn=lambda q: [{"url": "https://a.test/0", "title": "t",
+                                  "snippet": "s"}],
+            fetch_fn=fetch_fn)
+        self.assertNotEqual(execution.state, "executed")
+        self.assertEqual(fetch_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
