@@ -206,5 +206,46 @@ class CapabilityNoteTests(unittest.TestCase):
         self.assertNotIn("no web evidence is attached", system)
 
 
+import json as _json
+
+from harness.jev_policy import policy_for
+from harness.spend import SpendGovernor
+from tests._fake import FakeTransport
+
+
+class _AnswerTransport:
+    def __init__(self):
+        self.calls = []
+
+    def post(self, url, key, payload, timeout=45):
+        self.calls.append(payload)
+        return 200, {
+            "model": "jev-test",
+            "answers": {
+                "answer_sufficient": {"type": "noul", "noul": 0.9},
+                "iteration_required": {"type": "noul", "noul": 0.05},
+                "plan_required": {"type": "noul", "noul": 0.05},
+            },
+            "usage": {"input_tokens": 50, "output_tokens": 3},
+        }
+
+
+class JudgeContextTests(unittest.TestCase):
+    """D6: the sufficiency judge reads the full retained context."""
+
+    def test_retained_context_beyond_2400_chars_reaches_the_judge(self):
+        transport = _AnswerTransport()
+        settings = load_settings({"jev_api_key": "jev-key"})
+        governor = SpendGovernor(FakeTransport(), "sk-test", max_cost=0.50)
+        policy = policy_for(settings, transport=transport, governor=governor)
+        context = ("brief " + "x" * 4400 + " EVIDENCE-TAIL-MARKER "
+                   + "y" * 400)
+        self.assertGreater(len(context), 2400)
+        policy.evaluate_answer("question", "candidate answer", context,
+                               site="answer", task_id="d6")
+        payload_text = _json.dumps(transport.calls[0])
+        self.assertIn("EVIDENCE-TAIL-MARKER", payload_text)
+
+
 if __name__ == "__main__":
     unittest.main()

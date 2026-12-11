@@ -128,7 +128,12 @@ JEV_MAX_INPUT_TOKENS = 4096
 # Per-field share of that budget (chars ~ tokens * 3.5 for English and code).
 # The answer gets the largest slice because it is the thing being judged.
 JEV_REQUEST_MAX_CHARS = 1400
-JEV_CONTEXT_MAX_CHARS = 2400
+# D6 (#1118): the retained context is budgeted at 6000 chars on the answer
+# side (_MAX_HOURGLASS_CONTEXT_CHARS) with the evidence appended after the
+# brief; at 2400 the judge scored sufficiency on the brief plus a fraction
+# of the evidence the answer model actually saw. The judge now reads the
+# same retained context the answerer did.
+JEV_CONTEXT_MAX_CHARS = 6000
 JEV_ANSWER_MAX_CHARS = 7000
 
 # Safety net: a fallback row never lands without a reason. Sites name their
