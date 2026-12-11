@@ -310,6 +310,21 @@ class RetrievalDenialUnitTests(unittest.TestCase):
         empty = _policy_fns()[0]([])
         self.assertIn("no usable results", empty)
 
+    def test_statement_names_a_detour_that_never_ran(self):
+        # A detour record means retrieval was enabled but blocked before
+        # it ran: the statement must say so, with the detour's own note,
+        # and must not claim a search ran and found nothing.
+        statement = _policy_fns()[0]([{
+            "kind": "detour", "ok": False,
+            "note": "blocked: no accepted research plan "
+                    "(approval_missing)"}])
+        self.assertEqual(
+            statement,
+            "Web retrieval was enabled for this request but did not "
+            "run: blocked: no accepted research plan (approval_missing)")
+        bare = _policy_fns()[0]([{"kind": "detour", "ok": False}])
+        self.assertTrue(bare.endswith("did not run: blocked"))
+
 
 def _conversation_result(policy, results, reply_text):
     reply = {"choices": [{"message": {"content": reply_text}}],
@@ -348,6 +363,21 @@ class ConversationDenialCatchTests(unittest.TestCase):
         self.assertIn("admitted 0", result["response"])
         self.assertIn("that claim is incorrect", result["response"])
 
+    def test_a_denial_carried_by_the_defer_reason_is_caught(self):
+        # The denial rides in the HARNESS_DEFER marker's reason while the
+        # prose before the marker carries none: the catch must look in
+        # the defer reason itself, not only in the reply text.
+        reply = ("Let me think about this.\n\n"
+                 "HARNESS_DEFER: " + _OWNER_DENIAL)
+        result = _conversation_result(
+            _ExcludingPolicy(), list(self._RESULTS), reply)
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("defer_reason", result)
+        self.assertNotIn("Deferred:", result["response"])
+        self.assertNotIn("Let me think about this", result["response"])
+        self.assertIn("admitted 0", result["response"])
+        self.assertIn("that claim is incorrect", result["response"])
+
     def test_a_caveat_inside_a_delivered_answer_is_untouched(self):
         # #543's line: the denial sentence rides inside substantive content.
         answer = ("I can't look up live values, but the standard list is: "
@@ -371,26 +401,37 @@ _ALL_EXCLUDED = [{
             "admitted 0"}]
 
 
-def _hourglass_result(answer_text, web_sources, *, rounds=1):
+def _hourglass_result(answer_text, web_sources, *, rounds=1, answers=None,
+                      structural=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         settings = load_settings()
         settings.allow_escalation = False
         agent = AutonomousAgent(settings=settings, root_dir=root,
                                 history_dir=root)
-        resp = {"choices": [{"message": {"content": answer_text},
-                             "finish_reason": "stop"}],
-                "usage": {"cost": 0.0}}
+        texts = list(answers) if answers is not None else [answer_text]
+        resps = [{"choices": [{"message": {"content": text},
+                              "finish_reason": "stop"}],
+                  "usage": {"cost": 0.0}} for text in texts]
+        if answers is not None:
+            routed_patch = patch(
+                "harness.hourglass_lifecycle.chat_routed",
+                side_effect=[(200, resp) for resp in resps])
+        else:
+            routed_patch = patch(
+                "harness.hourglass_lifecycle.chat_routed",
+                return_value=(200, resps[0]))
         envelope = {"native": True, "verdict": "iteration_required",
                     "confidence": {"observed": 0.4, "supported": 0.4,
                                    "passed": False},
-                    "supported": 0.4, "is_fallback": False}
+                    "supported": 0.4, "is_fallback": False, "reasons": []}
         policy = MagicMock()
-        policy.evaluate_answer.return_value = (MagicMock(), {"cost": 0.0})
+        policy.evaluate_answer.return_value = (
+            MagicMock(),
+            dict(structural) if structural is not None else {"cost": 0.0})
         context = ("context", {}, SimpleNamespace(estimated_tokens=10),
                    list(web_sources))
-        with patch("harness.hourglass_lifecycle.chat_routed",
-                   return_value=(200, resp)) as routed, \
+        with routed_patch as routed, \
              patch("harness.hourglass_lifecycle.policy_for",
                    return_value=policy), \
              patch("harness.hourglass_lifecycle.ledger_for",
@@ -433,6 +474,31 @@ class HourglassEvidenceDeferTests(unittest.TestCase):
         self.assertNotIn("I have no way to look up", result["response"])
         self.assertIn("that claim is incorrect", result["response"])
         self.assertIn("admitted 0", result["response"])
+
+    def test_an_in_loop_denial_corrects_the_next_attempt(self):
+        # P2 in-loop: when the judge sends the run around again, a denial
+        # in the failed attempt is not absorbed as ordinary feedback --
+        # it is caught, emitted, and corrected explicitly in the brief
+        # the next attempt answers from.
+        clean = ("The newest results are the bound improvement and the "
+                 "new sieve estimate, both published this month.")
+        with patch("harness.hourglass_lifecycle.emit") as emit_mock:
+            result, routed = _hourglass_result(
+                _OWNER_DENIAL, _ALL_EXCLUDED, rounds=2,
+                answers=[_OWNER_DENIAL, clean],
+                structural={"cost": 0.0, "iteration_required": True})
+        self.assertEqual(routed.call_count, 2)
+        caught = [c for c in emit_mock.call_args_list
+                  if c.args and c.args[0] == "capability_denial_caught"]
+        self.assertEqual(len(caught), 1)
+        self.assertEqual(caught[0].kwargs.get("site"), "hourglass")
+        first = _json.dumps(routed.call_args_list[0], default=str)
+        second = _json.dumps(routed.call_args_list[1], default=str)
+        self.assertNotIn("CORRECTION", first)
+        self.assertIn("CORRECTION: your previous reply claimed you "
+                      "cannot look up or retrieve information", second)
+        self.assertIn("web search WAS enabled", second)
+        self.assertEqual(result["response"], clean)
 
 
 
@@ -520,6 +586,61 @@ class DeclinedRouteCycleTests(unittest.TestCase):
             self.assertEqual(fb.call_count, 1)
 
 
+class DeclinedWorkspaceCycleTests(unittest.TestCase):
+    """D5: the lattice's workspace-inspection leg carries the same
+    suppression check as its Jev leg -- a repeat route inside one tree
+    ends in the fallback conversation, not a second hourglass entry."""
+
+    def test_a_repeat_workspace_route_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            prompt = ("Can you audit this repo and find the biggest "
+                      "remaining issues?")
+            reason = "the declined request names a retrievable target"
+            hourglass_calls = []
+
+            def hourglass_stub(prompt, **kwargs):
+                # The loop shape on this leg: the hourglass's decline
+                # routes the same workspace request straight back.
+                hourglass_calls.append(prompt)
+                return agent._route_declined_request(
+                    prompt, "d5-ws-sid", reason=reason)
+
+            with patch.object(agent, "_implied_request_workflow",
+                              return_value=None), \
+                 patch.object(agent, "run_hourglass_request",
+                              side_effect=hourglass_stub), \
+                 patch.object(agent, "_run_fallback_conversation",
+                              return_value={"status": "fallback"}) as fb:
+                result = agent._route_declined_request(
+                    prompt, "d5-ws-sid", reason=reason)
+            self.assertEqual(result["status"], "fallback")
+            self.assertEqual(len(hourglass_calls), 1)
+            self.assertEqual(fb.call_count, 1)
+            # This leg's fallback is the no-web conversation lane.
+            self.assertIs(fb.call_args[1].get("web"), False)
+
+
+class _UnkeyablePlan(ResearchPlan):
+    """An accepted plan whose hash fails once armed.
+
+    validate_plan hashes the plan to check its approval; the D7
+    evidence-reuse keying hashes it again, with the detour check in
+    between. Arming the failure through that check drives the
+    cannot-key fallback exactly as a plan with a broken hash method
+    would meet it in production.
+    """
+
+    hash_armed = False
+
+    def hash(self):
+        if self.hash_armed:
+            raise RuntimeError("plan cannot hash")
+        return super().hash()
+
+
 class EvidenceReuseTests(unittest.TestCase):
     """D7: gathered+reviewed evidence is reused inside one request tree."""
 
@@ -580,6 +701,94 @@ class EvidenceReuseTests(unittest.TestCase):
                     self.assertFalse(sources[0]["ok"])
             self.assertEqual(g.call_count, 2)
 
+    def test_an_unhashable_plan_gathers_and_keys_by_the_empty_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            plan, approval = accepted_plan("what is new?")
+            flaky = _UnkeyablePlan.from_payload(plan.payload())
+            self.assertIsNotNone(flaky)
+            self.assertEqual(flaky.hash(), plan.hash())
+            calls = []
+
+            def gather(prompt, **kwargs):
+                calls.append(prompt)
+                # The gather runs after the keying: disarm so the next
+                # intake's approval check can hash the plan again.
+                flaky.hash_armed = False
+                return [{"kind": "search", "ok": True,
+                         "url": "https://e.example/a", "title": "A",
+                         "text": "evidence body"}]
+
+            def arm_and_pass(prompt):
+                flaky.hash_armed = True
+                return False
+
+            def intake():
+                return agent._hourglass_request_context(
+                    "what is new?", web=True, plan=flaky,
+                    approval=approval, request_id="req-1",
+                    session_id="d7-sid")
+
+            with patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch("harness.hourglass_lifecycle.research_detour_blocked",
+                       side_effect=arm_and_pass), \
+                 patch.object(agent, "_gather_web_context",
+                              side_effect=gather):
+                first = intake()
+                second = intake()
+            # The approval check hashed the plan while unarmed; the
+            # keying then failed over to the empty key, the gather ran
+            # once, and the identical re-entry reused the evidence
+            # cached under that key instead of gathering again.
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(first[3], second[3])
+            self.assertEqual(
+                [key[3] for key in agent._web_evidence_cache], [""])
+
+    def test_the_evidence_cache_trims_to_eight_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            calls = []
+
+            def gather(prompt, **kwargs):
+                calls.append(prompt)
+                return [{"kind": "search", "ok": True,
+                         "url": "https://e.example/a", "title": "A",
+                         "text": "evidence body"}]
+
+            prompts = [f"what is new in field {i}?" for i in range(9)]
+            plans = [accepted_plan(p, request_id=f"req-{i}")
+                     for i, p in enumerate(prompts)]
+
+            def intake(i):
+                plan, approval = plans[i]
+                return agent._hourglass_request_context(
+                    prompts[i], web=True, plan=plan, approval=approval,
+                    request_id=f"req-{i}", session_id="d7-sid")
+
+            with patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch.object(agent, "_gather_web_context",
+                              side_effect=gather):
+                for i in range(9):
+                    intake(i)
+                # Nine distinct keys landed; the cache holds eight.
+                self.assertEqual(len(calls), 9)
+                self.assertEqual(len(agent._web_evidence_cache), 8)
+                # The oldest key was trimmed: field 0 gathers again,
+                # and the trim keeps the bound on the re-insert.
+                intake(0)
+                self.assertEqual(len(calls), 10)
+                self.assertEqual(len(agent._web_evidence_cache), 8)
+                # The newest key is still resident: field 8 reuses.
+                intake(8)
+                self.assertEqual(len(calls), 10)
+
 
 class DerivedFetchAttemptBudgetTests(unittest.TestCase):
     """Codex patrol r4884986151 (PR #1122): the derived-fetch loop is
@@ -605,6 +814,38 @@ class DerivedFetchAttemptBudgetTests(unittest.TestCase):
         # fetch_top approves two fetch ATTEMPTS; empty pages spend them
         # instead of walking the whole result list replacing failures.
         self.assertEqual(len(attempts), 2)
+        self.assertEqual(execution.fetch_calls, 2)
+
+    def test_a_duplicate_result_url_spends_no_second_attempt(self):
+        plan, approval = accepted_plan(_RESEARCH_PROMPT, request_id="req-d2")
+        self.assertEqual(plan.fetch_top, 2)
+        attempts = []
+
+        def search_fn(query):
+            return [{"url": "https://a.test/0", "title": "t0",
+                     "snippet": "snippet 0"},
+                    {"url": "https://a.test/0", "title": "t0 again",
+                     "snippet": "snippet 0 again"},
+                    {"url": "https://a.test/1", "title": "t1",
+                     "snippet": "snippet 1"},
+                    {"url": "https://a.test/2", "title": "t2",
+                     "snippet": "snippet 2"}]
+
+        def fetch_fn(url):
+            attempts.append(url)
+            return {"url": url, "title": "page",
+                    "text": "full page text for " + url}
+
+        execution = execute_plan(
+            plan, approval, request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search", "fetch"),
+            search_fn=search_fn, fetch_fn=fetch_fn)
+        self.assertEqual(execution.state, "executed")
+        # The duplicate URL is skipped, not re-fetched: the second
+        # attempt reaches the next distinct result instead of spending
+        # the approved budget on the same page twice.
+        self.assertEqual(attempts,
+                         ["https://a.test/0", "https://a.test/1"])
         self.assertEqual(execution.fetch_calls, 2)
 
 
@@ -663,6 +904,62 @@ class DerivedFetchCapabilityTests(unittest.TestCase):
             fetch_fn=fetch_fn)
         self.assertNotEqual(execution.state, "executed")
         self.assertEqual(fetch_calls, [])
+
+
+class SimpleAnswerSuppressedDispatchTests(unittest.TestCase):
+    """D5: the simple-answer strategy dispatch carries the suppression
+    check -- when the tree already took the identical hourglass handoff,
+    the conversation branch is the answer instead of a re-entry."""
+
+    def test_a_suppressed_dispatch_answers_in_the_conversation_lane(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            prompt = "what is the capital of France?"
+            checkpoint = {
+                "route": "simple-answer", "status": "interrupted",
+                "stage": "strategy", "prompt": prompt,
+                "known_cost": 0.0, "unknown_liability": 0.0,
+                "pre": {"strategy": "web_research", "native": True,
+                        "cost": 0.0},
+            }
+            hourglass_calls = []
+
+            def hourglass_stub(*args, **kwargs):
+                hourglass_calls.append((args, kwargs))
+                return {"status": "hourglass-stub"}
+
+            with patch("harness.simple_answer_lifecycle.governor_for",
+                       return_value=(None, MagicMock())), \
+                 patch("harness.simple_answer_lifecycle.policy_for",
+                       return_value=MagicMock()), \
+                 patch("harness.simple_answer_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch("harness.simple_answer_lifecycle.load_chat_history",
+                       return_value=[]), \
+                 patch("harness.simple_answer_lifecycle.save_chat_turn"), \
+                 patch.object(agent, "_live_jev_available",
+                              return_value=True), \
+                 patch.object(agent, "run_hourglass_request",
+                              side_effect=hourglass_stub), \
+                 patch.object(agent, "_handle_conversation",
+                              return_value={"status": "conversation-stub"}
+                              ) as conv:
+                with agent._handler_handoff():
+                    # The production loop state: this tree already took
+                    # the identical hourglass handoff once.
+                    signature = agent._handoff_signature(
+                        "hourglass", prompt, "web_research")
+                    self.assertFalse(agent._handoff_suppressed(
+                        "hourglass", signature=signature))
+                    result = agent.run_simple_request(
+                        prompt, session_id="d5-simple-sid",
+                        resume_state=checkpoint)
+            self.assertEqual(result["status"], "conversation-stub")
+            self.assertEqual(hourglass_calls, [])
+            conv.assert_called_once()
+            self.assertIs(conv.call_args[1].get("web"), True)
 
 
 if __name__ == "__main__":
