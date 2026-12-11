@@ -445,13 +445,11 @@ def heuristic_decompose_goal(goal: str, candidate_files: Optional[Sequence[str]]
 
     return TaskDAG(nodes=nodes)
 
-import re as _re
-
 _CONTRACTUAL_PATTERNS = (
-    _re.compile(r"exactly\s*:\s*(.+?)(?:[.\n]|$)"),
-    _re.compile(r"exactly\s+['\u2018]([^'\u2019]+)['\u2019]"),
-    _re.compile(r"exactly\s+\"([^\"]+)\""),
-    _re.compile(r"verbatim\s*:\s*(.+?)(?:[.\n]|$)"),
+    re.compile(r"exactly\s*:\s*(.+?)(?:[.\n]|$)"),
+    re.compile(r"exactly\s+['\u2018]([^'\u2019]+)['\u2019]"),
+    re.compile(r"exactly\s+\"([^\"]+)\""),
+    re.compile(r"verbatim\s*:\s*(.+?)(?:[.\n]|$)"),
 )
 
 
