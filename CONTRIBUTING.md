@@ -237,6 +237,7 @@ cheap; losing either is not.
 | `harness/overlay.py` | overlay verification: compose base+overlay in a scratch tree, run one suite command |
 | `harness/paths.py` | shared per-user root for Harness-managed configuration and state |
 | `harness/spend.py` | SpendGovernor: spend ceilings, BYOK, model discovery |
+| `harness/spend_approval.py` | #1108 tier fence: multiplier arithmetic vs the committed price record, freshness, and chain-verified spend-approval records |
 | `harness/router.py` | cheap-first routing ladder: model pools, rotation, gated escalation |
 | `harness/capability.py` | model capability profiles + observed evidence |
 | `harness/saturation.py` | one free-tier saturation policy: per-attempt evidence -> the plain-language verdict terminal surfaces print when the tier fail-closes |
