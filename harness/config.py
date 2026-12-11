@@ -1316,7 +1316,12 @@ SPECIALIST_POOL_PAID = [
 ESCALATION_POOL_FREE = [
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "recursive/flint-v1.0:free",
+    # flint-v1.1, not v1.0: v1.0 is delisted (see the free-pool refresh
+    # note above; succeeded by v1.1, which the other pools already
+    # carry). Landing interaction (#1115 x #892, 2026-12-10): the
+    # stale v1.0 id was the pool's last shipped-but-unspecced member
+    # under S8 (#1110).
+    "recursive/flint-v1.1:free",
 ]
 
 # Paid escalation ladder: cheapest -> most capable. qwen3.8-max is the

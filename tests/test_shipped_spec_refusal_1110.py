@@ -1,13 +1,21 @@
 """S8 (#1110, reduced per GD-1): resolve_model_spec refuses a SHIPPED
 model that has no context spec instead of silently returning
 DEFAULT_MODEL_SPEC. Non-shipped unknowns keep the family/default
-behavior. The shipped set's one currently-unspecced id is
-cohere/north-mini-code:free -- departed from the live catalog (see the
-S2 strike), still present in config's free pools; the refusal names it
-until the pools or the spec table are cured.
+behavior.
+
+Landing interaction (#1115 x #892, 2026-12-10): on the merged tree the
+original example id (cohere/north-mini-code:free) no longer ships --
+the snapshot-composed pools dropped it -- and two live gaps surfaced
+instead: nemotron-3-ultra-550b-a55b:free (specced in
+dynamic_allocation) and the delisted flint-v1.0 in ESCALATION_POOL_FREE
+(replaced by its successor flint-v1.1 in config). The refusal case is
+therefore pinned hermetically (a synthetic shipped id), and a coverage
+case pins the invariant itself: every shipped id resolves.
 """
 import unittest
+from unittest import mock
 
+import harness.config as config
 from harness.dynamic_allocation import (
     DEFAULT_MODEL_SPEC,
     ModelContextSpec,
@@ -17,10 +25,20 @@ from harness.dynamic_allocation import (
 
 class ShippedSpecRefusal1110Tests(unittest.TestCase):
     def test_shipped_unspecced_model_is_refused_by_name(self):
-        with self.assertRaises(ValueError) as ctx:
-            resolve_model_spec("cohere/north-mini-code:free")
-        self.assertIn("cohere/north-mini-code:free", str(ctx.exception))
+        shipped = set(config.shipped_model_ids())
+        shipped.add("acme/shipped-but-unspecced:free")
+        with mock.patch.object(config, "shipped_model_ids",
+                               return_value=shipped):
+            with self.assertRaises(ValueError) as ctx:
+                resolve_model_spec("acme/shipped-but-unspecced:free")
+        self.assertIn("acme/shipped-but-unspecced:free", str(ctx.exception))
         self.assertIn("KNOWN_MODEL_SPECS", str(ctx.exception))
+
+    def test_every_shipped_model_resolves_a_spec(self):
+        for model_id in sorted(config.shipped_model_ids()):
+            with self.subTest(model_id=model_id):
+                self.assertIsInstance(resolve_model_spec(model_id),
+                                      ModelContextSpec)
 
     def test_gpt5_mini_and_luna_have_catalog_specs(self):
         self.assertEqual(

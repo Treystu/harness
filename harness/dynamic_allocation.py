@@ -70,6 +70,18 @@ KNOWN_MODEL_SPECS: Dict[str, ModelContextSpec] = {
     "openai/gpt-5-mini": ModelContextSpec(400_000, 128_000),
     "google/gemma-4-26b-a4b-it:free": ModelContextSpec(262_144, 32_768),
     "nvidia/nemotron-3.5-lightning:free": ModelContextSpec(1_000_000, 65_536),
+    # Landing interaction (#1115 x #892, 2026-12-10): ultra ships in the
+    # free pools and was unspecced -- S8's refusal fired on it. Context
+    # 1M is config.py's own verified ladder figure ("verified $0/$0, 1M
+    # context"); the output cap follows this table's 1M-rung convention
+    # (nemotron-3.5-lightning, gemini-3.8-flash) as a planning value.
+    "nvidia/nemotron-3-ultra-550b-a55b:free": ModelContextSpec(1_000_000, 65_536),
+    # Same landing interaction: flint-v1.1 (v1.0's successor, already in
+    # the apply pools) was likewise unspecced. Context 262,144 is
+    # config.py's ladder-table figure for the id; the output cap follows
+    # this table's 262,144-context convention (gemma-4-26b) as a
+    # planning value.
+    "recursive/flint-v1.1:free": ModelContextSpec(262_144, 32_768),
     # Router alias, not a model: 200k is the alias's published window;
     # the output cap is a conservative planning value -- the routed
     # model governs at call time.
