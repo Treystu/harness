@@ -242,5 +242,53 @@ class Hv2LedgerEvidenceTests(unittest.TestCase):
         self.assertNotIn("SECRET_RAW_BODY_MARKER", context)
 
 
+class ContractualLiteralFidelityTests(unittest.TestCase):
+    """#1126, second manufacturing site: an LLM decomposition may
+    elaborate HOW, but may not substitute WHAT the goal marked exact.
+    Measured: "prints exactly: hello from tinsel" decomposed into a
+    node requiring 'Hello, world!' -- the canonical example replaced
+    the contractual output, and downstream consent then (correctly)
+    found a conflict between the plan and the assignment."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def _dag_json(self, instruction):
+        import json as _json
+        return _json.dumps({"nodes": [{
+            "node_id": "task_1", "instruction": instruction,
+            "target_files": ["hello.py"], "create_files": ["hello.py"],
+            "depends_on": []}]})
+
+    def test_contractual_literals_are_extracted(self):
+        from harness.plan_decompose import _contractual_literals
+        self.assertEqual(_contractual_literals(self.GOAL), ["hello from tinsel"])
+        self.assertEqual(_contractual_literals("Refactor the parser"), [])
+
+    def test_a_substituting_decomposition_is_refused(self):
+        from harness.plan_decompose import decompose_via_llm
+        from harness.errors import HarnessError
+        bad = self._dag_json(
+            "Create hello.py as a minimal runnable Python script that "
+            "prints 'Hello, world!' to standard output.")
+        with self.assertRaises(HarnessError) as ctx:
+            decompose_via_llm(lambda prompt: bad, self.GOAL)
+        self.assertIn("contractual literal", str(ctx.exception))
+
+    def test_a_carrying_decomposition_is_accepted(self):
+        from harness.plan_decompose import decompose_via_llm
+        good = self._dag_json(
+            "Create hello.py that prints exactly: hello from tinsel, "
+            "with an if __name__ == '__main__': guard.")
+        dag = decompose_via_llm(lambda prompt: good, self.GOAL)
+        self.assertEqual(len(dag.nodes), 1)
+
+    def test_no_contractual_literal_no_refusal(self):
+        from harness.plan_decompose import decompose_via_llm
+        dag = decompose_via_llm(
+            lambda prompt: self._dag_json("Create the parser module."),
+            "Refactor the parser")
+        self.assertEqual(len(dag.nodes), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,11 @@ def build_decomposition_prompt(
         "   pass already gathered that context. An instruction like 'inspect",
         "   X' or 'determine what to test' is ALWAYS WRONG: fold whatever it",
         "   was meant to learn into the writing node's instruction instead.",
+        "2b. A literal the goal marks exact ('exactly: ...', or a quoted",
+        "   string after 'exactly') is CONTRACTUAL: carry it byte-for-byte",
+        "   into the instruction that implements it. Never substitute a",
+        "   canonical example for it (do not turn a required output string",
+        "   into 'Hello, world!').",
         "3. For each subtask, declare:",
         "   - 'node_id': unique alphanumeric identifier (e.g. 'task_1', 'task_2').",
         "   - 'instruction': the COMPLETE, self-contained change to make to the",
@@ -440,6 +445,46 @@ def heuristic_decompose_goal(goal: str, candidate_files: Optional[Sequence[str]]
 
     return TaskDAG(nodes=nodes)
 
+import re as _re
+
+_CONTRACTUAL_PATTERNS = (
+    _re.compile(r"exactly\s*:\s*(.+?)(?:[.\n]|$)"),
+    _re.compile(r"exactly\s+['\u2018]([^'\u2019]+)['\u2019]"),
+    _re.compile(r"exactly\s+\"([^\"]+)\""),
+    _re.compile(r"verbatim\s*:\s*(.+?)(?:[.\n]|$)"),
+)
+
+
+def _contractual_literals(goal: str) -> List[str]:
+    """Literals the goal marks as exact -- the contract a plan may not
+    rewrite. Measured 2026-12-11 (#1126, second manufacturing site): the
+    goal "prints exactly: hello from tinsel" was decomposed into a node
+    instruction requiring 'Hello, world!' -- the decomposer substituted
+    the canonical example for the contractual output, and every
+    downstream check then (correctly) found a conflict between the plan
+    and the assignment. A decomposition may elaborate HOW; it may not
+    substitute WHAT the goal marked exact."""
+    out = []
+    for pattern in _CONTRACTUAL_PATTERNS:
+        for match in pattern.finditer(goal or ""):
+            literal = " ".join(match.group(1).split()).strip(" .")
+            if literal and literal not in out:
+                out.append(literal)
+    return out
+
+
+def _decomposition_drops_contractual_literal(goal: str, dag) -> Optional[str]:
+    """The first contractual literal absent from every node instruction,
+    or None. Presence in ANY node carries the contract (a decomposition
+    may split work so only one node implements the literal)."""
+    for literal in _contractual_literals(goal):
+        needle = " ".join(literal.lower().split())
+        if not any(needle in " ".join(node.instruction.lower().split())
+                   for node in dag.nodes.values()):
+            return literal
+    return None
+
+
 def decompose_via_llm(
     chat_fn,
     goal: str,
@@ -468,4 +513,11 @@ def decompose_via_llm(
             raise HarnessError(
                 f"LLM decomposition node {node.node_id!r} instruction exceeds "
                 f"{MAX_INSTRUCTION_CHARS} chars (would fail apply validation)")
+    dropped = _decomposition_drops_contractual_literal(goal, dag)
+    if dropped is not None:
+        raise HarnessError(
+            f"LLM decomposition dropped the goal's contractual literal "
+            f"{dropped!r} (marked exact in the goal; no node instruction "
+            f"carries it) -- refusing the decomposition; the caller's "
+            f"heuristic fallback carries the goal verbatim")
     return dag
