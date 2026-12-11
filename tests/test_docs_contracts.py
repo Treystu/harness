@@ -149,7 +149,7 @@ class PortMapCanonTests(unittest.TestCase):
         _doc, rows = self._rows()
         media = next(r for r in rows if "Media service" in r)
         self.assertTrue(media.startswith("| 8769 tcp |"), media)
-        self.assertIn("`harness/media_client.py:47`", media)
+        self.assertIn("`harness/media_client.py:49`", media)
 
     def test_the_map_names_only_the_three_harness_ports(self):
         _doc, rows = self._rows()

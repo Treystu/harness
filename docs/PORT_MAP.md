@@ -18,7 +18,7 @@ private map before it starts.**
 | Port | Role | Set by | Bind | Notes |
 |---|---|---|---|---|
 | 8765 tcp | Harness GUI | `harness/config.py:39` `DEFAULT_UI_PORT = 8765` | 127.0.0.1 | The saved and live number. Override with `--port` or `HARNESS_UI_PORT`. |
-| 8769 tcp | Media service | `harness/media_client.py:47` `DEFAULT_BASE` | 127.0.0.1 | A separate program. Override with `MEDIA_BASE_URL`, `media.json` or args. |
+| 8769 tcp | Media service | `harness/media_client.py:49` `DEFAULT_BASE` | 127.0.0.1 | A separate program. Override with `MEDIA_BASE_URL`, `media.json` or args. |
 | 8791 tcp | Harness driver / perception | `driver_core/config.py:55`, `:57` `DEFAULT_PORT = 8791`; started at `harness/server.py:1046-1049` | 127.0.0.1 | Runs inside the Harness GUI process. |
 
 The Harness MCP surface is stdio only. The Harness CLI runs and exits. Neither
