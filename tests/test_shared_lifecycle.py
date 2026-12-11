@@ -1320,6 +1320,50 @@ class VerifierReconcileSeamTests(unittest.TestCase):
         self.assertEqual(effect["status"], "unknown")
         self.assertIn(prefix + "1",
                       state["execution"]["requires_reconciliation"])
+class ReconciledRetryBudgetTests(unittest.TestCase):
+    """#1129 budget cure: a reconciled retry draws on a fresh
+    execution-stage child of the run budget, so spend from the failed
+    round cannot starve the retry the lifecycle permits -- while the
+    run budget still accounts every token and the stage caps still
+    bind the retry."""
+
+    def test_a_starved_stage_retries_on_a_fresh_child(self):
+        from harness.edit_lifecycle import reconciled_retry_kwargs
+        from harness.token_budget import TokenBudget
+        from harness.errors import HarnessError
+        run = TokenBudget("edit", max_input_tokens=200_000,
+                          max_output_tokens=64_000)
+        stage = run.stage("execution", max_input_tokens=1_280,
+                          max_output_tokens=1_024)
+        # Spend the stage down to a remainder below one retry call.
+        allowance = stage.allowance(1_110, max_output_tokens=128)
+        stage.settle(allowance, input_tokens=1_110, output_tokens=128)
+        self.assertEqual(stage.remaining_input(), 170)
+        with self.assertRaises(HarnessError):
+            stage.allowance(401, max_output_tokens=128)
+        kwargs = reconciled_retry_kwargs(
+            {"token_budget": stage, "create": True},
+            run_token_budget=run, execution_budget=stage)
+        fresh = kwargs["token_budget"]
+        self.assertIsNot(fresh, stage)
+        self.assertEqual(fresh.max_input_tokens, 1_280)
+        self.assertEqual(fresh.remaining_input(), 1_280)
+        retry = fresh.allowance(401, max_output_tokens=128)
+        fresh.settle(retry, input_tokens=401, output_tokens=128)
+        # The run budget accounted both spends; nothing was forgiven.
+        self.assertEqual(run.remaining_input(), 200_000 - 1_110 - 401)
+        self.assertEqual(kwargs["create"], True)
+
+    def test_without_an_execution_budget_the_kwargs_pass_through(self):
+        from harness.edit_lifecycle import reconciled_retry_kwargs
+        from harness.token_budget import TokenBudget
+        original = {"token_budget": None}
+        run = TokenBudget("edit", max_input_tokens=1_000,
+                          max_output_tokens=500)
+        self.assertIs(reconciled_retry_kwargs(
+            original, run_token_budget=run, execution_budget=None),
+            original)
+
 
 
 if __name__ == "__main__":
