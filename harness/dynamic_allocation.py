@@ -63,11 +63,23 @@ KNOWN_MODEL_SPECS: Dict[str, ModelContextSpec] = {
     "google/gemini-3.8-flash": ModelContextSpec(1_048_576, 65_536),
     "openai/gpt-4o-mini": ModelContextSpec(128_000, 16_384),
     "z-ai/glm-5.3-flash": ModelContextSpec(131_072, 8_192),
+    # Shipped-id coverage (S8, #1110): context windows / max outputs read
+    # from the live OpenRouter catalog 2026-12-11. A shipped id with no
+    # spec here is refused by resolve_model_spec, never silently planned
+    # against DEFAULT_MODEL_SPEC.
+    "openai/gpt-5-mini": ModelContextSpec(400_000, 128_000),
+    "google/gemma-4-26b-a4b-it:free": ModelContextSpec(262_144, 32_768),
+    "nvidia/nemotron-3.5-lightning:free": ModelContextSpec(1_000_000, 65_536),
+    # Router alias, not a model: 200k is the alias's published window;
+    # the output cap is a conservative planning value -- the routed
+    # model governs at call time.
+    "openrouter/free": ModelContextSpec(200_000, 16_384),
     # Frontier rungs
     "deepseek/deepseek-v4-pro": ModelContextSpec(131_072, 8_192),
     "qwen/qwen3.8-max-0902": ModelContextSpec(131_072, 8_192),
     "openai/gpt-4.1": ModelContextSpec(128_000, 16_384),
     "openai/gpt-5.6-sol": ModelContextSpec(128_000, 16_384),
+    "openai/gpt-5.6-luna": ModelContextSpec(1_050_000, 128_000),
     # TypeSafe System One Jev (its price home is harness/jev.py, not here)
     "jev-latest": ModelContextSpec(65_536, 4_096),
     "jev-1.13.0": ModelContextSpec(65_536, 4_096),
@@ -87,6 +99,19 @@ def resolve_model_spec(model_id: Optional[str]) -> ModelContextSpec:
     for known_id, spec in KNOWN_MODEL_SPECS.items():
         if known_id.split(":")[0] in clean_id or clean_id.split(":")[0] in known_id:
             return spec
+    # S8 (#1110): a SHIPPED model with no spec is a configuration defect,
+    # not a planning input. Refuse it by name instead of silently
+    # returning DEFAULT_MODEL_SPEC; non-shipped unknowns keep the
+    # family-heuristic / default behavior below.
+    from .config import shipped_model_ids
+
+    if model_id.strip().lower() in shipped_model_ids():
+        raise ValueError(
+            f"shipped model {model_id!r} has no context spec in "
+            "KNOWN_MODEL_SPECS (harness/dynamic_allocation.py); refusing "
+            "to plan against DEFAULT_MODEL_SPEC silently (S8, #1110). "
+            "Add its catalog spec or remove it from the shipped pools.")
+
     if "gemini" in clean_id:
         return ModelContextSpec(1_048_576, 65_536)
     if "deepseek" in clean_id or "qwen" in clean_id:
