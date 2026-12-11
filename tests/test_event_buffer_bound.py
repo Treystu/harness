@@ -131,6 +131,51 @@ class EventRingBoundTests(unittest.TestCase):
               f"{peak / 1048576:.1f} MiB tail_poll_peak="
               f"{tail_peak / 1024:.0f} KiB elapsed={elapsed}s")
 
+    def test_a_small_second_string_stops_the_clipping_loop(self):
+        # The clip loop stops as soon as the event fits again, so the second
+        # (small) field is not touched. Without this the loop's break is never
+        # executed, and the audit's changed-line coverage says so.
+        big = "a" * ui_server.MAX_EVENT_PAYLOAD_BYTES
+        small = "note-" * 2
+        event_bus.emit("two_strings", answer=big, note=small)
+        stored = self.ui.events[-1]
+        self.assertTrue(stored["truncated"])
+        self.assertEqual(stored["note"], small)
+        self.assertEqual(stored["type"], "two_strings")
+        self.assertLessEqual(ui_server._compact_event_bytes(stored),
+                             ui_server.MAX_EVENT_PAYLOAD_BYTES)
+
+    def test_a_payload_with_no_string_field_keeps_identity_and_lists_dropped(self):
+        # Every field is a non-string, so no string can be clipped. The event
+        # is still bounded and still tells the reader what it lost.
+        blob = ["y" * 64 for _ in range(8000)]
+        event_bus.emit("bulk", blob=blob)
+        stored = self.ui.events[-1]
+        self.assertTrue(stored["truncated"])
+        self.assertEqual(stored["truncation"], ui_server.EVENT_TRUNCATION_MARKER)
+        self.assertIn("blob", stored["dropped_fields"])
+        self.assertGreater(stored["original_bytes"],
+                           ui_server.MAX_EVENT_PAYLOAD_BYTES)
+        self.assertEqual(stored["type"], "bulk")
+        self.assertIn("seq", stored)
+        self.assertIn("ts", stored)
+        self.assertLessEqual(ui_server._compact_event_bytes(stored),
+                             ui_server.MAX_EVENT_PAYLOAD_BYTES)
+
+    def test_run_stream_also_carries_the_gap_marker(self):
+        # The per-run stream reads the same ring, so it owes the same marker.
+        self.ui.runs["run-1"] = {"task_id": "task-1", "status": "running"}
+        chunk = "x" * 16384
+        for n in range(600):
+            event_bus.emit("chat_delta", task_id="task-1", n=n, chunk=chunk)
+        handler = _Route(self.ui)
+        ui_server.UiRequestHandler._api_run_sub(
+            handler, "run-1", "events", {"after": ["0"]})
+        self.assertEqual(handler.code, 200)
+        self.assertIn("gap", handler.sent)
+        self.assertGreater(len(handler.sent["events"]), 0)
+        self.assertEqual(handler.sent["events"][-1]["n"], 599)
+
 
 class WatchStatusRouteTests(unittest.TestCase):
     def test_watch_status_route_returns_the_status_record_unchanged(self):
