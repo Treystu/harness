@@ -606,12 +606,36 @@ class SpendGovernor:
             raise HarnessError(
                 f"payload for {label} contains a 'tools' key -- refusing to send.")
 
+    def _fresh_fireworks_pack(self):
+        """The committed Fireworks pack, or a named refusal when it is
+        past its own expiry (GD-1, #1110). One freshness rule, judged at
+        SERVE time as well as load time: a rate cached while the pack
+        was fresh must not be served after the pack expires -- the
+        cache TTL (900s) and the run-wide fetched-at stamp say nothing
+        about the pack's own age, and before this cure the warm-cache
+        path crossed the expiry silently (Dot's warm-cache sub-case on
+        PR #1128, #69 c.7626278749)."""
+        from .endpoint_pricing import load_fireworks_endpoints
+        pack = load_fireworks_endpoints()
+        freshness = pack.get("freshness") or {}
+        if not freshness.get("fresh"):
+            raise HarnessError(
+                str(freshness.get("warning") or
+                    "fireworks endpoints pack is stale; refusing "
+                    "to price from it (GD-1, #1110). Re-verify the "
+                    "rates and regenerate the pack via "
+                    "audits/self/refresh_fireworks_pack.py."))
+        return pack
+
     # 2
     def fetch_pricing(self, model_ids):
+        from .fireworks import is_fireworks_model_path
+        fw_pack = None
+        if any(is_fireworks_model_path(m_) for m_ in model_ids):
+            fw_pack = self._fresh_fireworks_pack()
         missing = [m_ for m_ in model_ids if m_ not in self._pricing_cache
                    or time.time() - self._pricing_fetched_at > self._CATALOG_TTL]
         if missing:
-            from .fireworks import is_fireworks_model_path
             fw_missing = [m_ for m_ in missing if is_fireworks_model_path(m_)]
             meta_missing = [m_ for m_ in missing if is_meta_model_id(m_)]
             direct_missing = [m_ for m_ in missing if is_direct_compat_id(m_)]
@@ -620,25 +644,14 @@ class SpendGovernor:
                           and not is_meta_model_id(m_)
                           and not is_direct_compat_id(m_)]
             if fw_missing:
-                from .endpoint_pricing import load_fireworks_endpoints
-                fw_pack = load_fireworks_endpoints()
                 # GD-1 (#1110) names ONE freshness rule for every committed
                 # price record: the OpenRouter branch below fails closed on
                 # a stale tiers snapshot via require_fresh_snapshot(), and
-                # the Fireworks pack carries the same rule -- but this
-                # branch priced from the pack without ever reading its
-                # freshness verdict (census F1 at pin 520d9c00: the pack was
-                # 64 days old against its own 14-day limit while pricing
-                # continued). Fail closed, naming the staleness and the
-                # refresh path, exactly as the snapshot branch does.
-                freshness = fw_pack.get("freshness") or {}
-                if not freshness.get("fresh"):
-                    raise HarnessError(
-                        str(freshness.get("warning") or
-                            "fireworks endpoints pack is stale; refusing "
-                            "to price from it (GD-1, #1110). Re-verify the "
-                            "rates and regenerate the pack via "
-                            "audits/self/refresh_fireworks_pack.py."))
+                # the Fireworks pack carries the same rule -- judged by
+                # _fresh_fireworks_pack above before any rate, cached or
+                # fresh, is served (census F1 at pin 520d9c00: the pack
+                # was 64 days old against its own 14-day limit while
+                # pricing continued).
                 fw_eps = fw_pack["endpoints"]
                 for mid in fw_missing:
                     if mid not in fw_eps:

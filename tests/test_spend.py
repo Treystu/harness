@@ -680,6 +680,28 @@ class FireworksPackFreshnessTests(unittest.TestCase):
             gov.fetch_pricing([self.FW_ID])
         self.assertIn(self.FW_ID, gov._pricing_cache)
 
+    def test_a_warm_cache_hit_refuses_once_the_pack_expires(self):
+        """Dot's warm-cache sub-case (#69 c.7626278749): a rate cached
+        while the pack was fresh must not be served after the pack's
+        own expiry, even well inside the 900s cache TTL."""
+        from datetime import datetime, timedelta, timezone
+        today = datetime.now(timezone.utc).date()
+        fresh_capture = (today - timedelta(days=13)).isoformat()
+        stale_capture = (today - timedelta(days=15)).isoformat()
+        gov = _gov(FakeTransport(models=[]))
+        with mock.patch("harness.endpoint_pricing.FIREWORKS_PACK",
+                        self._pack_file(fresh_capture)):
+            priced = gov.fetch_pricing([self.FW_ID])
+        self.assertIn(self.FW_ID, priced)
+        self.assertIn(self.FW_ID, gov._pricing_cache)
+        # The calendar crosses the pack's expiry while the in-process
+        # cache is seconds old -- far inside _CATALOG_TTL.
+        with mock.patch("harness.endpoint_pricing.FIREWORKS_PACK",
+                        self._pack_file(stale_capture)):
+            with self.assertRaises(HarnessError) as ctx:
+                gov.fetch_pricing([self.FW_ID])
+        self.assertIn("days old", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
