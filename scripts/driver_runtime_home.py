@@ -233,8 +233,41 @@ def verify(home: Path, pin: dict | None = None) -> tuple[bool, str]:
     return False, "; ".join(parts)
 
 
+def _anchor_candidates(pin: dict, source, fallback_sources) -> list[Path]:
+    """The sources an anchor may be read from, in the order they are tried.
+
+    The pin's own ``source`` is tried first, so a pin that still has its
+    staged tree anchors to exactly the bytes it was installed from. That path
+    is unversioned: it can be moved or deleted after the install, and then a
+    home whose bytes are correct refuses as ``unavailable`` (F1, #1061
+    c.7579250903). The fallbacks are checkouts that carry the pinned commit -
+    their git object store is versioned - and they are consulted only when
+    every earlier path cannot produce the archive. A source that reads and
+    disagrees is still a disagreement: the first readable anchor wins, and
+    nothing here re-reads a destination.
+    """
+    wanted = []
+    if source is not None:
+        wanted.append(Path(source))
+    elif str(pin.get("source") or ""):
+        wanted.append(Path(str(pin.get("source"))))
+    for extra in fallback_sources or ():
+        if extra:
+            wanted.append(Path(extra))
+    seen: set[str] = set()
+    ordered: list[Path] = []
+    for path in wanted:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(path)
+    return ordered
+
+
 def verify_tree_hash(home: Path, pin: dict | None = None, *,
-                     source: Path | None = None) -> dict:
+                     source: Path | None = None,
+                     fallback_sources=()) -> dict:
     """The Step 5 launch comparison for the home at ``home``.
 
     Returns the comparison record the launch writes either way::
@@ -258,12 +291,19 @@ def verify_tree_hash(home: Path, pin: dict | None = None, *,
     rewrite (record, manifest, and field all regenerated over changed
     bytes), which the anchor refuses because the archive did not move.
 
-    When the archive cannot be read - the pin names no source, or the
-    source cannot produce the pinned commit's archive - there is no
-    independent expectation to compare against, and the record says so:
-    ``ok`` is False with ``unavailable`` set and no defect named, and
-    enforced launch paths refuse on it by name rather than falling back
-    to the destination's own say-so. This is a read: it writes nothing,
+    ``fallback_sources`` are further checkouts that may carry the pinned
+    commit. They are tried only after every earlier candidate fails to
+    produce the archive, and the record names the one that anchored it in
+    ``anchor_source``. This is what keeps a home launchable when the
+    installer's staged path is gone: the path is not versioned, the commit
+    is.
+
+    When no candidate can produce the archive - the pin names no source
+    and no fallback carries the commit - there is no independent
+    expectation to compare against, and the record says so: ``ok`` is False
+    with ``unavailable`` set and no defect named, and enforced launch paths
+    refuse on it by name rather than falling back to the destination's own
+    say-so. This is a read: it writes nothing,
     and a mismatch never triggers a re-copy - repair is a separate,
     evidenced install act, and the launch is then retried.
     """
@@ -272,7 +312,7 @@ def verify_tree_hash(home: Path, pin: dict | None = None, *,
     pin = pin if pin is not None else read_pin(home)
     record = {"pin": "", "expected": "", "computed": "", "ok": False,
               "defect": tool.DEFECT, "differing_files": [], "detail": "",
-              "anchor": "", "unavailable": False}
+              "anchor": "", "anchor_source": "", "unavailable": False}
     if not pin:
         record["detail"] = f"{home} carries no pin record"
         return record
@@ -282,28 +322,29 @@ def verify_tree_hash(home: Path, pin: dict | None = None, *,
     # The independent expectation: the pinned archive byte set at the
     # pin's commit, from the source the pin names (the installer's own
     # copy source) unless the caller passes one explicitly.
-    if source is not None:
-        anchor_source: Path | None = Path(source)
-    elif str(pin.get("source") or ""):
-        anchor_source = Path(str(pin.get("source")))
-    else:
-        anchor_source = None
+    candidates = _anchor_candidates(pin, source, fallback_sources)
     anchor_fold = ""
     anchor_hashes: dict[str, str] = {}
+    failures: list[str] = []
     unavailable = ""
-    if anchor_source is None:
+    if not candidates:
         unavailable = ("the pin record names no source archive to anchor "
                        "the expectation to")
     elif not record["pin"]:
         unavailable = "the pin record names no commit to anchor the expectation to"
     else:
-        try:
-            anchor_fold, anchor_hashes = archive_tree_hash(anchor_source,
-                                                           record["pin"])
-        except Exception as exc:
-            unavailable = (f"the pinned archive at {anchor_source} "
-                           f"({record['pin'][:12]}) cannot be read: "
-                           f"{type(exc).__name__}: {exc}")
+        for candidate in candidates:
+            try:
+                anchor_fold, anchor_hashes = archive_tree_hash(candidate,
+                                                               record["pin"])
+            except Exception as exc:
+                failures.append(f"{candidate}: {type(exc).__name__}: {exc}")
+                continue
+            record["anchor_source"] = str(candidate)
+            break
+        if not record["anchor_source"]:
+            unavailable = (f"no source carrying {record['pin'][:12]} could be "
+                           f"read for an anchor ({'; '.join(failures)})")
     if unavailable:
         record["defect"] = ""
         record["unavailable"] = True
@@ -416,7 +457,7 @@ def copy_registry(source: Path, home: Path) -> list[str]:
     return copied
 
 
-def refresh_registry(home: Path, source: Path) -> dict:
+def refresh_registry(home: Path, source: Path, *, fallback_sources=()) -> dict:
     """Re-copy the registry snapshot into a pinned home and re-pin the same sha.
 
     Idempotent on purpose: registration is the ownership mechanism, and a lane
@@ -436,12 +477,32 @@ def refresh_registry(home: Path, source: Path) -> dict:
         raise RuntimeError(f"{home} carries no pin; install the home before refreshing it")
     sha = str(pin.get("sha") or "")
     recorded_source = str(pin.get("source") or "")
-    if not sha or not recorded_source:
+    if not sha:
         raise RuntimeError(
             f"{home}'s pin names no source archive; a refresh cannot "
             "re-derive the expectation independently of the destination - "
             "repair is a fresh install, then the launch is retried")
-    anchor = archive_manifest(Path(recorded_source), sha)
+    candidates = _anchor_candidates(pin, None, fallback_sources)
+    anchor = None
+    anchor_source = ""
+    failures = []
+    for candidate in candidates:
+        try:
+            anchor = archive_manifest(candidate, sha)
+        except Exception as exc:
+            failures.append(f"{candidate}: {type(exc).__name__}: {exc}")
+            continue
+        anchor_source = str(candidate)
+        break
+    if anchor is None:
+        raise RuntimeError(
+            f"{home}'s pin names no readable source archive for {sha[:12]} "
+            f"({'; '.join(failures) or 'no candidate'}); a refresh cannot "
+            "re-derive the expectation independently of the destination - "
+            "repair is a fresh install, then the launch is retried")
+    # The re-pin names the source that actually anchored it: a refreshed
+    # record that kept a dead staged path would carry the defect forward.
+    recorded_source = anchor_source
     actual = manifest(home)
     code_actual = {rel: digest for rel, digest in actual.items()
                    if rel.split("/", 1)[0] in CODE_PATHS}

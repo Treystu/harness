@@ -1154,12 +1154,35 @@ def _head_reachable_from_origin_main(root, sha):
     return lands_on_main(root, sha)
 
 
+def pin_refresh_log() -> Path:
+    """The pin-refresh record's one path (it was five identical copies)."""
+    return runtime_root().parent.parent / "pin-refresh.log"
+
+
+#: Every state home this watch reads or writes, one row each. The RCA's §3
+#: list named the C1 store and the filings; these are the files that can each
+#: disagree with the rest (#1061 c.7579250903). ``control.json`` decides which
+#: checkout's HEAD becomes the pin, ``status.json`` is the source of every
+#: record's stamp, the home's pin and registry snapshot are the executing
+#: bytes, and ``pin-refresh.log`` is the only record of a refused or moved
+#: pin. Listed rather than left implicit so a reviewer can read the set.
+STATE_HOMES = (
+    ("home-pin", lambda: runtime_root() / driver_runtime_home.PIN_NAME),
+    ("home-registry", lambda: runtime_root() / driver_runtime_home.REGISTRY_DIR
+     / driver_runtime_home.PROMPTS_DIR),
+    ("status", lambda: driver_state_store.state_root().parent / "status.json"),
+    ("control", control_path),
+    ("c1-store", driver_state_store.state_root),
+    ("pin-refresh-log", pin_refresh_log),
+)
+
+
 def _record_pin_refused(sha):
     """Leave an unmerged HEAD's refusal on a local surface; a silent pin is a miss."""
     line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
             f"refused {sha[:12]}: HEAD is not reachable from origin/main (R13)" + chr(10))
     try:
-        log = runtime_root().parent.parent / "pin-refresh.log"
+        log = pin_refresh_log()
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     except OSError:
@@ -1196,7 +1219,8 @@ def resolve_pinned_home(driver_root, current=None):
         # pin-refresh surface, and nothing is re-copied. An expectation
         # that cannot be anchored at all is likewise a refusal, recorded
         # under its own name - never adopted on the destination's say-so.
-        check = driver_runtime_home.verify_tree_hash(home, pin)
+        check = driver_runtime_home.verify_tree_hash(home, pin,
+                                                     fallback_sources=(driver_root,))
         if check.get("unavailable"):
             _record_verifier_unavailable(sha, check)
             return None
@@ -1221,7 +1245,7 @@ def _record_tree_hash_refused(sha, check):
             f"computed={check.get('computed', '')} "
             f"differing: {differing} ({check.get('detail', '')})" + chr(10))
     try:
-        log = runtime_root().parent.parent / "pin-refresh.log"
+        log = pin_refresh_log()
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     except OSError:
@@ -1239,7 +1263,7 @@ def _record_verifier_unavailable(sha, check):
             f"refused {sha[:12]}: step5_verifier_unavailable "
             f"({check.get('detail', '')})" + chr(10))
     try:
-        log = runtime_root().parent.parent / "pin-refresh.log"
+        log = pin_refresh_log()
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     except OSError:
@@ -1302,12 +1326,26 @@ def refresh_runtime_pin(force=True, now=None, exclude=""):
 
 
 def _record_pin_adoption(old, new):
-    """Leave the adoption on a local surface, so a tick that changed home shows."""
+    """Leave the adoption on a local surface; name both pin carriers.
+
+    F2 (#1061 c.7579250903): records are stamped from ``status.json``'s
+    ``head_sha`` while the executing bytes are the home's own pin, and nothing
+    bound the two. A tick that re-adopts a home after the launch wrote
+    ``status.json`` stamped every later record with the previous pin. The
+    adoption line now carries both shas and the verdict; a disagreement is
+    named, and the adoption itself is unchanged - Step 5 already passed, and
+    refusing here would move a live bind.
+    """
+    binding = driver_state_store.pin_carriers(
+        driver_state_store.state_root().parent / "status.json", new)
     line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
             f"adopted {Path(new).name} (was {Path(old).name}) "
+            f"status_sha={binding['status_sha'][:12] or 'none'} "
+            f"home_pin_sha={binding['home_sha'][:12] or 'none'} "
+            f"carriers={'agree' if binding['ok'] else 'disagree'} "
             "by re-reading the pin" + chr(10))
     try:
-        log = runtime_root().parent.parent / "pin-refresh.log"
+        log = pin_refresh_log()
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     except OSError:
@@ -1319,7 +1357,7 @@ def _record_pin_frozen(current):
     line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
             f"kept {Path(current).name}: a duty lease is live (R4)" + chr(10))
     try:
-        log = runtime_root().parent.parent / "pin-refresh.log"
+        log = pin_refresh_log()
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     except OSError:
@@ -5937,9 +5975,47 @@ def release_interlock(name, reason="", known=None):
     return release
 
 
+#: The tick's exit code when the runtime identity gate refuses. Distinct from
+#: 3 (shim drift) and 5 (readiness refused) so the status record names which
+#: boundary refused rather than reporting a generic failure.
+IDENTITY_REFUSED_EXIT = 8
+
+
+def _identity_bound(*, recheck=False):
+    """The launch-boundary identity gate, at the act and again before it.
+
+    ``main`` is the one function every tick entry path ends in -- the native
+    ``harness.laptop_driver_ctl.run_tick``, the ``--force`` runner and a direct
+    ``python -m scripts.windows_freebuff_watch`` alike -- so binding here binds
+    every path to the same verified identity (Dot, #69 c.7599750670).
+
+    The entry check runs before any state is read or written. The recheck runs
+    in this same process immediately before the mutation: a runtime replaced
+    after the entry check is refused (``RUNTIME_REPLACED``), and the receipt
+    is invalidated so no later act in this process passes.
+    """
+    from driver_core import runtime_identity
+
+    try:
+        if recheck:
+            runtime_identity.recheck_act_identity()
+        else:
+            runtime_identity.require_act_identity()
+    except runtime_identity.IdentityRefused as error:
+        print(f"runtime-identity-refused: {error}", flush=True)
+        return False
+    except Exception as error:  # an unreadable anything is never a pass
+        print(f"runtime-identity-refused: IDENTITY_UNAVAILABLE: "
+              f"{type(error).__name__}: {error}", flush=True)
+        return False
+    return True
+
+
 def main():
     if not _scheduler_runs_the_pin():
         return 3
+    if not _identity_bound():
+        return IDENTITY_REFUSED_EXIT
     _POLL_STATS["requests"] = 0
     _POLL_STATS["conditional_304s"] = 0
     control = local_control_state()
@@ -6001,6 +6077,11 @@ def main():
         issue_comment(f"Vision watch ack {UNBLOCK} and {TRANSITION}. Item {CENSUS} stays parked alone. "
                       f"Burn queue {BURN_QUEUE} is eligible under its own gates.")
     os.environ["HARNESS_VISION_HEAD"] = head
+    # Same-process recheck, immediately before the first mutation: a runtime
+    # replaced after the entry check is refused here and the receipt is
+    # invalidated, so no act of this tick runs (Dot, #69 c.7599750670).
+    if not _identity_bound(recheck=True):
+        return IDENTITY_REFUSED_EXIT
     # Every tick begins by freeing leases whose window closed with no receipt:
     # a failed or empty tick must leave the board readable, not accumulate a
     # claim nobody can distinguish from a live one (#295 orphan-lease defect).
@@ -6012,6 +6093,10 @@ def main():
         print(f"lease release skipped: {type(error).__name__}: {error}", flush=True)
     if run_restoration(receipts, known):
         return
+    # Immediately before the work act itself: the burn claims lanes and edits
+    # the world, so the identity is rechecked here too, not only at the entry.
+    if not _identity_bound(recheck=True):
+        return IDENTITY_REFUSED_EXIT
     run_burn(receipts, known, control.get("cancelled_lanes", ()),
              control.get("retired_dispatches", ()))
 

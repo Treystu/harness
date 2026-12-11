@@ -29,6 +29,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, cast
 
+from driver_core import runtime_identity
+
 from . import __version__
 from . import events as _events
 from . import provision_plan as _provision_plan
@@ -563,6 +565,17 @@ class McpServer:
         if not isinstance(args, dict):
             return {"jsonrpc": "2.0", "id": request_id,
                     "error": {"code": -32602, "message": "arguments must be an object"}}
+        # Launch-boundary identity gate (driver_core/runtime_identity.py). It runs
+        # before tool lookup, so a caller cannot reach a driver or worker act by
+        # naming a tool that does not exist yet, and the refusal is the same
+        # request refused -- no caller change, no bypass argument. Only acts are
+        # gated: a read-only or decision tool still answers on an unpinned host.
+        if params.get("name") in runtime_identity.GATED_TOOLS:
+            refused = runtime_identity.refusal()
+            if refused:
+                return {"jsonrpc": "2.0", "id": request_id,
+                        "error": {"code": runtime_identity.REFUSAL_RPC_CODE,
+                                  "message": f"runtime identity refused: {refused}"}}
         tool = {item["name"]: item for item in self._tools()}.get(params.get("name"))
         if not tool:
             return {"jsonrpc": "2.0", "id": request_id,

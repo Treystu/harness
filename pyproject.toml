@@ -40,8 +40,12 @@ harness-mcp = "harness.mcp:main"
 harness-desktop = "harness.ui:main"
 driver-core = "driver_core.cli:main"
 
+# `packs` is a data package, not a code package: the readers open
+# `<package parent>/packs` by path, so an installed wheel must carry the whole
+# directory at `site-packages/packs`. Without it a wheel runs on the bootstrap
+# tier table with no price data and drops the Fireworks ids (#1064 finding B).
 [tool.setuptools.packages.find]
-include = ["harness*", "driver_core*"]
+include = ["harness*", "driver_core*", "packs*"]
 
 # The web/desktop UI ships inside the package: `harness serve` / `harness
 # desktop` read these files at runtime (harness/ui/), so an installed wheel
@@ -56,6 +60,14 @@ harness = [
   # is used.
   "data/*.md",
   "data/*.json",
+]
+
+# Every pack file, including the two nested pack directories. Patterns do not
+# cross a `/`, so the second entry is required: `packs/agent_eval/*.json` and
+# `packs/mcp/*.json` ship only through it.
+packs = [
+  "*.json",
+  "*/*.json",
 ]
 
 [project.optional-dependencies]

@@ -650,6 +650,20 @@ class LaneLivenessRestartTests(unittest.TestCase):
     """#295 item 3: repo stillness is not lane liveness. A stopped lane with a
     duty still owed restarts in place, with no dispatch filed."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
+
     def test_pending_duties_are_counted_per_lane_from_durable_markers(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
@@ -796,6 +810,18 @@ class PinRefreshTests(unittest.TestCase):
     """The tick that began on c49b10d8 kept executing that home while its 600 s
     claims held watch.lock, so a home installed afterwards only took effect
     when the process was killed by hand. A tick re-reads the pin instead."""
+
+    def setUp(self):
+        # Pin refresh tests start without an active duty. Exercise the real
+        # deploy-frozen check against a fresh store rather than leases from
+        # another unit; PinFreezeTests covers the foreign-lease refusal.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        fixture_store = watch.driver_state_store.Store(
+            root=Path(tmp.name) / "state", sha="0" * 40)
+        claim_store = patch.object(watch, "_claim_store", return_value=fixture_store)
+        self.addCleanup(claim_store.stop)
+        claim_store.start()
 
     def _homes(self, folder, *shas):
         homes = Path(folder) / "runtime"

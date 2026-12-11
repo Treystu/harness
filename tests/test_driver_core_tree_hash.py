@@ -646,6 +646,13 @@ class WatchAdoptionGateTests(unittest.TestCase):
             pin_path = home / driver_runtime_home.PIN_NAME
             pin = json.loads(pin_path.read_text(encoding="utf-8"))
             pin["source"] = str(tmp / "no-such-checkout")
+            # F1 cure (#1061 c.7579250903): the checkout that carries the
+            # pinned commit is now a fallback anchor, so a recorded source
+            # that cannot be read is no longer a refusal on its own. The
+            # refusal this test keeps is the one it was written for - a
+            # commit no source can produce, so there is no expectation to
+            # compare against.
+            pin["sha"] = "f" * 40
             pin_path.write_text(json.dumps(pin), encoding="utf-8")
             with patch.dict("os.environ", {"HARNESS_DRIVER_RUNTIME_ROOT": str(current)}):
                 self.assertIsNone(watch.resolve_pinned_home(source))

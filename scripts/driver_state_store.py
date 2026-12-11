@@ -87,6 +87,17 @@ class StateConflict(StateError):
     """The item already has a live claim."""
 
 
+class PinCarrierDisagreement(StateError):
+    """The stamp and the executing home name two different pins.
+
+    F2 (#1061 c.7579250903): records are stamped from ``status.json``'s
+    ``head_sha``, while the bytes that execute are the home verified against
+    its own ``.runtime-pin.json``. No record bound the two, so a stamp could
+    name a pin the run never executed on - the shape this store's own
+    docstring records as measured 2026-11-29.
+    """
+
+
 def state_root():
     """One root for all driver state, honouring the watch's own override."""
     raw = os.environ.get("HARNESS_DRIVER_STATE_DIR", "").strip()
@@ -157,6 +168,66 @@ def deployed_sha(status_path=None):
     return sha
 
 
+#: The pin record's name and nothing else: taken from its one writer when
+#: this module is imported as a package, restated only when it is loaded by
+#: path (the ctl's producer load), where a package import is not available.
+try:  # pragma: no cover - the package import is the normal path
+    from .driver_runtime_home import PIN_NAME
+except Exception:  # pragma: no cover
+    PIN_NAME = ".runtime-pin.json"
+
+
+def _home_pin_sha(home):
+    """The commit the executing home's own pin record names, or ""."""
+    if not home:
+        return ""
+    try:
+        data = json.loads((Path(home) / PIN_NAME).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    return str((data or {}).get("sha") or "").strip()
+
+
+def pin_carriers(status_path=None, home=None):
+    """One record binding the status stamp to the executing home's pin.
+
+    F2 (#1061 c.7579250903). Returns ``{"status_sha", "home_sha", "home",
+    "path", "ok", "detail"}``. A disagreement is named
+    ``pin_carrier_disagreement`` and names both shas, so a reader does not
+    have to open two files to learn which one moved.
+    """
+    path = Path(status_path) if status_path else state_root().parent / "status.json"
+    record = {"status_sha": "", "home_sha": _home_pin_sha(home),
+              "home": str(home or ""), "path": str(path),
+              "ok": False, "detail": ""}
+    try:
+        record["status_sha"] = str((_read_status_json(path) or {})
+                                   .get("head_sha") or "").strip()
+    except (OSError, ValueError) as error:
+        record["detail"] = f"the status carrier at {path} is unreadable ({error})"
+        return record
+    if not home:
+        record["detail"] = "no executing home was named, so nothing binds the stamp"
+        return record
+    if not record["home_sha"]:
+        record["detail"] = (f"the home {home} carries no readable pin, so no "
+                            "carrier can bind the stamp")
+        return record
+    if not record["status_sha"]:
+        record["detail"] = (f"the status carrier at {path} names no head_sha, so "
+                            f"the stamp cannot be bound to {record['home_sha'][:12]}")
+        return record
+    if record["status_sha"] != record["home_sha"]:
+        record["detail"] = ("pin_carrier_disagreement: the status stamp names "
+                            f"{record['status_sha'][:12]}, the executing home "
+                            f"pins {record['home_sha'][:12]} ({home})")
+        return record
+    record["ok"] = True
+    record["detail"] = (f"{record['status_sha'][:12]} is both the stamp and the "
+                        "executing home's pin")
+    return record
+
+
 def backoff_seconds(attempts, *, base=BACKOFF_BASE_SECONDS, cap=BACKOFF_CAP_SECONDS):
     """Exponential backoff from one failed attempt, capped, never negative."""
     if attempts <= 0:
@@ -167,16 +238,25 @@ def backoff_seconds(attempts, *, base=BACKOFF_BASE_SECONDS, cap=BACKOFF_CAP_SECO
 class Store:
     """Typed, SHA-stamped records under one root."""
 
-    def __init__(self, root=None, sha=None, status_path=None):
+    def __init__(self, root=None, sha=None, status_path=None, home=None):
         self.root = Path(root) if root else state_root()
         self._sha = sha
         self._status_path = status_path
+        #: The home whose bytes will execute. Named, every record this store
+        #: writes is bound to that home's pin as well as to the status stamp;
+        #: a disagreement refuses the write (F2). Unset, the stamp is the only
+        #: carrier, exactly as before - no existing caller changes meaning.
+        self._home = home
 
     @property
     def sha(self):
         if self._sha is None:
             status = self._status_path or (self.root.parent / "status.json")
             self._sha = deployed_sha(status)
+            if self._home:
+                binding = pin_carriers(status, self._home)
+                if not binding["ok"] and binding["home_sha"]:
+                    raise PinCarrierDisagreement(binding["detail"])
         return self._sha
 
     def path(self, kind, item):

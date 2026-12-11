@@ -14,6 +14,8 @@ composer read is used to substitute for a send.
 
 from __future__ import annotations
 
+import unittest
+
 from scripts import windows_freebuff_dispatch as d
 
 PLACEHOLDER = "send a message to continue. Bsk Freebuff... Use / for commands, @ for files"
@@ -51,40 +53,40 @@ BAND = (0, 900, 1200, 1010)          # control-row band; height == INPUT_ROW_HEI
 ROW = BAND[3] - BAND[1]
 
 
-def test_captured_placeholder_reads_as_an_empty_composer():
-    """The captured hint is the app saying 'nothing typed here'."""
-    assert d.composer_text_is_empty(PLACEHOLDER) is True
+class ComposerRowResolutionTests(unittest.TestCase):
+    """These cases were module-level functions, which `unittest discover`
+    never loads: CI reported a green suite that never ran them. As methods of
+    a TestCase both runners load the same eight cases, and no assertion
+    changed."""
 
+    def test_captured_placeholder_reads_as_an_empty_composer(self):
+        """The captured hint is the app saying 'nothing typed here'."""
+        self.assertIs(d.composer_text_is_empty(PLACEHOLDER), True)
 
-def test_blank_reads_as_empty():
-    assert d.composer_text_is_empty("") is True
+    def test_blank_reads_as_empty(self):
+        self.assertIs(d.composer_text_is_empty(""), True)
 
+    def test_captured_transcript_is_not_empty(self):
+        self.assertIs(d.composer_text_is_empty(TRANSCRIPT), False)
 
-def test_captured_transcript_is_not_empty():
-    assert d.composer_text_is_empty(TRANSCRIPT) is False
+    def test_an_owner_draft_is_never_empty(self):
+        self.assertIs(d.composer_text_is_empty("Fix the 401 mapping please"), False)
 
+    def test_control_row_band_is_resolved_to_the_input_row(self):
+        """Strip on the transcript, input's own line empty -> that row, not a refusal."""
+        probe = Probe({900: TRANSCRIPT, 900 - ROW: ""})
+        resolved = d.Dispatch._resolve_control_row(probe, Frame(), BAND)
+        self.assertIsNotNone(resolved)
+        band, text = resolved
+        self.assertEqual(band[1], 900 - ROW)
+        self.assertEqual(text, "")
 
-def test_an_owner_draft_is_never_empty():
-    assert d.composer_text_is_empty("Fix the 401 mapping please") is False
+    def test_content_on_every_candidate_row_stays_a_refusal(self):
+        """A draft sits on the input's line: no candidate is empty, so nothing is sent."""
+        probe = Probe({t: TRANSCRIPT for t in (900, 900 - ROW, 900 + ROW,
+                                               900 - ROW // 2, 900 + ROW // 2)})
+        self.assertIsNone(d.Dispatch._resolve_control_row(probe, Frame(), BAND))
 
-
-def test_control_row_band_is_resolved_to_the_input_row():
-    """Strip on the transcript, input's own line empty -> that row, not a refusal."""
-    probe = Probe({900: TRANSCRIPT, 900 - ROW: ""})
-    resolved = d.Dispatch._resolve_control_row(probe, Frame(), BAND)
-    assert resolved is not None
-    band, text = resolved
-    assert band[1] == 900 - ROW
-    assert text == ""
-
-
-def test_content_on_every_candidate_row_stays_a_refusal():
-    """A draft sits on the input's line: no candidate is empty, so nothing is sent."""
-    probe = Probe({t: TRANSCRIPT for t in (900, 900 - ROW, 900 + ROW,
-                                           900 - ROW // 2, 900 + ROW // 2)})
-    assert d.Dispatch._resolve_control_row(probe, Frame(), BAND) is None
-
-
-def test_a_placeholder_on_the_resolved_row_also_resolves():
-    probe = Probe({900: TRANSCRIPT, 900 - ROW: PLACEHOLDER})
-    assert d.Dispatch._resolve_control_row(probe, Frame(), BAND) is not None
+    def test_a_placeholder_on_the_resolved_row_also_resolves(self):
+        probe = Probe({900: TRANSCRIPT, 900 - ROW: PLACEHOLDER})
+        self.assertIsNotNone(d.Dispatch._resolve_control_row(probe, Frame(), BAND))

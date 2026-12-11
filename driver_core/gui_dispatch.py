@@ -1166,7 +1166,7 @@ class OsalGuiHand:
             if os.path.isfile(path):
                 break
         else:
-            return False, (f"no file exists at the save path {path!r} "
+            return False, (f"no file exists at the save path '{path}' "
                            f"after the save gesture reported success; "
                            f"the gesture's ok is not evidence the file "
                            f"persisted")

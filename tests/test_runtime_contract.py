@@ -116,6 +116,15 @@ class OwnerStopAuthorityTests(unittest.TestCase):
         self.assertEqual(started["owner_resumed_by"], "owner-cli")
 
 
+class _HomeRecordReader:
+    """The one reader the launcher needs from the home producer: the record."""
+
+    @staticmethod
+    def read_pin(home):
+        path = Path(home) / ".runtime-pin.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
 class WatchControlIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="harness-contract-")
@@ -135,6 +144,31 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def _write(self, name, payload):
         (self.watch / name).write_text(json.dumps(payload), encoding="utf-8")
+
+    def _pinned_home(self):
+        """A runtime home that carries the install record the launcher declares.
+
+        The launcher declares the home's own install record as the identity it
+        binds to the tick, so a fixture home without one refuses (exit 8) --
+        which is the point of the boundary, not something this test is about.
+        """
+        import hashlib
+
+        home = Path(self.tmp) / "runtime-home"
+        for name, text in (("harness/__init__.py", "__version__ = '0.5.1'\n"),
+                           ("driver_core/__init__.py", ""),
+                           ("scripts/__init__.py", "")):
+            path = home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        entries = {}
+        for name in ("harness", "driver_core", "scripts"):
+            for path in sorted((home / name).rglob("*.py")):
+                entries[path.relative_to(home).as_posix()] = hashlib.sha256(
+                    path.read_bytes()).hexdigest()
+        (home / ".runtime-pin.json").write_text(
+            json.dumps({"sha": "a" * 40, "manifest": entries}), encoding="utf-8")
+        return home
 
     def test_start_refuses_an_owner_stop_without_authorization(self):
         self._write("control.json", {"enabled": False, "paused": False,
@@ -381,6 +415,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def test_stop_during_pinning_revokes_late_launcher_admission(self):
         self._write("control.json", {"enabled": True, "driver_root": self.tmp})
+        home = self._pinned_home()
         namespace = {"__name__": "run_watch_startup_race"}
         exec(compile(ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
         reached_pin = threading.Event()
@@ -390,10 +425,11 @@ class WatchControlIntegrationTests(unittest.TestCase):
             reached_pin.set()
             if not release_pin.wait(5):
                 raise AssertionError("pin fixture was not released")
-            return root, "pinned", "", "a" * 40
+            return str(home), "pinned", "", "a" * 40
 
         with patch.dict(namespace, {"pinned_runtime_root": hold_pin,
                                    "_ensure_shim": lambda *args: {"state": "match"},
+                                   "_runtime_home_module": lambda root: _HomeRecordReader,
                                    "_install_hidden_subprocess_default": lambda: None}), \
                 patch.object(process, "begin_watch_lifetime") as begin, \
                 patch.dict(os.environ), patch.object(sys, "path", sys.path.copy()), \

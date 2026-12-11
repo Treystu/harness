@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -436,12 +437,29 @@ class CaptureBudgetTests(unittest.TestCase):
 
 
 class FreebuffWatchTests(unittest.TestCase):
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
+
     def test_legacy_census_pause_does_not_block_queue(self):
         known = {"paused.json", "armed.json"}
         receipts = {}
         write = Mock()
         run = Mock()
-        with patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
+        # This test exercises the tick's own logic, not the identity boundary:
+        # the boundary has its own tests in tests/test_act_identity.py.
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.dict("os.environ", {"HARNESS_VISION_HEAD": "pushed-head"}), \
              patch.object(watch, "checkpoints", lambda: known), \
@@ -463,7 +481,8 @@ class FreebuffWatchTests(unittest.TestCase):
     def test_owner_pause_preempts_any_admission(self):
         write = Mock()
         run = Mock()
-        with patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state", lambda: {"enabled": True, "paused": False}), \
              patch.object(watch, "worktree_head", lambda **_kw: "pushed-head"), \
              patch.object(watch, "checkpoints", lambda: {"armed.json"}), \
              patch.object(watch, "boot_self_check", Mock()), \
@@ -494,6 +513,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 watch.run_burn(receipts, known)
@@ -690,6 +710,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "guard_approval", Mock()), \
                  patch.object(watch, "checkpoint", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
                 self.assertTrue(watch.run_restoration({watch.SCM_RESTART: {"body": "authorized"}}, known))
@@ -719,6 +740,7 @@ class FreebuffWatchTests(unittest.TestCase):
             ctl = Path(tmp) / "control.json"
             ctl.write_text(json.dumps({"enabled": True, "paused": True}), encoding="utf-8")
             with patch.dict("os.environ", {"HARNESS_DRIVER_CONTROL_FILE": str(ctl)}), \
+                 patch.object(watch, "_identity_bound", lambda **_kw: True), \
                  patch.object(watch, "worktree_head") as head_mock, \
                  patch.object(watch, "report_paused") as paused_mock:
                 watch.main()
@@ -726,6 +748,7 @@ class FreebuffWatchTests(unittest.TestCase):
             paused_mock.assert_called_once()
             ctl.write_text(json.dumps({"enabled": False, "paused": False}), encoding="utf-8")
             with patch.dict("os.environ", {"HARNESS_DRIVER_CONTROL_FILE": str(ctl)}), \
+                 patch.object(watch, "_identity_bound", lambda **_kw: True), \
                  patch.object(watch, "worktree_head") as head_mock, \
                  patch.object(watch, "report_paused") as paused_mock:
                 watch.main()
@@ -757,7 +780,8 @@ class FreebuffWatchTests(unittest.TestCase):
         the seat's control.json read enabled=false, main() returned at that gate,
         and this test failed on the seat while passing on CI.
         """
-        with patch.object(watch, "local_control_state",
+        with patch.object(watch, "_identity_bound", lambda **_kw: True), \
+             patch.object(watch, "local_control_state",
                           return_value={"enabled": True, "paused": False,
                                         "cancelled_lanes": ()}), \
              patch.object(watch, "worktree_head", return_value=None), \
@@ -1092,7 +1116,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
-                 patch.object(watch, "issue_comment", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  runtime_present(), \
                  patch.object(watch, "execute", execute):
@@ -1273,7 +1297,7 @@ class FreebuffWatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = pinned_home(tmp, watch.SESSIONS[watch.SCM_THREAD][0])
             write = Mock()
-            posted = Mock()
+            posted = Mock(return_value={"queue_issue": 900001})
             execute = Mock(return_value=0)
             with patch.dict("os.environ", {"LOCALAPPDATA": tmp,
                                            "HARNESS_DRIVER_RUNTIME_ROOT": str(home)}), \
@@ -1336,7 +1360,7 @@ class FreebuffWatchTests(unittest.TestCase):
                  patch.object(watch, "desktop_idle", lambda: True), \
                  patch.object(watch, "foreground_blocker", return_value=None), \
                  patch.object(watch, "checkpoint", write), \
-                 patch.object(watch, "issue_comment", Mock()), \
+                 patch.object(watch, "issue_comment", Mock(return_value={"queue_issue": 900001})), \
                  patch.object(watch, "advance_cursor", Mock()), \
                  patch.object(watch.standing_prompts, "resolve", resolve), \
                  runtime_present(), \
@@ -1615,6 +1639,20 @@ class FreebuffWatchTests(unittest.TestCase):
 class SelfRelianceAndComposerCureTests(unittest.TestCase):
     """#684 7151843755 + 7153690483 + 7154645137 cures."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
+
     @staticmethod
     def _rgb_crop(rects, width=920, height=192):
         buf = bytearray(width * height * 3)
@@ -1796,7 +1834,7 @@ class SelfRelianceAndComposerCureTests(unittest.TestCase):
         }
         known = set()
         write = Mock(side_effect=lambda name, _data: known.add(name))
-        posted = Mock()
+        posted = Mock(return_value={"queue_issue": 900001})
         execute = Mock(return_value=0)
         with tempfile.TemporaryDirectory() as tmp:
             home = pinned_home(tmp, watch.SESSIONS[watch.THREAD][0])
@@ -1949,6 +1987,20 @@ class ParkedDispatchIsTerminalTests(unittest.TestCase):
 
 class MonitorDrainAndStagedCarrierTests(unittest.TestCase):
     """Ask 2 incremental ETag 304 polling, back-to-back drain, 3-timestamp SLA, and staged carriers."""
+
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def test_monitor_state_maps_ignore_corrupt_non_dictionary_values(self):
         for value in ("not-a-map", ["also-not-a-map"], 1):
@@ -2460,6 +2512,20 @@ class LiveNavigationCureTests(unittest.TestCase):
 class Step3OvernightAndStandingTests(unittest.TestCase):
     """Step 3 fixes: 7176494509 L1-STOP routing, ghost Tab vs foreign Send-only, HTTP backoff, standing rule, #703."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
+
     def test_7176494509_l1_stop_header_and_subject_routes_to_lane1(self):
         comment = {
             "id": 7176494509,
@@ -2948,6 +3014,20 @@ class PinnedRuntimeHomeTests(unittest.TestCase):
 class StandingPromptRegistryClaimTests(unittest.TestCase):
     """G13's two claim-path obligations, at the seam that decides them."""
 
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
+
     def test_an_unregistered_lane_parks_named_and_no_input_is_sent(self):
         now = datetime(2026, 11, 28, 5, 0, tzinfo=timezone.utc)
         comment = {
@@ -3309,6 +3389,18 @@ class LaunchClaimTests(unittest.TestCase):
     UUID = "0319b9f6-d5da-4327-9632-296f7ab42adf"
 
     def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
         self.state_dir = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.state_dir, ignore_errors=True))
 
@@ -4114,6 +4206,20 @@ class StandingRestartPinTests(unittest.TestCase):
     """
 
     SHA = "a" * 40
+
+    def setUp(self):
+        # A test is its own tick. The watch pins TICK_STARTED at module import,
+        # so in a full discovery run the operator's envelope (1020 s here) is
+        # spent before these claim tests reach a unit and every claim defers:
+        # measured 2026-12-09 at b1aacf53, 12 red. Rebasing the clock keeps the
+        # admission rules themselves under test in
+        # tests/test_tick_envelope_admission.py, which sets its own start.
+        tick_started = patch.object(watch, "TICK_STARTED", time.monotonic())
+        tick_marks = patch.object(watch, "TICK_STEP_MARKS", [])
+        self.addCleanup(tick_started.stop)
+        self.addCleanup(tick_marks.stop)
+        tick_started.start()
+        tick_marks.start()
 
     def _pinned_home(self, folder):
         from scripts import driver_runtime_home

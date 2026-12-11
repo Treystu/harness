@@ -21,6 +21,12 @@ from harness.mcp_lanes import LANES, lane_for
 from harness.mcp_schemas import TOOL_SCHEMAS
 from harness.router import Router
 from tests._fake import FakeTransport, m, comp, consent
+from tests._runtime_pin import arm_working_checkout
+
+# This module exercises driver/worker acts (apply_edit, plan_and_execute), which
+# the launch-boundary identity gate refuses on an unpinned runtime. Declare the
+# checkout these tests run from; the gate itself stays on.
+arm_working_checkout()
 
 JUDGE = "inclusionai/ling-2.6-flash"
 P1 = "meta-llama/llama-3.1-8b-instruct"
@@ -1706,6 +1712,29 @@ class MissionStatusToolTests(unittest.TestCase):
 
         os.makedirs(self.root, exist_ok=True)
         _, server = make_server()
+        # A file symlink IS the object under test, so this case cannot run on a
+        # host that refuses to make one. Prove the refusal once, by a real
+        # attempt on a real path in this fixture's own temp directory, and name
+        # the cause in the skip. This is a fail-safe skip, not an assumption:
+        # where the probe succeeds the two subtests below run for real, and a
+        # failure after a successful probe is an error, not a skip. One skip for
+        # the case, not one per subtest, so the pytest skip list names this file
+        # and line once.
+        probe = Path(self.tmp.name) / "symlink-probe"
+        probe.mkdir(parents=True, exist_ok=True)
+        probe_target = probe / "target.md"
+        probe_target.write_text("probe\n", encoding="utf-8")
+        probe_link = probe / "link.md"
+        try:
+            os.symlink(str(probe_target), str(probe_link))
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(
+                "file symlinks unavailable on this host, and a file symlink is "
+                f"the object this case tests: {exc} (Windows needs "
+                "SeCreateSymbolicLinkPrivilege or Developer Mode; POSIX or an "
+                "elevated Windows host proves it)")
+        probe_link.unlink()
+
         for filename in ("STATUS.md", "INDEX.md"):
             with self.subTest(filename=filename):
                 mission_id = "m-mcp-file-" + filename.split(".", 1)[0].lower()
@@ -1726,10 +1755,9 @@ class MissionStatusToolTests(unittest.TestCase):
                 outside.write_text(sentinel, encoding="utf-8")
                 projection = pack.dir / filename
                 projection.unlink()
-                try:
-                    os.symlink(str(outside), str(projection))
-                except (OSError, NotImplementedError) as exc:
-                    self.skipTest(f"file symlinks unavailable: {exc}")
+                # The probe above proved this host can make a file symlink, so
+                # a failure here is a real failure of the fixture.
+                os.symlink(str(outside), str(projection))
 
                 with self.assertRaisesRegex(
                         HarnessError, "mission pack file escapes its root"):
