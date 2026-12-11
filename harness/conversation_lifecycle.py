@@ -258,11 +258,11 @@ class ConversationLifecycleMixin:
                 else:
                     hosts = ", ".join(sorted(_allowed)) or "(none configured)"
                 # D3 (#1118): same conditioning as the hourglass lane --
-                # the capability note only when evidence is attached.
-                if any(s.get("ok") for s in web_sources):
-                    system_prompt += "\n\n" + _WEB_CAPABILITY_NOTE.format(
-                        hosts=hosts)
-                else:
+                # capability note always (the tools were attached), the
+                # no-evidence rider after it when nothing was admitted.
+                system_prompt += "\n\n" + _WEB_CAPABILITY_NOTE.format(
+                    hosts=hosts)
+                if not any(s.get("ok") for s in web_sources):
                     system_prompt += "\n\n" + _NO_EVIDENCE_NOTE
                 context_lines = []
                 for s in web_sources:

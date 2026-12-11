@@ -186,24 +186,29 @@ def _conversation_system_prompt(policy, results):
 
 
 class CapabilityNoteTests(unittest.TestCase):
-    """D3: the capability note is attached only when evidence is."""
+    """D3: an empty evidence set earns the no-evidence rider, stated in
+    the same prompt as the capability note it qualifies."""
 
     _RESULTS = [{"title": "Bound moved", "url": "https://e.example/a",
                  "snippet": "zero-free region extended"}]
 
-    def test_no_evidence_gets_the_plain_note_not_the_capability_note(self):
+    def test_no_evidence_gets_the_rider_after_the_capability_note(self):
         system = _conversation_system_prompt(
             _ExcludingPolicy(), list(self._RESULTS))
-        self.assertNotIn("Web tools ARE attached this run", system)
-        self.assertIn("no web evidence is attached", system)
+        # The tools WERE attached: the capability note stays (dropping it
+        # revived the denial incident TestWebCapabilityDisclosure pins).
+        self.assertIn("Web tools ARE attached this run", system)
+        # But the prompt must not claim evidence that is not attached:
+        # the no-evidence rider states the true outcome in the same prompt.
+        self.assertIn("No web evidence is attached", system)
         # The D1 marker's disclosure rides along in the evidence block.
         self.assertIn("admitted 0", system)
 
-    def test_admitted_evidence_gets_the_capability_note(self):
+    def test_admitted_evidence_gets_the_capability_note_alone(self):
         system = _conversation_system_prompt(
             _AdmittingPolicy(), list(self._RESULTS))
         self.assertIn("Web tools ARE attached this run", system)
-        self.assertNotIn("no web evidence is attached", system)
+        self.assertNotIn("No web evidence is attached", system)
 
 
 import json as _json

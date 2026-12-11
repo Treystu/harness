@@ -18,21 +18,23 @@ _EVIDENCE_LEGEND = (
     "page content."
 )
 
-# D3 (#1118): the note that replaces the capability note when web tools ran
-# but no evidence was admitted into the prompt. The capability note asserts
-# results follow below; attaching it over an empty evidence set told the
-# model evidence existed, and its instructed response to finding none was a
-# deferral the system then reported as a routing fact.
+# D3 (#1118): the rider that follows the capability note when web tools
+# ran but no evidence was admitted into the prompt. The capability note
+# alone asserts results follow below; over an empty evidence set that
+# told the model evidence existed, and its instructed response to finding
+# none was a deferral the system then reported as a routing fact. The
+# rider states the true evidence outcome in the same prompt. The
+# capability note itself stays in both cases -- the tools WERE attached,
+# and dropping it revived the older denial incident the note exists to
+# prevent (pinned by TestWebCapabilityDisclosure in test_agent.py).
 _NO_EVIDENCE_NOTE = (
-    "[Capability note] Web tools WERE attached this run and a web search "
-    "ran, but no web evidence is attached to this prompt: nothing the "
-    "search gathered was admitted as evidence (the result block below, "
-    "when present, states the exact outcome). Do not claim or imply that "
-    "you have web evidence, and do not say you lack the ability to search "
-    "-- the search happened; its results simply were not admitted. If you "
-    "can answer from your own knowledge, do so and label it as your own "
-    "knowledge, not as researched findings; if the request cannot honestly "
-    "be answered without the evidence, say plainly what the search "
+    "[Evidence note] No web evidence is attached to this prompt: the "
+    "search ran, but nothing it gathered was admitted as evidence (the "
+    "result block below, when present, states the exact outcome). Do "
+    "not claim or imply that you have web evidence. If you can answer "
+    "from your own knowledge, do so and label it as your own knowledge, "
+    "not as researched findings; if the request cannot honestly be "
+    "answered without the evidence, say plainly what the search "
     "returned and that none of it was admitted."
 )
 
