@@ -774,6 +774,44 @@ class LedgerLockTests(unittest.TestCase):
                     ledger_mod._LOCK_ATTEMPTS = old_attempts
 
 
+class LedgerPathBoundaryTests(unittest.TestCase):
+    """A ledger path is a filesystem path, never an fd or a stand-in object.
+
+    Regression pin for the PR #1113 EBADF bisect (2026-12-11): a stub
+    settings object whose ledger_path was a MagicMock flowed through
+    ledger_for into AutonomyLedger._load, whose open() interpreted the
+    stand-in as fd 1 (int(MagicMock) == 1); the with-block then closed the
+    process's stdout and every later test in a single-process suite run
+    died with OSError [Errno 9] Bad file descriptor. The boundary now
+    refuses non-path objects by type, before any open.
+    """
+
+    def test_a_mock_ledger_path_is_refused_by_type(self):
+        from unittest.mock import MagicMock
+        from harness.ledger import AutonomyLedger
+        with self.assertRaises(TypeError):
+            AutonomyLedger(MagicMock().ledger_path)
+
+    def test_an_int_ledger_path_is_refused(self):
+        from harness.ledger import AutonomyLedger
+        with self.assertRaises(TypeError):
+            AutonomyLedger(1)
+
+    def test_stdout_survives_a_stub_settings_ledger_for(self):
+        import os
+        from unittest.mock import MagicMock
+        from harness.session import ledger_for
+        with self.assertRaises(TypeError):
+            ledger_for(MagicMock(), caller="agent")
+        os.fstat(1)  # would raise OSError EBADF on the pre-cure code
+
+    def test_a_real_path_still_constructs(self):
+        from harness.ledger import AutonomyLedger
+        with tempfile.TemporaryDirectory() as tmp:
+            led = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            self.assertTrue(led.path.endswith("ledger.jsonl"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

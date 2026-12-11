@@ -159,7 +159,8 @@ class SpendGovernor:
     def __init__(self, transport, api_key, expect_key_label=None,
                  max_cost=DEFAULT_MAX_COST, byok_prefixes_path=BYOK_PREFIXES_PATH,
                  terminal_reserve=0.0, fireworks_budget_usd=0.0,
-                 meta_budget_usd=0.0, trace=None):
+                 meta_budget_usd=0.0, trace=None,
+                 price_record=None, spend_approvals=(), owner_tier=False):
         self.transport = transport
         self.api_key = api_key
         self.expect_key_label = expect_key_label
@@ -179,6 +180,21 @@ class SpendGovernor:
         # (library use, direct construction) no row is written and the refusal
         # raises exactly as before.
         self.trace = trace
+        # #1108 tier fence: the committed price record this governor judges
+        # multipliers against, the chain-verified approval records it
+        # honors, and whether the session is the owner's tier. All three
+        # are supplied by session construction (session.governor_for); a
+        # governor built without a price record has nothing to judge
+        # against and the fence does not engage -- its callers own that
+        # wiring exactly as they own the ceiling.
+        self._price_record = price_record
+        self._spend_approvals = list(spend_approvals or ())
+        self._owner_tier = bool(owner_tier)
+        # #1108 receipt integrity (patrol P2, PR #1113): the fence
+        # decision captured at admission (preflight), per model. Receipt
+        # fields read this first -- an approval expiring mid-request
+        # must not rewrite who admitted the dispatch.
+        self._fence_admissions = {}
         self._phase = PHASE_ATTEMPT
         # Nested per-task scopes; each carries its own spent/outstanding/
         # unknown ledger, and the stack narrows enforcement min-over-stack.
@@ -770,6 +786,96 @@ class SpendGovernor:
                 f"Jev worst-case for {label}")
         return worst
 
+    def _fence_decision(self, model_id):
+        """The #1108 tier-fence decision for one candidate model.
+
+        Returns ``(multiplier, approver, refusal)``: the model's
+        multiplier against the committed price record (None when no
+        record governs it), the approver that admits it (None when no
+        cover was needed), and the named refusal reason (None when the
+        dispatch may proceed). One source for both the preflight fence
+        and the receipt fields stamped on the dispatch's ledger row, so
+        the two can never disagree about why a model ran.
+        """
+        if self._price_record is None:
+            return None, None, None
+        from .spend_approval import (FENCE_LINE, OWNER_LINE,
+                                     canonical_model_id,
+                                     find_covering_approval,
+                                     multiplier_status, record_freshness)
+        table = self._price_record.get("price_table") or {}
+        status, mult = multiplier_status(model_id, table)
+        if status == "free":
+            return 0.0, None, None
+        if status == "not_governed":
+            return None, None, None
+        canonical = canonical_model_id(model_id)
+        fresh = record_freshness(self._price_record)
+        if not fresh["ok"]:
+            return mult, None, (
+                f"tier fence: the committed price record is stale "
+                f"(captured {fresh['captured_at'] or 'unknown'}, "
+                f"{fresh['warning']}); refusing '{model_id}' fail-closed "
+                f"until the snapshot is refreshed")
+        if status == "unpriced":
+            return None, None, (
+                f"tier fence: model '{canonical}' is not priced in the "
+                f"committed price record; failing closed")
+        if mult <= FENCE_LINE:
+            return mult, None, None
+        cover = find_covering_approval(
+            self._spend_approvals, canonical, mult)
+        if cover is not None and mult <= OWNER_LINE:
+            return mult, cover["approver"], None
+        if self._owner_tier:
+            return mult, "owner_tier", None
+        if mult > OWNER_LINE:
+            return mult, None, (
+                f"tier fence: model '{canonical}' multiplier {mult:.2f}x "
+                f"vs the price record exceeds the {OWNER_LINE:g}x owner "
+                f"line; only an owner-tier session (owner_tier) admits "
+                f"it; refusing pre-spend")
+        return mult, None, (
+            f"tier fence: model '{canonical}' multiplier {mult:.2f}x vs "
+            f"the price record exceeds {FENCE_LINE:g}x with no verified "
+            f"approval covering it; refusing pre-spend")
+
+    def price_multiplier(self, model_id):
+        """The model's multiplier vs the price record, or None when no
+        record governs it (no record wired, or a route with its own
+        committed record). 0.0 for $0 models."""
+        if self._price_record is None:
+            return None
+        from .spend_approval import multiplier_status
+        _status, mult = multiplier_status(
+            model_id, self._price_record.get("price_table") or {})
+        return mult
+
+    def receipt_fields(self, model_id, lane):
+        """The #1108 receipt fields for one automatic dispatch's ledger
+        row: the model's multiplier vs the price record and who approved
+        the dispatch -- the covering approval's approver, ``owner_tier``
+        when the owner's session flag admitted it, or the honest
+        ``automatic:<lane>`` when no human approved anything. The row's
+        receipt id is stamped by the ledger itself (its own chain hash).
+
+        The decision is the one captured at admission (preflight) when
+        this governor admitted the model: the fence's inputs are
+        time-sensitive (an approval can expire while the provider
+        request runs), and re-deciding at receipt time would record the
+        re-decision's outcome -- a refusal, discarded here -- instead of
+        the admission that actually let the call through (patrol P2,
+        PR #1113). A governor that never preflighted the model computes
+        the decision on the spot, as before.
+        """
+        admitted = self._fence_admissions.get(model_id)
+        if admitted is not None:
+            mult, approver = admitted
+        else:
+            mult, approver, _refusal = self._fence_decision(model_id)
+        return {"multiplier": mult,
+                "approver": approver or f"automatic:{lane}"}
+
     def preflight(self, prompt_text, calls):
         """calls = [(label, model, max_tokens, extra_input)] -> (total, breakdown).
 
@@ -784,6 +890,23 @@ class SpendGovernor:
         if not calls:
             # Pre-guard kept for clarity: an empty call list costs nothing.
             return 0.0, []
+        if self._price_record is not None:
+            # #1108 tier fence: every candidate is judged against the
+            # committed price record BEFORE any pricing or dispatch --
+            # above the fence line with no verified approval covering it,
+            # a stale record, or a model the record does not price all
+            # refuse pre-spend with the named reason.
+            seen = set()
+            for _label, _model, _max_tokens, _extra in calls:
+                if _model in seen:
+                    continue
+                seen.add(_model)
+                _mult, _approver, refusal = self._fence_decision(_model)
+                if refusal is not None:
+                    self._record_refusal(site="tier_fence", reason=refusal,
+                                         label=_label)
+                    raise HarnessError(refusal)
+                self._fence_admissions[_model] = (_mult, _approver)
         models = [m_ for _, m_, _, _ in calls]
         # Stealth preset gates (config.assert_stealth_gate): under
         # HARNESS_MODEL_PRESET=stealth every preflighted model must be a

@@ -449,6 +449,35 @@ class HourglassLifecycleMixin:
         )
 
         _ledger = _availability()
+        # #1108: the answer ladder writes a model_result row per attempt,
+        # like every other lane -- before this cure its model choices left
+        # no per-call ledger record at all. Rows carry the governor's
+        # receipt fields; the ledger stamps the receipt id.
+        try:
+            _result_ledger = ledger_for(self.settings, caller="agent")
+        except Exception:
+            _result_ledger = None
+
+        def _record_attempt(model, status, cost, error=None):
+            if _result_ledger is None:
+                return
+            fields = dict(event_note="hourglass", model=model,
+                          task_type="answer", json_expected=False,
+                          json_ok=None, status=status, cost=cost)
+            fields.update(gov.receipt_fields(model, "hourglass"))
+            if error:
+                fields["error"] = error
+            try:
+                _result_ledger.append("model_result", stamp_receipt=True,
+                                      **fields)
+            except Exception:
+                # Evidence is best-effort on this lane (the #207 posture
+                # the probe paths already use): the hourglass wrote no
+                # rows at all before #1108, so an unresolvable or broken
+                # ledger -- a stub settings object, a ledger-free facade
+                # -- must never fail the answer the row would record.
+                pass
+
         _prefer_free = bool(getattr(self.settings, "use_free", False))
         _local_pool = getattr(self.settings, "local_pool", None)
         _candidates = self._rate_circuit.available(ordered) or ordered
@@ -495,16 +524,19 @@ class HourglassLifecycleMixin:
                             if _m not in active_ladder:
                                 active_ladder.append(_m)
                 attempts.append(f"{model}: {exc}")
+                _record_attempt(model, "error", 0.0, error=str(exc))
                 emit("rotation", model=model, reason="answer_ladder_advance",
                      note=str(exc))
                 continue
             except HarnessError as exc:
                 attempts.append(f"{model}: {exc}")
+                _record_attempt(model, "error", 0.0, error=str(exc))
                 if "429" in str(exc) or "rate limit" in str(exc).lower():
                     self._rate_circuit.note_rate_limited(model)
                 continue
             if status != 200:
                 attempts.append(f"{model}: HTTP {status}")
+                _record_attempt(model, "error", 0.0, error=f"HTTP {status}")
                 if status == 429:
                     self._rate_circuit.note_rate_limited(model)
                 emit("rotation", model=model, reason="answer_ladder_advance",
@@ -515,6 +547,8 @@ class HourglassLifecycleMixin:
             if is_byok:
                 gov.record_byok(model)
                 attempts.append(f"{model}: BYOK route refused")
+                _record_attempt(model, "error", 0.0,
+                                error="BYOK route refused")
                 continue
             if cost:
                 gov.record_actual(cost, model)
@@ -523,6 +557,7 @@ class HourglassLifecycleMixin:
                 usable, why = False, "response truncated mid-body"
             if not usable:
                 attempts.append(f"{model}: {why}")
+                _record_attempt(model, "error", cost, error=why)
                 if content and len(content) > len(best_truncated_content or ""):
                     best_truncated_content = content
                     best_truncated_model = model
@@ -530,6 +565,7 @@ class HourglassLifecycleMixin:
                 emit("rotation", model=model, reason="answer_ladder_advance",
                      note=why)
                 continue
+            _record_attempt(model, "ok", cost)
             return {"model": model, "answer": content.strip(), "cost": cost, "truncated": False}
         if best_truncated_content:
             return {
