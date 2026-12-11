@@ -18,12 +18,12 @@ Usage (Python):
     result["artifacts"]     # local artifact paths (same machine) or URLs
     result["cost"]          # actual USD spent, when settled
 
-Wrong-service guard (#566): `harness serve` owns loopback 8765 and the media
-service owns 8769, so a loopback endpoint may be the harness UI rather than
-the media service. Before the first media operation, a loopback
-endpoint is probed once with a credential-free read-only GET; a positively
-identified harness UI raises :class:`MediaEndpointMismatch` and no token is
-sent. Remote endpoints are operator-declared and skip the probe.
+Wrong-service guard (#566): `harness serve` owns loopback 8765. A loopback
+endpoint may be the harness UI rather than the media service, which owns
+8769. Before the first media operation, a loopback endpoint is probed once
+with a credential-free read-only GET; a positively identified harness UI
+raises :class:`MediaEndpointMismatch` and no token is sent. Remote endpoints
+are operator-declared and skip the probe.
 
 Usage (CLI, wired into harness.cli as `harness media ...`):
     harness media image "a cabin in snowy woods" --project scmessenger
@@ -42,10 +42,10 @@ from .paths import get_config_dir
 # order: explicit constructor args > config file > env vars > loopback
 # default. The default is a *local* fallback (not a brand), matching the
 # `media serve` quickstart in docs/media.md.
-#: The media service's own loopback default, 8769 (#566 separation, kept when
-#: the harness UI took 8765): no other listener on the owner machine uses 8769, so the media
-#: service and the UI can run together and neither can be mistaken for the
-#: other. Overridable by MEDIA_BASE_URL, the config file, or constructor args.
+#: The media service's own loopback default, 8769 (#566 separation). The
+#: harness UI owns 8765, so the two services can run together and neither can
+#: be mistaken for the other. No other listener on the owner machine uses 8769.
+#: Overridable by MEDIA_BASE_URL, the config file, or constructor args.
 DEFAULT_BASE = os.environ.get("MEDIA_BASE_URL", "http://127.0.0.1:8769")
 CONFIG_PATH = os.environ.get(
     "MEDIA_CONFIG_PATH",
@@ -194,8 +194,8 @@ class MediaAdapter:
             raise MediaEndpointMismatch(
                 "the endpoint at {} answered as the Harness web UI, not the "
                 "media service; no media operation or token was sent. "
-                "`harness serve` defaults to 127.0.0.1:8765 and media serve "
-                "to 127.0.0.1:8769, so a Harness UI is answering at the media "
+                "`harness serve` defaults to 127.0.0.1:8765; the "
+                "media service defaults to 127.0.0.1:8769, so a Harness UI is answering at the media "
                 "address. Remedy: point MEDIA_BASE_URL (or "
                 "~/.config/harness/media.json) at the media service, or stop "
                 "the Harness UI on this port.".format(self.base))
