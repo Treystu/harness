@@ -173,6 +173,54 @@ def check_tier_snapshot_freshness(
     }
 
 
+class StaleSnapshotError(ValueError):
+    """The tiers snapshot is outside its freshness window (GD-1, #1110).
+
+    The snapshot is the single price table of record; a stale one fails
+    closed wherever a price would be served or spent against -- never
+    warn-and-serve.
+    """
+
+
+def require_fresh_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
+    """Return the freshness verdict, or raise :class:`StaleSnapshotError`.
+
+    Decision surfaces (spend preflight, GUI economics, selection) call this
+    before reading prices out of the snapshot, so staleness is a named
+    refusal at the surface instead of a warning printed beside served
+    numbers.
+    """
+    verdict = check_tier_snapshot_freshness(path)
+    if not verdict.get("fresh"):
+        raise StaleSnapshotError(
+            "tiers snapshot is stale: "
+            + str(verdict.get("warning") or "no captured_at timestamp")
+            + " Refusing to price from a stale table of record (GD-1, #1110).")
+    return verdict
+
+
+def snapshot_price_per_token(model_id: Optional[str]) -> Optional[Any]:
+    """Per-token (prompt, completion) USD rates from the table of record.
+
+    Returns ``None`` when the snapshot carries no price for the id.
+    ``:free`` ids are zero by definition; a variant-suffixed id prices as
+    its canonical id, the identity rule the spend path has always applied.
+    """
+    if not model_id:
+        return None
+    mid = str(model_id).strip().lower()
+    if mid.endswith(":free"):
+        return (0.0, 0.0)
+    entry = SNAPSHOT_PRICE_TABLE.get(strip_variant_suffix(mid))
+    if not isinstance(entry, dict):
+        return None
+    prompt = entry.get("prompt_per_token")
+    completion = entry.get("completion_per_token")
+    if prompt is None or completion is None:
+        return None
+    return (float(prompt), float(completion))
+
+
 def generate_tier_snapshot(
     models_by_tier: Optional[Dict[str, Sequence[str]]] = None,
     *,
