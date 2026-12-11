@@ -1,6 +1,7 @@
 """Shared fakes for hermetic (no-network) tests."""
 import json
 
+from harness.routing_table import SNAPSHOT_PRICE_TABLE as _SNAPSHOT_PRICES
 from harness.spend import SpendGovernor
 
 # Shared lane model ids (free-tier panel/judge conventions).
@@ -15,8 +16,6 @@ JUDGE = "inclusionai/ling-2.6-flash"
 # keep pricing their doubles at the rates they always used. A suite
 # that needs different rates for one of these ids states them locally
 # with mock.patch.dict, which overrides these entries in its scope.
-from harness.routing_table import SNAPSHOT_PRICE_TABLE as _SNAPSHOT_PRICES
-
 _FIXTURE_MODEL_IDS = (
     P1, P2,
     "deepseek/deepseek-chat",

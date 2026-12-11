@@ -108,7 +108,7 @@ class RoutingTableTests(unittest.TestCase):
         self.assertEqual(payload["provider"]["max_price"], {"prompt": 0.50, "completion": 2.00})
 
     def test_ev2_snapshot_freshness_and_unlisted_fallbacks(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
         from harness.routing_table import (
             TIER_MODELS,
             check_tier_snapshot_freshness,
