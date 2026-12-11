@@ -579,5 +579,32 @@ class EvidenceReuseTests(unittest.TestCase):
             self.assertEqual(g.call_count, 2)
 
 
+class DerivedFetchAttemptBudgetTests(unittest.TestCase):
+    """Codex patrol r4884986151 (PR #1122): the derived-fetch loop is
+    bounded by attempted distinct URLs, not by successful fetches."""
+
+    def test_blocked_pages_do_not_extend_the_fetch_attempt_budget(self):
+        plan, approval = accepted_plan(_RESEARCH_PROMPT, request_id="req-d2")
+        self.assertEqual(plan.fetch_top, 2)
+        attempts = []
+
+        def search_fn(query):
+            return [{"url": f"https://a.test/{i}", "title": f"t{i}",
+                     "snippet": f"snippet {i}"} for i in range(4)]
+
+        def fetch_fn(url):
+            attempts.append(url)
+            return {"url": url, "title": "blocked", "text": ""}
+
+        execution = execute_plan(
+            plan, approval, request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search", "fetch"),
+            search_fn=search_fn, fetch_fn=fetch_fn)
+        # fetch_top approves two fetch ATTEMPTS; empty pages spend them
+        # instead of walking the whole result list replacing failures.
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(execution.fetch_calls, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

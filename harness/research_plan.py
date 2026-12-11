@@ -829,7 +829,12 @@ def execute_plan(plan: Optional[ResearchPlan],
         derived: Dict[str, Dict[str, Any]] = {}
         seen_urls = set()
         for source in sources:
-            if len(derived) >= fetch_top:
+            # The approved budget counts fetch ATTEMPTS (distinct URLs
+            # tried), not successes: a blocked or empty page still spends
+            # the step it was approved for, so the loop must not walk
+            # past fetch_top attempts replacing failures (Codex patrol,
+            # PR #1122 r4884986151).
+            if len(seen_urls) >= fetch_top:
                 break
             if not (source.get("ok") and source.get("kind") == "search"
                     and source.get("url")):
