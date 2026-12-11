@@ -26,20 +26,52 @@ from dataclasses import dataclass, replace
 
 from .ledger_canary import evidence_rows
 from .config import (CAPABILITIES_PATH, CAPABILITIES_TTL,
-                     is_fireworks_model_path, is_meta_model_id)
+                     is_direct_compat_id, is_fireworks_model_path,
+                     is_meta_model_id)
 from .output import eprint
 
 
 def is_direct_provider_path(model_id):
     """True when the id names its own backend instead of an OpenRouter model.
 
-    A confirmed Fireworks path (``accounts/fireworks/models/...``) and a Muse
-    id route and price from their own provider surface, so the OpenRouter
-    ``/models`` catalog is not the authority on whether they exist. #492: this
-    predicate exists so the catalog-membership filter below cannot drop them
-    as "unknown".
+    A confirmed Fireworks path (``accounts/fireworks/models/...``), a Muse
+    id, and every namespaced direct-compat id (``groq/``, ``kilo/``,
+    ``tokenrouter/``, ...) route and price from their own provider surface,
+    so the OpenRouter ``/models`` catalog is not the authority on whether
+    they exist. #492: this predicate exists so the catalog-membership filter
+    below cannot drop them as "unknown" -- a Kilo rung absent from the
+    OpenRouter catalog was being dropped exactly that way.
     """
-    return is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+    return (is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+            or is_direct_compat_id(model_id))
+
+
+def _has_committed_offer(model_id):
+    """True when a direct-provider id resolves to a committed offer.
+
+    is_direct_provider_path matches an id's SHAPE; shape alone does not
+    make an id dispatchable. An uncommitted wire id under a known
+    prefix (``groq/<unlisted>``, ``nim/<unlisted>``) has no committed
+    offer behind it, so its offer resolution raises at pricing time
+    and kills the run. ordered_pool's catalog filter therefore holds
+    a direct id out only when the offer actually exists (F-892-26);
+    a resolver that errors confirms nothing and counts as no offer.
+    """
+    try:
+        if is_direct_compat_id(model_id):
+            from .direct_compat import resolve_offer
+            resolve_offer(model_id)
+        elif is_fireworks_model_path(model_id):
+            from .fireworks import resolve_offer
+            resolve_offer(model_id)
+        elif is_meta_model_id(model_id):
+            from .meta import resolve_offer
+            resolve_offer(model_id)
+        else:
+            return False
+    except Exception:
+        return False
+    return True
 
 # ---- score weights (task-aware) ----------------------------------------------
 # Capability is blended from three declared signals. Structured JSON is the
@@ -865,13 +897,19 @@ def ordered_pool(pool, *, governor, ledger, task, free_tier, profiles=None,
             # model catalog" and never reached dispatch at all). Such ids are
             # held at their caller-given position and re-inserted below, so the
             # capability ordering of the OpenRouter members cannot silently
-            # reorder a provider the caller named.
+            # reorder a provider the caller named. The hold is
+            # confirmed, not shape-only: the id must resolve to a
+            # committed offer (_has_committed_offer), or it is dropped
+            # here like an uncatalogued OpenRouter id -- an uncommitted
+            # wire id cannot dispatch, and leaving it in would fail
+            # the whole run later at offer resolution (F-892-26).
             known = set(profiles_)
             kept = []
             for idx, m_ in enumerate(pool_):
                 if m_ in known:
                     kept.append(m_)
-                elif is_direct_provider_path(m_):
+                elif (is_direct_provider_path(m_)
+                        and _has_committed_offer(m_)):
                     direct.append((idx, m_))
             pool_ = kept
         report = ledger.participation_report() if ledger is not None else None

@@ -101,7 +101,7 @@ the pyramid itself, and a spec for the reusable `harness brief` context pack.
 | `session.py` | Composition root: governor/ledger/router/engine wiring; nothing else constructs engines |
 | `spend.py` | `SpendGovernor`: preflight, per-actual enforcement, BYOK learning |
 | `router.py` | Cheap-first ladder: pools, rotation, **multi-rung escalation ladder with judge-gated DE-escalation** (`de_escalate_to_rung`), `classify_and_route` → per-task tier spec |
-| `sliding_scale.py` | Complexity classification into **tiers 0 (scout/simple) / 1 (standard) / 2 (deep/frontier)**, `tier_model_ladder`, `tier_cost_ceiling`, frontier resolution |
+| `sliding_scale.py` | Complexity classification into **rungs 0 (scout/simple) / 1 (standard) / 2 (deep/frontier)**, `rung_model_ladder`, `rung_cost_ceiling`, frontier resolution |
 | `dag.py` | **TaskDAG**: atomic nodes (instruction, target_files, dependencies, local_gate, complexity_tier), Kahn cycle validation, `topological_batches()` (parallel stages), `ready_nodes(completed)`; LLM decomposition prompt + strict JSON parser (`build_decomposition_prompt`, `parse_decomposition_response`); heuristic fallback; `plan_task()` = decompose + per-node tier routing + summed cost ceiling |
 | `executor.py` | **`ConcurrentExecutor`**: ThreadPoolExecutor; `execute_dag` runs topological batches **in parallel**, propagates `dependency_failed`, per-path `FileLockManager` (sorted acquisition, process-internal); `execute_files` for flat batches |
 | `batch.py` | Multi-file apply over one engine; parallel mode via ConcurrentExecutor; batch envelope contract |
@@ -227,7 +227,7 @@ composed ceiling for the whole pyramid run; consent is taken per dispatch
 |---|---|---|
 | Decompose goal into DAG | `dag.plan_task` + `TaskDAG` | live via `harness plan` — but **heuristic-only** |
 | LLM-authored decomposition | `build_decomposition_prompt` / `parse_decomposition_response` | **built + tested, unwired** (no live caller) |
-| Tier each node, pick ladder + ceiling | `sliding_scale.classify_task_tier`, `router.classify_and_route` | live in `plan_task` output |
+| Rung-classify each node, pick ladder + ceiling | `sliding_scale.classify_task_rung`, `router.classify_and_route` | live in `plan_task` output |
 | Parallel stage execution | `executor.execute_dag` (thread pool, `dependency_failed` propagation, file locks) | live via `harness plan --execute --parallel` |
 | Escalate hard nodes | `escalation.EscalationDriver` + `router` rungs + `judge_top` | live, per-apply-run, opt-in |
 | Condense context for escalation | `condenser.distill_context` → `MicroBrief` | live in agent lane; NOT used by the plan lane |

@@ -121,6 +121,11 @@ CONSENT_SYSTEM_PROMPT = (
 
 DECISIONS = ("accept", "decline", "defer", "redirect")
 
+#: Floor for the one bounded retry after an empty/reasoning-only consent
+#: response: a reasoning model needs enough output room to finish its
+#: reasoning AND emit the decision JSON; below this the first cap stands.
+_EMPTY_RETRY_MIN_TOKENS = 4096
+
 PREVIEW_WHOLE_CHARS = 12000
 PREVIEW_HEAD_CHARS = 9000
 
@@ -243,6 +248,12 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
             return content, None, tracked_cost, reported, False, "reasoning-only output"
         parsed = _extract_json(content)
         if not isinstance(parsed, dict) or (parsed or {}).get("decision") not in DECISIONS:
+            if content.lstrip().startswith("{"):
+                # A JSON answer severed mid-string: the output cap ran
+                # out while the decision was being written. That is the
+                # truncated-output class (cap starvation), distinct from
+                # a prose answer, which stays a plain unparseable.
+                return content, None, tracked_cost, reported, False, "truncated output"
             return content, None, tracked_cost, reported, False, "unparseable or missing a valid decision"
         return content, parsed, tracked_cost, reported, False, None
 
@@ -252,14 +263,15 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
     fail_reason = "no consent candidate available"
     last_content = None
     byok_rejected = False
-    for m_ in usable:
+
+    def _attempt(m_, cap):
         messages = [{"role": "system", "content": CONSENT_SYSTEM_PROMPT},
                     {"role": "user", "content": user}]
         allowance = None
         if token_budget is not None:
             prompt = CONSENT_SYSTEM_PROMPT + "\n" + user
             slots = _chat_reservation_slots(m_, "none")
-            max_out = max_tokens * slots
+            max_out = cap * slots
             if token_budget.max_output_tokens is not None:
                 max_out = min(max_out, token_budget.max_output_tokens)
             allowance = token_budget.allowance(
@@ -267,7 +279,7 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
                 max_output_tokens=max_out,
                 label=f"consent:{task_id}:{m_}")
         try:
-            status, resp = chat_routed(transport, api_key, m_, messages, max_tokens,
+            status, resp = chat_routed(transport, api_key, m_, messages, cap,
                                 reasoning_effort="none", governor=governor)
         except Exception:
             if allowance is not None:
@@ -291,15 +303,38 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
                     source=USAGE_ACTUAL)
             else:
                 token_budget.settle(allowance, source=USAGE_UNAVAILABLE)
-        content, parsed, tracked_cost, reported_cost, byok, fail_reason = _take(
-            status, resp, m_)
-        tracked_total += tracked_cost
-        reported_total += reported_cost or 0.0
-        byok_rejected = byok_rejected or byok
+        return _take(status, resp, m_)
+
+    for m_ in usable:
+        # A reasoning model can spend a small output cap entirely on
+        # reasoning and return an empty body (HTTP 200, no content). That
+        # is a cap failure, not a decision. Rotation stays the primary
+        # cure (a fallback is tried next, as the rotation contract pins);
+        # only when this candidate is the LAST one -- a single-model pool
+        # has nowhere to rotate to -- is it retried once with a viable
+        # cap before the probe fails closed.
+        caps = [max_tokens]
+        if (m_ is usable[-1] and max_tokens < _EMPTY_RETRY_MIN_TOKENS):
+            caps.append(_EMPTY_RETRY_MIN_TOKENS)
+        for cap in caps:
+            content, parsed, tracked_cost, reported_cost, byok, fail_reason = \
+                _attempt(m_, cap)
+            tracked_total += tracked_cost
+            reported_total += reported_cost or 0.0
+            byok_rejected = byok_rejected or byok
+            if fail_reason is None:
+                break
+            attempts.append({"model": m_, "status": "error",
+                             "error": fail_reason, "cost": tracked_cost})
+            # Truncated output is the same cap starvation as the
+            # empty/reasoning-only shapes, so the raised-cap retry
+            # applies to it too; a prose answer stays unparseable and
+            # is not retried (the fail-closed contract pins that).
+            if fail_reason not in ("empty response", "reasoning-only output",
+                                   "truncated output"):
+                break
         if fail_reason is None:
             break
-        attempts.append({"model": m_, "status": "error", "error": fail_reason,
-                         "cost": tracked_cost})
         if len(usable) > 1:
             eprint(f"[consent] {m_}: {fail_reason}; rotating.")
         _events.emit("rotation", task_id=task_id, model=m_, lane="consent",

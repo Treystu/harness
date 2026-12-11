@@ -40,7 +40,6 @@ _BOOTSTRAP_TIER_MODELS: Dict[str, List[str]] = {
         "google/gemma-4-31b-it:free",
         "google/gemma-4-26b-a4b-it:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "cohere/north-mini-code:free",
     ],
     TIER_1: [
         "deepseek/deepseek-v4.1-flash",
@@ -115,6 +114,26 @@ def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
         }
 
 
+def _snapshot_env_now() -> Optional[datetime]:
+    """The HARNESS_SNAPSHOT_NOW override, when set and parseable.
+
+    A test seam (Codex patrol, PR #1115): hermetic suites pin this so
+    freshness verdicts on the committed snapshot do not inherit the
+    wall clock and start refusing the day the snapshot ages past its
+    window. Production never sets it; an explicit ``now`` argument
+    always outranks it, so stale-snapshot tests stay explicit.
+    """
+    raw = os.environ.get("HARNESS_SNAPSHOT_NOW") or ""
+    if not raw:
+        return None
+    try:
+        text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
 def check_tier_snapshot_freshness(
     path: Optional[str] = None,
     *,
@@ -152,7 +171,7 @@ def check_tier_snapshot_freshness(
             "warning": f"tiers snapshot captured_at {captured_raw!r} is not valid ISO-8601",
         }
 
-    ref_now = now or datetime.now(timezone.utc)
+    ref_now = now or _snapshot_env_now() or datetime.now(timezone.utc)
     if ref_now.tzinfo is None:
         ref_now = ref_now.replace(tzinfo=timezone.utc)
     age_days = max(0.0, (ref_now - captured_dt).total_seconds() / 86400.0)
@@ -172,6 +191,54 @@ def check_tier_snapshot_freshness(
         "max_age_days": limit_days,
         "warning": warning,
     }
+
+
+class StaleSnapshotError(ValueError):
+    """The tiers snapshot is outside its freshness window (GD-1, #1110).
+
+    The snapshot is the single price table of record; a stale one fails
+    closed wherever a price would be served or spent against -- never
+    warn-and-serve.
+    """
+
+
+def require_fresh_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
+    """Return the freshness verdict, or raise :class:`StaleSnapshotError`.
+
+    Decision surfaces (spend preflight, GUI economics, selection) call this
+    before reading prices out of the snapshot, so staleness is a named
+    refusal at the surface instead of a warning printed beside served
+    numbers.
+    """
+    verdict = check_tier_snapshot_freshness(path)
+    if not verdict.get("fresh"):
+        raise StaleSnapshotError(
+            "tiers snapshot is stale: "
+            + str(verdict.get("warning") or "no captured_at timestamp")
+            + " Refusing to price from a stale table of record (GD-1, #1110).")
+    return verdict
+
+
+def snapshot_price_per_token(model_id: Optional[str]) -> Optional[Any]:
+    """Per-token (prompt, completion) USD rates from the table of record.
+
+    Returns ``None`` when the snapshot carries no price for the id.
+    ``:free`` ids are zero by definition; a variant-suffixed id prices as
+    its canonical id, the identity rule the spend path has always applied.
+    """
+    if not model_id:
+        return None
+    mid = str(model_id).strip().lower()
+    if mid.endswith(":free"):
+        return (0.0, 0.0)
+    entry = _current_price_table().get(strip_variant_suffix(mid))
+    if not isinstance(entry, dict):
+        return None
+    prompt = entry.get("prompt_per_token")
+    completion = entry.get("completion_per_token")
+    if prompt is None or completion is None:
+        return None
+    return (float(prompt), float(completion))
 
 
 def generate_tier_snapshot(
@@ -390,6 +457,42 @@ TIER_MODELS: Dict[str, List[str]] = _INITIAL_SNAPSHOT["tiers"]
 TASK_CLASS_TIERS: Dict[str, str] = _INITIAL_SNAPSHOT["task_classes"]
 SNAPSHOT_PRICE_TABLE: Dict[str, Dict[str, Any]] = _INITIAL_SNAPSHOT["price_table"]
 
+def _snapshot_file_key() -> Optional[Any]:
+    try:
+        st = os.stat(TIERS_SNAPSHOT_PATH)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+#: (mtime_ns, size) of the snapshot file SNAPSHOT_PRICE_TABLE was loaded
+#: from, as last observed by _current_price_table.
+_SNAPSHOT_FILE_KEY: Optional[Any] = _snapshot_file_key()
+
+
+def _current_price_table() -> Dict[str, Dict[str, Any]]:
+    """The price table of the snapshot version freshness would validate.
+
+    The table is loaded once at import, but the freshness checkers read
+    the file on every call -- so after `harness economics
+    --refresh-snapshot` rewrites the file, a long-running process would
+    price from the old table while its freshness verdicts pass on the
+    new one (Codex patrol, PR #1115). This read path closes that split:
+    when the file's (mtime, size) moves, the table reloads IN PLACE --
+    the dict's identity is stable, so holders of SNAPSHOT_PRICE_TABLE
+    (including test fixtures that register rates into it) see the same
+    object, and no reload happens until a real file change.
+    """
+    global _SNAPSHOT_FILE_KEY
+    key = _snapshot_file_key()
+    if key is None:
+        return SNAPSHOT_PRICE_TABLE
+    if key != _SNAPSHOT_FILE_KEY:
+        SNAPSHOT_PRICE_TABLE.clear()
+        SNAPSHOT_PRICE_TABLE.update(load_tier_snapshot()["price_table"])
+        _SNAPSHOT_FILE_KEY = key
+    return SNAPSHOT_PRICE_TABLE
+
 # Counter tracking models that required substring-heuristic tier classification
 _UNLISTED_TIER_FALLBACKS: Dict[str, int] = {}
 
@@ -581,23 +684,31 @@ OPENROUTER_BACKEND = "openrouter"
 def backend_for_model(model_id: str) -> str:
     """The provider a model id belongs to, by the id's own shape.
 
-    ``muse-`` ids are Meta's, ``groq/`` / ``cerebras/`` ids are their direct
-    backends', confirmed Fireworks paths are Fireworks', and everything else
-    is OpenRouter -- the same precedence ``resolve_route`` applies, exposed
-    as data so the table can report its coverage.
+    ``muse-`` ids are Meta's; every namespaced direct id (``groq/``,
+    ``cerebras/``, ``kilo/``, ``tokenrouter/``, ``nim/``, ``zai/``,
+    ``cloudflare/``, ``googleai/``) belongs to its direct backend --
+    that mapping is owned by :func:`harness.direct_compat.provider_for`
+    and delegated to here, never re-implemented; confirmed Fireworks
+    paths are Fireworks'; everything else is OpenRouter. The
+    precedence is this function's own -- Meta, then the direct-compat
+    mapping, then Fireworks, then OpenRouter -- exposed as data so
+    the table can report its coverage. It is not
+    ``fireworks.resolve_route``'s precedence: that function decides
+    only among Meta, Fireworks and OpenRouter (with their enablement
+    gates) and has no direct-compat branch.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER,
-                         is_cerebras_model_id, is_fireworks_model_path,
-                         is_groq_model_id, is_meta_model_id)
+    from .config import (FIREWORKS_PROVIDER, META_PROVIDER,
+                         is_fireworks_model_path, is_meta_model_id)
+    from .direct_compat import provider_for as _direct_provider_for
+    from .errors import HarnessError
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("a model id is required to resolve a backend")
     if is_meta_model_id(model_id):
         return META_PROVIDER
-    if is_groq_model_id(model_id):
-        return GROQ_PROVIDER
-    if is_cerebras_model_id(model_id):
-        return CEREBRAS_PROVIDER
+    try:
+        return _direct_provider_for(model_id)
+    except HarnessError:
+        pass  # not a direct-backend id: fall through to Fireworks/OR
     if is_fireworks_model_path(model_id):
         return FIREWORKS_PROVIDER
     return OPENROUTER_BACKEND
@@ -609,12 +720,20 @@ def backend_registry() -> Dict[str, str]:
     One list, so adding a provider is a registry entry rather than another
     special case. The key text is a pointer for diagnostics, never a value.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER)
+    from .config import (CEREBRAS_PROVIDER, CLOUDFLARE_PROVIDER,
+                         FIREWORKS_PROVIDER, GOOGLEAI_PROVIDER,
+                         GROQ_PROVIDER, KILO_PROVIDER, META_PROVIDER,
+                         NIM_PROVIDER, TOKENROUTER_PROVIDER, ZAI_PROVIDER)
     return {
         META_PROVIDER: "META_API_KEY/MUSE_API_KEY (~/.config/harness/meta.env)",
         GROQ_PROVIDER: "GROQ_API_KEY (~/.config/harness/groq.env)",
         CEREBRAS_PROVIDER: "CEREBRAS_API_KEY (~/.config/harness/cerebras.env)",
+        KILO_PROVIDER: "no key required (free gateway); optional KILO_API_KEY (~/.config/harness/kilo.env)",
+        TOKENROUTER_PROVIDER: "TOKENROUTER_API_KEY (~/.config/harness/tokenrouter.env)",
+        NIM_PROVIDER: "NVIDIA_API_KEY (~/.config/harness/nvidia.env)",
+        ZAI_PROVIDER: "ZAI_API_KEY (~/.config/harness/zai.env)",
+        CLOUDFLARE_PROVIDER: "CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (~/.config/harness/cloudflare.env)",
+        GOOGLEAI_PROVIDER: "GOOGLE_API_KEY (~/.config/harness/google.env)",
         FIREWORKS_PROVIDER: "FIREWORKS_API_KEY (~/.config/harness/fireworks.env)",
         OPENROUTER_BACKEND: "OPENROUTER_API_KEY",
     }
@@ -690,7 +809,7 @@ def classify_model_tier(model_id: str, *, profile: Any = None) -> str:
     for tier in (TIER_0, TIER_1, TIER_2, TIER_3):
         if any(clean == strip_variant_suffix(x.lower()) for x in TIER_MODELS[tier]):
             return tier
-    pt_entry = SNAPSHOT_PRICE_TABLE.get(clean)
+    pt_entry = _current_price_table().get(clean)
     if isinstance(pt_entry, dict) and pt_entry.get("tier") in TIER_ORDER:
         return str(pt_entry["tier"])
     if profile is not None:

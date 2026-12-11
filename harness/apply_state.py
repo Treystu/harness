@@ -40,6 +40,13 @@ class ApplyRequest:
     attest_model: object = None
     min_confidence: float = 0.70
     token_budget: object = None
+    # The consent probes (initial + renewals) draw on this budget when one
+    # is supplied, instead of token_budget: consent is a run-level
+    # governance cost, and charging it to a stage budget sized for the
+    # node's own calls starves the apply call it exists to authorize
+    # (measured: a 572-token probe left 708 of a 1280 stage ceiling for
+    # an 1136-token apply call). None keeps the historical behavior.
+    consent_token_budget: object = None
     assignment_context: object = None
     staleness_reason: object = None
     # The pool before capability ordering ran, so an informed-order trace can

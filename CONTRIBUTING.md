@@ -125,6 +125,18 @@ cli.py / mcp.py          interfaces (arg parsing, JSON-RPC; boundary
                                 boundary (delegates process calls to osal.py)
 ```
 
+- **Tests-only tooling modules (a class, #1110 S10).** Thirteen modules
+  under `harness/` serve the test and audit tooling rather than the
+  runtime: `adjudication.py`, `agent_eval.py`, `api_inventory.py`,
+  `bench_bundle.py`, `benchmark_ingest.py`, `deps_lock.py`, `dogfood.py`,
+  `driver_readiness.py`, `hul_decision.py`, `jev_conformance.py`,
+  `providers.py`, `public_share.py`, `triage.py`. No production module
+  imports them (verified by grep, 2026-12-11); only tests and audit
+  scripts do. They are maintained, not legacy: do not delete one for
+  having no production caller, and do not promote one into the runtime
+  path without the usual review. One neighbour breaks the pattern on
+  purpose: `_http_worker.py` is LIVE — `harness/_http.py` spawns it by
+  path as the HTTP worker subprocess, so it has no importer by design.
 - **One owner per concern.** Cost policy lives only in `spend.py`; model
   transport and the usable-output verdict only in `chat.py`; gate identity
   and continuation validation only in `continuation.py`; prompt text only in
@@ -389,6 +401,7 @@ cheap; losing either is not.
 | `harness/provider_errors.py` | typed classification for terminal upstream provider account/spend-limit exhaustion (`ProviderSpendLimitError`), secret-redacting diagnostics, and latch helpers |
 | `harness/errors.py` | shared exception types (`HarnessError`) |
 | `harness/filesafety.py` | file-safety primitives: every mutation of a real file goes through these |
+| `harness/free_baseline.py` | free-pool admission baseline: the standardized per-model x per-activity probe battery (ACTIVITIES/PROBES) and the probationary record format the live runner (scripts/run_free_baseline.py) stores in the records pack under packs/; provider-generated code executes only in a child interpreter -- verdict via a nonce-stamped verdict file, scrubbed environment, scratch-dir cwd, hard timeout (process separation plus surface reduction, not a sandbox); `ladder_admission` is the records' admission computation (a superseded activity does not admit) and `config.free_ladder` is its runtime consumer: a recorded model admitted for no step class holds no free-ladder rung |
 | `harness/output.py` | the ONE stderr owner for progress chatter and --quiet |
 | `harness/panel.py` | panel + judge verification: rotating independent takes, one synthesis |
 | `harness/prompts.py` | apply prompt contracts + response parsing (pure functions, no I/O) |
