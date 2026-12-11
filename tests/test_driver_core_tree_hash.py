@@ -654,5 +654,70 @@ class WatchAdoptionGateTests(unittest.TestCase):
             self.assertIn(sha[:12], log)
 
 
+class DriverRootBindLegTests(unittest.TestCase):
+    """A driver_root with no readable HEAD is a BIND refusal, under its own name.
+
+    Measured 2026-12-10 (harness #1064 c.7579271168; #1102 c.7579271168 section
+    4): the live control record bound an empty non-repository directory, and the
+    launch record said ``verifier-unavailable`` although the Step 5 verifier was
+    never reached. That name sends a repairer to the wrong file. The bind is
+    three legs - path, HEAD, manifest - and the HEAD leg has its own refusal.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bind-leg-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.watch_dir = Path(self.tmp) / "driver-watch"
+        self.watch_dir.mkdir()
+        # The measured shape: a directory that exists and is not a repository.
+        self.root = Path(self.tmp) / "empty-install-tree"
+        self.root.mkdir()
+        patcher = patch.dict(os.environ, {
+            "HARNESS_DRIVER_WATCH_DIR": str(self.watch_dir),
+            "HARNESS_DRIVER_LOG_PATH": str(Path(self.tmp) / "driver-watch.log"),
+            "HARNESS_DRIVER_RUNTIME_HOME": str(Path(self.tmp) / "homes"),
+            "HARNESS_DRIVER_WATCH_NO_SCHEDULER": "1",
+            "HARNESS_DRIVER_WATCH_NO_ALERT": "1",
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _namespace(self):
+        namespace = {"__name__": "run_watch_bind_leg_probe"}
+        exec(compile(laptop_driver_ctl._RUN_WATCH_PY, "run-watch.py", "exec"), namespace)
+        return namespace
+
+    def test_a_root_with_no_head_refuses_under_its_own_name(self):
+        root, state, detail, sha = self._namespace()["pinned_runtime_root"](str(self.root))
+        self.assertEqual(state, "driver_root_no_head")
+        self.assertIn("driver_root_no_head", detail)
+        self.assertIn(str(self.root), detail)
+        self.assertEqual(sha, "")
+
+    def test_the_tick_refuses_a_no_head_root_and_starts_nothing(self):
+        (self.watch_dir / "control.json").write_text(json.dumps({
+            "enabled": True, "paused": False, "driver_root": str(self.root),
+        }), encoding="utf-8")
+        namespace = self._namespace()
+        self.assertEqual(namespace["run_tick"](force=True), 8)
+        status = json.loads((self.watch_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["runtime_state"], "driver_root_no_head")
+        self.assertEqual(status["head_sha"], "")
+        self.assertIn("driver_root_no_head", status["last_error"])
+        self.assertNotIn("verifier-unavailable", status["last_error"])
+        self.assertNotIn("runtime_home", status)
+    def test_the_watch_records_a_no_head_root_on_the_pin_refresh_surface(self):
+        # The watch's adoption path returned None before reading a home and left
+        # no record: the same silence the pin-refresh surface exists to prevent.
+        from scripts import windows_freebuff_watch as watch
+        runtime = Path(self.tmp) / "watch" / "runtime" / "home"
+        runtime.mkdir(parents=True)
+        with patch.dict(os.environ, {"HARNESS_DRIVER_RUNTIME_ROOT": str(runtime)}):
+            self.assertIsNone(watch.resolve_pinned_home(self.root))
+        log = (Path(self.tmp) / "watch" / "pin-refresh.log").read_text(encoding="utf-8")
+        self.assertIn("driver_root_no_head", log)
+        self.assertIn(str(self.root), log)
+
+
 if __name__ == "__main__":
     unittest.main()
