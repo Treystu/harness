@@ -1,7 +1,8 @@
 # Jev Full-Functionality Roadmap
 
 **Status:** active tracking doc  
-**Canon register:** the wave list on [issue #295](https://github.com/Treystu/harness/issues/295) **governs this file**: where a row here and that filing disagree, the filing wins. **Register of record:** the **Canonical burndown register - 2026-11-19** section below, refreshed to live issue state in the same PR that changes it, with its census taken at that PR's own base. It is the **sole** register: the 2026-11-17 REGISTER_MIRROR further down is retired as a register and kept only as dated history (60 open at `8ae3346`), so no reader takes its count as live. This document keeps design, phases and the dated evidence ledger; where a row here and the #295 filing disagree, the filing wins.  
+**Source precedence:** [#295](https://github.com/Treystu/harness/issues/295) supplies dated owner/gate filings; the **Canonical burndown register - 2026-11-19** below is the sole checked-in product register for placement, dependencies, and acceptance. A conflicting register row must be reconciled to the governing #295 filing, not run as a second queue. The issue body, generated mirror, and old counts are dated records, not live authority.
+
 **Implementer lanes:** Claude Code (`CLAUDE.md`, `/isolated-mission`), Codex, and Freebuff share this canon; use lane-specific handoffs as seat state, not parallel plans.
 **Historical audit date:** 2026-09-22 (Claude dogfood audit: 9 components, 31 confirmed findings — see `DF-*` below); current repository sweep: 2026-10-14 (kept as the dated evidence sweep; it is no longer the open-issue count, which the #295 register of record above owns).
 **Live probe:** TypeSafe `POST https://api.typesafe.ai/v1/systemone` succeeded with key at `~/.config/harness/jev.env`
@@ -10,51 +11,35 @@ This file is the **single source of truth** for Harness mission work (Jev / Syst
 
 **Mission prompts:** [jev-mission-prompt.md](jev-mission-prompt.md) (`/isolated-mission --bar <ID>`). Trust `origin/main`; a stale local STATUS is not evidence.
 
-**Worktrees:** one per phase PR, `Harness-<slug>` off `origin/main` (convention in `AGENTS.md`); `git worktree list` is authoritative.
+**Worktrees:** use the lane protocol in [`AGENTS.md`](../AGENTS.md). The historical per-phase worktree convention is not authority to create a parallel lane checkout.
 
 Related design context (not the tracker): [system-one-integration.md](system-one-integration.md), [hourglass-frontier-eval.md](hourglass-frontier-eval.md) (D8), skill at `.agents/skills/typesafe-ai/SKILL.md`, live API at <https://docs.typesafe.ai/api.md>.
 
 ---
 
 <!-- BEGIN REGISTER_MIRROR -->
-## Register mirror - live state, refreshed 2026-11-27 (#295)
+## Register mirror - dated census, refreshed 2026-12-03 (#295)
 
-**Generated:** `2026-11-27` at base `main` `58b0ea5a` (refresh:
-`gh issue list --state open --limit 400 --json number,state` = 43, and the search API
-`type:issue is:open` agrees at 43, so both reads name the same set).
+**Generated snapshot:** 2026-12-03 ~02:18–02:19 UTC at base `main` `ca7b12b3`. The GitHub
+[repository issues listing](https://api.github.com/repos/Treystu/harness/issues?state=open&per_page=100)
+(excluding PRs) and [open issue search](https://api.github.com/search/issues?q=repo%3ATreystu%2Fharness+is%3Aissue+is%3Aopen&per_page=100)
+returned the same issue IDs.
 
-**This block is generated live state; it is not the placement or the order.**
-The **Canonical burndown register - 2026-11-19** below owns both, and every row
-this mirror places stays where that register placed it. Each `OPEN` / `CLOSED`
-cell here is the GitHub API's answer at the base above, so labels and counts are
-live at this refresh; wave membership is untouched, which is why issues filed
-after 2026-11-17 are counted on the unplaced line below rather than invented
-into a wave.
+**This block is dated evidence, not the live placement or order.** The
+**Canonical burndown register - 2026-11-19** below owns both. Its placed
+rows did not change in this census; unplaced rows remain unassigned.
 
-### Census (2026-11-27, base `main` `58b0ea5a`)
+### Census (2026-12-03, base `main` `ca7b12b3`)
 
-- **43 open issues** at base `main` `58b0ea5a`, from
-  `gh issue list --state open --limit 400` (`43`); the search API
-  `type:issue is:open` agrees at `43`, so both reads name the same set.
+- **59 open issues** in the as-of snapshot.
 - Across the wave tables below (`W0`-`W10`), **109** tracked issue rows appear:
   **26** `OPEN` and **83** `CLOSED`. The arithmetic reconciles: `109 - 83 = 26`.
-- **17 open issues are filed but not yet placed in a wave**, named here rather
-  than dropped, because placing them is the canon register's taxonomy act and
-  this mirror does not invent a placement: `#652`, `#653`, `#655`, `#684`,
-  `#703`, `#704`, `#722`, `#805`, `#818`, `#819`, `#820`, `#821`, `#822`,
-  `#823`, `#824`, `#825`, `#826`. With them, `26 + 17 = 43`, the live count
-  above.
-- **No tracked wave row flipped `OPEN` -> `CLOSED` at this refresh**: the API
-  still returns all 26 `OPEN` cells above open. What moved is the untracked
-  set. Since the 2026-11-26 census 67 rows closed -- `#649`-`#651` and the #683
-  finding rows `#725`-`#788` -- and 10 were filed (`#805`, `#818`-`#826`), so
-  the open count fell from 100 to 43 while every placed row stayed open.
-- Closed before this refresh, among tracked rows: `#463` (closed
-  2026-11-17 per oversight decision tick 400: transport/host, `harness-oc`
-  stdio) and `#570` (PR `#592`, `34f4009`), then `#275` (PR `#576`,
-  `562c557`), and `#416`, `#424`, `#553`, `#557`, `#565` (Slice 3G, PR
-  `#564`, `125ef82c`). Their `Live state` cells below are flipped to
-  `CLOSED`.
+- **33 open issues are filed but not yet placed in a wave**:
+  `#652`, `#655`, `#684`, `#703`, `#704`, `#722`, `#818`, `#819`, `#820`, `#821`, `#822`, `#823`, `#824`, `#830`, `#831`, `#833`, `#843`, `#844`, `#856`, `#857`, `#858`, `#859`, `#860`, `#862`, `#863`, `#864`, `#865`, `#866`, `#891`, `#959`, `#960`, `#961`, `#962`.
+  With them, `26 + 33 = 59`. This list is an inventory, not an execution queue.
+- Since the Nov 27 snapshot (43), four previously open issues are now closed
+  (`#653`, `#805`, `#825`, `#826`), and 20 issue IDs entered the open set.
+  No placed row flipped state. This reconciliation is not a closure receipt.
 
 ### Rows that closed since the 2026-11-11 filing
 
@@ -84,7 +69,7 @@ into a wave.
 
 *Staged in Slice 3G PR (still `OPEN` until Slice 3G merges, then queued for post-merge close):* `#416`, `#424`, `#553`, `#557`, `#565`.
 
-### Waves - live counts
+### Waves - snapshot counts
 
 | Wave | Total rows | Open now |
 | --- | --- | --- |
@@ -268,13 +253,54 @@ into a wave.
 
 ## Canonical burndown register - 2026-11-19 (#295, sergeant filing)
 
-**Census (two-method, live 2026-11-27):** `gh issue list --state open --limit 400` = **43** open; the search API `type:issue is:open` agrees at 43, so both reads name the same set. The open set is enumerated in full on the next line, so the count is checkable rather than asserted. The REGISTER_MIRROR above is this register's generated live-state annex: its labels and counts are live at its own base, its wave membership is whatever this section placed, and placement and order stay here. Plan order: oversight 6975528868, reoptimization 6991208377 (newest governs), end-state 6975509057. `#295` closes LAST (Phase 2 verification). No close keywords in the register PR itself.
+**Census (two-method, 2026-12-03 ~02:18–02:19 UTC):** 59 open issues at base
+`main` `ca7b12b3`; the listing and search match by issue number, not just
+count. This is a dated snapshot, not a claim about present wall-clock state.
+The generated mirror above is evidence; placement and product dependencies live
+here. See the recorded product order (oversight 6975528868, reoptimization
+6991208377, end-state 6975509057) subject to later owner/gate rulings on #295.
+`#295` closes last after Phase 2 verification. Do not use close keywords in
+a register-only PR.
 
-**Merge jurisdiction (filing 7002532495 item 2, carried here because this is the register):** Lane 1 merges Phase 1 and Phase 2 lane code on a green rail at the exact head against current main. **RSI adoption and self-modification merges are not lane work** and belong to the outside human seat, gated separately. A merge of that class is never filed as a lane landing and never counted in this register's burn.
+**Driver precedence:** the [Resolution Board supersession ruling](https://github.com/Treystu/harness/issues/295#issuecomment-7362622319),
+as amended by the [three-gate order](https://github.com/Treystu/harness/issues/295#issuecomment-7360702290)
+and [scope lock](https://github.com/Treystu/harness/issues/295#issuecomment-7360773945), governs driver order
+and admission. The independently cited cure queue (7344135348), consolidated
+execution order (7360453090), and strategy (7360685865) are not
+standalone queues. Later rulings control their own scope; for example,
+[baseline sequencing](https://github.com/Treystu/harness/issues/295#issuecomment-7364246661) controls the
+#958/#968 landing sequence. Issue #831 tracks product oversight/consent
+work, not a competing driver queue, and its no-regression proof does not
+authorize running the watch. The application dispatch channel is separate
+from both the work board and the register: [#961](https://github.com/Treystu/harness/issues/961)
+directs dispatch to #844; #843 and #684 are not alternative live instructions.
+Confirm the installed target before any live acceptance; this census does not
+read, re-pin, or operate the runtime.
 
-Open set (43): 277, 280, 281, 289, 291, 294, 295, 310, 313, 314, 318, 319, 337, 380, 381, 382, 412, 413, 415, 452, 466, 469, 475, 480, 482, 517, 652, 653, 655, 684, 703, 704, 722, 805, 818, 819, 820, 821, 822, 823, 824, 825, 826.
+**Merge jurisdiction:** historical filing 7002532495 item 2 describes the
+Lane 1 Phase 1/2 path. It is not standing permission over a later hold or
+for a head without its own receipt. Read the current owner/gate ruling for the
+specific action and applicable exact-head/body-hash receipt before merging.
+**RSI adoption and self-modification** remain outside lane merge authority and
+are gated separately. This register does not confer execution authority.
 
-**Placed versus unplaced (2026-11-27):** the tables below place **26** of the 43 open rows -- Train 0, W1 15 (#277, #280, #281, #289, #291, #310, #313, #314, #318, #319, #337, #380, #381, #382, #517), W2 6 (#412, #413, #415, #466, #469, #475), W3 3 (#452, #480, #482), Tracker 2 (#294, #295). The other **17** were filed after this register's 2026-11-22 census and await the register owner's placement act; naming them as unplaced is not a placement: #652, #653, #655, #684, #703, #704, #722, #805, #818, #819, #820, #821, #822, #823, #824, #825, #826. Since the 2026-11-26 census 67 rows closed -- #649-#651 and the #683 finding rows #725-#788 -- and 10 were filed (#805, #818-#826), so the open count fell from 100 to 43 with every placed row still open. (#343 closed by the operator at 2026-11-22T08:43:02Z with no close comment; the two acceptance lines unbuilt at that close are filed as #660.) (#476 closed as no-change (`7050816622`); #567 closed on the audit reconciliation (`7051047426`; #419 closed pre-train; #407 closed on car-1 receipt `a7ca742e`; #311 closed on car-2 receipt `8187bc3c`; #468 closed on the W468 verdict at `548c2331`; #471, #472 and #473 closed by PRs #630, #633 and #641; cars 3-4 carry no issue.)
+Open set (59): 277, 280, 281, 289, 291, 294, 295, 310, 313, 314, 318, 319, 337, 380, 381, 382, 412, 413, 415, 452, 466, 469, 475, 480, 482, 517, 652, 655, 684, 703, 704, 722, 818, 819, 820, 821, 822, 823, 824, 830, 831, 833, 843, 844, 856, 857, 858, 859, 860, 862, 863, 864, 865, 866, 891, 959, 960, 961, 962.
+
+**Placed versus unplaced (2026-12-03):** the tables below place **26** of the 59 open rows:
+Train 0, W1 15 (#277, #280, #281, #289, #291, #310, #313, #314, #318, #319,
+#337, #380, #381, #382, #517), W2 6 (#412, #413, #415, #466, #469, #475),
+W3 3 (#452, #480, #482), Tracker 2 (#294, #295). The other **33** were filed after the
+register's Nov 22 census and await the register owner's disposition;
+naming them as unplaced is not a placement: #652, #655, #684, #703, #704, #722, #818, #819, #820, #821, #822, #823, #824, #830, #831, #833, #843, #844, #856, #857, #858, #859, #860, #862, #863, #864, #865, #866, #891, #959, #960, #961, #962.
+
+**Admission and closure for unplaced issues:** the register owner records
+one owner/lane and a dependency/order decision, a falsifiable acceptance
+check, and the exact receipt or a named blocker on #295. For duplicates,
+supersession, or historical channels, record the surviving home and reason
+rather than opening another implementation track. Preserve a distinct
+owner decision where required. Reconcile all open IDs against the placed
+and unplaced sets after each refresh; unplaced is not closed and a linked
+PR or a green CI check is not a disposition by itself.
 
 ### Train (sergeant, serial, exact green heads)
 
