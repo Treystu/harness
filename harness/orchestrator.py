@@ -702,16 +702,33 @@ def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
             # the generative judge is allowed to spend.  The threshold is
             # opt-in so existing library callers retain their historical
             # contract; the agent lane supplies the operator's confidence gate.
+            # Operator ruling (2026-12-07): the bar is "verifiably done" --
+            # a round whose work is verifiably done (every node ok incl.
+            # the final verification gate, no missing artifacts, no
+            # unavailable deliverable content) is not held for another
+            # round by the probabilistic support score; the score stays
+            # recorded in the round history. Rounds that are NOT
+            # verifiably done keep the full threshold.
             jev_supported = pre_judge.get("jev_supported")
+            verifiably_done = bool(round_ok) and not missing \
+                and not content_unavailable
             if (pre_judge.get("jev_native")
                     and jev_completion_threshold is not None
                     and isinstance(jev_supported, (int, float))
-                    and float(jev_supported) < float(jev_completion_threshold)):
+                    and float(jev_supported) < float(jev_completion_threshold)
+                    and not verifiably_done):
                 final_all_ok = False
                 remaining_scope = (
                     f"Jev completion support {float(jev_supported):.3f} is below "
                     f"the required {float(jev_completion_threshold):.3f}")
-                current_goal = remaining_scope
+                # The deficit here is certification, not scope: the work
+                # itself is the original goal, so the next round keeps
+                # that goal. Replacing it with this status sentence (the
+                # pattern the cannot-complete branch uses for genuinely
+                # actionable scope) makes later rounds plan and judge
+                # against a sentence about the judge -- measured support
+                # decayed across rounds (0.97, 0.75, 0.82) on identical
+                # completed work.
                 emit("orchestration_note", note=remaining_scope)
                 continue
         try:

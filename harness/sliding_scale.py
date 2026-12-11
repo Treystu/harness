@@ -263,6 +263,13 @@ def preset_model_ladder(tier: int, *, settings=None) -> Optional[List[str]]:
     """
     from .config import (DEFAULT_META_APPLY_POOL, DEFAULT_META_ESCALATION_POOL,
                          DEFAULT_META_JUDGE_MODEL, DEFAULT_META_PANEL_POOL)
+    from .config import stealth_preset_active, stealth_qualifying_pool
+    if stealth_preset_active(settings):
+        # The stealth preset is a committed ladder too: every tier draws
+        # from the qualifying set, so a stealth run can never pick a
+        # free-pool id the preset's own admission gate will refuse.
+        pool = stealth_qualifying_pool()
+        return list(pool) if pool else None
     active = bool(settings is not None and (
         getattr(settings, "meta_enabled", False)
         or getattr(settings, "use_meta", False)))

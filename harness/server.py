@@ -339,6 +339,7 @@ def validate_dispatch(kind, args):
     elif kind == "chat":
         _opt_str(args, "prompt", required=True)
         args["auto_apply"] = _opt_bool(args, "auto_apply") if "auto_apply" in args else False
+        args["verify_only"] = _opt_bool(args, "verify_only") if "verify_only" in args else False
         _opt_str(args, "session_id")
         # #544: the workspace is optional at intake. Task start no longer
         # hard-errors when no scoped file operation is planned; the run stops
@@ -591,6 +592,7 @@ def run_chat_task(task_id, args, cancel_check):
     return agent.run_prompt(
         prompt=prompt,
         auto_apply=args.get("auto_apply", False),
+        verify_only=args.get("verify_only", False),
         web=bool(args.get("web", False)),
         session_id=args.get("session_id"),
         cancel_check=cancel_check,
