@@ -633,5 +633,53 @@ class PerRequestAttributionTests(unittest.TestCase):
             gov.reconcile(token, 0.0, scope="not-a-scope")
 
 
+class FireworksPackFreshnessTests(unittest.TestCase):
+    """Census F1 (#1110): fetch_pricing must fail closed on a stale
+    Fireworks pack, the same GD-1 rule the OpenRouter branch applies to
+    the tiers snapshot. Before the cure the branch priced from a pack 64
+    days old against its own 14-day limit without reading the verdict
+    load_fireworks_endpoints already computes."""
+
+    FW_ID = "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
+
+    def _pack_file(self, captured):
+        import json as _json
+        import os
+        import tempfile
+        pack = {
+            "captured": captured,
+            "max_age_days": 14,
+            "models": [{
+                "name": "Nemotron Lightning 3.5 30B A3B",
+                "input": 0.05, "cached_input": 0.01, "output": 0.2,
+                "slug": "nemotron-lightning-3p5-30b-a3b",
+                "path": self.FW_ID,
+            }],
+        }
+        fd, path = tempfile.mkstemp(dir=os.environ.get("TMPDIR") or None,
+                                    suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            _json.dump(pack, fh)
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def test_a_stale_pack_refuses_by_name(self):
+        gov = _gov(FakeTransport(models=[]))
+        with mock.patch("harness.endpoint_pricing.FIREWORKS_PACK",
+                        self._pack_file("2026-10-08")):
+            with self.assertRaises(HarnessError) as ctx:
+                gov.fetch_pricing([self.FW_ID])
+        self.assertIn("days old", str(ctx.exception))
+
+    def test_a_fresh_pack_prices(self):
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).date().isoformat()
+        gov = _gov(FakeTransport(models=[]))
+        with mock.patch("harness.endpoint_pricing.FIREWORKS_PACK",
+                        self._pack_file(today)):
+            gov.fetch_pricing([self.FW_ID])
+        self.assertIn(self.FW_ID, gov._pricing_cache)
+
+
 if __name__ == "__main__":
     unittest.main()
