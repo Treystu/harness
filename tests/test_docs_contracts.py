@@ -128,6 +128,50 @@ class LoopbackUiPortTests(unittest.TestCase):
             self.assertNotIn("8766", _read(rel), rel)
 
 
+class PortMapCanonTests(unittest.TestCase):
+    """docs/PORT_MAP.md states the Harness ports and keeps host detail out."""
+
+    def _rows(self):
+        doc = _read("docs/PORT_MAP.md")
+        return doc, [line for line in doc.splitlines()
+                     if line.startswith("| ")]
+
+    def test_the_map_binds_the_harness_gui_to_the_code_default(self):
+        from harness import config
+
+        doc, rows = self._rows()
+        gui = next(r for r in rows if "Harness GUI" in r)
+        self.assertIn(str(config.DEFAULT_UI_PORT), gui)
+        self.assertIn("`harness/config.py:39`", gui)
+        self.assertNotIn("| 8767 tcp |", doc)
+
+    def test_the_map_gives_media_its_own_number(self):
+        _doc, rows = self._rows()
+        media = next(r for r in rows if "Media service" in r)
+        self.assertTrue(media.startswith("| 8769 tcp |"), media)
+        self.assertIn("`harness/media_client.py:49`", media)
+
+    def test_the_map_names_only_the_three_harness_ports(self):
+        _doc, rows = self._rows()
+        ports = [r.split("|")[1].strip() for r in rows
+                 if r.split("|")[1].strip().endswith(" tcp")]
+        self.assertEqual(ports, ["8765 tcp", "8769 tcp", "8791 tcp"])
+
+
+class PublicDocPrivacyTests(unittest.TestCase):
+    """The public docs carry no host path, user name, pid or machine name."""
+
+    DOCS = ("docs/PORT_MAP.md", "docs/LANE_CONTEXT.md")
+    FORBIDDEN = ("C:\\", "C:/", "Users\\", "AppData", "kalshi-runs",
+                 "Harness-install", ".harness", "pid ")
+
+    def test_the_public_docs_carry_no_host_detail(self):
+        for name in self.DOCS:
+            text = _read(name)
+            for token in self.FORBIDDEN:
+                self.assertNotIn(token, text, f"{name} carries {token!r}")
+
+
 class SystemOneClaimAlignmentTests(unittest.TestCase):
     """#424: README and System One integration doc agree on shipped vs deferred."""
 
