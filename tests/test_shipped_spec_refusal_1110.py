@@ -53,6 +53,20 @@ class ShippedSpecRefusal1110Tests(unittest.TestCase):
             resolve_model_spec("unknown-provider/foo-bar"),
             DEFAULT_MODEL_SPEC)
 
+    def test_family_fallbacks_for_non_shipped_unknowns(self):
+        # D12 coverage (PR #1115 landing): the substring family
+        # fallbacks in resolve_model_spec, exercised with non-shipped
+        # ids no KNOWN_MODEL_SPECS family entry claims first.
+        self.assertEqual(
+            resolve_model_spec("acme/gemini-clone"),
+            ModelContextSpec(1_048_576, 65_536))
+        self.assertEqual(
+            resolve_model_spec("acme/deepseek-clone"),
+            ModelContextSpec(131_072, 8_192))
+        self.assertEqual(
+            resolve_model_spec("acme/gpt-4-clone"),
+            ModelContextSpec(128_000, 16_384))
+
 
 if __name__ == "__main__":
     unittest.main()

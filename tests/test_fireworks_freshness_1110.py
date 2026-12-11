@@ -61,6 +61,33 @@ class FireworksFreshnessTests(unittest.TestCase):
         self.assertFalse(verdict["fresh"])
         self.assertIn("fireworks.endpoints.json", verdict["warning"])
 
+    # D12 coverage (PR #1115 landing): the checker's three malformed-
+    # pack branches, each a named not-fresh verdict, never an exception.
+
+    def test_an_unreadable_pack_is_a_named_not_fresh_verdict(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "no-such-pack.json")
+            verdict = check_fireworks_pack_freshness(missing)
+        self.assertFalse(verdict["ok"])
+        self.assertFalse(verdict["fresh"])
+        self.assertIn("unreadable", verdict["warning"])
+
+    def test_a_pack_without_a_captured_date_is_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "fireworks.endpoints.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"models": []}, fh)
+            verdict = check_fireworks_pack_freshness(path)
+        self.assertFalse(verdict["fresh"])
+        self.assertIn("no captured date", verdict["warning"])
+
+    def test_a_pack_with_an_invalid_captured_date_is_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = _pack(d, "not-a-date")
+            verdict = check_fireworks_pack_freshness(path)
+        self.assertFalse(verdict["fresh"])
+        self.assertIn("not a valid date", verdict["warning"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,5 +96,30 @@ class StruckPriceHomeTests(unittest.TestCase):
         self.assertTrue(verdict["fresh"])
 
 
+class SnapshotPriceEdgeTests(unittest.TestCase):
+    """D12 coverage (PR #1115 landing): snapshot_price_per_token's None
+    branches and the terminal reserve's unpriced-judge fallback."""
+
+    def test_empty_id_prices_as_none(self):
+        from harness.routing_table import snapshot_price_per_token
+        self.assertIsNone(snapshot_price_per_token(""))
+        self.assertIsNone(snapshot_price_per_token(None))
+
+    def test_entry_missing_a_rate_prices_as_none(self):
+        from harness.routing_table import snapshot_price_per_token
+        with mock.patch.dict(
+                SNAPSHOT_PRICE_TABLE,
+                {"acme/half-priced": {"prompt_per_token": 0.5}}):
+            self.assertIsNone(snapshot_price_per_token("acme/half-priced"))
+
+    def test_unpriced_judge_falls_back_to_the_callers_reserve(self):
+        from harness.dynamic_allocation import (
+            compute_dynamic_terminal_reserve)
+        reserve = compute_dynamic_terminal_reserve(
+            "python -m pytest tests", judge_model="acme/unpriced-judge",
+            fallback_reserve=0.0075)
+        self.assertEqual(reserve, 0.0075)
+
+
 if __name__ == "__main__":
     unittest.main()
