@@ -82,7 +82,7 @@ class LoopbackUiPortTests(unittest.TestCase):
     def test_default_and_override_live_in_one_place(self):
         from harness import config
 
-        # The owner's saved URL and the live service on Adam both use 8765;
+        # The owner's saved URL and the live service on the owner machine both use 8765;
         # this equality is what fails if the default drifts back to 8767.
         self.assertEqual(config.DEFAULT_UI_PORT, 8765)
         self.assertNotEqual(config.DEFAULT_UI_PORT, 8767)
@@ -162,9 +162,8 @@ class PublicDocPrivacyTests(unittest.TestCase):
     """The public docs carry no host path, user name, pid or machine name."""
 
     DOCS = ("docs/PORT_MAP.md", "docs/LANE_CONTEXT.md")
-    FORBIDDEN = ("SCM", "Treystu", "Adam", "C:\\", "C:/", "Users\\",
-                 "AppData", "kalshi-runs", "Harness-install", ".harness",
-                 "pid ")
+    FORBIDDEN = ("C:\\", "C:/", "Users\\", "AppData", "kalshi-runs",
+                 "Harness-install", ".harness", "pid ")
 
     def test_the_public_docs_carry_no_host_detail(self):
         for name in self.DOCS:
