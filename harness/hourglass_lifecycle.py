@@ -843,10 +843,16 @@ class HourglassLifecycleMixin:
         if intent == "simple-action":
             return self.run_simple_action(prompt, session_id=sid,
                                           cancel_check=cancel_check)
-        if intent == "edit":
-            result = self._handle_edit(
-                prompt, sid, auto_apply, cancel_check,
-                use_jev_completion=True)
+        if intent == "edit" and not self._handoff_suppressed("edit_lane"):
+            # #1089: the edit lane can decline a no-workspace edit prompt
+            # back through the router into this dispatch; the dispatch
+            # spends the shared #705 handoff budget, and past it this lane
+            # answers the prompt itself below instead of re-entering the
+            # edit lane.
+            with self._handler_handoff():
+                result = self._handle_edit(
+                    prompt, sid, auto_apply, cancel_check,
+                    use_jev_completion=True)
             result.setdefault("hourglass", {
                 "stages": ["context_intake", "planning_waist", "execution",
                            "completion_jev"],
