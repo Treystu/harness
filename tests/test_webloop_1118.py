@@ -6,8 +6,24 @@ verified to fail on the pristine pin tree (3787c2f3) before the cure.
 Hermetic throughout: stubbed reviewers, searches and fetches only.
 """
 import unittest
-
 from harness.web import apply_result_review
+from harness.research_plan import ResearchPlan, execute_plan, propose_plan
+from tests._researchplan import accepted_plan
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from harness.agent import AutonomousAgent
+from harness.config import load_settings
+from tests._researchplan import AcceptingPlanPolicy
+import json as _json
+from harness.jev_policy import policy_for
+from harness.spend import SpendGovernor
+from tests._fake import FakeTransport
+from types import SimpleNamespace
+from harness.conversation_lifecycle import ConversationLifecycleMixin
+from harness.research_plan import approval_from_judgment, validate_plan
+
+
 
 
 class _StubReviewer:
@@ -72,8 +88,6 @@ class AllExcludedMarkerTests(unittest.TestCase):
             [s for s in out if s.get("review") == "all_excluded"], [])
 
 
-from harness.research_plan import ResearchPlan, execute_plan, propose_plan
-from tests._researchplan import accepted_plan
 
 _RESEARCH_PROMPT = (
     "please research the newest results in my field from the past "
@@ -137,13 +151,7 @@ class TwoStepPlanTests(unittest.TestCase):
         self.assertEqual(len(snippets), 1)
 
 
-import tempfile
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-from harness.agent import AutonomousAgent
-from harness.config import load_settings
-from tests._researchplan import AcceptingPlanPolicy
 
 
 class _ExcludingPolicy(AcceptingPlanPolicy):
@@ -211,11 +219,7 @@ class CapabilityNoteTests(unittest.TestCase):
         self.assertNotIn("No web evidence is attached", system)
 
 
-import json as _json
 
-from harness.jev_policy import policy_for
-from harness.spend import SpendGovernor
-from tests._fake import FakeTransport
 
 
 class _AnswerTransport:
@@ -357,7 +361,6 @@ class ConversationDenialCatchTests(unittest.TestCase):
         self.assertEqual(result["response"], answer)
 
 
-from types import SimpleNamespace
 
 _ALL_EXCLUDED = [{
     "kind": "reviewer", "ok": False, "review": "all_excluded",
@@ -432,7 +435,6 @@ class HourglassEvidenceDeferTests(unittest.TestCase):
         self.assertIn("admitted 0", result["response"])
 
 
-from harness.conversation_lifecycle import ConversationLifecycleMixin
 
 
 class HandoffBudgetTests(unittest.TestCase):
@@ -606,7 +608,6 @@ class DerivedFetchAttemptBudgetTests(unittest.TestCase):
         self.assertEqual(execution.fetch_calls, 2)
 
 
-from harness.research_plan import approval_from_judgment, validate_plan
 
 
 class DerivedFetchCapabilityTests(unittest.TestCase):
