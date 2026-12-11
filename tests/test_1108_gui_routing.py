@@ -408,6 +408,42 @@ class TierFenceTests(unittest.TestCase):
         gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])  # no fence
 
 
+class OwnerTierTests(unittest.TestCase):
+    """(d) owner_tier is the only path above the owner line."""
+
+    def test_above_owner_line_refuses_even_with_an_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            record_spend_approval(
+                ledger, model=GEMINI, max_multiplier=25.0,
+                approver="oversight", expires_at=future_expiry())
+            fake = FakeTransport(models=[m(
+                GEMINI, prompt="0.000000825", completion="0.000004125")])
+            gov = SpendGovernor(
+                fake, "sk-test", max_cost=1.0,
+                price_record=fresh_price_record(),
+                spend_approvals=load_spend_approvals(ledger))
+            with self.assertRaises(Exception) as cm:
+                gov.preflight("hi", [("vote", GEMINI, 100, 0)])
+            self.assertIn("owner line", str(cm.exception))
+
+    def test_owner_tier_admits_above_the_line(self):
+        fake = FakeTransport(models=[m(
+            GEMINI, prompt="0.000000825", completion="0.000004125")])
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
+                            price_record=fresh_price_record(),
+                            owner_tier=True)
+        gov.preflight("hi", [("vote", GEMINI, 100, 0)])
+        self.assertEqual(gov.receipt_fields(GEMINI, "panel")["approver"],
+                         "owner_tier")
+
+    def test_owner_tier_settings_flag_round_trips(self):
+        self.assertFalse(config.load_settings(
+            overrides=dict(KEY)).owner_tier)
+        self.assertTrue(config.load_settings(
+            overrides={**KEY, "owner_tier": True}).owner_tier)
+
+
 class InvertedReplicationTests(unittest.TestCase):
     """The audit's replication, inverted: the default session can no
     longer reach Gemini, and a paid session's fence fires pre-spend."""
