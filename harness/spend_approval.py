@@ -178,6 +178,118 @@ def record_spend_approval(ledger, *, model: str, max_multiplier: float,
         expires_at=expires_at, reason=str(reason or ""))
 
 
+# The writer binds the approval's cap to the model's multiplier as the
+# record states it NOW. An operator-supplied figure is a confirmation,
+# not the value written: it is accepted when it names the same rate the
+# record does (within rounding -- a 2dp figure like 3.33 for the record's
+# 3.3333...), and the record's exact value is what lands in the row.
+_REQUESTED_MATCH_TOLERANCE = 0.005
+
+
+def write_operator_approval(ledger, *, model: str, approver: str,
+                            expires_at: str,
+                            price_record: Dict[str, Any],
+                            requested_multiplier: Optional[float] = None,
+                            task_id: Optional[str] = None,
+                            reason: str = "") -> Dict[str, Any]:
+    """Write one operator approval record, bound to the record's present
+    rate for the exact model named -- the CLI verb's writer (#1108
+    fixed-point closure; :func:`record_spend_approval` is the in-code
+    writer).
+
+    The refusal set is the fence's own logic read backwards, so a written
+    approval is always one the verifier can honor:
+
+    * a stale price record refuses -- its rates are not current, so no
+      multiplier read from it can bind (GD-1 fail-closed);
+    * a $0 model, a model the record does not price, and a route the
+      record does not govern all refuse with the named reason (an
+      approval for any of them could never cover a dispatch);
+    * a model above the owner line refuses -- approval records never
+      cover it; the owner tier is that path;
+    * a ``requested_multiplier`` that does not match the model's current
+      multiplier refuses, naming both figures, and nothing is written;
+    * an already-expired expiry refuses -- the record would be dead on
+      arrival.
+
+    On success the stored row is returned after a load-back check: the
+    row must come back through :func:`load_spend_approvals`, i.e. its
+    receipt stamp verifies against the chain, or the write is reported
+    as failed rather than merely written.
+    """
+    if not isinstance(model, str) or not model.strip() or model.strip() == "*":
+        raise HarnessError(
+            "the operator writer binds one exact model; '*' wildcard "
+            "approvals are not writable from the operator surface")
+    raw = model.strip()
+    # The status is judged on the id as given, exactly as the fence
+    # judges a dispatch: canonicalizing first would strip a ':free'
+    # suffix and misread a $0 model as unpriced. The row itself names
+    # the canonical id, which is what the fence matches approvals
+    # against at decision time.
+    canonical = canonical_model_id(raw)
+    fresh = record_freshness(price_record)
+    if not fresh["ok"]:
+        raise HarnessError(
+            f"refusing to write a spend approval: the committed price "
+            f"record is stale (captured {fresh['captured_at'] or 'unknown'}"
+            f"; {fresh['warning']}); an approval must bind to the model's "
+            f"CURRENT multiplier, and a stale record states none")
+    table = (price_record or {}).get("price_table") or {}
+    status, mult = multiplier_status(raw, table)
+    if status == "free":
+        raise HarnessError(
+            f"refusing to write a spend approval for '{raw}': the "
+            f"model is $0 in the price record; no approval is needed or "
+            f"honored for a free dispatch")
+    if status == "not_governed":
+        raise HarnessError(
+            f"refusing to write a spend approval for '{raw}': the "
+            f"route carries its own committed price record and is not "
+            f"governed by the tiers snapshot")
+    if status != "priced" or mult is None:
+        raise HarnessError(
+            f"refusing to write a spend approval for '{raw}': the "
+            f"model is not priced in the committed price record; failing "
+            f"closed")
+    if mult > OWNER_LINE:
+        raise HarnessError(
+            f"refusing to write a spend approval for '{canonical}': its "
+            f"current multiplier {mult:.2f}x exceeds the {OWNER_LINE:g}x "
+            f"owner line; approval records never cover that band -- an "
+            f"owner-tier session is the admission path")
+    if requested_multiplier is not None:
+        try:
+            requested = float(requested_multiplier)
+        except (TypeError, ValueError):
+            raise HarnessError(
+                "the requested multiplier must be a number") from None
+        if abs(requested - mult) > _REQUESTED_MATCH_TOLERANCE:
+            raise HarnessError(
+                f"refusing to write a spend approval for '{canonical}': "
+                f"the requested multiplier {requested:g} does not match "
+                f"the model's current multiplier {mult:.4f}x in the price "
+                f"record; an approval binds to the record's rate, not to "
+                f"a supplied figure")
+    expiry = _parse_expiry(expires_at)
+    if expiry is None:
+        raise HarnessError(
+            "a spend approval needs an ISO-8601 expires_at timestamp")
+    if expiry <= datetime.now(timezone.utc):
+        raise HarnessError(
+            "refusing to write a spend approval that has already "
+            f"expired ({expires_at}); the record would be dead on arrival")
+    row = record_spend_approval(
+        ledger, model=canonical, max_multiplier=mult, approver=approver,
+        expires_at=expires_at, task_id=task_id, reason=reason)
+    verified = {a["receipt_id"] for a in load_spend_approvals(ledger)}
+    if row.get("receipt_id") not in verified:
+        raise HarnessError(
+            "the spend approval was appended but does not verify in the "
+            "ledger chain; treating the write as failed")
+    return row
+
+
 def _parse_approval_row(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if row.get("event") != SPEND_APPROVAL_EVENT:
         return None
