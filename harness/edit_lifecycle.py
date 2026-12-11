@@ -128,6 +128,34 @@ def fingerprints_prove_unchanged(base, now) -> bool:
     return bool(base_digest and now_digest and base_digest == now_digest)
 
 
+def reconciled_retry_kwargs(apply_kwargs, *, run_token_budget,
+                            execution_budget):
+    """The apply kwargs for a reconciled retry (#1129 budget cure).
+
+    The execution-stage budget is created once per request and shared
+    by every node call of every round, sized by the composition for a
+    single pass. A round that fails after spending (an unusable
+    verifier verdict, a re-plan) leaves the stage nearly empty, and
+    the reconciled retry the lifecycle now permits starved on the
+    remainder -- measured 2026-12-11: 401- and 838-token retry calls
+    refused against 170 tokens remaining. The retry is the SAME work
+    the stage was sized for, not new work: it draws on a fresh
+    execution-stage child of the run budget, with the stage's own caps.
+    The accounting stays honest -- the fresh child counts against the
+    run budget like every stage, the per-stage caps still bind each
+    attempt, and the round budget still bounds the run. Without an
+    execution budget there is no stage seam to refresh, and the kwargs
+    pass through unchanged.
+    """
+    if execution_budget is None or run_token_budget is None:
+        return apply_kwargs
+    fresh = run_token_budget.stage(
+        STAGE_EXECUTION,
+        max_input_tokens=execution_budget.max_input_tokens,
+        max_output_tokens=execution_budget.max_output_tokens)
+    return dict(apply_kwargs, token_budget=fresh)
+
+
 class AutoEditLifecycleMixin:
     """The auto-edit route, including its approval and side-effect lifecycle."""
 
@@ -815,6 +843,8 @@ class AutoEditLifecycleMixin:
                     return "blocked", str(exc)
                 return "retry", ""
 
+            active_kwargs = {"kwargs": apply_kwargs}
+
             def run_apply(instruction):
                 while True:
                     attempt["number"] += 1
@@ -835,6 +865,10 @@ class AutoEditLifecycleMixin:
                     if action == "blocked":
                         outcome, reason = _reconcile_blocked(effect_id)
                         if outcome == "retry":
+                            active_kwargs["kwargs"] = reconciled_retry_kwargs(
+                                apply_kwargs,
+                                run_token_budget=run_token_budget,
+                                execution_budget=execution_budget)
                             continue
                         error = ("a previous edit attempt has unknown "
                                  "completion; not replayed")
@@ -861,7 +895,7 @@ class AutoEditLifecycleMixin:
                         require_consent=True,
                         require_diff_authorization=hourglass[
                             "require_diff_authorization"],
-                        **apply_kwargs,
+                        **active_kwargs["kwargs"],
                     )
                 except BaseException as exc:
                     self.lifecycle.unknown_effect(state, effect_id)
