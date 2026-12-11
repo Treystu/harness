@@ -1365,6 +1365,231 @@ class ReconciledRetryBudgetTests(unittest.TestCase):
             original)
 
 
+class _RetrySpendEngine:
+    """A test engine for the reconciled-retry receipts.
+
+    Each dispatch spends the given input/output through the real budget it
+    was handed, then fails the attempt, takes a refusal, or lands the edit.
+    The spend is measured by the TokenBudget, so the receipts under test are
+    not faked.
+    """
+
+    def __init__(self, steps):
+        self.steps = list(steps)
+        self.calls = []
+        self.default_task_max_cost = 0.01
+        self.router = SimpleNamespace(apply_pool=["test-model"])
+        self.governor = SimpleNamespace(snapshot=lambda: {})
+        self.jev_policy = JevPolicy(_settings())
+
+    def apply_edit(self, **kwargs):
+        self.calls.append(kwargs)
+        spend_in, spend_out, outcome = self.steps.pop(0)
+        budget = kwargs.get("token_budget")
+        allowance = budget.allowance(spend_in, max_output_tokens=spend_out)
+        budget.settle(allowance, input_tokens=spend_in,
+                      output_tokens=spend_out)
+        if outcome == "fail":
+            # The measured #1129 shape: the verifier refused BEFORE the
+            # write, so the attempt spent tokens and left the target alone.
+            raise HarnessError("diff verifier refused: unusable verdict")
+        if outcome == "refuse":
+            raise AssertionError(
+                "the run budget admitted a call it should have refused")
+        Path(kwargs["file_path"]).write_text("value = 2\n", encoding="utf-8")
+        return {"status": "ok", "diff": "-value = 1\n+value = 2\n",
+                "content": "value = 2\n", "cost": 0.001,
+                "model_requested": "test-model",
+                "model_observed": ["test-model"]}
+
+
+class ReconciledRetryReceiptTests(unittest.TestCase):
+    """#1129 budget receipt: every dispatched attempt on the
+    reconciled-retry path is serialized in the node result with its own
+    usage and the run delta it caused, so a reader can check who spent
+    what without arithmetic of their own."""
+
+    def _plan(self):
+        return {
+            "status": "ok", "total_nodes": 1, "total_cost_ceiling": 0.01,
+            "target_files": ["app.py"],
+            "dag": {"nodes": [{
+                "node_id": "edit-1", "instruction": "set value to 2",
+                "target_files": ["app.py"], "dependencies": [],
+                "complexity_tier": 1,
+            }]},
+            "nodes": [{"node_id": "edit-1", "instruction": "set value to 2",
+                       "target_files": ["app.py"], "local_gate": None}],
+            "composition": {"stages": [{"stage": "execution",
+                                           "max_input_tokens": 1_280,
+                                           "max_output_tokens": 1_024}]},
+            "planning": {}, "stage_judgments": {},
+        }
+
+    def _run_lane(self, tmp, budget, engine, *, session_id, rounds,
+                  final_all_ok):
+        root = Path(tmp)
+        (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+        agent = AutonomousAgent(settings=_settings(), root_dir=root,
+                                history_dir=root)
+        plan = self._plan()
+        policy = SimpleNamespace(evaluate_plan=lambda *a, **k: (
+            SimpleNamespace(answers={}), {"cost": 0.0}))
+
+        class FakePlanExecutor:
+            def __init__(self, _engine, routes, *, apply, **kwargs):
+                self.apply = apply
+
+            def execute(self, dag):
+                node = next(iter(dag.nodes.values()))
+                return {node.node_id: self.apply(
+                    node.target_files[0], node, {}, None)}
+
+        def fake_drive(**kwargs):
+            results, last_error = None, None
+            for _ in range(rounds):
+                try:
+                    results = kwargs["execute_plan"](plan)
+                except Exception as exc:  # the lane raised; next round
+                    last_error = exc
+                    continue
+                break
+            if results is None:
+                raise last_error
+            return {"status": "ok", "all_results": results,
+                    "total_cost": 0.001, "rounds_history": [],
+                    "final_all_ok": final_all_ok,
+                    "remaining_scope": "" if final_all_ok else "one node failed",
+                    "handoff": None, "plan": plan}
+
+        with patch.object(agent, "_triage_scope", return_value=["app.py"]), \
+             patch.object(agent, "_plan_round", return_value=plan), \
+             patch("harness.edit_lifecycle.governor_for",
+                   return_value=(None, MagicMock())), \
+             patch("harness.edit_lifecycle.ledger_for",
+                   return_value=MagicMock()), \
+             patch("harness.edit_lifecycle.policy_for",
+                   return_value=policy), \
+             patch("harness.edit_lifecycle.budget_from_settings",
+                   return_value=budget), \
+             patch("harness.edit_lifecycle.apply_session",
+                   return_value=engine), \
+             patch("harness.edit_lifecycle.PlanExecutor", FakePlanExecutor), \
+             patch("harness.edit_lifecycle.drive", side_effect=fake_drive), \
+             patch("harness.edit_lifecycle.discover_verification_gate",
+                   return_value=None):
+            result = agent._handle_edit("update app.py", session_id, True)
+        return agent, result
+
+    def test_a_reconciled_retry_carries_its_own_record_and_run_delta(self):
+        from harness.token_budget import TokenBudget
+        run = TokenBudget("edit", max_input_tokens=4_000,
+                          max_output_tokens=1_024)
+        engine = _RetrySpendEngine([(500, 64, "fail"), (300, 64, "ok")])
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, run, engine, session_id="retry-one",
+                rounds=2, final_all_ok=True)
+            state = agent.lifecycle.load("retry-one")
+        res = result["results"][0]
+        records = res["execution_attempts"]
+        self.assertEqual([r["attempt"] for r in records], [1, 2])
+        self.assertEqual([r["reconciled_retry"] for r in records],
+                         [False, True])
+        self.assertEqual(records[0]["effect_id"],
+                         "edit:" + state["request_id"] + ":edit-1:1")
+        self.assertEqual(records[1]["effect_id"],
+                         "edit:" + state["request_id"] + ":edit-1:2")
+        failed, retried = records[0]["token_usage"], records[1]["token_usage"]
+        self.assertEqual(failed["used_input_tokens"], 500)
+        self.assertEqual(retried["used_input_tokens"], 300)
+        summary = res["execution_attempt_run_delta"]
+        self.assertEqual(
+            failed["used_input_tokens"] + retried["used_input_tokens"],
+            summary["run_delta"]["used_input_tokens"])
+        self.assertEqual(summary["run_delta"]["used_input_tokens"], 800)
+        self.assertEqual(summary["run_used_before"]["used_input_tokens"], 0)
+        self.assertEqual(summary["run_used_after"]["used_input_tokens"], 800)
+        self.assertTrue(summary["run_delta_matches_movement"])
+        self.assertEqual(run.used_input(), 800)
+        # The per-request field reports the request's cost now; the failed
+        # stage keeps a name that cannot be read as a total.
+        self.assertEqual(res["token_usage"]["label"], "edit")
+        self.assertEqual(res["token_usage"]["used_input_tokens"], 800)
+        self.assertEqual(res["execution_stage_token_usage"]["label"],
+                         "execution")
+        self.assertEqual(
+            res["execution_stage_token_usage"]["used_input_tokens"], 500)
+
+    def test_a_retry_refused_by_run_headroom_spends_nothing(self):
+        from harness.token_budget import TokenBudget
+        run = TokenBudget("edit", max_input_tokens=1_500,
+                          max_output_tokens=1_024)
+        engine = _RetrySpendEngine([(1_100, 64, "fail"),
+                                    (401, 64, "refuse")])
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, run, engine, session_id="retry-refused",
+                rounds=2, final_all_ok=False)
+            state = agent.lifecycle.load("retry-refused")
+        res = result["results"][0]
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(res["budget_refused"])
+        self.assertIn("remaining input allowance 400", res["error"])
+        records = res["execution_attempts"]
+        self.assertEqual([r["status"] for r in records],
+                         ["failed", "refused"])
+        refused = records[1]["token_usage"]
+        self.assertEqual(refused["used_input_tokens"], 0)
+        self.assertEqual(refused["used_output_tokens"], 0)
+        self.assertEqual(refused["calls"], 0)
+        summary = res["execution_attempt_run_delta"]
+        self.assertEqual(summary["run_delta"]["used_input_tokens"], 1_100)
+        self.assertEqual(run.used_input(), 1_100)
+        self.assertEqual(run.remaining_input(), 400)
+        self.assertEqual(state["execution"]["requires_reconciliation"], [])
+        effects = state["execution"]["effects"]
+        self.assertEqual(effects[records[0]["effect_id"]]["status"], "failed")
+        self.assertEqual(effects[records[1]["effect_id"]]["status"], "failed")
+
+    def test_two_reconciled_retries_do_not_nest(self):
+        from harness.token_budget import TokenBudget
+        run = TokenBudget("edit", max_input_tokens=4_000,
+                          max_output_tokens=1_024)
+        engine = _RetrySpendEngine([(500, 64, "fail"),
+                                    (1_280, 64, "fail"),
+                                    (300, 64, "ok")])
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, run, engine, session_id="retry-two",
+                rounds=3, final_all_ok=True)
+        res = result["results"][0]
+        records = res["execution_attempts"]
+        self.assertEqual([r["attempt"] for r in records], [1, 2, 3])
+        self.assertEqual([r["reconciled_retry"] for r in records],
+                         [False, True, True])
+        self.assertEqual([r["effect_id"].rsplit(":", 1)[-1]
+                          for r in records], ["1", "2", "3"])
+        self.assertEqual([r["token_usage"]["used_input_tokens"]
+                          for r in records], [500, 1_280, 300])
+        summary = res["execution_attempt_run_delta"]
+        self.assertEqual(summary["reconciled_retries"], 2)
+        self.assertEqual(summary["run_delta"]["used_input_tokens"], 2_080)
+        self.assertEqual(summary["run_used_after"]["used_input_tokens"], 2_080)
+        self.assertTrue(summary["run_delta_matches_movement"])
+        self.assertEqual(run.used_input(), 2_080)
+        self.assertEqual(run.remaining_input(), 1_920)
+        # Each retry drew a fresh stage child of the run, not a child of the
+        # previous retry. The second attempt filled its own stage cap; the
+        # third then spent 300 that a nested child could not have admitted.
+        self.assertEqual(records[1]["token_usage"]["remaining_input_tokens"], 0)
+        self.assertEqual(records[2]["token_usage"]["remaining_input_tokens"],
+                         980)
+        for record in records[1:]:
+            self.assertEqual(record["token_usage"]["parent"], "execution")
+            self.assertEqual(record["token_usage"]["max_input_tokens"], 1_280)
+
+
 
 if __name__ == "__main__":
     unittest.main()
