@@ -1591,6 +1591,46 @@ class ReconciledRetryReceiptTests(unittest.TestCase):
             self.assertEqual(record["token_usage"]["parent"], "execution")
             self.assertEqual(record["token_usage"]["max_input_tokens"], 1_280)
 
+    def test_a_settled_failed_attempt_does_not_block_the_later_unknown_one(self):
+        """#1130 c.7625240282: a node whose attempt 1 settled failed and
+        whose attempt 2 is unknown must still reach attempt 3.
+
+        The failed id is terminal evidence, not a side effect waiting to
+        settle; the unknown id is the one the next entry reconciles. Without
+        the failed-id skip, the third entry mints attempt 1, finds the
+        settled-failed effect, and defers on the stale unknown-completion
+        message while the genuinely unknown attempt 2 is never examined.
+        """
+        from harness.token_budget import TokenBudget
+        run = TokenBudget("edit", max_input_tokens=4_000,
+                          max_output_tokens=1_024)
+        engine = _RetrySpendEngine([(500, 64, "fail"),
+                                    (500, 64, "fail"),
+                                    (300, 64, "ok")])
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, run, engine, session_id="retry-stacked-flake",
+                rounds=3, final_all_ok=True)
+            state = agent.lifecycle.load("retry-stacked-flake")
+        self.assertEqual(len(engine.calls), 3)
+        res = result["results"][0]
+        records = res["execution_attempts"]
+        self.assertEqual([r["attempt"] for r in records], [1, 2, 3])
+        self.assertEqual([r["reconciled_retry"] for r in records],
+                         [False, True, True])
+        prefix = "edit:" + state["request_id"] + ":edit-1:"
+        effects = state["execution"]["effects"]
+        # Attempt 1 settled from disk truth; attempt 2, the genuinely
+        # unknown one, is what the third entry reconciled on its way to 3.
+        self.assertEqual(effects[prefix + "1"]["status"], "failed")
+        self.assertTrue(effects[prefix + "1"]["reconciled"])
+        self.assertEqual(effects[prefix + "2"]["status"], "failed")
+        self.assertTrue(effects[prefix + "2"]["reconciled"])
+        self.assertEqual(effects[prefix + "3"]["status"], "completed")
+        self.assertEqual(state["execution"]["requires_reconciliation"], [])
+        self.assertEqual(res["status"], "ok")
+        self.assertNotIn("unknown completion", str(res.get("error") or ""))
+
 
 if __name__ == "__main__":
     unittest.main()
