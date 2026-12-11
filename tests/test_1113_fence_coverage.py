@@ -238,7 +238,6 @@ class OperatorApprovalCoverageTests(unittest.TestCase):
     fail-closed return."""
 
     def _write(self, **overrides):
-        from harness.errors import HarnessError
         kwargs = dict(model=sa.BASELINE_MODEL, approver="owner",
                       expires_at="2030-01-01T00:00:00Z",
                       price_record=_record(_table()))
