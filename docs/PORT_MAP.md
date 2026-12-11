@@ -1,5 +1,7 @@
 # PORT MAP — HARNESS (PUBLIC)
 
+**Read `docs/LANE_CONTEXT.md` first.** Every lane starts there before this file.
+
 This is the public copy. It lists only the ports that are part of the Harness
 product. The full map of the owner machine, with host paths, every other
 service and the process detail, is in the private `Kalshi-Trader` repo at
