@@ -312,5 +312,62 @@ class ContractualLiteralFidelityTests(unittest.TestCase):
         self.assertEqual(len(dag.nodes), 1)
 
 
+class ExampleCopyFidelityTests(unittest.TestCase):
+    """#1129, second defect: the decomposition schema example is shape
+    only. A plan copying its artifacts (pkg/types.py, ShipmentsFilter)
+    for a goal that never mentions them is an imitation, refused at
+    both admission doors; a goal that genuinely names them plans
+    freely."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def _dag_json(self, instruction, target):
+        import json as _json
+        return _json.dumps({"nodes": [{
+            "node_id": "task_1", "instruction": instruction,
+            "target_files": [target], "create_files": [target],
+            "depends_on": []}]})
+
+    def test_an_example_copy_is_refused_at_the_direct_door(self):
+        from harness.plan_decompose import decompose_via_llm
+        from harness.errors import HarnessError
+        import json as _json
+        bad = _json.dumps({"nodes": [
+            {"node_id": "task_1",
+             "instruction": "Create pkg/types.py defining the "
+                            "ShipmentsFilter dataclass with fields "
+                            "query (str), limit (int, default 20).",
+             "target_files": ["pkg/types.py"],
+             "create_files": ["pkg/types.py"], "depends_on": []},
+            {"node_id": "task_2",
+             "instruction": "Create hello.py that prints exactly: "
+                            "hello from tinsel",
+             "target_files": ["hello.py"], "create_files": ["hello.py"],
+             "depends_on": []}]})
+        with self.assertRaises(HarnessError) as ctx:
+            decompose_via_llm(lambda prompt: bad, self.GOAL)
+        self.assertIn("copied the schema example", str(ctx.exception))
+
+    def test_a_goal_naming_the_example_files_plans_freely(self):
+        from harness.plan_decompose import decompose_via_llm
+        good = self._dag_json(
+            "Create pkg/types.py defining the ShipmentsFilter dataclass.",
+            "pkg/types.py")
+        dag = decompose_via_llm(
+            lambda prompt: good,
+            "Create pkg/types.py defining the ShipmentsFilter dataclass "
+            "with fields query and limit")
+        self.assertEqual(len(dag.nodes), 1)
+
+    def test_the_detector_keys_on_goal_absence(self):
+        from harness.plan_decompose import (
+            _decomposition_copies_example, decompose_via_llm)
+        dag = decompose_via_llm(
+            lambda prompt: self._dag_json("Create hello.py printing "
+                                          "hello from tinsel.", "hello.py"),
+            self.GOAL)
+        self.assertFalse(_decomposition_copies_example(self.GOAL, dag))
+
+
 if __name__ == "__main__":
     unittest.main()

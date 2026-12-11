@@ -54,6 +54,9 @@ def build_decomposition_prompt(
         "   into the instruction that implements it. Never substitute a",
         "   canonical example for it (do not turn a required output string",
         "   into 'Hello, world!').",
+        "2c. The JSON schema example below shows SHAPE ONLY. Its file",
+        "   names, type names and wording are placeholders: never copy",
+        "   any of them into a plan for a different goal.",
         "3. For each subtask, declare:",
         "   - 'node_id': unique alphanumeric identifier (e.g. 'task_1', 'task_2').",
         "   - 'instruction': the COMPLETE, self-contained change to make to the",
@@ -354,6 +357,7 @@ def _salvage_decomposition(
     if dag is not None and goal:
         _refuse_missing_contractual_literal(
             goal, dag, "LLM decomposition salvage")
+        _refuse_example_copy(goal, dag, "LLM decomposition salvage")
     return dag
 
 def decomposition_repair_record(exc: Exception, raw: str) -> Dict[str, Any]:
@@ -524,6 +528,41 @@ def _refuse_missing_contractual_literal(
         f"carries the goal verbatim")
 
 
+# The schema example's distinctive artifacts. A decomposition naming any
+# of them for a goal that never mentions them copied the example instead
+# of planning the goal -- measured 2026-12-11 (#1129): a one-file
+# "create hello.py" goal decomposed into a node creating pkg/types.py
+# with a ShipmentsFilter dataclass, the example's literal content.
+_EXAMPLE_ARTIFACTS = ("pkg/types.py", "ShipmentsFilter")
+
+
+def _decomposition_copies_example(goal: str, dag) -> bool:
+    lowered_goal = goal.lower()
+    for marker in _EXAMPLE_ARTIFACTS:
+        if marker.lower() in lowered_goal:
+            continue
+        for node in dag.nodes.values():
+            haystacks = [node.instruction or "",
+                         *(node.target_files or ()),
+                         *(node.create_files or ())]
+            if any(marker.lower() in str(h).lower() for h in haystacks):
+                return True
+    return False
+
+
+def _refuse_example_copy(goal: str, dag, source: str) -> None:
+    """The example-copy admission check both DAG doors call (#1129),
+    beside the contractual-literal check: the schema example's artifacts
+    in a plan for a goal that never mentions them are an imitation, not
+    a plan, and are refused by name at either door."""
+    if _decomposition_copies_example(goal, dag):
+        raise HarnessError(
+            f"{source} copied the schema example's artifacts "
+            f"(the example's file or type names appear in the plan but "
+            f"not in the goal) -- refusing the decomposition; the "
+            f"caller's heuristic fallback carries the goal verbatim")
+
+
 def decompose_via_llm(
     chat_fn,
     goal: str,
@@ -553,4 +592,5 @@ def decompose_via_llm(
                 f"LLM decomposition node {node.node_id!r} instruction exceeds "
                 f"{MAX_INSTRUCTION_CHARS} chars (would fail apply validation)")
     _refuse_missing_contractual_literal(goal, dag, "LLM decomposition")
+    _refuse_example_copy(goal, dag, "LLM decomposition")
     return dag
