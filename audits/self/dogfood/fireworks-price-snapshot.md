@@ -1,21 +1,21 @@
 # Fireworks serverless price snapshot
 
-**Captured:** 2026-10-08, from public pages only. No API calls were made and the Fireworks key was not used for the capture. The path column was extended later, on 2026-11-11, from one authenticated catalog read; the rates and their date are unchanged, and no completion call was made.
+**Captured:** 2026-12-11, from public pages only. No API calls were made and the Fireworks key was not used for the capture. This is a re-capture: the previous capture was 2026-10-08 (rates), with the path column extended 2026-11-11 from one authenticated catalog read.
 
-**Sources:**
-- https://app.fireworks.ai/models?capability=serverless (live serverless view, read 2026-10-08, 15 results). The source for live-confirmed Standard rates and model names. It shows no `accounts/...` paths and no Priority prices.
-- https://docs.fireworks.ai/serverless/pricing (Priority figures, US and Fast variants, size-based tiers). Not on the live page, so unverified for per-model rows.
-- https://fireworks.ai/models/fireworks/nemotron-lightning-3p5-30b-a3b (model path and price, confirmed on its model page).
-- Authenticated model catalog, read 2026-11-11 (`GET https://api.fireworks.ai/inference/v1/models`, 31 entries): confirms the `accounts/fireworks/models/` paths for DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3. Read-only catalog GET, made for path confirmation under dispatch FW-ROUTING-1; no completion call was made for these rows. The RATES below remain the 2026-10-08 capture.
-- User paste of the same live list. It matches the live view row for row on names and rates. It is not checked beyond that comparison.
+**Sources (2026-12-11 re-capture):**
+- https://app.fireworks.ai/models?capability=serverless (live serverless view, read in full 2026-12-11: 19 results). The source for live-confirmed Standard rates and model names. It shows no `accounts/...` paths and no Priority prices.
+- https://docs.fireworks.ai/serverless/pricing (page updated 2026-12-10, read 2026-12-11). Carries Standard and Priority triples for the headline models; the page states its table is the source of truth for Priority availability. At this re-capture every kept row's Standard triple on the docs page matches the app view where both carry the row.
+- Authenticated model catalog, read 2026-11-11 (`GET https://api.fireworks.ai/inference/v1/models`, 31 entries): confirms the `accounts/fireworks/models/` paths for DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3. Read-only catalog GET, made for path confirmation under dispatch FW-ROUTING-1; no completion call was made for these rows. (Carried over from the 2026-10-08 capture record; paths were not re-read at the 2026-12-11 re-capture.)
+
+**Removed at the 2026-12-11 re-capture:** GLM 5.2, OpenAI gpt-oss-120b, and the original Inkling were live-confirmed at the 2026-10-08 capture but appear on neither the full 19-result serverless view nor the docs pricing table today, so their rows are removed rather than carried stale. New arrivals visible today (Kimi K3.1 Pro, Inkling 2 Mini/Small, Qwen4 Max, Muse Spark Open, and others) are NOT added: a row enters only with a confirmed dispatch path, and adding routes is a separate decision from refreshing rates.
 
 **Units:** USD per 1M tokens, written as input / cached input / output. Reranker and embedding rates are per 1M input tokens.
 
 **Status:**
-- `live-confirmed`: on the public serverless page on 2026-10-08. Standard rate only.
-- `unverified`: a US or Fast variant not on the live page. Shown for reference. Not current.
+- `live-confirmed`: on the public serverless page or the docs pricing table at the 2026-12-11 re-capture. Standard rate only.
+- `unverified`: a US or Fast variant not confirmed at this re-capture. Shown for reference. Not current.
 
-**Priority figures are unverified on every row.** They come from the docs page and are not on the live page. The docs page says its pricing table is the source of truth for Priority availability.
+**Priority figures are unverified on every row.** They come from the docs page; the docs page says its pricing table is the source of truth for Priority availability.
 
 ## Models
 
@@ -26,13 +26,10 @@
 | DeepSeek V4.1 Flash | 0.30 / 0.006 / 1.20 | live-confirmed | confirmed: `deepseek-v4p1-flash` | 0.375 / 0.0075 / 1.50 |
 | GLM 5.3 | 1.40 / 0.26 / 4.40 | live-confirmed | confirmed: `glm-5p3` | 1.75 / 0.325 / 5.50 |
 | GLM 5.3 Flash | 0.15 / 0.03 / 0.50 | live-confirmed | unconfirmed: `glm-5p3-flash` | 0.1875 / 0.0375 / 0.625 |
-| GLM 5.2 | 1.40 / 0.14 / 4.40 | live-confirmed | unconfirmed: `glm-5p2` | not in docs table |
 | Qwen 3.8 Max | 2.00 / 0.25 / 6.00 | live-confirmed | unconfirmed: `qwen3p8-max` | 3.00 / 0.375 / 9.00 |
 | Kimi K3 | 3.00 / 0.30 / 15.00 | live-confirmed | confirmed: `kimi-k3` | 3.75 / 0.375 / 18.75 |
 | MiniMax M3 | 0.30 / 0.06 / 1.20 | live-confirmed | unconfirmed: `minimax-m3` | 0.45 / 0.09 / 1.80 |
-| OpenAI gpt-oss-120b | 0.15 / 0.015 / 0.60 | live-confirmed | unconfirmed: `gpt-oss-120b` | 0.18 / 0.018 / 0.72 |
 | NVIDIA Nemotron 3 Ultra NVFP4 | 0.60 / 0.12 / 2.40 | live-confirmed | unconfirmed: `nemotron-3-ultra-nvfp4` | 0.75 / 0.15 / 3.00 (see note 1) |
-| Inkling | 1.00 / 0.17 / 4.05 | live-confirmed | unconfirmed: `inkling` | not in docs table |
 | Qwen3 Reranker 8B | 0.20 per 1M tokens | live-confirmed | unconfirmed: `qwen3-reranker-8b` | not in docs table |
 | Qwen3 Embedding 8B | 0.10 per 1M input tokens | live-confirmed | unconfirmed: `qwen3-embedding-8b` | not in docs table |
 | Kimi K3 Fast | 4.50 / 0.45 / 22.50 | unverified | unconfirmed, no slug on live page | — |
