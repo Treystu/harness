@@ -699,6 +699,8 @@ _ENV_NAMES = {
     "expect_key_label": "HARNESS_EXPECT_KEY_LABEL",
     "default_require_consent": "HARNESS_DEFAULT_REQUIRE_CONSENT",
     "allow_escalation": "HARNESS_ALLOW_ESCALATION",
+    "paid_failover": "HARNESS_PAID_FAILOVER",
+    "owner_tier": "HARNESS_OWNER_TIER",
     "jev_primary_mode": "HARNESS_JEV_PRIMARY_MODE",
     "mcp_allow_write": "HARNESS_MCP_ALLOW_WRITE",
     "mcp_allow_verify": "HARNESS_MCP_ALLOW_VERIFY",
@@ -987,7 +989,8 @@ class Settings:
                   meta_enabled=False, use_meta=False, meta_key="",
                   meta_budget_usd=0.0, groq_key="", cerebras_key="",
                   local_pool=None, use_local_pool=False,
-                  max_orch_rounds=3, fireworks_budget_explicit=None):
+                  max_orch_rounds=3, fireworks_budget_explicit=None,
+                  paid_failover=False, owner_tier=False):
         self.use_free = use_free
         self.openrouter_enabled = bool(openrouter_enabled)
         self.fireworks_enabled = bool(fireworks_enabled or use_fireworks)
@@ -1055,6 +1058,14 @@ class Settings:
         self.expect_key_label = expect_key_label
         self.default_require_consent = default_require_consent
         self.allow_escalation = allow_escalation
+        # #1108: paid members join an automatic pool only when the session
+        # explicitly opts in (paid_failover for a free session's combined
+        # pools; use_free=False is the fully paid session). A connected key
+        # alone never arms paid composition.
+        self.paid_failover = bool(paid_failover)
+        # #1108: the owner tier is the only path that admits automatic
+        # selections above the spend fence's owner line; default off.
+        self.owner_tier = bool(owner_tier)
         self.mcp_allow_write = mcp_allow_write
         self.mcp_allow_verify = mcp_allow_verify
         self.mcp_allowed_roots = list(mcp_allowed_roots or [])
@@ -1109,7 +1120,8 @@ class Settings:
             "reasoning_effort", "reasoning_token_budget", "max_panelists",
             "max_rotations", "max_orch_rounds",
             "renew_consent", "ledger_path", "expect_key_label",
-            "default_require_consent", "allow_escalation", "mcp_allow_write",
+            "default_require_consent", "allow_escalation", "paid_failover",
+            "owner_tier", "mcp_allow_write",
             "mcp_allow_verify", "mcp_allowed_roots", "mcp_tool_timeout",
             "mcp_auth_token", "frontier_model", "hourglass_confirm",
             "hourglass_isolate", "hourglass_parallel",
@@ -1178,7 +1190,7 @@ GUI_READ_ONLY_SETTINGS = frozenset({
     "hourglass_parallel", "hourglass_require_attestation",
     "hourglass_decompose", "openrouter_floor_default",
     "max_price_prompt", "max_price_completion", "jev_endpoint",
-    "use_local_pool",
+    "use_local_pool", "paid_failover", "owner_tier",
 })
 
 # A pinned model id is data, never free text. Anything with whitespace, a
@@ -1343,12 +1355,12 @@ def load_settings(overrides=None):
         raise HarnessError(
             "HARNESS_USE_META=true requires a Meta API key "
             f"(set ${META_KEY_ENV} or write {META_KEY_FILE}).")
-    # Auto-escalation defaults ON when a paid key is connected: when the
-    # cheap tier saturates (429 across the pool) or exhausts its verify
-    # budget, the judge walks the escalation ladder into the lowest paid
-    # rung instead of failing the task. An explicit allow_escalation=false
-    # (config/env/overrides) still disarms it, and with no paid key there
-    # is nothing to walk into -- the default stays off.
+    # #1108: escalation and paid pool composition are opt-in, never armed
+    # by a connected key alone. allow_escalation defaults OFF; a session
+    # opts in explicitly (config/env/overrides). paid_failover is the same
+    # opt-in for pool composition in a free session: only with it set does
+    # a connected paid key extend the free pools with the paid ladders.
+    paid_failover = _as_bool(get("paid_failover", False))
     paid_key = (
         (overrides or {}).get("openrouter_api_key")
         or (overrides or {}).get("api_key")
@@ -1375,11 +1387,11 @@ def load_settings(overrides=None):
         default_apply_pool = list(FREE_APPLY_POOL)
         default_specialist_pool = list(SPECIALIST_POOL_FREE)
         default_escalation_pool = list(ESCALATION_POOL_FREE)
-        # Saturation ladder: free rungs first (they cost nothing), then the
-        # paid ladder cheapest-first -- a busy free rung rotates onward.
-        # Auto paid failover: when free tier exhausts (429 across pool),
-        # rotate seamlessly into the cheapest capable paid models.
-        if paid_key:
+        # Saturation ladder: free rungs only, unless the session explicitly
+        # opted into paid failover (paid_failover) -- #1108: a connected
+        # paid key by itself no longer appends the paid panel/apply/
+        # specialist/escalation pools to a free session's automatic pools.
+        if paid_key and paid_failover:
             default_escalation_pool = (ESCALATION_POOL_FREE
                                        + ESCALATION_POOL_PAID)
             default_apply_pool = list(FREE_APPLY_POOL) + list(DEFAULT_APPLY_POOL_PAID)
@@ -1500,7 +1512,9 @@ def load_settings(overrides=None):
         ledger_path=str(get("ledger_path", os.path.join(CONFIG_DIR, "ledger.jsonl"))),
         expect_key_label=get("expect_key_label", os.environ.get("FUSIONLITE_EXPECT_KEY_LABEL")),
         default_require_consent=_as_bool(get("default_require_consent", True)),
-        allow_escalation=_as_bool(get("allow_escalation", bool(paid_key))),
+        allow_escalation=_as_bool(get("allow_escalation", False)),
+        paid_failover=paid_failover,
+        owner_tier=_as_bool(get("owner_tier", False)),
         mcp_allow_write=_as_bool(get("mcp_allow_write", False)),
         mcp_allow_verify=_as_bool(get("mcp_allow_verify", False)),
         mcp_allowed_roots=_split_list(get("mcp_allowed_roots", "")),
