@@ -40,7 +40,6 @@ _BOOTSTRAP_TIER_MODELS: Dict[str, List[str]] = {
         "google/gemma-4-31b-it:free",
         "google/gemma-4-26b-a4b-it:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "cohere/north-mini-code:free",
     ],
     TIER_1: [
         "deepseek/deepseek-v4.1-flash",
