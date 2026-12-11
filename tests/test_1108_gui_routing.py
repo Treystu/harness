@@ -13,6 +13,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 import harness.config as config
+from harness.errors import HarnessError
 from harness.ledger import AutonomyLedger
 from harness.routing_table import load_tier_snapshot
 from harness.spend import SpendGovernor
@@ -641,7 +642,7 @@ class InvertedReplicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
             ledger.ensure_offered_task_id("t-inv", source="test")
-            with self.assertRaises(Exception):
+            with self.assertRaises(HarnessError):
                 panel_judge(transport=fake, api_key="sk-test", governor=gov,
                             prompt="Replication question?", panel=pool,
                             judge=settings.judge, max_panelists=3,
