@@ -114,6 +114,26 @@ def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
         }
 
 
+def _snapshot_env_now() -> Optional[datetime]:
+    """The HARNESS_SNAPSHOT_NOW override, when set and parseable.
+
+    A test seam (Codex patrol, PR #1115): hermetic suites pin this so
+    freshness verdicts on the committed snapshot do not inherit the
+    wall clock and start refusing the day the snapshot ages past its
+    window. Production never sets it; an explicit ``now`` argument
+    always outranks it, so stale-snapshot tests stay explicit.
+    """
+    raw = os.environ.get("HARNESS_SNAPSHOT_NOW") or ""
+    if not raw:
+        return None
+    try:
+        text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
 def check_tier_snapshot_freshness(
     path: Optional[str] = None,
     *,
@@ -151,7 +171,7 @@ def check_tier_snapshot_freshness(
             "warning": f"tiers snapshot captured_at {captured_raw!r} is not valid ISO-8601",
         }
 
-    ref_now = now or datetime.now(timezone.utc)
+    ref_now = now or _snapshot_env_now() or datetime.now(timezone.utc)
     if ref_now.tzinfo is None:
         ref_now = ref_now.replace(tzinfo=timezone.utc)
     age_days = max(0.0, (ref_now - captured_dt).total_seconds() / 86400.0)
@@ -211,7 +231,7 @@ def snapshot_price_per_token(model_id: Optional[str]) -> Optional[Any]:
     mid = str(model_id).strip().lower()
     if mid.endswith(":free"):
         return (0.0, 0.0)
-    entry = SNAPSHOT_PRICE_TABLE.get(strip_variant_suffix(mid))
+    entry = _current_price_table().get(strip_variant_suffix(mid))
     if not isinstance(entry, dict):
         return None
     prompt = entry.get("prompt_per_token")
@@ -436,6 +456,42 @@ _INITIAL_SNAPSHOT = load_tier_snapshot()
 TIER_MODELS: Dict[str, List[str]] = _INITIAL_SNAPSHOT["tiers"]
 TASK_CLASS_TIERS: Dict[str, str] = _INITIAL_SNAPSHOT["task_classes"]
 SNAPSHOT_PRICE_TABLE: Dict[str, Dict[str, Any]] = _INITIAL_SNAPSHOT["price_table"]
+
+def _snapshot_file_key() -> Optional[Any]:
+    try:
+        st = os.stat(TIERS_SNAPSHOT_PATH)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+#: (mtime_ns, size) of the snapshot file SNAPSHOT_PRICE_TABLE was loaded
+#: from, as last observed by _current_price_table.
+_SNAPSHOT_FILE_KEY: Optional[Any] = _snapshot_file_key()
+
+
+def _current_price_table() -> Dict[str, Dict[str, Any]]:
+    """The price table of the snapshot version freshness would validate.
+
+    The table is loaded once at import, but the freshness checkers read
+    the file on every call -- so after `harness economics
+    --refresh-snapshot` rewrites the file, a long-running process would
+    price from the old table while its freshness verdicts pass on the
+    new one (Codex patrol, PR #1115). This read path closes that split:
+    when the file's (mtime, size) moves, the table reloads IN PLACE --
+    the dict's identity is stable, so holders of SNAPSHOT_PRICE_TABLE
+    (including test fixtures that register rates into it) see the same
+    object, and no reload happens until a real file change.
+    """
+    global _SNAPSHOT_FILE_KEY
+    key = _snapshot_file_key()
+    if key is None:
+        return SNAPSHOT_PRICE_TABLE
+    if key != _SNAPSHOT_FILE_KEY:
+        SNAPSHOT_PRICE_TABLE.clear()
+        SNAPSHOT_PRICE_TABLE.update(load_tier_snapshot()["price_table"])
+        _SNAPSHOT_FILE_KEY = key
+    return SNAPSHOT_PRICE_TABLE
 
 # Counter tracking models that required substring-heuristic tier classification
 _UNLISTED_TIER_FALLBACKS: Dict[str, int] = {}
@@ -753,7 +809,7 @@ def classify_model_tier(model_id: str, *, profile: Any = None) -> str:
     for tier in (TIER_0, TIER_1, TIER_2, TIER_3):
         if any(clean == strip_variant_suffix(x.lower()) for x in TIER_MODELS[tier]):
             return tier
-    pt_entry = SNAPSHOT_PRICE_TABLE.get(clean)
+    pt_entry = _current_price_table().get(clean)
     if isinstance(pt_entry, dict) and pt_entry.get("tier") in TIER_ORDER:
         return str(pt_entry["tier"])
     if profile is not None:

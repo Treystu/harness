@@ -96,6 +96,97 @@ class StruckPriceHomeTests(unittest.TestCase):
         self.assertTrue(verdict["fresh"])
 
 
+class SnapshotReloadTests(unittest.TestCase):
+    """Codex patrol (PR #1115): prices and freshness read the same
+    snapshot version -- a refresh on disk reaches a long-running
+    process's pricing without a restart."""
+
+    def setUp(self):
+        import harness.routing_table as rt
+        self._rt = rt
+        self._saved_table = dict(rt.SNAPSHOT_PRICE_TABLE)
+        self._saved_key = rt._SNAPSHOT_FILE_KEY
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        self._rt.SNAPSHOT_PRICE_TABLE.clear()
+        self._rt.SNAPSHOT_PRICE_TABLE.update(self._saved_table)
+        self._rt._SNAPSHOT_FILE_KEY = self._saved_key
+
+    def _write_snapshot(self, path, prompt_rate):
+        import json
+        doc = {"captured_at": "2026-12-11T00:00:00Z", "max_age_days": 14,
+               "price_table": {"acme/model": {
+                   "prompt_per_token": prompt_rate,
+                   "completion_per_token": 2.0, "tier": "T1"}}}
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+
+    def test_a_refreshed_snapshot_reaches_pricing_in_process(self):
+        import os
+        import tempfile
+        from harness.routing_table import (
+            check_tier_snapshot_freshness, snapshot_price_per_token)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tiers.snapshot.json")
+            self._write_snapshot(path, 1.0)
+            with mock.patch.object(self._rt, "TIERS_SNAPSHOT_PATH", path):
+                self._rt._SNAPSHOT_FILE_KEY = None
+                self.assertEqual(snapshot_price_per_token("acme/model"),
+                                 (1.0, 2.0))
+                # Rewrite with new rates and a moved mtime: the next
+                # price read serves the refreshed table, the version
+                # the freshness check validates.
+                self._write_snapshot(path, 3.0)
+                st = os.stat(path)
+                os.utime(path, ns=(st.st_atime_ns,
+                                   st.st_mtime_ns + 1_000_000_000))
+                self.assertEqual(snapshot_price_per_token("acme/model"),
+                                 (3.0, 2.0))
+                verdict = check_tier_snapshot_freshness(
+                    path, now=None)
+                self.assertEqual(verdict["captured_at"],
+                                 "2026-12-11T00:00:00Z")
+
+
+class SnapshotClockPinTests(unittest.TestCase):
+    """Codex patrol (PR #1115): the freshness clock is pinnable via
+    HARNESS_SNAPSHOT_NOW; an explicit now always outranks the pin."""
+
+    def _verdict(self, path, **kwargs):
+        from harness.routing_table import check_tier_snapshot_freshness
+        return check_tier_snapshot_freshness(path, **kwargs)
+
+    def test_env_pin_and_explicit_now_precedence(self):
+        import json
+        import os
+        import tempfile
+        from datetime import datetime, timezone
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tiers.snapshot.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"captured_at": "2026-12-11T00:00:00Z",
+                           "max_age_days": 14, "price_table": {}}, fh)
+            with mock.patch.dict(
+                    os.environ,
+                    {"HARNESS_SNAPSHOT_NOW": "2026-12-12T00:00:00+00:00"}):
+                self.assertTrue(self._verdict(path)["fresh"])
+            with mock.patch.dict(
+                    os.environ,
+                    {"HARNESS_SNAPSHOT_NOW": "2027-01-15T00:00:00+00:00"}):
+                self.assertFalse(self._verdict(path)["fresh"])
+                # Explicit now outranks the pin, in both directions.
+                self.assertTrue(self._verdict(
+                    path, now=datetime(2026, 12, 12,
+                                       tzinfo=timezone.utc))["fresh"])
+            with mock.patch.dict(
+                    os.environ,
+                    {"HARNESS_SNAPSHOT_NOW": "2026-12-12T00:00:00+00:00"}):
+                self.assertFalse(self._verdict(
+                    path, now=datetime(2027, 1, 15,
+                                       tzinfo=timezone.utc))["fresh"])
+
+
 class SnapshotPriceEdgeTests(unittest.TestCase):
     """D12 coverage (PR #1115 landing): snapshot_price_per_token's None
     branches and the terminal reserve's unpriced-judge fallback."""
