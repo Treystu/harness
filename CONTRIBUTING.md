@@ -400,6 +400,7 @@ cheap; losing either is not.
 | `harness/provider_errors.py` | typed classification for terminal upstream provider account/spend-limit exhaustion (`ProviderSpendLimitError`), secret-redacting diagnostics, and latch helpers |
 | `harness/errors.py` | shared exception types (`HarnessError`) |
 | `harness/filesafety.py` | file-safety primitives: every mutation of a real file goes through these |
+| `harness/free_baseline.py` | free-pool admission baseline: the standardized per-model x per-activity probe battery (ACTIVITIES/PROBES) and the probationary record format the live runner (scripts/run_free_baseline.py) stores in the records pack under packs/; provider-generated code executes only in a child interpreter -- verdict via a nonce-stamped verdict file, scrubbed environment, scratch-dir cwd, hard timeout (process separation plus surface reduction, not a sandbox); `ladder_admission` is the records' admission computation (a superseded activity does not admit) and `config.free_ladder` is its runtime consumer: a recorded model admitted for no step class holds no free-ladder rung |
 | `harness/output.py` | the ONE stderr owner for progress chatter and --quiet |
 | `harness/panel.py` | panel + judge verification: rotating independent takes, one synthesis |
 | `harness/prompts.py` | apply prompt contracts + response parsing (pure functions, no I/O) |

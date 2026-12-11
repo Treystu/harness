@@ -628,23 +628,31 @@ OPENROUTER_BACKEND = "openrouter"
 def backend_for_model(model_id: str) -> str:
     """The provider a model id belongs to, by the id's own shape.
 
-    ``muse-`` ids are Meta's, ``groq/`` / ``cerebras/`` ids are their direct
-    backends', confirmed Fireworks paths are Fireworks', and everything else
-    is OpenRouter -- the same precedence ``resolve_route`` applies, exposed
-    as data so the table can report its coverage.
+    ``muse-`` ids are Meta's; every namespaced direct id (``groq/``,
+    ``cerebras/``, ``kilo/``, ``tokenrouter/``, ``nim/``, ``zai/``,
+    ``cloudflare/``, ``googleai/``) belongs to its direct backend --
+    that mapping is owned by :func:`harness.direct_compat.provider_for`
+    and delegated to here, never re-implemented; confirmed Fireworks
+    paths are Fireworks'; everything else is OpenRouter. The
+    precedence is this function's own -- Meta, then the direct-compat
+    mapping, then Fireworks, then OpenRouter -- exposed as data so
+    the table can report its coverage. It is not
+    ``fireworks.resolve_route``'s precedence: that function decides
+    only among Meta, Fireworks and OpenRouter (with their enablement
+    gates) and has no direct-compat branch.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER,
-                         is_cerebras_model_id, is_fireworks_model_path,
-                         is_groq_model_id, is_meta_model_id)
+    from .config import (FIREWORKS_PROVIDER, META_PROVIDER,
+                         is_fireworks_model_path, is_meta_model_id)
+    from .direct_compat import provider_for as _direct_provider_for
+    from .errors import HarnessError
     if not isinstance(model_id, str) or not model_id.strip():
         raise ValueError("a model id is required to resolve a backend")
     if is_meta_model_id(model_id):
         return META_PROVIDER
-    if is_groq_model_id(model_id):
-        return GROQ_PROVIDER
-    if is_cerebras_model_id(model_id):
-        return CEREBRAS_PROVIDER
+    try:
+        return _direct_provider_for(model_id)
+    except HarnessError:
+        pass  # not a direct-backend id: fall through to Fireworks/OR
     if is_fireworks_model_path(model_id):
         return FIREWORKS_PROVIDER
     return OPENROUTER_BACKEND
@@ -656,12 +664,20 @@ def backend_registry() -> Dict[str, str]:
     One list, so adding a provider is a registry entry rather than another
     special case. The key text is a pointer for diagnostics, never a value.
     """
-    from .config import (CEREBRAS_PROVIDER, FIREWORKS_PROVIDER,
-                         GROQ_PROVIDER, META_PROVIDER)
+    from .config import (CEREBRAS_PROVIDER, CLOUDFLARE_PROVIDER,
+                         FIREWORKS_PROVIDER, GOOGLEAI_PROVIDER,
+                         GROQ_PROVIDER, KILO_PROVIDER, META_PROVIDER,
+                         NIM_PROVIDER, TOKENROUTER_PROVIDER, ZAI_PROVIDER)
     return {
         META_PROVIDER: "META_API_KEY/MUSE_API_KEY (~/.config/harness/meta.env)",
         GROQ_PROVIDER: "GROQ_API_KEY (~/.config/harness/groq.env)",
         CEREBRAS_PROVIDER: "CEREBRAS_API_KEY (~/.config/harness/cerebras.env)",
+        KILO_PROVIDER: "no key required (free gateway); optional KILO_API_KEY (~/.config/harness/kilo.env)",
+        TOKENROUTER_PROVIDER: "TOKENROUTER_API_KEY (~/.config/harness/tokenrouter.env)",
+        NIM_PROVIDER: "NVIDIA_API_KEY (~/.config/harness/nvidia.env)",
+        ZAI_PROVIDER: "ZAI_API_KEY (~/.config/harness/zai.env)",
+        CLOUDFLARE_PROVIDER: "CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (~/.config/harness/cloudflare.env)",
+        GOOGLEAI_PROVIDER: "GOOGLE_API_KEY (~/.config/harness/google.env)",
         FIREWORKS_PROVIDER: "FIREWORKS_API_KEY (~/.config/harness/fireworks.env)",
         OPENROUTER_BACKEND: "OPENROUTER_API_KEY",
     }
