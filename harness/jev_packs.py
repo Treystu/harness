@@ -27,7 +27,7 @@ from .plan_contracts import STAGE_ORDER, STAGE_VERIFICATION
 
 # --- JEV-P3 utilization vocabulary / limits ---
 ROUTE_VOCABULARY = ("free-distill", "diff", "frontier")
-ROUTE_TIER_HINT = {
+ROUTE_RUNG_HINT = {
     "free-distill": 0,
     "diff": 1,
     "frontier": 2,
@@ -1260,9 +1260,9 @@ def normalize_route(value: Any) -> Optional[str]:
     return None
 
 
-def route_tier_hint(route: Optional[str]) -> Optional[int]:
-    """Map a typed route to a sliding-scale tier hint, or None if unusable."""
-    return ROUTE_TIER_HINT.get(normalize_route(route) or "")
+def route_rung_hint(route: Optional[str]) -> Optional[int]:
+    """Map a typed route to a sliding-scale rung hint, or None if unusable."""
+    return ROUTE_RUNG_HINT.get(normalize_route(route) or "")
 
 
 def heuristic_route(prompt: str, target_files: Optional[Sequence[str]] = None) -> str:

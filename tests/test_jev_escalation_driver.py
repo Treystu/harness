@@ -7,7 +7,7 @@ maps the calibrated confidence onto a ladder rung, and the escalation driver
 consumes the parked directive as a one-shot pending state (the generative
 verify lane keeps priority). Every test here is hermetic: fake transports,
 scripted evaluators, and no live calls. Confidence is confidence in ANOTHER
-ATTEMPT AT THE CURRENT TIER (low => escalate).
+ATTEMPT AT THE CURRENT RUNG (low => escalate).
 """
 import os
 import tempfile
@@ -22,7 +22,7 @@ from harness.escalation import (EscalationDriver, confidence_to_start_rung,
 from harness.jev import JevEvaluationResult
 from harness.jev_policy import policy_for
 from harness.ledger import AutonomyLedger
-from harness.sliding_scale import (TIER_1_DISTILLER, TIER_2_FRONTIER,
+from harness.sliding_scale import (RUNG_1_DISTILLER, RUNG_2_FRONTIER,
                                    decide_probe_verify_escalate)
 from harness.config import load_settings
 from tests._fake import FakeTransport, comp, m
@@ -74,8 +74,8 @@ class MapperTests(unittest.TestCase):
         self.assertEqual(bucket, "retry-shaped")
         self.assertEqual(rung, 0)
         tier = decide_probe_verify_escalate(
-            "t", confidence=0.70, current_tier=TIER_1_DISTILLER)
-        self.assertEqual(tier, TIER_1_DISTILLER)
+            "t", confidence=0.70, current_rung=RUNG_1_DISTILLER)
+        self.assertEqual(tier, RUNG_1_DISTILLER)
 
     def test_clamped_to_ladder(self):
         self.assertEqual(confidence_to_start_rung(0.0, 1), (0, "escalate"))
@@ -90,12 +90,12 @@ class DirectiveTests(unittest.TestCase):
         # THE JEV-P2-dead-code proof: the previously dead tier decision
         # decides the directive's tier because the Jev noul is low.
         tier = decide_probe_verify_escalate(
-            "t", confidence=0.20, current_tier=TIER_1_DISTILLER)
-        self.assertEqual(tier, TIER_2_FRONTIER)
+            "t", confidence=0.20, current_rung=RUNG_1_DISTILLER)
+        self.assertEqual(tier, RUNG_2_FRONTIER)
         directive = jev_escalation_directive(
             jev_result(0.20), ladder_size=3, current_rung=0)
         self.assertEqual(directive["kind"], "escalate")
-        self.assertEqual(directive["tier"], TIER_2_FRONTIER)
+        self.assertEqual(directive["rung"], RUNG_2_FRONTIER)
         self.assertEqual(directive["decision"], "escalate")
         # 0.075 <= conf < 0.5 climbs to the SECOND-from-top rung; only a
         # near-zero signal (conf < 0.075) takes the top rung.
@@ -399,7 +399,7 @@ class PolicyEscalationDecisionTests(unittest.TestCase):
             result, ladder_size=3, current_rung=0,
             condensed_context="verify tail")
         self.assertEqual(directive["kind"], "escalate")
-        self.assertEqual(directive["tier"], TIER_2_FRONTIER)
+        self.assertEqual(directive["rung"], RUNG_2_FRONTIER)
         # conf 0.05 < 0.075: the ladder's top rung.
         self.assertEqual(directive["start_rung"], 2)
         self.assertIn("JEV-DIRECTED ESCALATION",
@@ -477,10 +477,20 @@ class DefensiveBranchTests(unittest.TestCase):
             jev_policy=_ExplodingJevPolicy(settings), min_confidence=0.70)
         engine.run_verify = scripted_run_two_fail_then_pass()
         engine.ledger.ensure_offered_task_id("jev-refuse", source="test_setup")
-        result = engine.apply_edit(
-            task_id="jev-refuse", file_path=self._target(),
-            instruction="change x", verify_cmd="python -c \"pass\"",
-            require_consent=False, edit_snippet=CHANGED)
+        # GD-1 (#1110): pricing reads the tiers snapshot; state the fixture
+        # models' fake-catalog rates (tests._fake.m defaults) there. The
+        # escalation pool's "paid/b" deliberately stays unpriced: its
+        # refusal is what parks the escalation in this test, exactly as the
+        # old live-catalog "not found" refusal did.
+        fixture_prices = {
+            mid: {"prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+                  "tier": "T1"} for mid in (MODEL, JUDGE)}
+        with mock.patch.dict("harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                             fixture_prices):
+            result = engine.apply_edit(
+                task_id="jev-refuse", file_path=self._target(),
+                instruction="change x", verify_cmd="python -c \"pass\"",
+                require_consent=False, edit_snippet=CHANGED)
         # Whatever the terminal, the engine must not crash and the Jev
         # refusal must never produce a directive.
         self.assertIsInstance(result, dict)

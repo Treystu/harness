@@ -195,25 +195,25 @@ def compute_dynamic_terminal_reserve(verify_cmd: Optional[str] = None,
     return fallback_reserve
 
 
-def compute_dynamic_tier_ceiling(tier: int,
+def compute_dynamic_rung_ceiling(rung: int,
                                  model_id: Optional[str] = None,
                                  est_tokens: int = 4000,
                                  hard_cap: float = 1.00) -> float:
-    """Determine dynamic spend ceiling for a tier evaluated from model specs."""
+    """Determine dynamic spend ceiling for a sliding-scale rung from model specs."""
     # Prices derive from the tiers snapshot (GD-1); an id the table does
     # not price contributes no cost term, so the tier floors govern.
     prices = snapshot_price_per_million(model_id) or (0.0, 0.0)
-    # Tier 0 (Scout): light triage (~2k tokens)
-    # Tier 1 (Distiller): medium transform (~4k tokens)
-    # Tier 2 (Frontier): extensive synthesis (~8k tokens)
-    tier_token_multiplier = {0: 0.5, 1: 1.0, 2: 2.0}.get(tier, 1.0)
+    # Rung 0 (Scout): light triage (~2k tokens)
+    # Rung 1 (Distiller): medium transform (~4k tokens)
+    # Rung 2 (Frontier): extensive synthesis (~8k tokens)
+    tier_token_multiplier = {0: 0.5, 1: 1.0, 2: 2.0}.get(rung, 1.0)
     tokens = int(est_tokens * tier_token_multiplier)
 
     cost = (tokens * prices[0] / 1e6) +            (min(2048, tokens // 2) * prices[1] / 1e6)
 
-    # Floor at reasonable tier safety increments
+    # Floor at reasonable rung safety increments
     floor_map = {0: 0.005, 1: 0.02, 2: 0.05}
-    computed = max(floor_map.get(tier, 0.01), round(cost * 1.5, 4))
+    computed = max(floor_map.get(rung, 0.01), round(cost * 1.5, 4))
     return min(computed, hard_cap)
 
 
