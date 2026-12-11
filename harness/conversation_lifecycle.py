@@ -287,9 +287,12 @@ class ConversationLifecycleMixin:
         # like the panel and hourglass lanes -- its dispatches previously
         # left only the terminal deferred row. Rows carry the governor's
         # receipt fields; the ledger stamps the receipt id.
-        _result_ledger = (ledger_for(self.settings, caller="agent")
-                          if getattr(self.settings, "ledger_path", None)
-                          else None)
+        try:
+            _result_ledger = (ledger_for(self.settings, caller="agent")
+                              if getattr(self.settings, "ledger_path", None)
+                              else None)
+        except Exception:
+            _result_ledger = None
 
         def _record_attempt(model, status, cost, error=None,
                             reported_cost=None):
@@ -303,8 +306,13 @@ class ConversationLifecycleMixin:
                 fields["error"] = error
             if reported_cost is not None:
                 fields["reported_cost"] = reported_cost
-            _result_ledger.append("model_result", stamp_receipt=True,
-                                  **fields)
+            try:
+                _result_ledger.append("model_result", stamp_receipt=True,
+                                      **fields)
+            except Exception:
+                # Best-effort evidence, same posture as the hourglass
+                # lane: a broken ledger never fails the chat answer.
+                pass
 
         _prefer_free = bool(getattr(self.settings, "use_free", False))
         _local_pool = getattr(self.settings, "local_pool", None)

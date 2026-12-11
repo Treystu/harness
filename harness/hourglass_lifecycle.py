@@ -398,7 +398,10 @@ class HourglassLifecycleMixin:
         # like every other lane -- before this cure its model choices left
         # no per-call ledger record at all. Rows carry the governor's
         # receipt fields; the ledger stamps the receipt id.
-        _result_ledger = ledger_for(self.settings, caller="agent")
+        try:
+            _result_ledger = ledger_for(self.settings, caller="agent")
+        except Exception:
+            _result_ledger = None
 
         def _record_attempt(model, status, cost, error=None):
             if _result_ledger is None:
@@ -409,8 +412,16 @@ class HourglassLifecycleMixin:
             fields.update(gov.receipt_fields(model, "hourglass"))
             if error:
                 fields["error"] = error
-            _result_ledger.append("model_result", stamp_receipt=True,
-                                  **fields)
+            try:
+                _result_ledger.append("model_result", stamp_receipt=True,
+                                      **fields)
+            except Exception:
+                # Evidence is best-effort on this lane (the #207 posture
+                # the probe paths already use): the hourglass wrote no
+                # rows at all before #1108, so an unresolvable or broken
+                # ledger -- a stub settings object, a ledger-free facade
+                # -- must never fail the answer the row would record.
+                pass
 
         _prefer_free = bool(getattr(self.settings, "use_free", False))
         _local_pool = getattr(self.settings, "local_pool", None)
