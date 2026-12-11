@@ -277,16 +277,35 @@ class SimpleAnswerLifecycleMixin:
                              note="request ends in an artifact; build path")
                         needs_web = False
                     if self._live_jev_available():
-                        return self.run_hourglass_request(
-                            prompt, session_id=sid, cancel_check=cancel_check,
+                        # D5 (#1118): this dispatch is a handler handoff
+                        # and carries the suppression check -- at the
+                        # pristine pin it re-entered the hourglass with no
+                        # budget at all, one leg of the webloop. When the
+                        # tree's budget or the repeat signature suppresses
+                        # it, the conversation branch below is the answer.
+                        if not self._handoff_suppressed(
+                                "hourglass",
+                                signature=self._handoff_signature(
+                                    "hourglass", prompt, strategy)):
+                            with self._handler_handoff():
+                                return self.run_hourglass_request(
+                                    prompt, session_id=sid,
+                                    cancel_check=cancel_check,
+                                    web=needs_web,
+                                    request_preflight={
+                                        "source": "simple_strategy",
+                                        "choice": strategy,
+                                        "native": bool(pre.get("native")),
+                                        "cost": pre_cost,
+                                    },
+                                    max_tokens=max_tokens,
+                                    reasoning_effort=reasoning_effort,
+                                    token_budget=token_budget)
+                        return self._handle_conversation(
+                            prompt, sid, cancel_check,
                             web=needs_web,
-                            request_preflight={
-                                "source": "simple_strategy",
-                                "choice": strategy,
-                                "native": bool(pre.get("native")),
-                                "cost": pre_cost,
-                            },
-                            max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                            max_tokens=max_tokens,
+                            reasoning_effort=reasoning_effort,
                             token_budget=token_budget)
                     return self._handle_conversation(
                         prompt, sid, cancel_check,
