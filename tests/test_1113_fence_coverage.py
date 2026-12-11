@@ -169,5 +169,68 @@ class FenceDecisionTests(unittest.TestCase):
         self.assertIn("no verified approval", refusal)
 
 
+class MoreFenceCoverageTests(unittest.TestCase):
+    """Second D12 round: the branches the first round's recount named."""
+
+    def test_the_fence_passes_a_not_governed_route_through(self):
+        gov = _governor(_record(_table()))
+        with mock.patch.object(sa, "is_meta_model_id", return_value=True):
+            self.assertEqual(gov._fence_decision("meta/model"),
+                             (None, None, None))
+
+    def test_price_multiplier_reads_the_record(self):
+        gov = _governor(_record(_table()))
+        self.assertEqual(gov.price_multiplier(sa.BASELINE_MODEL), 1.0)
+
+    def test_a_canonical_free_form_is_free(self):
+        # The canonical-form branch is defensive: today's canonicalizer
+        # strips a trailing :free itself, so this pins the branch with
+        # the canonical seam stubbed to a :free-ending form.
+        with mock.patch.object(sa, "canonical_model_id",
+                               return_value="vendor/model:free"):
+            status, mult = sa.multiplier_status("vendor/model:floor",
+                                                _table())
+        self.assertEqual((status, mult), ("free", 0.0))
+
+    def test_freshness_accepts_a_naive_reference_time(self):
+        now = datetime.now(timezone.utc)
+        verdict = sa.record_freshness(
+            {"captured_at": now.isoformat()},
+            now=now.replace(tzinfo=None))
+        self.assertTrue(verdict["fresh"])
+
+    def test_parse_expiry_shapes(self):
+        self.assertIsNone(sa._parse_expiry(None))
+        self.assertIsNone(sa._parse_expiry(42))
+        self.assertIsNone(sa._parse_expiry("not-a-date"))
+        parsed = sa._parse_expiry("2030-01-01T00:00:00")
+        self.assertIsNotNone(parsed)
+        self.assertIsNotNone(parsed.tzinfo)
+
+    def test_approval_writing_validates_its_fields(self):
+        from harness.errors import HarnessError
+        ledger = mock.Mock()
+        with self.assertRaises(HarnessError):
+            sa.record_spend_approval(ledger, model="  ",
+                                     max_multiplier=2.0, approver="owner",
+                                     expires_at="2030-01-01T00:00:00Z")
+        with self.assertRaises(HarnessError):
+            sa.record_spend_approval(ledger, model="vendor/m",
+                                     max_multiplier="x", approver="owner",
+                                     expires_at="2030-01-01T00:00:00Z")
+        with self.assertRaises(HarnessError):
+            sa.record_spend_approval(ledger, model="vendor/m",
+                                     max_multiplier=0, approver="owner",
+                                     expires_at="2030-01-01T00:00:00Z")
+        with self.assertRaises(HarnessError):
+            sa.record_spend_approval(ledger, model="vendor/m",
+                                     max_multiplier=2.0, approver=" ",
+                                     expires_at="2030-01-01T00:00:00Z")
+        with self.assertRaises(HarnessError):
+            sa.record_spend_approval(ledger, model="vendor/m",
+                                     max_multiplier=2.0, approver="owner",
+                                     expires_at="whenever")
+
+
 if __name__ == "__main__":
     unittest.main()
