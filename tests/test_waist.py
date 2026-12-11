@@ -611,10 +611,16 @@ class ComposePlanTests(_WaistFixture):
         from harness.spend import SpendGovernor
         fake = FakeTransport(models=[m("m/cheap")], posts=[comp(DECOMP_JSON)])
         gov = SpendGovernor(fake, "sk-test", max_cost=1.0)
-        plan = compose_plan(transport=fake, api_key="k", governor=gov,
-                            ledger=self.ledger, opts_goal="Split work",
-                            decompose_llm=True, decompose_model="m/cheap",
-                            allow_escalation=True)
+        # GD-1 (#1110): pricing reads the tiers snapshot, not the fake
+        # catalog; state m/cheap's fixture rate there for this call.
+        with patch.dict(
+                "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                {"m/cheap": {"prompt_per_token": 1e-8,
+                             "completion_per_token": 2e-8, "tier": "T1"}}):
+            plan = compose_plan(transport=fake, api_key="k", governor=gov,
+                                ledger=self.ledger, opts_goal="Split work",
+                                decompose_llm=True, decompose_model="m/cheap",
+                                allow_escalation=True)
         self.assertEqual(plan["decomposition"], "llm:m/cheap")
 
     def test_heuristic_default_untouched(self):

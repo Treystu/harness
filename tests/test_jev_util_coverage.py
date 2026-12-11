@@ -9,9 +9,18 @@ from harness.config import load_settings
 from harness.jev import JevEvaluationResult
 from harness.jev_policy import policy_for
 from harness.ledger import AutonomyLedger
-from harness.sliding_scale import classify_task_tier
+from harness.sliding_scale import classify_task_rung
 from harness.waist import compose_plan
 from tests._fake import FakeTransport, m, comp, _gov, P1, P2, JUDGE
+
+
+def _fixture_prices(*model_ids):
+    """State fixture ids' fake-catalog rates in the snapshot table (GD-1)."""
+    from unittest import mock
+    entries = {mid: {"prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+                     "tier": "T1"} for mid in model_ids}
+    return mock.patch.dict(
+        "harness.routing_table.SNAPSHOT_PRICE_TABLE", entries)
 
 
 class _LiveRouteEval:
@@ -269,12 +278,12 @@ class OrchestratorCoveragePaths(unittest.TestCase):
 
 class SlidingScaleAndWaistCoverage(unittest.TestCase):
     def test_jev_route_noted_when_tier_already_frontier(self):
-        cls = classify_task_tier(
+        cls = classify_task_rung(
             "refactor concurrency architecture",
             target_files=["a.py", "b.py", "c.py", "d.py"],
             dependency_depth=3, is_leaf=False, previous_failures=2,
             jev_route="free-distill")
-        self.assertEqual(cls.tier, 2)
+        self.assertEqual(cls.rung, 2)
         self.assertTrue(any("jev route" in r and "stays" in r for r in cls.reasons))
 
     def test_compose_plan_keyed_route_feeds_plan_task(self):
@@ -357,12 +366,13 @@ class PanelClaimSupportCoverage(unittest.TestCase):
         fake = FakeTransport(models=[m(P1), m(P2), m(JUDGE)],
                              posts=[comp("one"), comp("two"), comp("verdict")])
         gov = _gov(fake)
-        result = panel_judge(
-            transport=fake, api_key="k", governor=gov, prompt="Q?",
-            panel=[P1, P2], judge=JUDGE,
-            jev_policy=policy, jev_claim_support=True,
-            claim_texts=[{"id": "c1", "text": "something"}],
-            claim_evidence="evidence window")
+        with _fixture_prices(P1, P2, JUDGE):
+            result = panel_judge(
+                transport=fake, api_key="k", governor=gov, prompt="Q?",
+                panel=[P1, P2], judge=JUDGE,
+                jev_policy=policy, jev_claim_support=True,
+                claim_texts=[{"id": "c1", "text": "something"}],
+                claim_evidence="evidence window")
         self.assertIn("claim_support", result)
         flags = result["claim_support"]["claim_flags"]
         self.assertEqual(flags[0]["supported"], True)
@@ -378,11 +388,12 @@ class PanelClaimSupportCoverage(unittest.TestCase):
         fake = FakeTransport(models=[m(P1), m(P2), m(JUDGE)],
                              posts=[comp("one"), comp("two"), comp("verdict")])
         gov = _gov(fake)
-        result = panel_judge(
-            transport=fake, api_key="k", governor=gov, prompt="Q?",
-            panel=[P1, P2], judge=JUDGE,
-            jev_policy=_BoomPolicy(), jev_claim_support=True,
-            claim_texts=["x"], claim_evidence="y")
+        with _fixture_prices(P1, P2, JUDGE):
+            result = panel_judge(
+                transport=fake, api_key="k", governor=gov, prompt="Q?",
+                panel=[P1, P2], judge=JUDGE,
+                jev_policy=_BoomPolicy(), jev_claim_support=True,
+                claim_texts=["x"], claim_evidence="y")
         self.assertTrue(result["claim_support"]["skipped"])
         self.assertEqual(result["panel_results"], result["panel_results"])
 

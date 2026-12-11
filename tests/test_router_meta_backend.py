@@ -29,10 +29,10 @@ from harness.routing_table import (
     route_for_model,
 )
 from harness.sliding_scale import (
-    TIER_0_SCOUT,
-    TIER_1_DISTILLER,
+    RUNG_0_SCOUT,
+    RUNG_1_DISTILLER,
     preset_model_ladder,
-    tier_model_ladder,
+    rung_model_ladder,
 )
 from harness.spend import SpendGovernor
 
@@ -201,14 +201,14 @@ class MigratedCallSiteTests(unittest.TestCase):
 class PresetAwareLadderTests(unittest.TestCase):
     def test_preset_ladder_returns_only_committed_muse_ids(self):
         settings = SimpleNamespace(meta_enabled=True)
-        ladder = tier_model_ladder(TIER_0_SCOUT, settings=settings)
+        ladder = rung_model_ladder(RUNG_0_SCOUT, settings=settings)
         self.assertEqual(ladder, [SPARK, WONDER])
         self.assertNotIn("openrouter/free", ladder)
 
     def test_every_preset_rung_resolves_to_the_meta_backend(self):
         settings = SimpleNamespace(meta_enabled=True)
-        for tier in (TIER_0_SCOUT, TIER_1_DISTILLER, 2):
-            ladder = tier_model_ladder(tier, settings=settings)
+        for tier in (RUNG_0_SCOUT, RUNG_1_DISTILLER, 2):
+            ladder = rung_model_ladder(tier, settings=settings)
             self.assertTrue(ladder)
             for model_id in ladder:
                 self.assertEqual(route_for_model(model_id).provider,
@@ -216,12 +216,12 @@ class PresetAwareLadderTests(unittest.TestCase):
 
     def test_without_the_preset_the_historical_ladder_is_unchanged(self):
         self.assertIsNone(preset_model_ladder(
-            TIER_0_SCOUT, settings=SimpleNamespace(meta_enabled=False)))
-        self.assertIn("openrouter/free", tier_model_ladder(TIER_0_SCOUT))
+            RUNG_0_SCOUT, settings=SimpleNamespace(meta_enabled=False)))
+        self.assertIn("openrouter/free", rung_model_ladder(RUNG_0_SCOUT))
 
     def test_no_settings_keeps_the_historical_ladder(self):
-        self.assertIsNone(preset_model_ladder(TIER_0_SCOUT))
-        self.assertIn("openrouter/free", tier_model_ladder(TIER_0_SCOUT))
+        self.assertIsNone(preset_model_ladder(RUNG_0_SCOUT))
+        self.assertIn("openrouter/free", rung_model_ladder(RUNG_0_SCOUT))
 
 
 ROOT = Path(__file__).resolve().parent.parent

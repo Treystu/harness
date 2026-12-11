@@ -660,26 +660,33 @@ class SpendGovernor:
                     offer = _direct_offer(mid)
                     self._pricing_cache[mid] = (offer.prompt, offer.completion)
             if or_missing:
-                models = self.fetch_models(refresh=True)
-                by_id = {m_["id"]: m_ for m_ in (models or [])}
+                # GD-1 (#1110): packs/tiers.snapshot.json is the single price
+                # table of record for OpenRouter ids. The live catalog read
+                # is demoted to the snapshot's refresh writer (`harness
+                # economics --refresh-snapshot`) and cross-check; it is never
+                # a runtime price source. A stale snapshot fails closed here
+                # with a named refusal, and an id the snapshot does not price
+                # is refused by name rather than priced live.
+                from .routing_table import (StaleSnapshotError,
+                                            require_fresh_snapshot,
+                                            snapshot_price_per_token)
+                try:
+                    require_fresh_snapshot()
+                except StaleSnapshotError as exc:
+                    raise HarnessError(str(exc)) from exc
                 for mid in or_missing:
-                    if mid in FREE_ROUTER_MODEL_IDS:
+                    if mid in FREE_ROUTER_MODEL_IDS or mid.endswith(":free"):
                         self._pricing_cache[mid] = (0.0, 0.0)
                         continue
-                    if mid not in by_id:
-                        raise HarnessError(f"model '{mid}' not found in live OpenRouter model list.")
-                    p = by_id[mid].get("pricing", {})
-                    try:
-                        # OpenRouter pricing fields are already PER-TOKEN dollar prices
-                        # (e.g. "0.00000001" = $0.01/M). Do NOT divide by 1e6 again —
-                        # an earlier version did and undercounted cost ~1,000,000x.
-                        prompt_price = finite_number(p.get("prompt", "0"),
-                                                       f"pricing.prompt for '{mid}'", 0.0)
-                        completion_price = finite_number(p.get("completion", "0"),
-                                                          f"pricing.completion for '{mid}'", 0.0)
-                        self._pricing_cache[mid] = (prompt_price, completion_price)
-                    except (TypeError, ValueError):
-                        raise HarnessError(f"could not parse pricing for '{mid}': {p}") from None
+                    rates = snapshot_price_per_token(mid)
+                    if rates is None:
+                        raise HarnessError(
+                            f"model '{mid}' is not priced in "
+                            f"packs/tiers.snapshot.json, the price table of "
+                            f"record; refusing to price it from a live "
+                            f"catalog read (GD-1, #1110). Refresh or extend "
+                            f"the snapshot to price it.")
+                    self._pricing_cache[mid] = rates
             self._pricing_fetched_at = time.time()
         return {m_: self._pricing_cache[m_] for m_ in model_ids}
 

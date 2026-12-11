@@ -125,6 +125,18 @@ cli.py / mcp.py          interfaces (arg parsing, JSON-RPC; boundary
                                 boundary (delegates process calls to osal.py)
 ```
 
+- **Tests-only tooling modules (a class, #1110 S10).** Thirteen modules
+  under `harness/` serve the test and audit tooling rather than the
+  runtime: `adjudication.py`, `agent_eval.py`, `api_inventory.py`,
+  `bench_bundle.py`, `benchmark_ingest.py`, `deps_lock.py`, `dogfood.py`,
+  `driver_readiness.py`, `hul_decision.py`, `jev_conformance.py`,
+  `providers.py`, `public_share.py`, `triage.py`. No production module
+  imports them (verified by grep, 2026-12-11); only tests and audit
+  scripts do. They are maintained, not legacy: do not delete one for
+  having no production caller, and do not promote one into the runtime
+  path without the usual review. One neighbour breaks the pattern on
+  purpose: `_http_worker.py` is LIVE — `harness/_http.py` spawns it by
+  path as the HTTP worker subprocess, so it has no importer by design.
 - **One owner per concern.** Cost policy lives only in `spend.py`; model
   transport and the usable-output verdict only in `chat.py`; gate identity
   and continuation validation only in `continuation.py`; prompt text only in

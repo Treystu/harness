@@ -9,6 +9,17 @@ from harness.provider_errors import ProviderSpendLimitError
 from harness.spend import SpendGovernor
 from tests._fake import FakeTransport, comp, m
 
+# GD-1 (#1110): pricing reads the tiers snapshot, not the fake catalog.
+# This suite's canonical fixture rates for its two invented ids are the
+# ones its m() calls state (paid/x at 1e-6/2e-6, free/x at 0/0); state
+# them in the snapshot table for the test process.
+from harness.routing_table import SNAPSHOT_PRICE_TABLE as _PRICES
+
+_PRICES["paid/x"] = {"prompt_per_token": 1e-6, "completion_per_token": 2e-6,
+                     "tier": "T1"}
+_PRICES["free/x"] = {"prompt_per_token": 0.0, "completion_per_token": 0.0,
+                     "tier": "T0"}
+
 
 class ExtractionTests(unittest.TestCase):
     def test_reasoning_fallback(self):

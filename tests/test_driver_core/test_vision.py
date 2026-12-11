@@ -230,14 +230,17 @@ class OneClientPathTests(unittest.TestCase):
 
     def test_image_bound_and_price_match_the_harness_jev_catalog(self):
         from harness.dynamic_allocation import KNOWN_MODEL_SPECS
+        from harness.jev import JEV_INPUT_PRICE_PER_MILLION as JEV_PRICE_HOME
 
         for model in ("jev-latest", "jev-1.13.0"):
             with self.subTest(model=model):
                 spec = KNOWN_MODEL_SPECS[model]
                 self.assertEqual(spec.context_window,
                                  IMAGE_REQUEST_TOKEN_BOUND)
-                self.assertEqual(spec.input_cost_per_million,
-                                 JEV_INPUT_PRICE_PER_MILLION)
+                # GD-1 (#1110): the spec table carries no prices; the Jev
+                # price's one home is harness/jev.py and it is unchanged.
+                self.assertFalse(hasattr(spec, "input_cost_per_million"))
+                self.assertEqual(JEV_PRICE_HOME, JEV_INPUT_PRICE_PER_MILLION)
 
     def test_prepared_image_size_does_not_become_a_token_estimate(self):
         """No image-token estimator is published; reserve the sourced cap."""

@@ -2621,6 +2621,18 @@ class UiRequestHandler(BaseHTTPRequestHandler):
         ledger = ledger_for(settings)
         entries = ledger.entries()
         freshness = check_tier_snapshot_freshness()
+        if not freshness.get("fresh"):
+            # GD-1 (#1110): the snapshot is the price table of record and a
+            # stale one fails closed -- the economics surface refuses rather
+            # than serving stale prices beside a warning.
+            return self._send_json({
+                "status": "refused",
+                "error": (
+                    "tiers snapshot is stale; GUI economics fails closed "
+                    "rather than serving a stale price table (GD-1, #1110): "
+                    + str(freshness.get("warning"))),
+                "freshness": freshness,
+            })
         seat_share = seat_share_report(entries)
         cost_rep = ledger.cost_report(
             by_tier=True, by_model=True, by_lane=True, savings=True,
