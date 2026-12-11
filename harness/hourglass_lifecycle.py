@@ -237,16 +237,49 @@ class HourglassLifecycleMixin:
             detour_note = ("blocked: request ends in an artifact; "
                            "answered on the direct path")
         if web:
-            try:
-                web_sources = self._gather_web_context(
-                    web_prompt or prompt, jev_policy=jev_policy,
-                    task_id=session_id, plan=plan, approval=approval,
-                    request_id=request_id)
-            except (ToolCancelled, ProviderSpendLimitError):
-                raise
-            except Exception as exc:  # context failure must not kill the lane
-                web_sources = [{"kind": "web", "ok": False,
-                                "note": f"web tools error: {type(exc).__name__}"}]
+            # D7 (#1118): reuse this request tree's gathered+reviewed
+            # evidence for an identical intake instead of re-searching,
+            # re-fetching and re-reviewing on every lane re-entry. The
+            # scope id is bumped once per top-level hourglass run, so the
+            # reuse never crosses into a later request. A failed gather is
+            # not cached -- its placeholder is a per-build disclosure, and
+            # a re-entry may legitimately retry it.
+            plan_key = ""
+            if plan is not None:
+                try:
+                    plan_key = str(plan.hash())
+                except Exception:  # a plan that cannot hash cannot key
+                    plan_key = ""
+            cache_key = (
+                int(getattr(self, "_web_evidence_scope_value", 0) or 0),
+                session_id or "",
+                hashlib.sha256(
+                    (web_prompt or prompt).encode("utf-8")).hexdigest()[:16],
+                plan_key)
+            cache = getattr(self, "_web_evidence_cache", None)
+            if cache is None:
+                cache = self._web_evidence_cache = {}
+            if cache_key in cache:
+                web_sources = list(cache[cache_key])
+                emit("web_evidence_reused", task_id=session_id,
+                     sources=len(web_sources))
+            else:
+                gather_failed = False
+                try:
+                    web_sources = self._gather_web_context(
+                        web_prompt or prompt, jev_policy=jev_policy,
+                        task_id=session_id, plan=plan, approval=approval,
+                        request_id=request_id)
+                except (ToolCancelled, ProviderSpendLimitError):
+                    raise
+                except Exception as exc:  # context failure must not kill the lane
+                    gather_failed = True
+                    web_sources = [{"kind": "web", "ok": False,
+                                    "note": f"web tools error: {type(exc).__name__}"}]
+                if not gather_failed:
+                    cache[cache_key] = list(web_sources)
+                    while len(cache) > 8:
+                        cache.pop(next(iter(cache)))
             if (is_site_audit_request(web_prompt or prompt)
                     or referential(prompt)):
                 target = extract_site_target(web_prompt or prompt)
@@ -792,6 +825,12 @@ class HourglassLifecycleMixin:
             raise HarnessError("confidence_threshold must be between 0 and 1")
         rounds = max(1, min(int(max_rounds), _MAX_HOURGLASS_ANSWER_ROUNDS))
         sid = session_id or "default"
+        if self._handler_handoff_depth() == 0:
+            # D7 (#1118): a top-level run opens a new evidence scope. Lane
+            # re-entries inside the run (handoff depth >= 1) share it, so
+            # gathered+reviewed evidence is gathered once per request tree.
+            self._web_evidence_scope_value = int(
+                getattr(self, "_web_evidence_scope_value", 0) or 0) + 1
         request_ledger = ledger_for(self.settings, caller="agent")
         ensure_offered_task_id(
             request_ledger, sid, model="(agent)", required=False,

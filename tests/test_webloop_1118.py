@@ -513,5 +513,66 @@ class DeclinedRouteCycleTests(unittest.TestCase):
             self.assertEqual(fb.call_count, 1)
 
 
+class EvidenceReuseTests(unittest.TestCase):
+    """D7: gathered+reviewed evidence is reused inside one request tree."""
+
+    def test_an_identical_intake_reuses_the_first_gather(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            plan, approval = accepted_plan("what is new?")
+            calls = []
+
+            def gather(prompt, **kwargs):
+                calls.append(prompt)
+                return [{"kind": "search", "ok": True,
+                         "url": "https://e.example/a", "title": "A",
+                         "text": "evidence body"}]
+
+            def intake(session_id):
+                return agent._hourglass_request_context(
+                    "what is new?", web=True, plan=plan, approval=approval,
+                    request_id="req-1", session_id=session_id)
+
+            with patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch.object(agent, "_gather_web_context",
+                              side_effect=gather):
+                first = intake("d7-sid")
+                second = intake("d7-sid")
+                other_session = intake("d7-other")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(first[3], second[3])
+            self.assertEqual(len(other_session[3]), 1)
+            # A new request scope re-gathers even for an identical intake.
+            agent._web_evidence_scope_value = int(
+                getattr(agent, "_web_evidence_scope_value", 0) or 0) + 1
+            with patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch.object(agent, "_gather_web_context",
+                              side_effect=gather):
+                intake("d7-sid")
+            self.assertEqual(len(calls), 3)
+
+    def test_a_failed_gather_is_not_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            plan, approval = accepted_plan("what is new?")
+            with patch("harness.hourglass_lifecycle.ledger_for",
+                       return_value=MagicMock()), \
+                 patch.object(agent, "_gather_web_context",
+                              side_effect=RuntimeError("network down")) as g:
+                for _ in range(2):
+                    _ctx, _f, _b, sources = agent._hourglass_request_context(
+                        "what is new?", web=True, plan=plan,
+                        approval=approval, request_id="req-1",
+                        session_id="d7-sid")
+                    self.assertFalse(sources[0]["ok"])
+            self.assertEqual(g.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
