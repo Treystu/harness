@@ -232,5 +232,73 @@ class MoreFenceCoverageTests(unittest.TestCase):
                                      expires_at="whenever")
 
 
+class OperatorApprovalCoverageTests(unittest.TestCase):
+    """Third D12 round (build 32969: 307/332): write_operator_approval's
+    refusal paths, the approval-row parser's drops, and the loader's
+    fail-closed return."""
+
+    def _write(self, **overrides):
+        from harness.errors import HarnessError
+        kwargs = dict(model=sa.BASELINE_MODEL, approver="owner",
+                      expires_at="2030-01-01T00:00:00Z",
+                      price_record=_record(_table()))
+        kwargs.update(overrides)
+        return sa.write_operator_approval(mock.Mock(), **kwargs)
+
+    def test_writing_an_approval_for_an_unpriced_model_refuses(self):
+        from harness.errors import HarnessError
+        with self.assertRaises(HarnessError):
+            self._write(model="vendor/never-priced")
+
+    def test_writing_an_approval_above_the_owner_line_refuses(self):
+        from harness.errors import HarnessError
+        table = _table()
+        table["vendor/dear"] = (40.0, 40.0)
+        with self.assertRaises(HarnessError):
+            self._write(model="vendor/dear",
+                        price_record=_record(table))
+
+    def test_a_non_numeric_requested_multiplier_refuses(self):
+        from harness.errors import HarnessError
+        with self.assertRaises(HarnessError):
+            self._write(requested_multiplier="lots")
+
+    def test_a_mismatched_requested_multiplier_refuses(self):
+        from harness.errors import HarnessError
+        with self.assertRaises(HarnessError):
+            self._write(requested_multiplier=2.0)
+
+    def test_an_already_expired_approval_refuses(self):
+        from harness.errors import HarnessError
+        with self.assertRaises(HarnessError):
+            self._write(expires_at="2020-01-01T00:00:00Z")
+
+    def test_approval_row_parsing_drops_malformed_rows(self):
+        good = {"event": sa.SPEND_APPROVAL_EVENT, "receipt_id": "h",
+                "hash": "h", "model": "vendor/m", "approver": "owner",
+                "max_multiplier": 2.0,
+                "expires_at": "2030-01-01T00:00:00Z"}
+        self.assertIsNotNone(sa._parse_approval_row(good))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, event="something_else")))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, receipt_id="other")))
+        self.assertIsNone(sa._parse_approval_row(dict(good, model=" ")))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, approver="")))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, max_multiplier=True)))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, max_multiplier=-1)))
+        self.assertIsNone(sa._parse_approval_row(
+            dict(good, expires_at="whenever")))
+
+    def test_a_ledger_whose_verification_names_no_bad_seq_yields_none(self):
+        ledger = mock.Mock()
+        ledger.entries.return_value = []
+        ledger.verify.return_value = (False, None)
+        self.assertEqual(sa.load_spend_approvals(ledger), [])
+
+
 if __name__ == "__main__":
     unittest.main()
