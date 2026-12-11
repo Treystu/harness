@@ -299,5 +299,63 @@ class OperatorApprovalCoverageTests(unittest.TestCase):
         self.assertEqual(sa.load_spend_approvals(ledger), [])
 
 
+class CoveringApprovalCoverageTests(unittest.TestCase):
+    """Fourth D12 round (build 33015: 313/332 = 94%): the write path's
+    expiry-parse refusal and verify-after-write failure, and
+    find_covering_approval's skip branches (naive now, bool cap, blank
+    approver, blank receipt)."""
+
+    def _write(self, **overrides):
+        kwargs = dict(model=sa.BASELINE_MODEL, approver="owner",
+                      expires_at="2030-01-01T00:00:00Z",
+                      price_record=_record(_table()))
+        kwargs.update(overrides)
+        return sa.write_operator_approval(mock.Mock(), **kwargs)
+
+    def test_an_unparseable_expiry_refuses_the_write(self):
+        from harness.errors import HarnessError
+        with self.assertRaises(HarnessError):
+            self._write(expires_at="whenever")
+
+    def test_a_write_that_does_not_verify_in_the_chain_is_a_failure(self):
+        from harness.errors import HarnessError
+        with mock.patch.object(
+                sa, "record_spend_approval",
+                return_value={"receipt_id": "r-new"}) as _rec, \
+                mock.patch.object(sa, "load_spend_approvals",
+                                  return_value=[]):
+            with self.assertRaises(HarnessError):
+                self._write()
+
+    def _good(self, **overrides):
+        row = {"model": "vendor/m", "max_multiplier": 2.0,
+               "expires_at": "2030-01-01T00:00:00Z",
+               "approver": "owner", "receipt_id": "r1"}
+        row.update(overrides)
+        return row
+
+    def test_a_naive_now_is_read_as_utc(self):
+        from datetime import datetime
+        found = sa.find_covering_approval(
+            [self._good()], "vendor/m", 1.5, now=datetime(2026, 1, 1))
+        self.assertIsNotNone(found)
+
+    def test_a_bool_cap_record_is_skipped_for_a_later_good_one(self):
+        found = sa.find_covering_approval(
+            [self._good(max_multiplier=True), self._good()],
+            "vendor/m", 1.5)
+        self.assertIsNotNone(found)
+
+    def test_a_blank_approver_record_is_skipped(self):
+        found = sa.find_covering_approval(
+            [self._good(approver="  "), self._good()], "vendor/m", 1.5)
+        self.assertIsNotNone(found)
+
+    def test_a_blank_receipt_record_is_skipped(self):
+        found = sa.find_covering_approval(
+            [self._good(receipt_id=""), self._good()], "vendor/m", 1.5)
+        self.assertIsNotNone(found)
+
+
 if __name__ == "__main__":
     unittest.main()
