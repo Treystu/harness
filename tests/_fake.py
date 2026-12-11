@@ -8,6 +8,67 @@ P1 = "inclusionai/ling-2.6-flash"
 P2 = "meta-llama/llama-3.1-8b-instruct"
 JUDGE = "inclusionai/ling-2.6-flash"
 
+# GD-1 (#1110): the governor prices from packs/tiers.snapshot.json, not
+# from this fake catalog, and the fixture ids below are not in the table
+# of record. Register the fake catalog's rates (the m() defaults) for
+# them in the snapshot table for the test process, so hermetic suites
+# keep pricing their doubles at the rates they always used. A suite
+# that needs different rates for one of these ids states them locally
+# with mock.patch.dict, which overrides these entries in its scope.
+from harness.routing_table import SNAPSHOT_PRICE_TABLE as _SNAPSHOT_PRICES
+
+_FIXTURE_MODEL_IDS = (
+    P1, P2,
+    "deepseek/deepseek-chat",
+    "ibm-granite/granite-4.1-8b",
+    "verifier/v1",
+    "vendor/paid-pro",
+    "other/model-b",
+    "cheap/judge",
+    "qwen/qwen3-max",
+    "judge",
+    "cheap/x",
+    "judge/v1",
+    "m/judge",
+    "m/apply",
+    "cheap/a",
+    "rung0/mid",
+    "rung1/deep",
+    "rung2/frontier",
+    "m/a",
+    "test/model",
+    "m/j",
+    "m-good",
+    "m-blocked",
+    "judge/small-window",
+    "provider-a/capable-1",
+    "y/b",
+    "m/byok",
+    "x/a",
+    "x/b",
+    "x/c",
+    "provider-b/capable-2",
+    "provider-c/capable-3",
+    "provider-d/capable-4",
+    "x/j",
+    "spec/small-window",
+    "cheap-test-model",
+    "morph/morph-v3-fast",
+)
+for _fixture_id in _FIXTURE_MODEL_IDS:
+    _SNAPSHOT_PRICES[_fixture_id] = {
+        "prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+        "tier": "T1"}
+del _fixture_id
+
+# Stated at 0/0 by the suites that use them (the judge-fallback reserve
+# predicate keys on is_free, i.e. a $0 price): register them free.
+for _fixture_id in ("x/b", "x/c"):
+    _SNAPSHOT_PRICES[_fixture_id] = {
+        "prompt_per_token": 0.0, "completion_per_token": 0.0,
+        "tier": "T0"}
+del _fixture_id
+
 
 JEV_URL = "https://api.typesafe.ai/v1/systemone"
 

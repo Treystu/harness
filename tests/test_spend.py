@@ -91,8 +91,15 @@ class CostMathTests(unittest.TestCase):
     def test_preflight_refuses_when_over_ceiling(self):
         fake = FakeTransport(models=[m(P1, "0.0001", "0.0002")])
         gov = _gov(fake, max_cost=0.01)
-        with self.assertRaises(HarnessError):
-            gov.preflight(" ".join(["word"] * 5000), [(P1, P1, 300, 0)])
+        # GD-1 (#1110): state this test's high fixture rates (1e-4/2e-4)
+        # in the table of record so the refusal is the ceiling's, as
+        # intended -- not the unpriced-model refusal.
+        with mock.patch.dict(
+                "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                {P1: {"prompt_per_token": 1e-4, "completion_per_token": 2e-4,
+                      "tier": "T1"}}):
+            with self.assertRaises(HarnessError):
+                gov.preflight(" ".join(["word"] * 5000), [(P1, P1, 300, 0)])
 
     def test_unknown_model_refused(self):
         fake = FakeTransport(models=[m(P1)])
