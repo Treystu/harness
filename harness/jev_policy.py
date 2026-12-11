@@ -123,7 +123,9 @@ from .jev_claims import (
 # audit or plan was judged as a document that stops mid-sentence (measured
 # 2026-10-23: a substantive site audit scored answer_sufficient 0.30 and was
 # marked needs_iteration). The judge must see the answer it is judging.
-JEV_MAX_INPUT_TOKENS = 4096
+# 4352: widened with the judge context share (D6) so the three field
+# caps still fit the shared input budget (4114 estimated tokens).
+JEV_MAX_INPUT_TOKENS = 4352
 
 # Per-field share of that budget (chars ~ tokens * 3.5 for English and code).
 # The answer gets the largest slice because it is the thing being judged.
