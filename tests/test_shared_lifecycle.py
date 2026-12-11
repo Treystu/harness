@@ -1066,5 +1066,261 @@ class EffectReconciliationTests(unittest.TestCase):
                     state, "edit:recon-2:task_1:1", applied=False)
 
 
+class TargetFingerprintTests(unittest.TestCase):
+    """#1130 D-A: an unreadable read cannot prove a target is unchanged, and
+    a deleted target is not the same state as an unchanged one."""
+
+    def test_an_unreadable_target_has_no_digest_and_never_matches(self):
+        from harness.edit_lifecycle import (
+            fingerprints_prove_unchanged, target_fingerprint)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "app.py"
+            target.write_text("value = 1\n", encoding="utf-8")
+            readable = target_fingerprint(str(target))
+            self.assertRegex(readable["sha256"], r"^[0-9a-f]{64}$")
+            with patch("harness.edit_lifecycle.Path.read_bytes",
+                       side_effect=OSError("permission denied")):
+                unreadable = target_fingerprint(str(target))
+            self.assertTrue(unreadable["exists"])
+            self.assertIsNone(unreadable["sha256"])
+            self.assertEqual(unreadable["unreadable"], "OSError")
+            # Nothing about the disk was observed, so nothing is proven --
+            # not even by comparing the unreadable read with itself.
+            self.assertFalse(fingerprints_prove_unchanged(
+                unreadable, unreadable))
+            # An older receipt's sentinel is not a digest either.
+            self.assertFalse(fingerprints_prove_unchanged(
+                dict(unreadable, sha256="unreadable"), unreadable))
+            # Readable empty content has a real digest, not the sentinel.
+            empty = Path(tmp) / "empty.py"
+            empty.write_text("", encoding="utf-8")
+            empty_fp = target_fingerprint(str(empty))
+            self.assertEqual(len(empty_fp["sha256"]), 64)
+            self.assertIsNone(empty_fp["unreadable"])
+            self.assertFalse(fingerprints_prove_unchanged(
+                unreadable, empty_fp))
+
+    def test_a_deleted_target_is_not_unchanged(self):
+        from harness.edit_lifecycle import (
+            fingerprints_prove_unchanged, target_fingerprint)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "app.py"
+            target.write_text("value = 1\n", encoding="utf-8")
+            base = target_fingerprint(str(target))
+            target.unlink()
+            now = target_fingerprint(str(target))
+            self.assertFalse(fingerprints_prove_unchanged(base, now))
+            # Absent at both reads: a greenfield create provably did not
+            # land, and that is still provable.
+            self.assertTrue(fingerprints_prove_unchanged(now, now))
+            # A readable, unchanged target proves it.
+            self.assertTrue(fingerprints_prove_unchanged(base, base))
+
+
+class _VerifierRefusalEngine:
+    """A test engine: the first ``failures`` calls refuse before the write."""
+
+    def __init__(self, failures):
+        self.failures = failures
+        self.calls = []
+        self.default_task_max_cost = 0.01
+        self.router = SimpleNamespace(apply_pool=["test-model"])
+        self.governor = SimpleNamespace(snapshot=lambda: {})
+        self.jev_policy = JevPolicy(_settings())
+
+    def apply_edit(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.failures:
+            self.failures -= 1
+            raise HarnessError("diff verifier refused: unusable verdict")
+        Path(kwargs["file_path"]).write_text("value = 2\n", encoding="utf-8")
+        return {"status": "ok", "diff": "-value = 1\n+value = 2\n",
+                "content": "value = 2\n", "cost": 0.001,
+                "model_requested": "test-model",
+                "model_observed": ["test-model"]}
+
+
+class VerifierReconcileSeamTests(unittest.TestCase):
+    """#1130 D-A seam: `_reconcile_blocked` is the ONLY path out of the
+    blocked set. These tests drive the edit lane, so the fingerprint
+    comparison, the settlement and the deferral run where the block is
+    actually escaped."""
+
+    def _plan(self):
+        return {
+            "status": "ok", "total_nodes": 1, "total_cost_ceiling": 0.01,
+            "target_files": ["app.py"],
+            "dag": {"nodes": [{
+                "node_id": "edit-1", "instruction": "set value to 2",
+                "target_files": ["app.py"], "dependencies": [],
+                "complexity_tier": 1,
+            }]},
+            "nodes": [{"node_id": "edit-1", "instruction": "set value to 2",
+                       "target_files": ["app.py"], "local_gate": None}],
+            "composition": {"stages": [{"stage": "execution",
+                                           "max_input_tokens": None,
+                                           "max_output_tokens": None}]},
+            "planning": {}, "stage_judgments": {},
+        }
+
+    def _run_lane(self, tmp, engine, *, session_id, rounds,
+                  before_round=None, read_bytes=None,
+                  reconcile_error=None):
+        from contextlib import ExitStack
+        root = Path(tmp)
+        (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+        agent = AutonomousAgent(settings=_settings(), root_dir=root,
+                                history_dir=root)
+        plan = self._plan()
+        policy = SimpleNamespace(evaluate_plan=lambda *a, **k: (
+            SimpleNamespace(answers={}), {"cost": 0.0}))
+
+        class FakePlanExecutor:
+            def __init__(self, _engine, routes, *, apply, **kwargs):
+                self.apply = apply
+
+            def execute(self, dag):
+                node = next(iter(dag.nodes.values()))
+                return {node.node_id: self.apply(
+                    node.target_files[0], node, {}, None)}
+
+        def fake_drive(**kwargs):
+            results, last_error = None, None
+            for index in range(rounds):
+                if before_round is not None:
+                    before_round(index)
+                try:
+                    results = kwargs["execute_plan"](plan)
+                except Exception as exc:  # the lane raised; next round
+                    last_error = exc
+                    continue
+                break
+            if results is None:
+                raise last_error
+            ok = all(isinstance(item, dict) and item.get("status") == "ok"
+                     for item in results.values())
+            return {"status": "ok", "all_results": results,
+                    "total_cost": 0.001, "rounds_history": [],
+                    "final_all_ok": ok,
+                    "remaining_scope": "" if ok else "one node deferred",
+                    "handoff": None, "plan": plan}
+
+        budget = MagicMock()
+        budget.stage.return_value = None
+        budget.snapshot.return_value = {}
+        patches = [
+            patch.object(agent, "_triage_scope", return_value=["app.py"]),
+            patch.object(agent, "_plan_round", return_value=plan),
+            patch("harness.edit_lifecycle.governor_for",
+                  return_value=(None, MagicMock())),
+            patch("harness.edit_lifecycle.ledger_for",
+                  return_value=MagicMock()),
+            patch("harness.edit_lifecycle.policy_for", return_value=policy),
+            patch("harness.edit_lifecycle.budget_from_settings",
+                  return_value=budget),
+            patch("harness.edit_lifecycle.apply_session", return_value=engine),
+            patch("harness.edit_lifecycle.PlanExecutor", FakePlanExecutor),
+            patch("harness.edit_lifecycle.drive", side_effect=fake_drive),
+            patch("harness.edit_lifecycle.discover_verification_gate",
+                  return_value=None),
+        ]
+        if read_bytes is not None:
+            patches.append(patch("harness.edit_lifecycle.Path.read_bytes",
+                                 read_bytes))
+        if reconcile_error is not None:
+            patches.append(patch.object(
+                agent.lifecycle, "reconcile_effect",
+                side_effect=reconcile_error))
+        with ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
+            result = agent._handle_edit("update app.py", session_id, True)
+        return agent, result
+
+    def _node_effect(self, state):
+        prefix = "edit:" + state["request_id"] + ":edit-1:"
+        return prefix, state["execution"]["effects"][prefix + "1"]
+
+    def test_an_unchanged_target_reconciles_and_retries_under_a_new_id(self):
+        engine = _VerifierRefusalEngine(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, engine, session_id="seam-retry", rounds=2)
+            state = agent.lifecycle.load("seam-retry")
+        self.assertEqual(len(engine.calls), 2)
+        self.assertEqual(result["status"], "ok")
+        prefix, first = self._node_effect(state)
+        self.assertEqual(first["status"], "failed")
+        self.assertTrue(first["reconciled"])
+        proof = first["result"]["proof"]
+        self.assertRegex(proof["base"]["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(proof["observed"]["sha256"],
+                         proof["base"]["sha256"])
+        self.assertEqual(
+            state["execution"]["effects"][prefix + "2"]["status"],
+            "completed")
+        self.assertEqual(state["execution"]["requires_reconciliation"], [])
+
+    def test_an_unreadable_target_does_not_reconcile_as_unchanged(self):
+        engine = _VerifierRefusalEngine(1)
+
+        def unreadable(_self):
+            raise OSError("permission denied")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, engine, session_id="seam-unreadable", rounds=2,
+                read_bytes=unreadable)
+            state = agent.lifecycle.load("seam-unreadable")
+        self.assertEqual(len(engine.calls), 1)
+        node = result["results"][0]
+        self.assertEqual(node["status"], "deferred")
+        self.assertIn("unknown completion", node["error"])
+        prefix, effect = self._node_effect(state)
+        self.assertEqual(effect["status"], "unknown")
+        self.assertIn(prefix + "1",
+                      state["execution"]["requires_reconciliation"])
+
+    def test_a_deleted_target_does_not_reconcile_as_unchanged(self):
+        engine = _VerifierRefusalEngine(1)
+        target = {"path": ""}
+
+        def delete_before_the_retry(index):
+            if index == 1:
+                Path(target["path"]).unlink()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target["path"] = str(Path(tmp) / "app.py")
+            agent, result = self._run_lane(
+                tmp, engine, session_id="seam-deleted", rounds=2,
+                before_round=delete_before_the_retry)
+            state = agent.lifecycle.load("seam-deleted")
+        self.assertEqual(len(engine.calls), 1)
+        node = result["results"][0]
+        self.assertEqual(node["status"], "deferred")
+        prefix, effect = self._node_effect(state)
+        self.assertEqual(effect["status"], "unknown")
+        self.assertIn(prefix + "1",
+                      state["execution"]["requires_reconciliation"])
+
+    def test_a_refused_settlement_keeps_the_effect_blocked(self):
+        engine = _VerifierRefusalEngine(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            agent, result = self._run_lane(
+                tmp, engine, session_id="seam-settle-refused", rounds=2,
+                reconcile_error=HarnessError(
+                    "effect reconciliation has no matching unknown effect"))
+            state = agent.lifecycle.load("seam-settle-refused")
+        self.assertEqual(len(engine.calls), 1)
+        node = result["results"][0]
+        self.assertEqual(node["status"], "deferred")
+        self.assertIn("reconciliation refused", node["error"])
+        self.assertIn("no matching unknown effect", node["error"])
+        prefix, effect = self._node_effect(state)
+        self.assertEqual(effect["status"], "unknown")
+        self.assertIn(prefix + "1",
+                      state["execution"]["requires_reconciliation"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -359,6 +359,30 @@ class ExampleCopyFidelityTests(unittest.TestCase):
             "with fields query and limit")
         self.assertEqual(len(dag.nodes), 1)
 
+    def test_an_example_copy_is_refused_at_the_salvage_door(self):
+        from harness.plan_decompose import _salvage_decomposition
+        from harness.errors import HarnessError
+        # A malformed body (a bare node object, no DAG envelope) reaches the
+        # repair door. The recovered node copies the schema example, so the
+        # one admission check must refuse it there too -- the same fix Dot
+        # required for the contractual-literal check beside it.
+        # Two bare node objects (no DAG envelope) so the goal's literal is
+        # still carried by node 2, exactly like the direct-door case; the
+        # example-copy check must then be the one that fires.
+        bad = ('{"node_id": "task_1", "instruction": "Create '
+               'pkg/types.py defining the ShipmentsFilter dataclass with '
+               'fields query (str), limit (int, default 20).", '
+               '"target_files": ["pkg/types.py"], '
+               '"create_files": ["pkg/types.py"]}'
+               '{"node_id": "task_2", "instruction": "Create hello.py '
+               'that prints exactly: hello from tinsel", '
+               '"target_files": ["hello.py"], '
+               '"create_files": ["hello.py"]}')
+        with self.assertRaises(HarnessError) as ctx:
+            _salvage_decomposition(bad, goal=self.GOAL)
+        self.assertIn("copied the schema example", str(ctx.exception))
+        self.assertIn("salvage", str(ctx.exception))
+
     def test_the_detector_keys_on_goal_absence(self):
         from harness.plan_decompose import (
             _decomposition_copies_example, decompose_via_llm)

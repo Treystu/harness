@@ -56,6 +56,78 @@ EXECUTION_PHRASES = frozenset({
 })
 
 
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _content_digest(value) -> Optional[str]:
+    """A real sha256 hex digest, or ``None`` for anything else.
+
+    The guard matters as much as the hash: an older receipt may carry the
+    literal ``"unreadable"`` sentinel, and a real digest of empty content
+    is ``e3b0c4...``, not an empty string. Only 64 lowercase hex characters
+    count as an observed content digest.
+    """
+    if isinstance(value, str) and _SHA256_HEX.match(value):
+        return value
+    return None
+
+
+def target_fingerprint(path) -> Dict[str, Any]:
+    """The target's state at one read: the base a later reconciliation
+    compares the disk against.
+
+    An unreadable target gets NO digest: ``sha256`` is ``None`` and
+    ``unreadable`` names the error class. A sentinel string would compare
+    equal across two reads that observed nothing and would let a
+    reconciliation claim proof it does not have (#1130 seam: an unreadable
+    base and an unreadable retry must stay blocked). An absent target is
+    recorded as ``exists`` false with no digest, which stays
+    distinguishable from a readable file whose content is empty (that one
+    has the sha256 of the empty bytes). The path is carried verbatim so a
+    comparison never crosses targets.
+    """
+    if not path:
+        return {"path": "", "exists": False, "sha256": None,
+                "unreadable": None}
+    p = Path(str(path))
+    if not p.is_file():
+        return {"path": str(path), "exists": False, "sha256": None,
+                "unreadable": None}
+    try:
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError as exc:
+        return {"path": str(path), "exists": True, "sha256": None,
+                "unreadable": type(exc).__name__}
+    return {"path": str(path), "exists": True, "sha256": digest,
+            "unreadable": None}
+
+
+def fingerprints_prove_unchanged(base, now) -> bool:
+    """True only when two reads prove the target did not change.
+
+    Same path, same existence, and -- when the target exists at both reads
+    -- a real sha256 at BOTH reads that is equal. An unreadable read has no
+    digest (or, from an older record, the literal ``"unreadable"``) and
+    cannot prove anything, so it never matches, not even against another
+    unreadable read. A target absent at both reads is unchanged (a
+    greenfield create provably did not land); a target that vanished or
+    appeared is not, which is the deleted-target case.
+    """
+    if not isinstance(base, dict) or not isinstance(now, dict):
+        return False
+    if not base or not now or base.get("path") != now.get("path"):
+        return False
+    base_exists = bool(base.get("exists"))
+    now_exists = bool(now.get("exists"))
+    if base_exists != now_exists:
+        return False
+    if not base_exists:
+        return True
+    base_digest = _content_digest(base.get("sha256"))
+    now_digest = _content_digest(now.get("sha256"))
+    return bool(base_digest and now_digest and base_digest == now_digest)
+
+
 class AutoEditLifecycleMixin:
     """The auto-edit route, including its approval and side-effect lifecycle."""
 
@@ -696,46 +768,52 @@ class AutoEditLifecycleMixin:
             def _target_fingerprint():
                 # The target's state BEFORE an attempt begins: the base a
                 # later reconciliation compares the disk against.
-                if not engine_target:
-                    return {"path": "", "exists": False, "sha256": ""}
-                p = Path(engine_target)
-                if not p.is_file():
-                    return {"path": str(engine_target), "exists": False,
-                            "sha256": ""}
-                try:
-                    digest = hashlib.sha256(p.read_bytes()).hexdigest()
-                except OSError:
-                    return {"path": str(engine_target), "exists": True,
-                            "sha256": "unreadable"}
-                return {"path": str(engine_target), "exists": True,
-                        "sha256": digest}
+                return target_fingerprint(engine_target)
 
             def _reconcile_blocked(effect_id):
                 """Settle a blocked (unknown-completion) prior attempt from
-                disk truth. Returns "retry" when the target provably still
-                holds its pre-attempt state -- the attempt did not land
-                (the measured #1129 case: the diff verifier refused BEFORE
-                the write) -- and the effect settles failed so a fresh
-                attempt may run. Any other observed state (the file
-                changed, appeared, or vanished against its base) cannot
-                prove what landed, so the block stands: fail-closed."""
+                disk truth. Returns ``(outcome, reason)``:
+
+                * ``("retry", "")`` -- the target provably still holds its
+                  pre-attempt state (the measured #1129 case: the diff
+                  verifier refused BEFORE the write); the effect settles
+                  failed and a fresh attempt may run;
+                * ``("blocked", "")`` -- the observed state cannot prove
+                  what landed (changed, appeared, vanished, an unreadable
+                  read, or no usable recorded base), so the block stands
+                  and the effect stays in ``requires_reconciliation``;
+                * ``("blocked", reason)`` -- the settlement itself refused
+                  (the effect is no longer unknown, or the checkpoint could
+                  not be written); the effect stays blocked and the caller
+                  defers with that reason.
+
+                Every exit that leaves the blocked set at all is a
+                ``retry`` preceded by a successful ``reconcile_effect``;
+                every other exit returns with the effect still unknown.
+                """
                 prior = state["execution"]["effects"].get(effect_id) or {}
                 if prior.get("status") != "unknown":
-                    return "blocked"
+                    return "blocked", ""
                 base = (prior.get("approval_state") or {}).get("target") or {}
                 if not base or base.get("path") != str(engine_target or ""):
-                    return "blocked"
+                    return "blocked", ""
                 now = _target_fingerprint()
-                if (now["exists"], now["sha256"]) != \
-                        (bool(base.get("exists")), str(base.get("sha256") or "")):
-                    return "blocked"
-                self.lifecycle.reconcile_effect(
-                    state, effect_id, applied=False,
-                    result={"status": "failed",
-                            "reconciled": "target unchanged from its "
-                                          "pre-attempt state; the attempt "
-                                          "provably did not land"})
-                return "retry"
+                if not fingerprints_prove_unchanged(base, now):
+                    return "blocked", ""
+                try:
+                    self.lifecycle.reconcile_effect(
+                        state, effect_id, applied=False,
+                        result={"status": "failed",
+                                "reconciled": "target unchanged from its "
+                                              "pre-attempt state; the attempt "
+                                              "provably did not land",
+                                # The proof a reader can check: both reads,
+                                # not a claim that the disk was observed.
+                                "proof": {"base": dict(base),
+                                          "observed": dict(now)}})
+                except HarnessError as exc:
+                    return "blocked", str(exc)
+                return "retry", ""
 
             def run_apply(instruction):
                 while True:
@@ -755,12 +833,23 @@ class AutoEditLifecycleMixin:
                     if action == "completed":
                         return saved
                     if action == "blocked":
-                        if _reconcile_blocked(effect_id) == "retry":
+                        outcome, reason = _reconcile_blocked(effect_id)
+                        if outcome == "retry":
                             continue
+                        error = ("a previous edit attempt has unknown "
+                                 "completion; not replayed")
+                        if reason:
+                            error += f" (reconciliation refused: {reason})"
+                        # The block is terminal for this invocation: the
+                        # self-healing retry below must not re-dispatch a
+                        # node whose prior attempt has unknown completion,
+                        # or the replay happens through a fresh attempt id
+                        # with nothing reconciled.
                         return {
                             "status": "deferred",
-                            "error": "a previous edit attempt has unknown completion; not replayed",
+                            "error": error,
                             "node_id": node.node_id,
+                            "reconciliation_blocked": True,
                         }
                     break
                 try:
@@ -824,8 +913,12 @@ class AutoEditLifecycleMixin:
                         res["cost"] = round(prior_cost + float(res.get("cost", 0.0) or 0.0), 6)
                         res["structural"] = structural
 
-            # Self-healing retry on verification failure
-            if res.get("status") not in SUCCESS_STATUSES and res.get("error"):
+            # Self-healing retry on verification failure. A reconciliation
+            # block is not a verification failure: the node's prior attempt
+            # has unknown completion, so a retry in place would replay work
+            # whose outcome was never proven.
+            if (res.get("status") not in SUCCESS_STATUSES and res.get("error")
+                    and not res.get("reconciliation_blocked")):
                 prior_cost = float(res.get("cost", 0.0) or 0.0)
                 condensed_err = condense_error_log(str(res.get("error")))
                 emit("subtask_retry", node_id=node.node_id, error=condensed_err[:120])

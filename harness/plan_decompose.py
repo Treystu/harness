@@ -537,6 +537,15 @@ _EXAMPLE_ARTIFACTS = ("pkg/types.py", "ShipmentsFilter")
 
 
 def _decomposition_copies_example(goal: str, dag) -> bool:
+    """The measured example-copy detector: a two-marker denylist.
+
+    It cures the measured imitation (#1129: a one-file "create hello.py"
+    goal decomposed into a node creating ``pkg/types.py`` with a
+    ``ShipmentsFilter`` dataclass, the schema example's literal content).
+    It is NOT general example-copy detection: a model that invents other
+    names can still imitate the example's shape. Do not read it as more
+    than this targeted cure.
+    """
     lowered_goal = goal.lower()
     for marker in _EXAMPLE_ARTIFACTS:
         if marker.lower() in lowered_goal:
@@ -551,10 +560,16 @@ def _decomposition_copies_example(goal: str, dag) -> bool:
 
 
 def _refuse_example_copy(goal: str, dag, source: str) -> None:
-    """The example-copy admission check both DAG doors call (#1129),
-    beside the contractual-literal check: the schema example's artifacts
-    in a plan for a goal that never mentions them are an imitation, not
-    a plan, and are refused by name at either door."""
+    """The ONE example-copy admission check (#1129).
+
+    Both DAG doors call this function and no door has its own copy: the
+    direct path in :func:`decompose_via_llm` and the repair path in
+    :func:`_salvage_decomposition`, beside their contractual-literal
+    check. The schema example's artifacts in a plan for a goal that never
+    mentions them are an imitation, not a plan, and are refused by name at
+    either door. ``source`` names the door so the refusal on the run record
+    says which path was closed.
+    """
     if _decomposition_copies_example(goal, dag):
         raise HarnessError(
             f"{source} copied the schema example's artifacts "
