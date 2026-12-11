@@ -36,10 +36,24 @@ from harness.spend_approval import (load_spend_approvals, multiplier_status,
 from tests._fake import FakeTransport, comp, m
 
 GEMINI = "google/gemini-3.8-flash"
-GPT4O_MINI = "openai/gpt-4o-mini"          # 3.3333x on the shipped record
-LUNA = "openai/gpt-5.6-luna"               # 4.4444x: the wrong-model target
+GPT4O_MINI = "openai/gpt-4o-mini"          # the band model (3.01x at the S2 refresh)
+LUNA = "openai/gpt-5.6-luna"               # the wrong-model target (6.02x at the S2 refresh)
 BASELINE = "deepseek/deepseek-v4.1-flash"  # 1.0x by definition
 KEY = {"openrouter_api_key": "test-key-not-a-secret"}
+
+
+def record_multiplier(table, model):
+    """The multiplier the record implies for ``model``, derived from
+    its raw per-token prices: the larger of the prompt and completion
+    ratios against the baseline entry. Derived here from the numbers
+    themselves -- never by calling the fence code under test -- so a
+    snapshot refresh (S2, #1110) moves the expectations with the
+    record instead of leaving stale constants behind."""
+    entry, base = table[model], table[BASELINE]
+    return max(
+        float(entry["prompt_per_token"]) / float(base["prompt_per_token"]),
+        float(entry["completion_per_token"])
+        / float(base["completion_per_token"]))
 
 
 def fresh_price_record():
@@ -78,13 +92,22 @@ class OperatorWriterTests(unittest.TestCase):
     def test_written_approval_binds_the_current_multiplier_exactly(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
-            row = self._write(ledger, requested_multiplier=3.33)
             _status, current = multiplier_status(
                 GPT4O_MINI, fresh_price_record()["price_table"])
+            # The operator's confirmation figure is the record's
+            # current rate rounded to 2dp (the writer's tolerance):
+            # 3.01 at the S2 refresh, for a current rate of 3.0120x
+            # (derived from the raw prices, not a pinned constant).
+            row = self._write(ledger,
+                              requested_multiplier=round(current, 2))
             # The record's exact rate is written, not the operator's
             # rounded confirmation figure.
             self.assertEqual(row["max_multiplier"], current)
-            self.assertAlmostEqual(row["max_multiplier"], 3.3333, places=3)
+            self.assertAlmostEqual(
+                row["max_multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
             self.assertEqual(row["model"], GPT4O_MINI)
             self.assertEqual(row["receipt_id"], row["hash"])
             approvals = load_spend_approvals(ledger)
@@ -106,7 +129,11 @@ class OperatorWriterTests(unittest.TestCase):
             with self.assertRaises(HarnessError) as cm:
                 self._write(ledger, requested_multiplier=5.0)
             self.assertIn("does not match", str(cm.exception))
-            self.assertIn("3.3333", str(cm.exception))
+            # The refusal names the record's current rate at 4dp:
+            # 3.0120 at the S2 refresh, derived from the raw prices.
+            current = record_multiplier(
+                fresh_price_record()["price_table"], GPT4O_MINI)
+            self.assertIn(f"{current:.4f}", str(cm.exception))
             self.assertEqual(load_spend_approvals(ledger), [])
             self.assertEqual(
                 [e for e in ledger.entries()
@@ -116,14 +143,25 @@ class OperatorWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
             row = self._write(ledger)
-            self.assertAlmostEqual(row["max_multiplier"], 3.3333, places=3)
+            self.assertAlmostEqual(
+                row["max_multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
 
     def test_stale_record_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
             with self.assertRaises(HarnessError) as cm:
-                # The shipped snapshot itself: stale at the pin (GD-1).
-                self._write(ledger, price_record=load_tier_snapshot())
+                # A stale record as an explicit fixture state: the
+                # shipped snapshot's prices under an aged capture
+                # stamp. (At the #1113 pin the shipped snapshot itself
+                # was stale; the S2 refresh, #1110, made it fresh, so
+                # the state is constructed here rather than read off
+                # the committed file's age.)
+                stale = load_tier_snapshot()
+                stale["captured_at"] = "2026-11-03T11:00:23Z"
+                self._write(ledger, price_record=stale)
             self.assertIn("stale", str(cm.exception))
             self.assertEqual(load_spend_approvals(ledger), [])
 
@@ -187,7 +225,11 @@ class WrittenApprovalDispatchTests(unittest.TestCase):
             gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
             fields = gov.receipt_fields(GPT4O_MINI, "panel")
             self.assertEqual(fields["approver"], "oversight")
-            self.assertAlmostEqual(fields["multiplier"], 3.3333, places=3)
+            self.assertAlmostEqual(
+                fields["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
 
     def test_wrong_model_approval_does_not_admit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -217,8 +259,8 @@ class WrittenApprovalDispatchTests(unittest.TestCase):
             moved = fresh_price_record()
             table = moved["price_table"]
             # The record refreshes under the approval: gpt-4o-mini's
-            # completion price moves its multiplier 3.3333x -> 4.0x,
-            # above the written cap, still inside the approval band.
+            # completion price moves its multiplier from the written
+            # cap to 4.0x, above the cap, still inside the band.
             table[GPT4O_MINI]["completion_per_token"] = (
                 4.0 * table[BASELINE]["completion_per_token"])
             _status, now_mult = multiplier_status(GPT4O_MINI, table)
@@ -248,16 +290,23 @@ class SpendApproveCliTests(unittest.TestCase):
 
     def test_verb_writes_a_verified_approval(self):
         with tempfile.TemporaryDirectory() as tmp:
+            # The confirmation figure is the record's current rate at
+            # 2dp (3.01 at the S2 refresh), derived from the raw
+            # prices in the same fixture record the verb is patched
+            # to load.
+            confirm = record_multiplier(
+                fresh_price_record()["price_table"], GPT4O_MINI)
             ledger = self._run_verb(tmp, [
                 "spend-approve", "--model", GPT4O_MINI,
                 "--approver", "oversight", "--hours", "24",
-                "--max-multiplier", "3.33", "--reason", "panel band"])
+                "--max-multiplier", f"{confirm:.2f}",
+                "--reason", "panel band"])
             approvals = load_spend_approvals(ledger)
             self.assertEqual(len(approvals), 1)
             self.assertEqual(approvals[0]["model"], GPT4O_MINI)
             self.assertEqual(approvals[0]["approver"], "oversight")
             self.assertAlmostEqual(approvals[0]["max_multiplier"],
-                                   3.3333, places=3)
+                                   confirm, places=6)
             ok, bad = ledger.verify()
             self.assertTrue(ok, f"chain must verify ({bad})")
 
@@ -322,7 +371,11 @@ class ApplyReceiptLaneTests(unittest.TestCase):
                 self._req(), GPT4O_MINI, 0.001, "ok")
             rows = _stamped_rows(ledger, model=GPT4O_MINI)
             self.assertEqual(len(rows), 1)
-            self.assertAlmostEqual(rows[0]["multiplier"], 3.3333, places=3)
+            self.assertAlmostEqual(
+                rows[0]["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
             self.assertEqual(rows[0]["approver"], "oversight")
             self.assertEqual(rows[0]["receipt_id"], rows[0]["hash"])
 
@@ -363,7 +416,11 @@ class EscalationReceiptLaneTests(unittest.TestCase):
             rows = _stamped_rows(ledger, model=GPT4O_MINI)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["event_note"], "escalation_rung_0")
-            self.assertAlmostEqual(rows[0]["multiplier"], 3.3333, places=3)
+            self.assertAlmostEqual(
+                rows[0]["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
             self.assertEqual(rows[0]["approver"], "oversight")
             self.assertEqual(rows[0]["receipt_id"], rows[0]["hash"])
 
@@ -426,8 +483,11 @@ class CapabilityReceiptLaneTests(unittest.TestCase):
             self._probe(gov, ledger)
             rows = _stamped_rows(ledger, model=GPT4O_MINI)
             self.assertEqual(len(rows), 5)
+            expected = record_multiplier(
+                fresh_price_record()["price_table"], GPT4O_MINI)
             for row in rows:
-                self.assertAlmostEqual(row["multiplier"], 3.3333, places=3)
+                self.assertAlmostEqual(row["multiplier"], expected,
+                                       places=6)
                 self.assertEqual(row["approver"], "oversight")
                 self.assertEqual(row["receipt_id"], row["hash"])
 

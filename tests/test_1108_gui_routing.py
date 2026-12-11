@@ -25,6 +25,39 @@ from tests._fake import FakeTransport, comp, m
 GEMINI = "google/gemini-3.8-flash"
 KEY = {"openrouter_api_key": "test-key-not-a-secret"}
 GPT4O_MINI = "openai/gpt-4o-mini"
+BASELINE = "deepseek/deepseek-v4.1-flash"  # the record's 1x baseline entry
+
+
+def record_multiplier(table, model):
+    """The multiplier the record implies for ``model``, derived from
+    its raw per-token prices: the larger of the prompt and completion
+    ratios against the baseline entry. Derived here from the numbers
+    themselves -- never by calling the fence code under test -- so a
+    snapshot refresh (S2, #1110) moves the expectations with the
+    record instead of leaving stale constants behind."""
+    entry, base = table[model], table[BASELINE]
+    return max(
+        float(entry["prompt_per_token"]) / float(base["prompt_per_token"]),
+        float(entry["completion_per_token"])
+        / float(base["completion_per_token"]))
+
+
+def cheaper_paid_model(table):
+    """A snapshot-governed paid model the record prices below the 1x
+    baseline, selected from the record's raw numbers (at the S2
+    refresh: z-ai/glm-5.3-flash, 0.71x)."""
+    for model in sorted(table):
+        if model == BASELINE or model.endswith(":free"):
+            continue
+        entry = table[model]
+        if not isinstance(entry, dict):
+            continue
+        if (float(entry.get("prompt_per_token") or 0) <= 0
+                or float(entry.get("completion_per_token") or 0) <= 0):
+            continue
+        if record_multiplier(table, model) < 1.0:
+            return model
+    raise AssertionError("the record prices no paid model below 1x")
 
 
 def fresh_price_record():
@@ -243,12 +276,18 @@ class MultiplierStatusTests(unittest.TestCase):
     def test_gemini_multiplier_matches_the_record(self):
         status, mult = multiplier_status(GEMINI, self.table)
         self.assertEqual(status, "priced")
-        self.assertAlmostEqual(mult, 16.67, places=2)
+        # Derived from the refreshed record's raw prices: prompt
+        # 7.5e-07 / 4.98e-08 = 15.06, completion 3.75e-06 / 1.992e-07
+        # = 18.83; the multiplier is the larger ratio, 18.83x (the S2
+        # refresh, #1110, repriced Gemini from the old 16.67x).
+        self.assertAlmostEqual(
+            mult, record_multiplier(self.table, GEMINI), places=6)
 
     def test_floor_variant_prices_as_its_canonical_model(self):
         status, mult = multiplier_status(GEMINI + ":floor", self.table)
         self.assertEqual(status, "priced")
-        self.assertAlmostEqual(mult, 16.67, places=2)
+        self.assertAlmostEqual(
+            mult, record_multiplier(self.table, GEMINI), places=6)
 
     def test_free_forms_are_zero(self):
         for model in ("google/gemma-4-31b-it:free", "openrouter/free"):
@@ -257,11 +296,16 @@ class MultiplierStatusTests(unittest.TestCase):
 
     def test_baseline_is_one_and_cheaper_paid_is_below_one(self):
         self.assertEqual(
-            multiplier_status("deepseek/deepseek-v4.1-flash", self.table),
-            ("priced", 1.0))
-        status, mult = multiplier_status(
-            "inclusionai/ling-3.0-flash", self.table)
+            multiplier_status(BASELINE, self.table), ("priced", 1.0))
+        # The below-1x subject is selected from the record: the S2
+        # refresh repriced the previous subject (ling-3.0-flash) to
+        # 1.20x, above the line; at the refreshed record the below-1x
+        # paid model is z-ai/glm-5.3-flash (0.71x).
+        cheaper = cheaper_paid_model(self.table)
+        status, mult = multiplier_status(cheaper, self.table)
         self.assertEqual(status, "priced")
+        self.assertAlmostEqual(
+            mult, record_multiplier(self.table, cheaper), places=6)
         self.assertLess(mult, 1.0)
 
     def test_baseline_resolves_from_the_configured_default(self):
@@ -353,7 +397,14 @@ class PanelReceiptTests(unittest.TestCase):
                     and e.get("model") == GEMINI]
             self.assertEqual(len(rows), 1)
             row = rows[0]
-            self.assertAlmostEqual(row["multiplier"], 16.67, places=2)
+            # The stamped multiplier is the record's current rate for
+            # Gemini (18.83x at the S2 refresh), derived from the raw
+            # prices in the governor's own record fixture.
+            self.assertAlmostEqual(
+                row["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GEMINI),
+                places=6)
             self.assertEqual(row["receipt_id"], row["hash"])
             self.assertEqual(row["approver"], "owner_tier")
 
@@ -407,15 +458,20 @@ class TierFenceTests(unittest.TestCase):
         return FakeTransport(models=list(entries))
 
     def test_free_and_baseline_candidates_pass(self):
+        # The third candidate is a paid model the record prices below
+        # 1x, selected from the record: the S2 refresh repriced the
+        # previous third candidate (ling-3.0-flash) to 1.20x, above
+        # the fence line, where the fence now correctly refuses it.
+        cheaper = cheaper_paid_model(fresh_price_record()["price_table"])
         fake = self._fake(
             m("google/gemma-4-31b-it:free", prompt="0", completion="0"),
-            m("deepseek/deepseek-v4.1-flash"),
-            m("inclusionai/ling-3.0-flash"))
+            m(BASELINE),
+            m(cheaper))
         gov = self._gov(fake)
         total, _ = gov.preflight("hi", [
             ("a", "google/gemma-4-31b-it:free", 100, 0),
-            ("b", "deepseek/deepseek-v4.1-flash", 100, 0),
-            ("c", "inclusionai/ling-3.0-flash", 100, 0)])
+            ("b", BASELINE, 100, 0),
+            ("c", cheaper, 100, 0)])
         self.assertGreaterEqual(total, 0.0)
 
     def test_above_1x_refuses_without_approval_with_named_reason(self):
@@ -425,7 +481,11 @@ class TierFenceTests(unittest.TestCase):
         with self.assertRaises(Exception) as cm:
             gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
         self.assertIn("tier fence", str(cm.exception))
-        self.assertIn("3.33x", str(cm.exception))
+        # The named rate is the record's current multiplier for the
+        # model at 2dp: 3.01x at the S2 refresh (was 3.33x before it).
+        expected = record_multiplier(
+            fresh_price_record()["price_table"], GPT4O_MINI)
+        self.assertIn(f"{expected:.2f}x", str(cm.exception))
         self.assertEqual(gov.spent, 0.0)
 
     def test_verified_approval_admits_and_names_the_approver(self):
@@ -441,7 +501,11 @@ class TierFenceTests(unittest.TestCase):
             gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
             fields = gov.receipt_fields(GPT4O_MINI, "panel")
             self.assertEqual(fields["approver"], "oversight")
-            self.assertAlmostEqual(fields["multiplier"], 3.33, places=2)
+            self.assertAlmostEqual(
+                fields["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
 
     def test_receipt_keeps_the_admission_approver_after_cover_lapses(self):
         # Patrol P2 (PR #1113, r4882244485): the receipt must state who
@@ -461,7 +525,11 @@ class TierFenceTests(unittest.TestCase):
             gov._spend_approvals = []  # the cover has lapsed by now
             fields = gov.receipt_fields(GPT4O_MINI, "panel")
             self.assertEqual(fields["approver"], "oversight")
-            self.assertAlmostEqual(fields["multiplier"], 3.33, places=2)
+            self.assertAlmostEqual(
+                fields["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
 
     def test_receipt_without_preflight_still_recomputes(self):
         # Behavior preserved for recorders whose governor never
@@ -630,7 +698,11 @@ class InvertedReplicationTests(unittest.TestCase):
                     and e.get("model") == GPT4O_MINI]
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["approver"], "oversight")
-            self.assertAlmostEqual(rows[0]["multiplier"], 3.33, places=2)
+            self.assertAlmostEqual(
+                rows[0]["multiplier"],
+                record_multiplier(fresh_price_record()["price_table"],
+                                  GPT4O_MINI),
+                places=6)
             self.assertEqual(rows[0]["receipt_id"], rows[0]["hash"])
 
 
@@ -652,6 +724,8 @@ class SessionWiringTests(unittest.TestCase):
         self.assertIsNotNone(kwargs["price_record"])
 
     def test_governor_for_carries_the_record_and_ledger_approvals(self):
+        from unittest.mock import patch
+
         from harness.session import governor_for
         with tempfile.TemporaryDirectory() as tmp:
             ledger_path = os.path.join(tmp, "ledger.jsonl")
@@ -662,17 +736,27 @@ class SessionWiringTests(unittest.TestCase):
             settings = config.load_settings(overrides={
                 "use_meta": True, "meta_key": "test-meta-key",
                 "ledger_path": ledger_path})
-            _key, gov = governor_for(settings)
+            # Staleness as an explicit fixture state: the shipped
+            # record's own prices under an aged capture stamp. At the
+            # #1113 pin the shipped snapshot itself was stale (captured
+            # 2026-11-03); the S2 refresh (#1110) made the committed
+            # record fresh, so the stale state is constructed here and
+            # the fail-closed assertion below runs at full strength
+            # regardless of the committed file's age.
+            stale_record = load_tier_snapshot()
+            stale_record["captured_at"] = "2026-11-03T11:00:23Z"
+            with patch("harness.routing_table.load_tier_snapshot",
+                       return_value=stale_record):
+                _key, gov = governor_for(settings)
             # The shipped record is wired in, and the ledger's verified
             # approval was loaded with it.
             self.assertIsNotNone(gov._price_record)
             self.assertEqual(len(gov._spend_approvals), 1)
             self.assertEqual(gov._spend_approvals[0]["approver"],
                              "oversight")
-            # At the pin the shipped snapshot is stale (captured
-            # 2026-11-03, past its 14-day window), so the wired fence
-            # fails closed on it -- GD-1 operating as decided; the
-            # snapshot refresh is the #1110 round's work.
+            # The wired record is stale (past its 14-day window), so
+            # the wired fence fails closed on it -- GD-1 operating as
+            # decided.
             _mult, _approver, refusal = gov._fence_decision(GPT4O_MINI)
             self.assertIn("stale", refusal)
 
