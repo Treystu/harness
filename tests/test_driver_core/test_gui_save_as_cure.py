@@ -58,7 +58,7 @@ CMD_EVIDENCE = {
     "identity": "windows:132111111111111111",
 }
 LOCATED = {"foreground_app": "Notepad", "window_title": "Untitled - Notepad"}
-SAVE_PATH = "C:\\Users\\SCM\\AppData\\Local\\Temp\\muse-battery-t3.txt"
+SAVE_PATH = "C:\\Users\\tester\\AppData\\Local\\Temp\\muse-battery-t3.txt"
 
 
 def plan(**overrides):

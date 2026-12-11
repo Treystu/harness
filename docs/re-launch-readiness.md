@@ -2,7 +2,7 @@
 
 Source oversight lane: `Treystu/slow-lane-ledger`, `oversight/workspace-audit/READINESS-RELAUNCH.md`, `oversight/workspace-audit/REPORT-37.md`, channel `CHANNEL.md`.
 
-Canonical working repo: `C:\\Users\\SCM\\Documents\\GitHub\\Harness`, HEAD `61b16448` on `fix/prepare-rebind-from-evidence`.
+Canonical working repo: `<harness-checkout>`, HEAD `61b16448` on `fix/prepare-rebind-from-evidence`.
 Driver worktree: `~/.harness/worktrees/driver`, HEAD `702a8fd8` (clean, detached).
 Driver interlock remains STOPPED throughout: `enabled=false`, `paused=true`, `stop_authority=operator`.
 

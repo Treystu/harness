@@ -53,8 +53,8 @@ from driver_core import osal
 WM_GETTEXT = 0x000D
 WM_GETTEXTLENGTH = 0x000E
 
-PATH = "C:\\Users\\SCM\\AppData\\Local\\Temp\\muse-battery-t3.txt"
-OTHER = "C:\\Users\\SCM\\Documents\\muse-other.txt"
+PATH = "C:\\Users\\tester\\AppData\\Local\\Temp\\muse-battery-t3.txt"
+OTHER = "C:\\Users\\tester\\Documents\\muse-other.txt"
 EVIDENCE = {"pid": 4242,
             "image_path": "C:\\Program Files\\WindowsApps\\Notepad.exe",
             "image": "Notepad.exe",

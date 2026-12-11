@@ -59,7 +59,7 @@ FULL_DIALOG = {"title": "Save As", "window_class": "#32770",
 # for another folder, that the flow did not type into.
 TWIN_DIALOG = {"title": "Save As", "window_class": "#32770",
                "rect": [300, 180, 768, 480], **NOTEPAD}
-SAVE_PATH = "C:\\Users\\SCM\\AppData\\Local\\Temp\\muse-battery-t3.txt"
+SAVE_PATH = "C:\\Users\\tester\\AppData\\Local\\Temp\\muse-battery-t3.txt"
 SAVE_NAME = "muse-battery-t3.txt"
 
 COMPACT_SAVE_BUTTON = {
@@ -282,7 +282,7 @@ class RebindDiscriminationTests(_HandCase):
 
     def test_a_dialog_holding_another_filename_refuses_the_enter(self):
         self._bind_compact_and_type()
-        self._show_successor(_field("C:\\Users\\SCM\\someone-else.txt"))
+        self._show_successor(_field("C:\\Users\\tester\\someone-else.txt"))
         ok, detail = self._run(self.hand.commit_save_enter)
         self.assertFalse(ok)
         self.assertIn("not the dialog that was bound", detail)
@@ -353,7 +353,7 @@ class RebindDiscriminationTests(_HandCase):
         # commit paths.
         self._bind_compact_and_type()
         self._show_twin(_field(
-            "C:\\Users\\SCM\\other-folder\\" + SAVE_NAME,
+            "C:\\Users\\tester\\other-folder\\" + SAVE_NAME,
             dialog=TWIN_DIALOG))
         (outcome, detail) = self._run(self.hand.commit_save_dialog)
         self.assertIsNone(outcome)

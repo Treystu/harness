@@ -81,7 +81,7 @@ class EditScopeOrderTests(unittest.TestCase):
             agent = _agent(tmp)
             self._prior_plan(root, "s1", ["orders_of_magnitude.py"],
                              prompt="Refactor orders_of_magnitude.py")
-            pasted = ("C:\\Users\\SCM\\Desktop\\test\\script"
+            pasted = ("C:\\Users\\tester\\Desktop\\test\\script"
                       "\\magnitude_infographic.py")
             seen, seam = self._capture(agent)
             with seam:
