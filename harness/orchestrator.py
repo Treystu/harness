@@ -13,6 +13,7 @@ from typing import Callable, Dict, List
 
 from .chat import _extract_json
 from .errors import HarnessError, ToolCancelled
+from .plan_decompose import _contractual_literals
 from .restart_policy import (
     ASSISTANCE_REQUESTED_EVENT,
     consume_restart_decision,
@@ -416,6 +417,31 @@ def deliverable_content_evidence(paths, root_dir):
             "unavailable": unavailable}
 
 
+def _next_round_goal(original_goal: str, candidate: str) -> str:
+    """The goal the next round plans against.
+
+    A model-authored remaining-scope (the completion judge's ``remaining``,
+    the completion nouls' remaining) is a RESTATED instruction when it
+    carries quoted literals, and a restatement can substitute them --
+    measured 2026-12-11 (#1126, third manufacturing site): the judge's
+    remaining text rewrote "prints exactly: hello from tinsel" as a
+    request to print 'Hello, world!', and the next round planned against
+    the rewrite. When a candidate drops a contractual literal of the
+    original goal while carrying quoted text of its own, the original
+    goal governs the next round; the candidate still stands as the
+    recorded remaining_scope for reporting.
+    """
+    if not candidate:
+        return original_goal
+    lowered = " ".join(candidate.lower().split())
+    if "'" not in candidate and '"' not in candidate:
+        return candidate
+    for literal in _contractual_literals(original_goal):
+        if " ".join(literal.lower().split()) not in lowered:
+            return original_goal
+    return candidate
+
+
 def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
           root_dir, plan_round: Callable[[str], Dict],
           execute_plan: Callable[[Dict], Dict],
@@ -695,7 +721,7 @@ def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
                                                   or pre_judge["reason"]),
                                                  content_remaining]
                                                 if part)
-                    current_goal = remaining_scope or goal
+                    current_goal = _next_round_goal(goal, remaining_scope)
                     # Code-owned fail: do not spend the generative judge.
                     continue
             # A live Jev completion signal can require another round before
@@ -769,7 +795,7 @@ def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
             final_all_ok = True
             break
         remaining_scope = verdict["remaining"] or verdict["reason"]
-        current_goal = remaining_scope or goal
+        current_goal = _next_round_goal(goal, remaining_scope)
 
     return {
         **({"status": "deferred", "handoff": consent_handoff}

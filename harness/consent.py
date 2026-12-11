@@ -155,6 +155,44 @@ _EVENT_FOR = {
 }
 
 
+_QUOTED_FRAGMENT_RE = None  # compiled on first use
+
+
+def _manufactured_contradiction(reason, shown_text):
+    """True when a decline/defer reason asserts a contradiction between
+    quoted fragments that are not in the text the decider was shown.
+
+    Measured 2026-12-11 (#1126, RSI Epoch 1 at 3d520c41): a consent model
+    declined a one-line create with "one asks for 'Hello, world!' and the
+    other for 'hello from tinsel'" -- the first fragment exists nowhere in
+    the work item, the assignment, or the product; the contradiction lived
+    only in the decider's reasoning, and the run deferred on it, creating
+    nothing. A contradiction claim is checkable: both quoted sides must
+    appear in the shown text. When one does not, the premise is
+    manufactured and the decision is unusable -- the same class as an
+    unparseable answer -- rather than a sovereign stop.
+    """
+    global _QUOTED_FRAGMENT_RE
+    if _QUOTED_FRAGMENT_RE is None:
+        import re as _re
+        _QUOTED_FRAGMENT_RE = _re.compile(
+            r"'([^']{3,})'|\u2018([^\u2019]{3,})\u2019|\"([^\"]{3,})\"")
+    text = str(reason or "")
+    lowered = text.lower()
+    if "contradict" not in lowered and "conflict" not in lowered:
+        return False
+    fragments = [g for match in _QUOTED_FRAGMENT_RE.findall(text)
+                 for g in match if g]
+    if len(fragments) < 2:
+        return False
+
+    def _norm(value):
+        return " ".join(str(value).lower().split()).strip(" .,;:")
+
+    shown = _norm(shown_text)
+    return any(_norm(fragment) not in shown for fragment in fragments)
+
+
 def probe_consent(*, transport, api_key, governor, task_id, task, model,
                   context=None, max_tokens=512, ledger=None, required=True,
                   fallback_pool=None, min_confidence=0.70,
@@ -163,9 +201,12 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
 
     The probe is itself a rotating lane: ``model`` is asked first, then
     ``fallback_pool`` members in order. Only UNUSABLE answers rotate — HTTP
-    error, empty/reasoning-only/truncated output, or unparseable JSON. A parsed
-    defer/decline/redirect is a sovereign decision and is returned as-is, never
-    shopped to another model. If the whole ladder fails, the probe fails closed
+    error, empty/reasoning-only/truncated output, unparseable JSON, or a
+    decline/defer whose stated premise is manufactured (a contradiction
+    claimed between quoted fragments that are not in the text shown; see
+    ``_manufactured_contradiction``). A parsed defer/decline/redirect with a
+    premise that survives that check is a sovereign decision and is returned
+    as-is, never shopped to another model. If the whole ladder fails, the probe fails closed
     to defer (ambiguity never becomes acceptance). Every attempt is preflighted
     and billed; rotation events land in the ledger.
     """
@@ -247,6 +288,10 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
         if content.startswith(REASONING_FALLBACK_PREFIX):
             return content, None, tracked_cost, reported, False, "reasoning-only output"
         parsed = _extract_json(content)
+        if isinstance(parsed, dict) and parsed.get("decision") in ("decline", "defer") \
+                and _manufactured_contradiction(parsed.get("reason"), user):
+            return content, None, tracked_cost, reported, False, \
+                "manufactured contradiction premise: quoted text absent from the assignment"
         if not isinstance(parsed, dict) or (parsed or {}).get("decision") not in DECISIONS:
             if content.lstrip().startswith("{"):
                 # A JSON answer severed mid-string: the output cap ran

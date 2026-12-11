@@ -63,7 +63,11 @@ class ComposePlanContextPackWiringTests(unittest.TestCase):
 
         def chat_fn(prompt):
             seen["prompt"] = prompt
-            return '{"nodes": [{"node_id": "task_1", "instruction": "Create pkg/types.py with a ShipmentsFilter dataclass", "target_files": ["pkg/types.py"], "dependencies": [], "local_gate": null, "complexity_tier": 0}]}'
+            # A genuine decomposition of the goal, not a copy of the schema
+            # example: #1129 D-B refuses a plan that names the example's
+            # artifacts (pkg/types.py is in the goal, so it is allowed here,
+            # but ShipmentsFilter is not, and this fixture used to copy it).
+            return '{"nodes": [{"node_id": "task_1", "instruction": "Create pkg/types.py defining a ShipmentRecord dataclass with tracking_id (str) and weight (float)", "target_files": ["pkg/types.py"], "dependencies": [], "local_gate": null, "complexity_tier": 0}]}'
 
         result = compose_plan(
             transport=None, api_key=None, governor=object(), ledger=None,

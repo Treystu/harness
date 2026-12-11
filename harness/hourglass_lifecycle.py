@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import script as _script
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT, DEFAULT_RUN_WALL_SECONDS, TRUNCATION_NOTICE,
+    evidence_state_statement,
+    find_retrieval_denial,
     is_research_question,
     _SCRIPT_CAPABILITY_NOTE,
     _DEFAULT_HOURGLASS_CONFIDENCE,
@@ -21,6 +23,7 @@ from .chat_policy import (
     _MAX_WORKSPACE_REVIEW_CHARS,
     _MAX_WORKSPACE_REVIEW_FILES,
     _MAX_WORKSPACE_REVIEW_TOKENS,
+    _NO_EVIDENCE_NOTE,
     _NO_WEB_DISCLOSURE,
     _EVIDENCE_LEGEND,
     _WEB_CAPABILITY_NOTE
@@ -93,6 +96,18 @@ from .workspace import resolve_workspace_path
 #: checkpoint older than this re-gathers instead of delivering stale snippets
 #: as current evidence (#344).
 _CONTEXT_REUSE_MAX_AGE_S = 300.0
+
+
+_EVIDENCE_DEFER_WORDS = (
+    "evidence", "search", "web", "research", "source", "retriev",
+    "browse", "internet", "look up", "lookup", "verify", "current",
+)
+
+
+def _defer_reason_is_evidence(reason: str) -> bool:
+    """True when a deferral's stated reason is missing evidence (D4)."""
+    lowered = str(reason or "").lower()
+    return any(word in lowered for word in _EVIDENCE_DEFER_WORDS)
 
 
 def _request_identity(prompt: str) -> str:
@@ -222,16 +237,49 @@ class HourglassLifecycleMixin:
             detour_note = ("blocked: request ends in an artifact; "
                            "answered on the direct path")
         if web:
-            try:
-                web_sources = self._gather_web_context(
-                    web_prompt or prompt, jev_policy=jev_policy,
-                    task_id=session_id, plan=plan, approval=approval,
-                    request_id=request_id)
-            except (ToolCancelled, ProviderSpendLimitError):
-                raise
-            except Exception as exc:  # context failure must not kill the lane
-                web_sources = [{"kind": "web", "ok": False,
-                                "note": f"web tools error: {type(exc).__name__}"}]
+            # D7 (#1118): reuse this request tree's gathered+reviewed
+            # evidence for an identical intake instead of re-searching,
+            # re-fetching and re-reviewing on every lane re-entry. The
+            # scope id is bumped once per top-level hourglass run, so the
+            # reuse never crosses into a later request. A failed gather is
+            # not cached -- its placeholder is a per-build disclosure, and
+            # a re-entry may legitimately retry it.
+            plan_key = ""
+            if plan is not None:
+                try:
+                    plan_key = str(plan.hash())
+                except Exception:  # a plan that cannot hash cannot key
+                    plan_key = ""
+            cache_key = (
+                int(getattr(self, "_web_evidence_scope_value", 0) or 0),
+                session_id or "",
+                hashlib.sha256(
+                    (web_prompt or prompt).encode("utf-8")).hexdigest()[:16],
+                plan_key)
+            cache = getattr(self, "_web_evidence_cache", None)
+            if cache is None:
+                cache = self._web_evidence_cache = {}
+            if cache_key in cache:
+                web_sources = list(cache[cache_key])
+                emit("web_evidence_reused", task_id=session_id,
+                     sources=len(web_sources))
+            else:
+                gather_failed = False
+                try:
+                    web_sources = self._gather_web_context(
+                        web_prompt or prompt, jev_policy=jev_policy,
+                        task_id=session_id, plan=plan, approval=approval,
+                        request_id=request_id)
+                except (ToolCancelled, ProviderSpendLimitError):
+                    raise
+                except Exception as exc:  # context failure must not kill the lane
+                    gather_failed = True
+                    web_sources = [{"kind": "web", "ok": False,
+                                    "note": f"web tools error: {type(exc).__name__}"}]
+                if not gather_failed:
+                    cache[cache_key] = list(web_sources)
+                    while len(cache) > 8:
+                        cache.pop(next(iter(cache)))
             if (is_site_audit_request(web_prompt or prompt)
                     or referential(prompt)):
                 target = extract_site_target(web_prompt or prompt)
@@ -338,7 +386,14 @@ class HourglassLifecycleMixin:
                 hosts = "any public website (SSRF-guarded)"
             else:
                 hosts = ", ".join(sorted(_allowed)) or "(none configured)"
+            # D3 (#1118): the capability note asserts results follow below.
+            # The note stays (the tools were attached), but over an empty
+            # evidence set the no-evidence rider follows it, so the model
+            # is told the true evidence state instead of discovering an
+            # absence the prompt denied.
             system += "\n\n" + _WEB_CAPABILITY_NOTE.format(hosts=hosts)
+            if not any(source.get("ok") for source in (web_sources or [])):
+                system += "\n\n" + _NO_EVIDENCE_NOTE
             lines = []
             for source in (web_sources or []):
                 if source.get("ok"):
@@ -805,6 +860,12 @@ class HourglassLifecycleMixin:
             raise HarnessError("confidence_threshold must be between 0 and 1")
         rounds = max(1, min(int(max_rounds), _MAX_HOURGLASS_ANSWER_ROUNDS))
         sid = session_id or "default"
+        if self._handler_handoff_depth() == 0:
+            # D7 (#1118): a top-level run opens a new evidence scope. Lane
+            # re-entries inside the run (handoff depth >= 1) share it, so
+            # gathered+reviewed evidence is gathered once per request tree.
+            self._web_evidence_scope_value = int(
+                getattr(self, "_web_evidence_scope_value", 0) or 0) + 1
         request_ledger = ledger_for(self.settings, caller="agent")
         ensure_offered_task_id(
             request_ledger, sid, model="(agent)", required=False,
@@ -818,10 +879,16 @@ class HourglassLifecycleMixin:
         if intent == "simple-action":
             return self.run_simple_action(prompt, session_id=sid,
                                           cancel_check=cancel_check)
-        if intent == "edit":
-            result = self._handle_edit(
-                prompt, sid, auto_apply, cancel_check,
-                use_jev_completion=True)
+        if intent == "edit" and not self._handoff_suppressed("edit_lane"):
+            # #1089: the edit lane can decline a no-workspace edit prompt
+            # back through the router into this dispatch; the dispatch
+            # spends the shared #705 handoff budget, and past it this lane
+            # answers the prompt itself below instead of re-entering the
+            # edit lane.
+            with self._handler_handoff():
+                result = self._handle_edit(
+                    prompt, sid, auto_apply, cancel_check,
+                    use_jev_completion=True)
             result.setdefault("hourglass", {
                 "stages": ["context_intake", "planning_waist", "execution",
                            "completion_jev"],
@@ -1227,7 +1294,7 @@ class HourglassLifecycleMixin:
             for source in web_sources:
                 item = {key: source[key] for key in
                         ("kind", "ok", "url", "title", "note", "evidence",
-                         "pinned", "review")
+                         "pinned", "review", "found", "gathered", "excluded")
                         if key in source}
                 if source.get("text") and remaining_source_chars > 0:
                     text = str(source.get("text"))[:min(
@@ -1516,6 +1583,24 @@ class HourglassLifecycleMixin:
                             + ("; ".join(envelope["reasons"])
                                or "improve sufficiency against the retained context"),
             }
+            if web:
+                # P2 (#1118): a retrieval-capability denial while search
+                # was enabled is a false claim, not feedback to absorb.
+                # Correct it explicitly for the next attempt: the tool
+                # ran, and its true state is the record below.
+                denial = find_retrieval_denial(answer)
+                if denial:
+                    emit("capability_denial_caught", site="hourglass",
+                         round=round_no, denial=denial)
+                    prior["feedback"] += (
+                        " CORRECTION: your previous reply claimed you "
+                        "cannot look up or retrieve information, but web "
+                        "search WAS enabled for this request and ran. "
+                        + evidence_state_statement(web_sources)
+                        + " Answer using the admitted evidence, or answer "
+                        "from your own knowledge labeled as your own "
+                        "knowledge (unverified). Do not claim you lack "
+                        "retrieval.")
             checkpoint.update({
                 "stage": "answer", "next_round": round_no + 1,
                 "prior": prior, "answer": None,
@@ -1593,17 +1678,69 @@ class HourglassLifecycleMixin:
             },
         }
         marker_defer = CAPABILITY_MARKER in answer
+        defer_reason = None
+        if marker_defer:
+            _head, _, _tail = answer.partition(CAPABILITY_MARKER)
+            defer_reason = (_tail.strip().splitlines()[0].strip()
+                            if _tail.strip() else "")
+        # D4 (#1118): a deferral whose stated reason is missing evidence,
+        # when the admitted evidence set is empty, is a strategy signal --
+        # not a routing fact. Escalating on it re-enters the same lanes
+        # with the same empty set (the webloop). The run instead ends with
+        # one honest terminal answer naming the evidence state.
+        retrieval_ran = bool(web and any(
+            s.get("kind") in ("search", "fetch", "reviewer")
+            for s in web_sources))
+        evidence_empty = bool(web and not any(
+            s.get("ok") for s in web_sources))
+        evidence_defer = bool(
+            marker_defer and retrieval_ran and evidence_empty
+            and defer_reason and _defer_reason_is_evidence(defer_reason))
+        # P2/P3 (#1118): a retrieval-capability denial in the final answer
+        # while search was enabled and ran is false on this record; it is
+        # never the run's answer and never a deferral reason. A run Jev
+        # already passed (status ok) is not rewritten -- a caveat sentence
+        # inside a delivered answer is the #543 case, not this one.
+        denial = (find_retrieval_denial(answer)
+                  if retrieval_ran and status != "ok" else None)
+        if evidence_defer or denial:
+            statement = evidence_state_statement(web_sources)
+            if denial:
+                emit("capability_denial_caught", site="hourglass",
+                     round=None, denial=denial)
+                result["response"] = (
+                    statement + "\n\nThe answer model declined to answer "
+                    "from this state and claimed retrieval was "
+                    "unavailable; that claim is incorrect -- web search "
+                    "was enabled for this request and ran, as recorded "
+                    "above.")
+                result["capability_denial"] = denial
+            else:
+                emit("evidence_empty_deferral", site="hourglass",
+                     reason=defer_reason)
+                result["response"] = (
+                    statement + "\n\nThe answer model deferred for lack "
+                    "of evidence instead of answering from this state, "
+                    "so this record is the run's terminal answer.")
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            # The evidence disposition is the run's terminal reason: it,
+            # not the iteration bookkeeping that preceded it, is why the
+            # answer below is the retrieval-state statement.
+            stop_reason = ("evidence_empty_deferral" if evidence_defer
+                           else "capability_denial_caught")
+            result["stop_reason"] = stop_reason
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
-        escalate = (self._escalation_authorized(prompt, marker_defer, status)
+        escalate = (not evidence_defer and not denial
+                    and self._escalation_authorized(prompt, marker_defer, status)
                     and not self._handoff_suppressed("plan_lane"))
         if escalate:
-            defer_reason = None
-            if marker_defer:
-                head, _, tail = answer.partition(CAPABILITY_MARKER)
-                defer_reason = tail.strip().splitlines()[0].strip() if tail.strip() else ""
-            else:
+            if not marker_defer:
                 defer_reason = "execution request routed to plan & execute lane"
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
