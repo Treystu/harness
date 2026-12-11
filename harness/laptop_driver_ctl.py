@@ -48,9 +48,30 @@ SETTLED_RECORD_STATES = frozenset({"stopped", "stop-unverified", "stop-pending"}
 UNVERIFIED_STOP_OUTCOMES = frozenset({
     "exited-unverified", "lifetime-unverified", "identity-unavailable", "unverified",
 })
-DEFAULT_DRIVER_ROOT = r"C:\Users\SCM\Documents\GitHub\Harness-laptop-vision-20261122"
-DEFAULT_PYTHONW = r"C:\Python314\pythonw.exe"
-DEFAULT_PYTHON = r"C:\Python314\python.exe"
+#: The driver root is operator input. A public checkout has no default: the
+#: empty value is a named placeholder that refuses where a real root is
+#: required, and it never points at a home directory on any host.
+DRIVER_ROOT_UNSET = ""
+DEFAULT_DRIVER_ROOT = DRIVER_ROOT_UNSET
+DRIVER_ROOT_UNSET_MESSAGE = (
+    "driver_root is not set: set driver_root in the driver control record, "
+    "pass --driver-root, or set HARNESS_DRIVER_ROOT"
+)
+DEFAULT_PYTHONW = os.environ.get("HARNESS_DRIVER_PYTHONW", "pythonw.exe")
+DEFAULT_PYTHON = os.environ.get("HARNESS_DRIVER_PYTHON", "python.exe")
+
+
+def require_driver_root(value: str | None = None) -> str:
+    """Return a real driver root, or refuse by name.
+
+    The control record and ``--driver-root`` are the operator's choices; the
+    environment variable is the fallback for a host that starts the watch
+    with neither. An empty value is never resolved to a home directory.
+    """
+    root = str(value or os.environ.get("HARNESS_DRIVER_ROOT", "")).strip()
+    if not root:
+        raise HarnessError(DRIVER_ROOT_UNSET_MESSAGE)
+    return root
 
 _WATCH_HIDDEN_VBS = """' Launch the Harness Laptop Driver Watch silently with no console window.
 ' Scheduled as: wscript.exe //B //Nologo "{watch_dir}\\watch-hidden.vbs"
@@ -143,7 +164,12 @@ _RAW_LOG = os.environ.get("HARNESS_DRIVER_LOG_PATH", "").strip()
 LOG_PATH = Path(_RAW_LOG) if _RAW_LOG else (Path.home() / ".harness" / "logs" / "driver-watch.log")
 LOG_DIR = LOG_PATH.parent
 MAX_LOG_BYTES = 1_048_576
-DEFAULT_DRIVER_ROOT = r"C:\\Users\\SCM\\Documents\\GitHub\\Harness-laptop-vision-20261122"
+DRIVER_ROOT_UNSET = ""
+DEFAULT_DRIVER_ROOT = DRIVER_ROOT_UNSET
+DRIVER_ROOT_UNSET_MESSAGE = (
+    "driver_root is not set: set driver_root in the control record or "
+    "set HARNESS_DRIVER_ROOT"
+)
 
 
 def _utc_now() -> str:
@@ -459,13 +485,14 @@ def _expire_lock(bound_seconds: float = LOCK_BOUND_SECONDS) -> str:
         if (heartbeat.get("state") == "running" and heartbeat.get("pid") == pid
                 and heartbeat.get("started_at") == started and lifetime.get("pid") == pid
                 and lifetime.get("identity") == heartbeat.get("identity")):
-            launcher_root = str(_read_control().get("driver_root") or DEFAULT_DRIVER_ROOT)
-            sys.path.insert(0, launcher_root)
-            try:
-                from driver_core import process as lifetime_process
-                terminated = lifetime_process.stop_watch_lifetime(lifetime)["verified"]
-            finally:
-                sys.path.pop(0)
+            launcher_root = str(_read_control().get("driver_root") or "").strip()
+            if launcher_root:
+                sys.path.insert(0, launcher_root)
+                try:
+                    from driver_core import process as lifetime_process
+                    terminated = lifetime_process.stop_watch_lifetime(lifetime)["verified"]
+                finally:
+                    sys.path.pop(0)
     except (OSError, ValueError, ImportError):
         pass
     evidence = {
@@ -1052,7 +1079,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 "state": "error",
                 "enabled": bool(control.get("enabled", False)),
                 "paused": bool(control.get("paused", False)),
-                "driver_root": str(control.get("driver_root") or DEFAULT_DRIVER_ROOT),
+                "driver_root": str(control.get("driver_root") or ""),
                 "head_sha": "",
                 "pid": os.getpid(),
                 "last_run": _utc_now(),
@@ -1090,9 +1117,25 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
             control = _read_control()
             enabled = bool(control.get("enabled", False))
             paused = bool(control.get("paused", False))
-            driver_root = str(control.get("driver_root") or DEFAULT_DRIVER_ROOT)
+            driver_root = str(control.get("driver_root") or "").strip()
             now = _utc_now()
 
+            if enabled and not driver_root:
+                _write_status({
+                    "state": "readiness-refused",
+                    "enabled": True,
+                    "paused": paused,
+                    "driver_root": "",
+                    "head_sha": "",
+                    "pid": os.getpid(),
+                    "last_run": now,
+                    "exit_code": 5,
+                    "last_error": DRIVER_ROOT_UNSET_MESSAGE,
+                    "consecutive_failures": int(prior.get("consecutive_failures") or 0),
+                    "alerted_failure": bool(prior.get("alerted_failure")),
+                })
+                _append_log(f"[{now}] refused: {DRIVER_ROOT_UNSET_MESSAGE}")
+                return 5
             if not enabled:
                 _write_status({
                     "state": "stopped",
@@ -1445,7 +1488,7 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                     "state": "error",
                     "enabled": False,
                     "paused": False,
-                    "driver_root": DEFAULT_DRIVER_ROOT,
+                    "driver_root": "",
                     "head_sha": "",
                     "pid": os.getpid(),
                     "last_run": _utc_now(),
@@ -1885,7 +1928,7 @@ def driver_watch_status() -> dict:
         "enabled": False,
         "paused": False,
         "python": DEFAULT_PYTHONW,
-        "driver_root": DEFAULT_DRIVER_ROOT,
+        "driver_root": "",
         "repo": "Treystu/harness",
         "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
@@ -2042,7 +2085,7 @@ def driver_watch_status() -> dict:
         "status_detail": detail,
         "enabled": enabled,
         "paused": paused,
-        "driver_root": ctl.get("driver_root", DEFAULT_DRIVER_ROOT),
+        "driver_root": ctl.get("driver_root", ""),
         "task_name": WATCH_TASK_NAME,
         "task_state": task_state,
         "legacy_popup_task": LEGACY_POPUP_TASK_NAME,
@@ -2222,7 +2265,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
         "enabled": False,
         "paused": False,
         "python": DEFAULT_PYTHONW,
-        "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
+        "driver_root": driver_root or "",
         "repo": "Treystu/harness",
         "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
@@ -2252,6 +2295,7 @@ def _driver_watch_control_locked(action: str, *, driver_root: str | None = None,
             error.kind = reason.code
             error.watch_tasks = reason.tasks
             raise error from reason
+        ctl["driver_root"] = require_driver_root(ctl.get("driver_root"))
     if verb in ("start", "resume"):
         ctl = control_authority.record_start(ctl, by=by, owner_authorized=owner_authorized)
     elif verb == "pause":
@@ -2549,7 +2593,7 @@ def _install_laptop_watch_locked(
         "enabled": False,
         "paused": False,
         "python": pythonw,
-        "driver_root": driver_root or DEFAULT_DRIVER_ROOT,
+        "driver_root": driver_root or "",
         "repo": "Treystu/harness",
         "dispatch_issue": dispatch_issue_number({}),
         "interval_minutes": 2,
@@ -2558,6 +2602,7 @@ def _install_laptop_watch_locked(
         ctl["stop_authority"] = "owner"
     if driver_root:
         ctl["driver_root"] = driver_root
+    ctl["driver_root"] = require_driver_root(ctl.get("driver_root"))
     # A control.json written before the queue rolled over keeps its old
     # dispatch_issue forever, because the defaults above only seed a new file.
     # Measured 2026-11-28: the live queue was #844 while control.json still said

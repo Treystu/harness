@@ -54,6 +54,8 @@ class RefusalTests(unittest.TestCase):
         watch.mkdir(parents=True, exist_ok=True)
         (watch / "control.json").write_text(
             '{"enabled": false, "paused": false}', encoding="utf-8")
-        with self.assertRaises(HarnessError) as caught:
-            laptop_driver_ctl.driver_watch_control("start", by="test")
+        with mock.patch.object(laptop_driver_ctl.watch_readiness,
+                               "require_watch_readiness", return_value={}):
+            with self.assertRaises(HarnessError) as caught:
+                laptop_driver_ctl.driver_watch_control("start", by="test")
         self.assertIn("driver_root", str(caught.exception))

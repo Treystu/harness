@@ -138,6 +138,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def test_start_refuses_an_owner_stop_without_authorization(self):
         self._write("control.json", {"enabled": False, "paused": False,
+                                     "driver_root": self.tmp,
                                      "updated_by": "owner-stop-via-codex",
                                      "updated_at": "2026-12-02T19:50:39Z"})
         with self.assertRaises(HarnessError) as caught:
@@ -154,6 +155,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
 
     def test_cli_owner_resume_only_releases_the_named_stop_generation(self):
         self._write("control.json", {"enabled": False, "stop_authority": "owner",
+                                     "driver_root": self.tmp,
                                      "updated_by": "owner-github-12", "stop_generation": "first",
                                      "owner_stop_comment": 12})
         with patch("sys.stdout"):
@@ -331,6 +333,8 @@ class WatchControlIntegrationTests(unittest.TestCase):
         self.assertFalse(watch.owner_stop_directive({"user": {"id": 123}, "body": marker}))
 
     def test_start_and_stop_serialize_the_control_write_and_scheduler_action(self):
+        self._write("control.json", {"enabled": False, "paused": False,
+                                     "driver_root": self.tmp})
         start_entered = threading.Event()
         release_start = threading.Event()
         actions = []

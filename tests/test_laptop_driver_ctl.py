@@ -579,7 +579,8 @@ class LaptopDriverWatchControlTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(data["state"], "stopped")
 
-        code, data = call("POST", "/api/driver/watch/control", {"action": "start"}, token="secret-tok")
+        code, data = call("POST", "/api/driver/watch/control",
+                          {"action": "start", "driver_root": self.tmp}, token="secret-tok")
         self.assertEqual(code, 200)
         self.assertEqual(data["state"], "running")
 
