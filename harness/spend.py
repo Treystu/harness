@@ -854,6 +854,22 @@ class SpendGovernor:
         if not calls:
             # Pre-guard kept for clarity: an empty call list costs nothing.
             return 0.0, []
+        if self._price_record is not None:
+            # #1108 tier fence: every candidate is judged against the
+            # committed price record BEFORE any pricing or dispatch --
+            # above the fence line with no verified approval covering it,
+            # a stale record, or a model the record does not price all
+            # refuse pre-spend with the named reason.
+            seen = set()
+            for _label, _model, _max_tokens, _extra in calls:
+                if _model in seen:
+                    continue
+                seen.add(_model)
+                _mult, _approver, refusal = self._fence_decision(_model)
+                if refusal is not None:
+                    self._record_refusal(site="tier_fence", reason=refusal,
+                                         label=_label)
+                    raise HarnessError(refusal)
         models = [m_ for _, m_, _, _ in calls]
         pricing = self.fetch_pricing(models)
         prompt_tokens = estimate_prompt_tokens(prompt_text)

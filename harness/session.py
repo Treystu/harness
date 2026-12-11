@@ -50,6 +50,23 @@ def _budget(settings, name):
     return float(value)
 
 
+def _fence_kwargs(settings):
+    """#1108: the tier-fence wiring every session governor carries -- the
+    committed price record (GD-1: packs/tiers.snapshot.json via the
+    routing table's loader), the run ledger's chain-verified spend
+    approvals, and the session's owner-tier flag. A governor built
+    anywhere else has no record and does not fence; every session built
+    here does."""
+    from .routing_table import load_tier_snapshot
+    from .spend_approval import load_spend_approvals
+    ledger = maybe_ledger_for(settings, caller="session")
+    return {
+        "price_record": load_tier_snapshot(),
+        "spend_approvals": load_spend_approvals(ledger),
+        "owner_tier": _flag(settings, "owner_tier"),
+    }
+
+
 def governor_for(settings, max_cost_override=None):
     """Resolve the API key and verify it against OpenRouter, returning
     ``(api_key, governor)``. The key is threaded to every engine-routed
@@ -78,7 +95,8 @@ def governor_for(settings, max_cost_override=None):
                             fireworks_budget_usd=_budget(
                                 settings, "fireworks_budget_usd"),
                             meta_budget_usd=_budget(
-                                settings, "meta_budget_usd"))
+                                settings, "meta_budget_usd"),
+                            **_fence_kwargs(settings))
         gov.key_info = {"label": "meta", "limit": max_cost, "remaining": max_cost}
         return meta_key, gov
     if getattr(settings, "use_fireworks", False):
@@ -98,7 +116,8 @@ def governor_for(settings, max_cost_override=None):
                             fireworks_budget_usd=_budget(
                                 settings, "fireworks_budget_usd"),
                             meta_budget_usd=_budget(
-                                settings, "meta_budget_usd"))
+                                settings, "meta_budget_usd"),
+                            **_fence_kwargs(settings))
         gov.key_info = {"label": "fireworks", "limit": max_cost, "remaining": max_cost}
         return fw_key, gov
     api_key = resolve_api_key()
@@ -132,7 +151,8 @@ def governor_for(settings, max_cost_override=None):
                         max_cost,
                         fireworks_budget_usd=fw_budget,
                         meta_budget_usd=_budget(
-                            settings, "meta_budget_usd"))
+                            settings, "meta_budget_usd"),
+                        **_fence_kwargs(settings))
     gov.verify_key()
     return api_key, gov
 

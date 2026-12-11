@@ -289,17 +289,16 @@ class HourglassReceiptTests(unittest.TestCase):
     def test_answer_attempt_writes_a_stamped_row(self):
         from unittest.mock import patch
         from harness.agent import AutonomousAgent
+        baseline = "deepseek/deepseek-v4.1-flash"  # 1.0x: passes uncovered
         with tempfile.TemporaryDirectory() as tmp:
             ledger_path = os.path.join(tmp, "ledger.jsonl")
             settings = config.load_settings(overrides={
-                **KEY, "panel_pool": GPT4O_MINI, "judge": "j1",
+                **KEY, "panel_pool": baseline, "judge": "j1",
                 "convergence_model": "c1", "escalation_pool": "e1",
                 "ledger_path": ledger_path})
             agent = AutonomousAgent(settings=settings, root_dir=tmp,
                                     history_dir=tmp)
-            fake = FakeTransport(models=[
-                m(GPT4O_MINI, prompt="0.00000015",
-                  completion="0.0000006")])
+            fake = FakeTransport(models=[m(baseline)])
             gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
                                 price_record=fresh_price_record())
             answer = (200, {"choices": [{"message": {
@@ -309,16 +308,212 @@ class HourglassReceiptTests(unittest.TestCase):
                        return_value=answer):
                 result = agent._hourglass_answer_once(
                     "q", "context", governor=gov, api_key="sk-test")
-            self.assertEqual(result["model"], GPT4O_MINI)
+            self.assertEqual(result["model"], baseline)
             rows = [e for e in AutonomyLedger(ledger_path).entries()
                     if e.get("event") == "model_result"]
             self.assertEqual(len(rows), 1)
             row = rows[0]
             self.assertEqual(row["event_note"], "hourglass")
             self.assertEqual(row["status"], "ok")
-            self.assertAlmostEqual(row["multiplier"], 3.33, places=2)
+            self.assertAlmostEqual(row["multiplier"], 1.0, places=2)
             self.assertEqual(row["receipt_id"], row["hash"])
             self.assertEqual(row["approver"], "automatic:hourglass")
+
+
+class TierFenceTests(unittest.TestCase):
+    """(c) preflight refuses above-1x pre-spend without verified cover;
+    a stale record or an unpriced model fails closed."""
+
+    def _gov(self, fake, **kw):
+        kw.setdefault("price_record", fresh_price_record())
+        return SpendGovernor(fake, "sk-test", max_cost=1.0, **kw)
+
+    def _fake(self, *entries):
+        return FakeTransport(models=list(entries))
+
+    def test_free_and_baseline_candidates_pass(self):
+        fake = self._fake(
+            m("google/gemma-4-31b-it:free", prompt="0", completion="0"),
+            m("deepseek/deepseek-v4.1-flash"),
+            m("inclusionai/ling-3.0-flash"))
+        gov = self._gov(fake)
+        total, _ = gov.preflight("hi", [
+            ("a", "google/gemma-4-31b-it:free", 100, 0),
+            ("b", "deepseek/deepseek-v4.1-flash", 100, 0),
+            ("c", "inclusionai/ling-3.0-flash", 100, 0)])
+        self.assertGreaterEqual(total, 0.0)
+
+    def test_above_1x_refuses_without_approval_with_named_reason(self):
+        fake = self._fake(m(GPT4O_MINI, prompt="0.00000015",
+                            completion="0.0000006"))
+        gov = self._gov(fake)
+        with self.assertRaises(Exception) as cm:
+            gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
+        self.assertIn("tier fence", str(cm.exception))
+        self.assertIn("3.33x", str(cm.exception))
+        self.assertEqual(gov.spent, 0.0)
+
+    def test_verified_approval_admits_and_names_the_approver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            fake = self._fake(m(GPT4O_MINI, prompt="0.00000015",
+                                completion="0.0000006"))
+            gov = self._gov(fake,
+                            spend_approvals=load_spend_approvals(ledger))
+            gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
+            fields = gov.receipt_fields(GPT4O_MINI, "panel")
+            self.assertEqual(fields["approver"], "oversight")
+            self.assertAlmostEqual(fields["multiplier"], 3.33, places=2)
+
+    def test_expired_approval_does_not_admit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry(days=-1))
+            fake = self._fake(m(GPT4O_MINI))
+            gov = self._gov(fake,
+                            spend_approvals=load_spend_approvals(ledger))
+            with self.assertRaises(Exception) as cm:
+                gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
+            self.assertIn("tier fence", str(cm.exception))
+
+    def test_stale_record_fails_closed_for_priced_candidates(self):
+        record = fresh_price_record()
+        record["captured_at"] = "2026-11-03T11:00:23Z"  # the shipped age
+        fake = self._fake(m(GPT4O_MINI),
+                          m("google/gemma-4-31b-it:free", prompt="0",
+                            completion="0"))
+        gov = self._gov(fake, price_record=record)
+        with self.assertRaises(Exception) as cm:
+            gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])
+        self.assertIn("stale", str(cm.exception))
+        # A $0 candidate makes no price decision: it still passes.
+        gov.preflight("hi", [("vote", "google/gemma-4-31b-it:free", 100, 0)])
+
+    def test_unpriced_governed_model_fails_closed(self):
+        fake = self._fake(m("acme/not-in-the-record"))
+        gov = self._gov(fake)
+        with self.assertRaises(Exception) as cm:
+            gov.preflight("hi", [("vote", "acme/not-in-the-record", 100, 0)])
+        self.assertIn("not priced", str(cm.exception))
+
+    def test_no_record_governor_keeps_library_posture(self):
+        fake = self._fake(m(GPT4O_MINI, prompt="0.00000015",
+                            completion="0.0000006"))
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0)
+        gov.preflight("hi", [("vote", GPT4O_MINI, 100, 0)])  # no fence
+
+
+class InvertedReplicationTests(unittest.TestCase):
+    """The audit's replication, inverted: the default session can no
+    longer reach Gemini, and a paid session's fence fires pre-spend."""
+
+    def test_default_session_panel_never_dispatches_gemini(self):
+        from harness.panel import panel_judge
+        settings = config.load_settings(overrides=dict(KEY))
+        pool = list(settings.panel_pool)
+        self.assertNotIn(GEMINI, pool)
+        fake = _PanelFake(
+            models=[m(mid, prompt="0", completion="0") for mid in pool]
+                   + [m(settings.judge, prompt="0", completion="0")],
+            answer_model="__none__")
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
+                            price_record=fresh_price_record())
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            ledger.ensure_offered_task_id("t-inv", source="test")
+            with self.assertRaises(Exception):
+                panel_judge(transport=fake, api_key="sk-test", governor=gov,
+                            prompt="Replication question?", panel=pool,
+                            judge=settings.judge, max_panelists=3,
+                            ledger=ledger, task_id="t-inv", free_tier=True)
+        self.assertNotIn(GEMINI, fake.posts)
+        self.assertNotIn(GEMINI + ":floor", fake.posts)
+
+    def test_paid_session_fence_refuses_before_any_dispatch(self):
+        from harness.panel import panel_judge
+        pool = list(config.DEFAULT_PANEL_PAID)
+        fake = _PanelFake(
+            models=[m(mid) for mid in pool]
+                   + [m(config.DEFAULT_JUDGE_PAID)],
+            answer_model="__none__")
+        gov = SpendGovernor(fake, "sk-test", max_cost=1.0,
+                            price_record=fresh_price_record())
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            ledger.ensure_offered_task_id("t-inv", source="test")
+            with self.assertRaises(Exception) as cm:
+                panel_judge(transport=fake, api_key="sk-test", governor=gov,
+                            prompt="Replication question?", panel=pool,
+                            judge=config.DEFAULT_JUDGE_PAID, max_panelists=3,
+                            ledger=ledger, task_id="t-inv")
+        self.assertIn("tier fence", str(cm.exception))
+        self.assertEqual(fake.posts, [])
+
+    def test_approved_dispatch_proceeds_and_stamps_the_row(self):
+        from harness.panel import panel_judge
+        judge = "google/gemma-4-31b-it:free"
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = AutonomyLedger(os.path.join(tmp, "ledger.jsonl"))
+            ledger.ensure_offered_task_id("t-inv", source="test")
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            fake = _PanelFake(
+                models=[m(GPT4O_MINI, prompt="0.00000015",
+                          completion="0.0000006"),
+                        m(judge, prompt="0", completion="0")],
+                answer_model=GPT4O_MINI)
+            gov = SpendGovernor(
+                fake, "sk-test", max_cost=1.0,
+                price_record=fresh_price_record(),
+                spend_approvals=load_spend_approvals(ledger))
+            result = panel_judge(
+                transport=fake, api_key="sk-test", governor=gov,
+                prompt="Should this ship?", panel=[GPT4O_MINI], judge=judge,
+                max_panelists=1, ledger=ledger, task_id="t-inv")
+            self.assertEqual([r["model"] for r in result["panel_results"]],
+                             [GPT4O_MINI])
+            rows = [e for e in ledger.entries()
+                    if e.get("event") == "model_result"
+                    and e.get("model") == GPT4O_MINI]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["approver"], "oversight")
+            self.assertAlmostEqual(rows[0]["multiplier"], 3.33, places=2)
+            self.assertEqual(rows[0]["receipt_id"], rows[0]["hash"])
+
+
+class SessionWiringTests(unittest.TestCase):
+    """(c) session construction always wires the fence."""
+
+    def test_governor_for_carries_the_record_and_ledger_approvals(self):
+        from harness.session import governor_for
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger_path = os.path.join(tmp, "ledger.jsonl")
+            ledger = AutonomyLedger(ledger_path)
+            record_spend_approval(
+                ledger, model=GPT4O_MINI, max_multiplier=5.0,
+                approver="oversight", expires_at=future_expiry())
+            settings = config.load_settings(overrides={
+                "use_meta": True, "meta_key": "test-meta-key",
+                "ledger_path": ledger_path})
+            _key, gov = governor_for(settings)
+            # The shipped record is wired in, and the ledger's verified
+            # approval was loaded with it.
+            self.assertIsNotNone(gov._price_record)
+            self.assertEqual(len(gov._spend_approvals), 1)
+            self.assertEqual(gov._spend_approvals[0]["approver"],
+                             "oversight")
+            # At the pin the shipped snapshot is stale (captured
+            # 2026-11-03, past its 14-day window), so the wired fence
+            # fails closed on it -- GD-1 operating as decided; the
+            # snapshot refresh is the #1110 round's work.
+            _mult, _approver, refusal = gov._fence_decision(GPT4O_MINI)
+            self.assertIn("stale", refusal)
 
 
 if __name__ == "__main__":
