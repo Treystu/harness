@@ -427,5 +427,91 @@ class HourglassEvidenceDeferTests(unittest.TestCase):
         self.assertIn("admitted 0", result["response"])
 
 
+from harness.conversation_lifecycle import ConversationLifecycleMixin
+
+
+class HandoffBudgetTests(unittest.TestCase):
+    """D5: a request tree has a cumulative handoff budget and signatures."""
+
+    def _agent(self):
+        return ConversationLifecycleMixin()
+
+    def test_total_budget_binds_sequential_handoffs_inside_one_tree(self):
+        agent = self._agent()
+        limit = agent._HANDLER_HANDOFF_TOTAL_LIMIT
+        with agent._handler_handoff():
+            for _ in range(limit - 1):
+                with agent._handler_handoff():
+                    pass
+                # Depth restored on exit; the tree's total is not.
+                self.assertEqual(agent._handler_handoff_depth(), 1)
+            self.assertEqual(agent._handler_handoff_total(), limit)
+            self.assertFalse(agent._handler_handoff_allowed())
+            self.assertTrue(agent._handoff_suppressed("plan_lane"))
+        # The tree closed with the outer handoff: a fresh tree re-opens
+        # with a fresh budget.
+        self.assertTrue(agent._handler_handoff_allowed())
+        with agent._handler_handoff():
+            self.assertEqual(agent._handler_handoff_total(), 1)
+
+    def test_a_repeat_signature_is_suppressed_inside_the_budget(self):
+        agent = self._agent()
+        signature = agent._handoff_signature("hourglass", "same prompt",
+                                             "same reason")
+        other = agent._handoff_signature("hourglass", "same prompt",
+                                         "another reason")
+        with agent._handler_handoff():
+            self.assertFalse(agent._handoff_suppressed(
+                "hourglass", signature=signature))
+            self.assertTrue(agent._handoff_suppressed(
+                "hourglass", signature=signature))
+            self.assertFalse(agent._handoff_suppressed(
+                "hourglass", signature=other))
+        # A new tree forgets the old tree's signatures.
+        with agent._handler_handoff():
+            self.assertFalse(agent._handoff_suppressed(
+                "hourglass", signature=signature))
+
+
+class DeclinedRouteCycleTests(unittest.TestCase):
+    """D5: the fallback lattice's hourglass leg cannot re-enter forever."""
+
+    def test_the_second_identical_declined_route_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = AutonomousAgent(settings=load_settings(),
+                                    root_dir=root, history_dir=root)
+            hourglass_calls = []
+
+            def hourglass_stub(prompt, **kwargs):
+                # The loop shape: the hourglass's own decline routes the
+                # request straight back through the declined-request leg.
+                hourglass_calls.append(prompt)
+                if len(hourglass_calls) < 3:
+                    return agent._route_declined_request(
+                        prompt, "d5-sid",
+                        reason="the declined request names a retrievable "
+                               "target")
+                return {"status": "hourglass-stub"}
+
+            with patch.object(agent, "_implied_request_workflow",
+                              return_value=None), \
+                 patch.object(agent, "_live_jev_available",
+                              return_value=True), \
+                 patch.object(agent, "run_hourglass_request",
+                              side_effect=hourglass_stub), \
+                 patch.object(agent, "_run_fallback_conversation",
+                              return_value={"status": "fallback"}) as fb:
+                result = agent._route_declined_request(
+                    "list the newest results in my field", "d5-sid",
+                    reason="the declined request names a retrievable target")
+            # The repeat signature stops the re-entry inside one tree: the
+            # hourglass ran once, and the cycle ends in the conversation
+            # lane instead of handing off again.
+            self.assertEqual(result["status"], "fallback")
+            self.assertEqual(len(hourglass_calls), 1)
+            self.assertEqual(fb.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

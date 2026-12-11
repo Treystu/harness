@@ -82,16 +82,68 @@ class ConversationLifecycleMixin:
     # GUI session until the operator cancelled it. The budget is per request:
     # the request's own entry is depth 0.
     _HANDLER_HANDOFF_LIMIT = 3
+    # D5 (#1118): the depth limit bounds NESTING, but the webloop re-entered
+    # at shallow depth forever -- each handoff returned, the depth was
+    # restored, and the same pair handed off again with the same reason.
+    # Two cumulative guards bind a whole request tree instead: a total
+    # handoff budget that is NOT restored on exit, and a repeat-signature
+    # check that stops the identical re-entry even inside the budget.
+    _HANDLER_HANDOFF_TOTAL_LIMIT = 6
 
     def _handler_handoff_depth(self) -> int:
         return int(getattr(self, "_handler_handoff_depth_value", 0) or 0)
 
+    def _handler_handoff_total(self) -> int:
+        """Handoffs taken so far in the current request tree (D5).
+
+        Zero when no tree is active: a closed tree's spent budget must not
+        leak into the next request's first check.
+        """
+        if not getattr(self, "_handoff_tree_active", False):
+            return 0
+        return int(getattr(self, "_handoff_total_value", 0) or 0)
+
     def _handler_handoff_allowed(self) -> bool:
-        return self._handler_handoff_depth() < self._HANDLER_HANDOFF_LIMIT
+        return (self._handler_handoff_depth() < self._HANDLER_HANDOFF_LIMIT
+                and self._handler_handoff_total()
+                < self._HANDLER_HANDOFF_TOTAL_LIMIT)
+
+    def _handoff_signature(self, target: str, prompt: str,
+                           reason: Optional[str] = None):
+        """Identity of one handoff: where to, for what ask, for what reason."""
+        def _norm(value):
+            return " ".join(str(value or "").split()).lower()[:200]
+        return (target, _norm(prompt), _norm(reason))
+
+    def _handoff_signature_seen(self, signature) -> bool:
+        """Record a handoff signature for this request tree.
+
+        Returns True when the identical handoff was already taken in this
+        tree -- the loop shape. The set is keyed to the tree id (the active
+        tree's, or the imminent tree's when called at depth 0 just before
+        entry), so a fresh request starts from an empty set.
+        """
+        if getattr(self, "_handoff_tree_active", False):
+            tree_id = int(getattr(self, "_handoff_tree_id", 0) or 0)
+        else:
+            tree_id = int(getattr(self, "_handoff_tree_id", 0) or 0) + 1
+        if getattr(self, "_handoff_signature_tree", None) != tree_id:
+            self._handoff_signatures = set()
+            self._handoff_signature_tree = tree_id
+        if signature in self._handoff_signatures:
+            return True
+        self._handoff_signatures.add(signature)
+        return False
 
     def _handoff_suppressed(self, target: str,
-                            reason: Optional[str] = None) -> bool:
+                            reason: Optional[str] = None, *,
+                            signature=None) -> bool:
         """True when the budget is spent; records the skipped handoff."""
+        if signature is not None and self._handoff_signature_seen(signature):
+            emit("handler_handoff_suppressed", target=target,
+                 depth=self._handler_handoff_depth(),
+                 reason="repeat_signature")
+            return True
         if self._handler_handoff_allowed():
             return False
         emit("handler_handoff_suppressed", target=target,
@@ -100,8 +152,21 @@ class ConversationLifecycleMixin:
 
     @contextmanager
     def _handler_handoff(self):
-        """Count one handler-to-handler handoff; restore the depth on exit."""
+        """Count one handler-to-handler handoff; restore the depth on exit.
+
+        D5 (#1118): entering at depth 0 opens a request tree. The tree's
+        cumulative handoff count is NOT restored on exit -- only the
+        nesting depth is -- so a tree that keeps re-entering at shallow
+        depth still spends its total budget. The tree closes when the
+        depth returns to 0.
+        """
         depth = self._handler_handoff_depth()
+        if depth == 0 and not getattr(self, "_handoff_tree_active", False):
+            self._handoff_tree_active = True
+            self._handoff_tree_id = int(
+                getattr(self, "_handoff_tree_id", 0) or 0) + 1
+            self._handoff_total_value = 0
+        self._handoff_total_value = self._handler_handoff_total() + 1
         self._handler_handoff_depth_value = depth + 1
         try:
             yield
@@ -113,6 +178,7 @@ class ConversationLifecycleMixin:
                     del self._handler_handoff_depth_value
                 except AttributeError:
                     pass
+                self._handoff_tree_active = False
 
     def _handle_conversation(
         self,
