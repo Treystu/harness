@@ -33,6 +33,7 @@ import time
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import islice
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse, parse_qs
@@ -110,6 +111,60 @@ SITE_TYPES = {
     ".svg": "image/svg+xml",
 }
 MAX_EVENT_BUFFER = 4000
+#: Hard ceiling on the bytes the event ring may retain, measured as compact
+#: JSON (the bytes a poller receives). The count cap alone bounded nothing:
+#: one event may legally carry a full prompt or answer, so 4000 events of 5 MB
+#: is 20 GB (#1106). This byte cap is the bound memory now follows.
+MAX_EVENT_BYTES = 8 * 1024 * 1024
+#: Hard ceiling on one event. An event above it is truncated, never dropped,
+#: so the client sees that it lost text instead of a silent short read.
+MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
+#: Named marker a truncated event carries back to the client.
+EVENT_TRUNCATION_MARKER = "event_payload_truncated"
+
+
+def _compact_event_bytes(event):
+    """The bytes one stored event costs on the wire (compact JSON)."""
+    return len(json.dumps(event, separators=(",", ":"), default=str).encode("utf-8"))
+
+
+def cap_event_payload(event):
+    """Cap one event at MAX_EVENT_PAYLOAD_BYTES, visibly.
+
+    Returns ``(event, stored_bytes)``. An oversized event is truncated, never
+    dropped: ``truncated``, ``truncation`` (the named marker) and
+    ``original_bytes`` tell the reader what happened, and ``seq``/``ts``/
+    ``type``/``task_id`` always survive so the event can still be ordered and
+    attributed. A payload made only of non-string values keeps the identity
+    and the marker and lists the dropped field names (#1106).
+    """
+    original = _compact_event_bytes(event)
+    if original <= MAX_EVENT_PAYLOAD_BYTES:
+        return event, original
+    capped = dict(event)
+    capped["truncated"] = True
+    capped["truncation"] = EVENT_TRUNCATION_MARKER
+    capped["original_bytes"] = original
+    keep = ("seq", "ts", "type", "task_id", "truncation")
+    strings = sorted(((key, value) for key, value in capped.items()
+                      if isinstance(value, str) and key not in keep),
+                     key=lambda item: len(item[1]), reverse=True)
+    for key, value in strings:
+        size = _compact_event_bytes(capped)
+        if size <= MAX_EVENT_PAYLOAD_BYTES:
+            break
+        raw = value.encode("utf-8")
+        room = max(0, len(raw) - (size - MAX_EVENT_PAYLOAD_BYTES))
+        capped[key] = raw[:room].decode("utf-8", "ignore")
+    if _compact_event_bytes(capped) > MAX_EVENT_PAYLOAD_BYTES:
+        capped = {"ts": event.get("ts"), "seq": event.get("seq"),
+                  "type": event.get("type"), "task_id": event.get("task_id"),
+                  "truncated": True, "truncation": EVENT_TRUNCATION_MARKER,
+                  "original_bytes": original,
+                  "dropped_fields": sorted(str(key) for key in event
+                                           if key not in
+                                           ("ts", "seq", "type", "task_id"))}
+    return capped, _compact_event_bytes(capped)
 
 
 def _default_backend_probe():
@@ -1297,7 +1352,13 @@ class UiState:
         self.lock = threading.Lock()
         self.runs = {}
         self.history_dir = history_dir
-        self.events = deque(maxlen=MAX_EVENT_BUFFER)
+        #: Bounded by count AND bytes, with the size of each entry kept beside
+        #: it so eviction never re-serialises what it drops (#1106).
+        self.events = deque()
+        self._event_sizes = deque()
+        self._event_bytes = 0
+        self._dropped_events = 0
+        self._oldest_seq = 0
         self.last_seq = 0
         self.auth_token = auth_token or None
         self.owner_token = owner_token or None
@@ -1394,8 +1455,18 @@ class UiState:
 
     def _on_event(self, event):
         request_id = event.get("request_id")
+        event, size = cap_event_payload(event)
         with self.lock:
             self.events.append(event)
+            self._event_sizes.append(size)
+            self._event_bytes += size
+            while self.events and (len(self.events) > MAX_EVENT_BUFFER
+                                   or self._event_bytes > MAX_EVENT_BYTES):
+                self.events.popleft()
+                self._event_bytes -= self._event_sizes.popleft()
+                self._dropped_events += 1
+            if self.events:
+                self._oldest_seq = self.events[0].get("seq", 0)
             self.last_seq = event.get("seq", self.last_seq)
             if isinstance(request_id, str) and request_id:
                 # Only a request this server is actually running is live:
@@ -1411,14 +1482,39 @@ class UiState:
                     self._live_requests.discard(request_id)
 
     def events_after(self, after, task_id=None):
+        """Events newer than ``after``, sliced from an index.
+
+        The prefix the caller has already seen is skipped in place, so a poll
+        copies only the new tail, never the whole ring (#1106).
+
+        Returns ``(events, gap)``. ``gap`` is None when the ring still holds
+        everything after the cursor. When eviction passed the cursor it is a
+        dict naming the loss: ``dropped`` (events evicted since start),
+        ``oldest_seq`` (the oldest event still held) and ``resume_after`` (the
+        cursor value that asks for everything still held). Events are never
+        lost silently: either the client reads them, or it reads this marker.
+        """
         with self.lock:
-            evs = [e for e in self.events if e.get("seq", 0) > after]
+            gap = None
+            if (self._dropped_events and after < self._oldest_seq - 1):
+                # Nothing was lost until this ring evicted something: a fresh
+                # ring can start at any global seq without owing its first
+                # reader an earlier history.
+                gap = {"dropped": self._dropped_events,
+                       "oldest_seq": self._oldest_seq,
+                       "resume_after": self._oldest_seq - 1}
+            start = len(self.events)
+            for index, stored in enumerate(self.events):
+                if stored.get("seq", 0) > after:
+                    start = index
+                    break
+            evs = list(islice(self.events, start, None))
         if task_id:
             # A run's stream: its own task_id, or (defensive) events that
             # carry none (e.g. the chat-lane reasoning retry) once the run
             # started. Task-scoped is the contract; None events are noise.
             evs = [e for e in evs if e.get("task_id") == task_id]
-        return evs
+        return evs, gap
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
@@ -2339,9 +2435,12 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             after = int((q.get("after") or ["0"])[0] or 0)
         except ValueError:
             raise HarnessError("'after' must be an integer") from None
-        evs = self.ui.events_after(after)
+        evs, gap = self.ui.events_after(after)
         last = evs[-1]["seq"] if evs else after
-        return self._send_json({"events": evs, "last_seq": last})
+        payload = {"events": evs, "last_seq": last}
+        if gap:
+            payload["gap"] = gap
+        return self._send_json(payload)
 
     def _api_run_sub(self, run_id, sub, q):
         with self.ui.lock:
@@ -2370,9 +2469,12 @@ class UiRequestHandler(BaseHTTPRequestHandler):
                 after = int((q.get("after") or ["0"])[0] or 0)
             except ValueError:
                 raise HarnessError("'after' must be an integer") from None
-            evs = self.ui.events_after(after, task_id=record["task_id"])
+            evs, gap = self.ui.events_after(after, task_id=record["task_id"])
             last = evs[-1]["seq"] if evs else after
-            return self._send_json({"events": evs, "last_seq": last})
+            payload = {"events": evs, "last_seq": last}
+            if gap:
+                payload["gap"] = gap
+            return self._send_json(payload)
         return self._error(404, "unknown run subresource")
 
     def _api_cancel(self, run_id):
