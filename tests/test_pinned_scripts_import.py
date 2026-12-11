@@ -12,6 +12,8 @@ Each import experiment runs in its own interpreter: the cure replaces a
 would change what sibling suites patched. A subprocess is also the true shape,
 because the scheduled task runs the ctl as its own process.
 """
+import contextlib
+import importlib
 import json
 import os
 import subprocess
@@ -115,3 +117,58 @@ class PinnedScriptsImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PinnedScriptsImportInProcessTests(unittest.TestCase):
+    """D12 coverage for the two _scripts_import paths the subprocess tests
+    cannot reach: the coverage tracer sees only the suite process, so the
+    module-eviction line and the per-candidate ModuleNotFoundError line are
+    exercised here in-process, with sys.modules and sys.path restored
+    exactly in a finally block."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+
+    @contextlib.contextmanager
+    def _preserved(self):
+        saved_modules = {k: v for k, v in sys.modules.items()
+                         if k == "scripts" or k.startswith("scripts.")}
+        saved_path = list(sys.path)
+        # Start from a clean slate: another suite may have loaded the real
+        # scripts package already; the snapshot above restores it on exit.
+        for key in list(saved_modules):
+            del sys.modules[key]
+        try:
+            yield saved_modules
+        finally:
+            for key in [k for k in list(sys.modules)
+                        if k == "scripts" or k.startswith("scripts.")]:
+                del sys.modules[key]
+            sys.modules.update(saved_modules)
+            sys.path[:] = saved_path
+
+    def test_a_candidate_missing_the_module_is_named_and_skipped(self):
+        empty_pkg = self.base / "empty_pkg"
+        _tree(empty_pkg, "empty_pkg")
+        (empty_pkg / "scripts" / "windows_freebuff_watch.py").unlink()
+        (empty_pkg / "scripts" / "freebuff_queue.py").unlink()
+        with self._preserved():
+            with self.assertRaises(ModuleNotFoundError) as caught:
+                ctl._scripts_import("windows_freebuff_watch",
+                                    root=str(empty_pkg))
+        self.assertIn(str(empty_pkg), str(caught.exception))
+        self.assertIn("No module named", str(caught.exception))
+
+    def test_a_loaded_foreign_package_is_evicted_for_the_named_tree(self):
+        ambient = self.base / "ambient"
+        pinned = self.base / "pinned"
+        _tree(ambient, "ambient")
+        _tree(pinned, "pinned")
+        with self._preserved():
+            sys.path.insert(0, str(ambient))
+            first = importlib.import_module("scripts.windows_freebuff_watch")
+            self.assertEqual(first.MARKER, "ambient")
+            module = ctl._scripts_import("windows_freebuff_watch",
+                                         root=str(pinned))
+            self.assertEqual(module.MARKER, "pinned")
