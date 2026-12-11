@@ -35,7 +35,7 @@ CONFIG_DIR = get_config_dir()
 #: server behind a native window) and ``doctor --gui-port`` all read
 #: :func:`ui_port`, so the surfaces cannot drift apart again. The number is
 #: 8765 because that is the address the owner has saved and the address the live
-#: service on Adam binds: a start with no pin now lands where the owner looks.
+#: service on the owner machine binds: a start with no pin now lands where the owner looks.
 #: The media service keeps its own number (``MEDIA_BASE_URL``) and never shares
 #: this one, so UI and media can still run together.
 DEFAULT_UI_PORT = 8765
