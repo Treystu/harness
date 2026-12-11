@@ -1,5 +1,7 @@
 """Shared bounded-chat policy constants."""
 
+import re as _re
+
 _NO_WEB_DISCLOSURE = (
     "[Capability note] This run has NO web tools: no search and no fetch are "
     "attached, and you have NO internet access. If the user asks you to search "
@@ -14,6 +16,26 @@ _EVIDENCE_LEGEND = (
     'engine\'s excerpt, not the page; "rendered page" is text extracted from '
     "the page itself. A claim found only in a snippet must not be stated as "
     "page content."
+)
+
+# D3 (#1118): the rider that follows the capability note when web tools
+# ran but no evidence was admitted into the prompt. The capability note
+# alone asserts results follow below; over an empty evidence set that
+# told the model evidence existed, and its instructed response to finding
+# none was a deferral the system then reported as a routing fact. The
+# rider states the true evidence outcome in the same prompt. The
+# capability note itself stays in both cases -- the tools WERE attached,
+# and dropping it revived the older denial incident the note exists to
+# prevent (pinned by TestWebCapabilityDisclosure in test_agent.py).
+_NO_EVIDENCE_NOTE = (
+    "[Evidence note] No web evidence is attached to this prompt: the "
+    "search ran, but nothing it gathered was admitted as evidence (the "
+    "result block below, when present, states the exact outcome). Do "
+    "not claim or imply that you have web evidence. If you can answer "
+    "from your own knowledge, do so and label it as your own knowledge, "
+    "not as researched findings; if the request cannot honestly be "
+    "answered without the evidence, say plainly what the search "
+    "returned and that none of it was admitted."
 )
 
 _WEB_CAPABILITY_NOTE = (
@@ -108,6 +130,87 @@ DEFAULT_CHAT_SYSTEM_PROMPT = (
     "markup -- web evidence is pre-gathered into this prompt by the runtime; if you "
     "need a tool you do not have, defer."
 )
+
+# P2 (#1118, capability-denial extension): a claim that retrieval is
+# impossible, made while the retrieval tool was enabled and ran, is a
+# falsehood class -- the model converted missing context into a false
+# capability claim ("I have no way to look up or retrieve that
+# information in this session", the owner's megatheorems trace). The
+# lanes catch it and answer from the true retrieval state instead.
+_RETRIEVAL_DENIAL_RE = _re.compile(
+    r"\b(?:i (?:have|'ve) no (?:way|means) to (?:look up|retrieve|search|"
+    r"access|check|find)"
+    r"|i (?:can(?:'t|not)|cannot|am unable to) (?:look up|retrieve|search|"
+    r"browse|access (?:the )?(?:internet|web))"
+    r"|unable to (?:look up|retrieve|search|browse)"
+    r"|no (?:way to (?:look up|retrieve|search)|access to (?:the )?"
+    r"(?:internet|web|search))"
+    r"|i (?:do not|don't) have (?:access to |any )?(?:the )?(?:internet|web|"
+    r"a browser|search access)"
+    r"|i have no (?:internet|web|search) access)\b",
+    _re.IGNORECASE)
+
+
+def find_retrieval_denial(text):
+    """The retrieval-capability denial sentence in ``text``, or ``None``."""
+    for sentence in _re.split(r"(?<=[.!?])\s+", str(text or "")):
+        if _RETRIEVAL_DENIAL_RE.search(sentence):
+            return " ".join(sentence.split())[:200]
+    return None
+
+
+def evidence_state_statement(web_sources, *, limit=6):
+    """The honest retrieval state of a web-enabled turn, in plain words.
+
+    Composed from the turn's own source records (D1's marker included), so
+    a lane can answer from the record instead of handing the user a model
+    claim the record contradicts (D4/P3, #1118).
+    """
+    sources = list(web_sources or [])
+    admitted = [s for s in sources if s.get("ok")]
+    lines = []
+    if admitted:
+        lines.append(
+            "Web search was enabled and ran for this request; "
+            f"{len(admitted)} source(s) were admitted as evidence:")
+        shown = admitted
+    else:
+        marker = next((s for s in sources if s.get("kind") == "reviewer"),
+                      None)
+        detour = next((s for s in sources if s.get("kind") == "detour"),
+                      None)
+        if marker is not None and marker.get("review") == "all_excluded":
+            lines.append(
+                "Web search was enabled and ran for this request; it "
+                f"gathered {int(marker.get('gathered') or 0)} result(s), "
+                "but the evidence reviewer admitted 0 of them, so no web "
+                "evidence is available. The results it found were:")
+            shown = list(marker.get("found") or [])
+        elif marker is not None:
+            lines.append(
+                "Web search was enabled and ran for this request, but "
+                "its results were withheld: "
+                + str(marker.get("note") or "the evidence reviewer was "
+                      "unavailable"))
+            shown = []
+        elif detour is not None:
+            lines.append(
+                "Web retrieval was enabled for this request but did not "
+                "run: " + str(detour.get("note") or "blocked"))
+            shown = []
+        else:
+            lines.append(
+                "Web search was enabled and ran for this request but "
+                "returned no usable results.")
+            shown = [s for s in sources if s.get("url")]
+    for source in shown[:limit]:
+        title = str(source.get("title") or "").strip()
+        url = str(source.get("url") or "").strip()
+        entry = " - ".join(part for part in (title, url) if part)
+        if entry:
+            lines.append("- " + entry)
+    return "\n".join(lines)
+
 
 DEFAULT_RUN_WALL_SECONDS = 120.0
 

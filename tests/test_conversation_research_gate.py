@@ -72,13 +72,17 @@ class ChatResearchGateTests(unittest.TestCase):
         result, system, search, fetch = self._run(policy)
         search.assert_called_once()
         self.assertEqual(search.call_args[0][0], self._PROMPT)
-        fetch.assert_not_called()
+        # D2 (#1118): the accepted plan declares a fetch step for the top
+        # result page, so fetch runs on exactly that result's URL -- the
+        # search itself still sends only the plan's own query, once.
+        fetch.assert_called_once()
+        self.assertEqual(fetch.call_args[0][0], "https://e.example/a")
         plan = result["research_plan"]
         self.assertEqual(plan["state"], "accepted")
         self.assertTrue(plan["native"])
         self.assertTrue(plan["plan_hash"])
         self.assertTrue(result["web_used"])
-        self.assertIn("zero-free region extended", system)
+        self.assertIn("body", system)
         self.assertNotIn("WITHHELD", system)
         # The reviewer judged the exact plan the lane then bound.
         self.assertEqual(policy.kwargs[0]["plan_hash"], plan["plan_hash"])
