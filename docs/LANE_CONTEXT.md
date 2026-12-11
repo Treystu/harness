@@ -33,7 +33,7 @@ Rule: no new listener without a row in the map.
 
 ## The gate
 
-1. Lucas Gate: every number in a filing is printed by a command run today.
+1. Gate 1 (the numbers gate): every number in a filing is printed by a command run today.
    Unproven lines are marked FAIL, never smoothed.
 2. Jev, on the same claims and the same bytes, with its receipt beside them.
 3. Dot: the audit of the evidence, one verdict.
