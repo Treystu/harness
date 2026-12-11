@@ -1440,7 +1440,17 @@ def run_tick(*, force: bool = False, echo: bool = False) -> int:
                 for _stale in [k for k in list(sys.modules)
                                if k == "scripts" or k.startswith("scripts.")]:
                     del sys.modules[_stale]
-                from scripts import windows_freebuff_watch
+                from harness import laptop_driver_ctl as _ctl
+                windows_freebuff_watch = _ctl._scripts_import(
+                    "windows_freebuff_watch", root=execute_root)
+                _watch_root = str(Path(
+                    windows_freebuff_watch.__file__).resolve().parent.parent)
+                if _watch_root != str(Path(execute_root).resolve()):
+                    raise RuntimeError(
+                        "tick import refused: scripts.windows_freebuff_watch "
+                        f"resolved to {windows_freebuff_watch.__file__} "
+                        f"(root {_watch_root}), not the pinned runtime "
+                        f"home {execute_root}")
                 result = windows_freebuff_watch.main()
                 if isinstance(result, int):
                     exit_code = result
@@ -1576,8 +1586,9 @@ def _scripts_import(name: str, root: str = ""):
     accident.
 
     ``root`` names the tree to import from. When it is empty, the checkout
-    that holds this module wins, then the control record's ``driver_root``,
-    then ``HARNESS_DRIVER_RUNTIME_ROOT``. A ``scripts`` package loaded from a
+    that holds this module wins, then ``HARNESS_DRIVER_RUNTIME_ROOT`` (the
+    control record is deliberately NOT read here — see the note at the
+    candidate construction below). A ``scripts`` package loaded from a
     different tree is dropped before the import, so the named tree is the one
     that loads. Every root tried is named when none carries the module.
     """

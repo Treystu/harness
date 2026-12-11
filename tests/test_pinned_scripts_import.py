@@ -110,13 +110,17 @@ class PinnedScriptsImportTests(unittest.TestCase):
     def test_the_emitted_launcher_drops_a_foreign_scripts_before_the_tick_import(self):
         source = ctl._RUN_WATCH_PY
         guard = source.index("del sys.modules[_stale]")
-        tick_import = source.index("from scripts import windows_freebuff_watch")
+        tick_import = source.index("_ctl._scripts_import(")
         self.assertLess(guard, tick_import)
         self.assertIn('k == "scripts" or k.startswith("scripts.")', source)
+        # The post-import check is required in either form: the resolved
+        # module's root is compared against execute_root and a mismatch
+        # refuses, naming both paths, before main() runs.
+        refusal = source.index("tick import refused")
+        tick_main = source.index("windows_freebuff_watch.main()")
+        self.assertLess(tick_import, refusal)
+        self.assertLess(refusal, tick_main)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 class PinnedScriptsImportInProcessTests(unittest.TestCase):
     """D12 coverage for the two _scripts_import paths the subprocess tests
@@ -172,3 +176,51 @@ class PinnedScriptsImportInProcessTests(unittest.TestCase):
             module = ctl._scripts_import("windows_freebuff_watch",
                                          root=str(pinned))
             self.assertEqual(module.MARKER, "pinned")
+class TickImportFailClosedTests(unittest.TestCase):
+    """The failing shape from the F2 verdicts: the pinned root carries no
+    scripts package while an ambient tree does. The launcher's tick segment,
+    executed verbatim, must refuse by name instead of importing the ambient
+    tree's watch. The segment is extracted from _RUN_WATCH_PY so the test
+    runs the shipped text, not a replica."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+
+    def _tick_segment(self) -> str:
+        source = ctl._RUN_WATCH_PY
+        start = source.index("for _stale in")
+        main_line = source.index("result = windows_freebuff_watch.main()", start)
+        end = source.rindex("\n", 0, main_line) + 1
+        segment = source[start:end]
+        # the segment is indented for its home inside the launcher's try
+        lines = [line[16:] if line.startswith(" " * 16) else line
+                 for line in segment.splitlines()]
+        return "\n".join(lines)
+
+    def test_a_scripts_less_pinned_root_refuses_an_ambient_watch_by_name(self):
+        ambient = self.base / "ambient"
+        _tree(ambient, "ambient")
+        pinned = self.base / "pinned"
+        pinned.mkdir()
+        body = f'''
+            import json, sys
+            from pathlib import Path
+            execute_root = {str(pinned)!r}
+            sys.path.insert(0, {str(ambient)!r})
+            segment = {self._tick_segment()!r}
+            try:
+                exec(compile(segment, "tick-segment", "exec"),
+                     dict(globals(), sys=sys, Path=Path))
+                print(json.dumps({{"refused": False}}))
+            except ModuleNotFoundError as exc:
+                print(json.dumps({{"refused": True, "error": str(exc)}}))
+            '''
+        result = _run(body, {})
+        self.assertTrue(result["refused"])
+        self.assertIn(str(pinned), result["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()
