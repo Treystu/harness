@@ -411,7 +411,8 @@ class GatePolicy:
             "verify_cmd": req.verify_cmd,
             "verify_gate_id": gate_id(req.verify_cmd) if req.verify_cmd else None,
             "verification_required": not req.verify_only,
-            "target_hash": file_content_hash(req.file_path),
+            "target_hash": (file_content_hash(req.file_path)
+                            if os.path.isfile(req.file_path) else None),
             "remaining_scope": remaining,
             "reason": reason,
             "history": state.history,

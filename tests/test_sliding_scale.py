@@ -9,27 +9,27 @@ from harness.config import (
 )
 from harness.sliding_scale import (
     FRONTIER_ALIASES,
-    TIER_0_SCOUT,
-    TIER_1_DISTILLER,
-    TIER_2_FRONTIER,
+    RUNG_0_SCOUT,
+    RUNG_1_DISTILLER,
+    RUNG_2_FRONTIER,
     SlidingScaleRoute,
     TaskClassification,
-    classify_task_tier,
+    classify_task_rung,
     resolve_frontier_model,
     resolve_sliding_scale_route,
-    resolve_tier_recommended_model,
-    tier_cost_ceiling,
-    tier_model_ladder,
+    resolve_rung_recommended_model,
+    rung_cost_ceiling,
+    rung_model_ladder,
     decide_probe_verify_escalate,
     should_abstain,
 )
 
 
 class TestSlidingScale(unittest.TestCase):
-    def test_tier_constants(self):
-        self.assertEqual(TIER_0_SCOUT, 0)
-        self.assertEqual(TIER_1_DISTILLER, 1)
-        self.assertEqual(TIER_2_FRONTIER, 2)
+    def test_rung_constants(self):
+        self.assertEqual(RUNG_0_SCOUT, 0)
+        self.assertEqual(RUNG_1_DISTILLER, 1)
+        self.assertEqual(RUNG_2_FRONTIER, 2)
 
     def test_frontier_aliases(self):
         self.assertIn("gpt-6", FRONTIER_ALIASES)
@@ -42,31 +42,31 @@ class TestSlidingScale(unittest.TestCase):
                          "qwen/qwen3.8-max-0902")
 
     def test_classify_tier_0_scout(self):
-        c = classify_task_tier(
+        c = classify_task_rung(
             instruction="Fix typo in docstring and format comments",
             target_files=["harness/util.py"],
             diff_size=5,
             use_free=True,
         )
-        self.assertEqual(c.tier, TIER_0_SCOUT)
+        self.assertEqual(c.rung, RUNG_0_SCOUT)
         self.assertLess(c.score, 0.35)
-        self.assertEqual(c.estimated_cost_tier, "free")
+        self.assertEqual(c.estimated_cost_rung, "free")
         self.assertTrue(any("scout/formatting" in r for r in c.reasons))
 
     def test_classify_tier_1_distiller(self):
-        c = classify_task_tier(
+        c = classify_task_rung(
             instruction="Implement response serializer and update validation handlers",
             target_files=["harness/handlers.py", "tests/test_handlers.py"],
             diff_size=40,
             use_free=False,
         )
-        self.assertEqual(c.tier, TIER_1_DISTILLER)
+        self.assertEqual(c.rung, RUNG_1_DISTILLER)
         self.assertGreaterEqual(c.score, 0.35)
         self.assertLess(c.score, 0.65)
-        self.assertEqual(c.estimated_cost_tier, "budget")
+        self.assertEqual(c.estimated_cost_rung, "budget")
 
     def test_classify_tier_2_frontier(self):
-        c = classify_task_tier(
+        c = classify_task_rung(
             instruction="Refactor concurrent thread pool architecture with deadlock detection and cryptographic hash chain verification",
             target_files=["harness/executor.py", "harness/ledger.py", "harness/sync.py", "harness/crypto.py"],
             diff_size=200,
@@ -75,61 +75,61 @@ class TestSlidingScale(unittest.TestCase):
             use_free=False,
             custom_frontier="gpt-6",
         )
-        self.assertEqual(c.tier, TIER_2_FRONTIER)
+        self.assertEqual(c.rung, RUNG_2_FRONTIER)
         self.assertGreaterEqual(c.score, 0.65)
         self.assertEqual(c.recommended_model, "openai/gpt-6")
-        self.assertEqual(c.estimated_cost_tier, "frontier")
+        self.assertEqual(c.estimated_cost_rung, "frontier")
         self.assertTrue(any("frontier keywords" in r for r in c.reasons))
         self.assertTrue(any("broad target file" in r for r in c.reasons))
 
     def test_retry_escalation_forces_frontier(self):
         # Even a simple task escalates to frontier after 2 consecutive failures
-        c = classify_task_tier(
+        c = classify_task_rung(
             instruction="Fix minor typo",
             previous_failures=2,
             use_free=False,
         )
-        self.assertEqual(c.tier, TIER_2_FRONTIER)
+        self.assertEqual(c.rung, RUNG_2_FRONTIER)
         self.assertTrue(any("retry escalation" in r for r in c.reasons))
 
     def test_tier_recommended_models(self):
-        m0_free = resolve_tier_recommended_model(TIER_0_SCOUT, use_free=True)
-        m1_free = resolve_tier_recommended_model(TIER_1_DISTILLER, use_free=True)
-        m2_free = resolve_tier_recommended_model(TIER_2_FRONTIER, use_free=True)
+        m0_free = resolve_rung_recommended_model(RUNG_0_SCOUT, use_free=True)
+        m1_free = resolve_rung_recommended_model(RUNG_1_DISTILLER, use_free=True)
+        m2_free = resolve_rung_recommended_model(RUNG_2_FRONTIER, use_free=True)
         self.assertIn(":free", m0_free)
         self.assertIn(":free", m1_free)
         self.assertIn(":free", m2_free)
 
-        m0_paid = resolve_tier_recommended_model(TIER_0_SCOUT, use_free=False)
-        m1_paid = resolve_tier_recommended_model(TIER_1_DISTILLER, use_free=False)
-        m2_paid = resolve_tier_recommended_model(TIER_2_FRONTIER, use_free=False, custom_frontier="gpt-6")
+        m0_paid = resolve_rung_recommended_model(RUNG_0_SCOUT, use_free=False)
+        m1_paid = resolve_rung_recommended_model(RUNG_1_DISTILLER, use_free=False)
+        m2_paid = resolve_rung_recommended_model(RUNG_2_FRONTIER, use_free=False, custom_frontier="gpt-6")
         self.assertNotIn(":free", m0_paid)
         self.assertNotIn(":free", m1_paid)
         self.assertEqual(m2_paid, "openai/gpt-6")
 
-    def test_tier_model_ladders(self):
-        ladder_free_0 = tier_model_ladder(TIER_0_SCOUT, use_free=True)
+    def test_rung_model_ladders(self):
+        ladder_free_0 = rung_model_ladder(RUNG_0_SCOUT, use_free=True)
         self.assertGreaterEqual(len(ladder_free_0), 2)
 
-        ladder_esc_0 = tier_model_ladder(TIER_0_SCOUT, use_free=True, allow_escalation=True)
+        ladder_esc_0 = rung_model_ladder(RUNG_0_SCOUT, use_free=True, allow_escalation=True)
         self.assertGreaterEqual(len(ladder_esc_0), 4)
 
-        ladder_esc_1 = tier_model_ladder(TIER_1_DISTILLER, use_free=True, allow_escalation=True)
+        ladder_esc_1 = rung_model_ladder(RUNG_1_DISTILLER, use_free=True, allow_escalation=True)
         self.assertGreaterEqual(len(ladder_esc_1), 4)
 
-        ladder_paid_2 = tier_model_ladder(TIER_2_FRONTIER, use_free=False, custom_frontier="gpt-6")
+        ladder_paid_2 = rung_model_ladder(RUNG_2_FRONTIER, use_free=False, custom_frontier="gpt-6")
         self.assertEqual(ladder_paid_2[0], "openai/gpt-6")
         self.assertIn("openai/gpt-5.6-sol", ladder_paid_2)
 
 
-    def test_tier_cost_ceilings(self):
-        self.assertEqual(tier_cost_ceiling(TIER_0_SCOUT, use_free=True), 0.0)
-        self.assertEqual(tier_cost_ceiling(TIER_1_DISTILLER, use_free=True), 0.0)
-        self.assertEqual(tier_cost_ceiling(TIER_2_FRONTIER, use_free=True), 0.0)
+    def test_rung_cost_ceilings(self):
+        self.assertEqual(rung_cost_ceiling(RUNG_0_SCOUT, use_free=True), 0.0)
+        self.assertEqual(rung_cost_ceiling(RUNG_1_DISTILLER, use_free=True), 0.0)
+        self.assertEqual(rung_cost_ceiling(RUNG_2_FRONTIER, use_free=True), 0.0)
 
-        c0 = tier_cost_ceiling(TIER_0_SCOUT, use_free=False)
-        c1 = tier_cost_ceiling(TIER_1_DISTILLER, use_free=False)
-        c2 = tier_cost_ceiling(TIER_2_FRONTIER, use_free=False)
+        c0 = rung_cost_ceiling(RUNG_0_SCOUT, use_free=False)
+        c1 = rung_cost_ceiling(RUNG_1_DISTILLER, use_free=False)
+        c2 = rung_cost_ceiling(RUNG_2_FRONTIER, use_free=False)
         self.assertLessEqual(c0, c1)
         self.assertLessEqual(c1, c2)
         self.assertLessEqual(c2, HARD_MAX_COST)
@@ -142,16 +142,16 @@ class TestSlidingScale(unittest.TestCase):
             custom_frontier="gpt-6",
         )
         self.assertIsInstance(route, SlidingScaleRoute)
-        self.assertEqual(route.classification.tier, TIER_2_FRONTIER)
+        self.assertEqual(route.classification.rung, RUNG_2_FRONTIER)
         self.assertEqual(route.ladder[0], "openai/gpt-6")
         self.assertGreater(route.cost_ceiling, 0.0)
 
     def test_dataclasses_are_frozen(self):
         tc = TaskClassification(
-            tier=0, score=0.1, reasons=("ok",), recommended_model="m", estimated_cost_tier="free"
+            rung=0, score=0.1, reasons=("ok",), recommended_model="m", estimated_cost_rung="free"
         )
         with self.assertRaises(FrozenInstanceError):
-            tc.tier = 1  # type: ignore
+            tc.rung = 1  # type: ignore
 
         route = SlidingScaleRoute(classification=tc, ladder=("m",), cost_ceiling=0.0)
         with self.assertRaises(FrozenInstanceError):
@@ -170,19 +170,19 @@ class TestSlidingScale(unittest.TestCase):
         self.assertFalse(should_abstain(0.75, min_confidence=0.70))
 
         # Pipeline: structural invalid escalates
-        t_esc1 = decide_probe_verify_escalate("update", confidence=0.90, structural_valid=False, current_tier=TIER_1_DISTILLER)
-        self.assertEqual(t_esc1, TIER_2_FRONTIER)
+        t_esc1 = decide_probe_verify_escalate("update", confidence=0.90, structural_valid=False, current_rung=RUNG_1_DISTILLER)
+        self.assertEqual(t_esc1, RUNG_2_FRONTIER)
 
         # Pipeline: low confidence triggers calibrated abstention
-        t_esc2 = decide_probe_verify_escalate("update", confidence=0.50, structural_valid=True, current_tier=TIER_1_DISTILLER, min_confidence=0.70)
-        self.assertEqual(t_esc2, TIER_2_FRONTIER)
+        t_esc2 = decide_probe_verify_escalate("update", confidence=0.50, structural_valid=True, current_rung=RUNG_1_DISTILLER, min_confidence=0.70)
+        self.assertEqual(t_esc2, RUNG_2_FRONTIER)
 
         # Pipeline: valid structure & confident accepts at current tier
-        t_ok = decide_probe_verify_escalate("update", confidence=0.85, structural_valid=True, current_tier=TIER_1_DISTILLER, min_confidence=0.70)
-        self.assertEqual(t_ok, TIER_1_DISTILLER)
+        t_ok = decide_probe_verify_escalate("update", confidence=0.85, structural_valid=True, current_rung=RUNG_1_DISTILLER, min_confidence=0.70)
+        self.assertEqual(t_ok, RUNG_1_DISTILLER)
 
     def test_tier_2_free_with_escalation(self):
-        ladder = tier_model_ladder(TIER_2_FRONTIER, use_free=True, allow_escalation=True, custom_frontier="gpt-6")
+        ladder = rung_model_ladder(RUNG_2_FRONTIER, use_free=True, allow_escalation=True, custom_frontier="gpt-6")
         self.assertIn("openai/gpt-6", ladder)
         self.assertIn("deepseek/deepseek-v4-pro", ladder)
 
@@ -219,22 +219,22 @@ class TestSlidingScale(unittest.TestCase):
             overrides={"use_free": True}).apply_model)
         self.assertNotIn("ling", apply_model.lower())
 
-        tier1_free = resolve_tier_recommended_model(TIER_1_DISTILLER, use_free=True)
+        tier1_free = resolve_rung_recommended_model(RUNG_1_DISTILLER, use_free=True)
         self.assertNotIn("ling", tier1_free.lower())
         self.assertNotIn("ling", DEFAULT_APPLY_POOL_PAID[0].lower())
 
-        ladder = tier_model_ladder(TIER_1_DISTILLER, use_free=True)
+        ladder = rung_model_ladder(RUNG_1_DISTILLER, use_free=True)
         self.assertNotIn("ling", ladder[0].lower())
         self.assertFalse(any("ling" in model.lower() for model in ladder))
 
-        scout_rec = resolve_tier_recommended_model(TIER_0_SCOUT, use_free=True)
+        scout_rec = resolve_rung_recommended_model(RUNG_0_SCOUT, use_free=True)
         self.assertEqual(scout_rec, FREE_PANEL_POOL[0])
         self.assertNotIn("ling", scout_rec.lower())
 
-    def test_classify_task_tier_decomposition_markers(self):
+    def test_classify_task_rung_decomposition_markers(self):
         # Tasks with planning / decomposition markers must classify as Tier 1 Distiller
-        c = classify_task_tier("decompose goal into subtasks dag", target_files=["plan.json"], use_free=True)
-        self.assertEqual(c.tier, TIER_1_DISTILLER)
+        c = classify_task_rung("decompose goal into subtasks dag", target_files=["plan.json"], use_free=True)
+        self.assertEqual(c.rung, RUNG_1_DISTILLER)
         self.assertTrue(any("decompose" in r for r in c.reasons))
 
     def test_router_classify_and_route_with_jev_policy(self):
@@ -255,7 +255,7 @@ class TestSlidingScale(unittest.TestCase):
             jev_policy=mock_policy,
         )
         spec = router.classify_and_route("Refactor module", ["harness/test.py"])
-        self.assertEqual(spec["classification"].tier, TIER_2_FRONTIER)
+        self.assertEqual(spec["classification"].rung, RUNG_2_FRONTIER)
         self.assertEqual(spec["jev_route"], "frontier")
 
     def test_load_settings_auto_paid_failover_pools(self):
@@ -292,7 +292,7 @@ class TestSlidingScale(unittest.TestCase):
             jev_policy=mock_policy,
         )
         spec = router.classify_and_route("Fix typo in docstring", ["harness/util.py"])
-        self.assertEqual(spec["classification"].tier, TIER_0_SCOUT)
+        self.assertEqual(spec["classification"].rung, RUNG_0_SCOUT)
 
     def test_engine_for_wires_cheap_judge_when_router_cheap_judge_is_none(self):
         from harness.router import Router

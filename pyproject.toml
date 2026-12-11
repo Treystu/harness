@@ -41,7 +41,7 @@ harness-desktop = "harness.ui:main"
 driver-core = "driver_core.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["harness*", "driver_core*"]
+include = ["harness*", "driver_core*", "packs*"]
 
 # The web/desktop UI ships inside the package: `harness serve` / `harness
 # desktop` read these files at runtime (harness/ui/), so an installed wheel
@@ -56,6 +56,15 @@ harness = [
   # is used.
   "data/*.md",
   "data/*.json",
+]
+# The committed data packs (S4, #1110): the tiers snapshot is the price
+# table of record and the fireworks pack is the Fireworks route's price
+# record, and the jev *.pack.json files are runtime inputs. A wheel that
+# omits them runs on bootstrap fallbacks -- a different canonical data
+# set than a repo checkout -- so they ship as the packs package's data.
+packs = [
+  "*.json",
+  "mcp/*.json",
 ]
 
 [project.optional-dependencies]

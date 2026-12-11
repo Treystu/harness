@@ -8,12 +8,15 @@ from uuid import uuid4
 from .chat import assess_output, chat_routed, extract_content_and_cost, looks_truncated
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT,
+    evidence_state_statement,
+    find_retrieval_denial,
     _MAX_WEB_CONTEXT_CHARS,
     _MAX_WEB_SOURCES,
     _NO_WEB_DISCLOSURE,
     _SCRIPT_CAPABILITY_NOTE,
     _UNTRUSTED_SCRIPT_NOTE,
     _EVIDENCE_LEGEND,
+    _NO_EVIDENCE_NOTE,
     _WEB_CAPABILITY_NOTE,
 )
 from . import script as _script
@@ -79,16 +82,68 @@ class ConversationLifecycleMixin:
     # GUI session until the operator cancelled it. The budget is per request:
     # the request's own entry is depth 0.
     _HANDLER_HANDOFF_LIMIT = 3
+    # D5 (#1118): the depth limit bounds NESTING, but the webloop re-entered
+    # at shallow depth forever -- each handoff returned, the depth was
+    # restored, and the same pair handed off again with the same reason.
+    # Two cumulative guards bind a whole request tree instead: a total
+    # handoff budget that is NOT restored on exit, and a repeat-signature
+    # check that stops the identical re-entry even inside the budget.
+    _HANDLER_HANDOFF_TOTAL_LIMIT = 6
 
     def _handler_handoff_depth(self) -> int:
         return int(getattr(self, "_handler_handoff_depth_value", 0) or 0)
 
+    def _handler_handoff_total(self) -> int:
+        """Handoffs taken so far in the current request tree (D5).
+
+        Zero when no tree is active: a closed tree's spent budget must not
+        leak into the next request's first check.
+        """
+        if not getattr(self, "_handoff_tree_active", False):
+            return 0
+        return int(getattr(self, "_handoff_total_value", 0) or 0)
+
     def _handler_handoff_allowed(self) -> bool:
-        return self._handler_handoff_depth() < self._HANDLER_HANDOFF_LIMIT
+        return (self._handler_handoff_depth() < self._HANDLER_HANDOFF_LIMIT
+                and self._handler_handoff_total()
+                < self._HANDLER_HANDOFF_TOTAL_LIMIT)
+
+    def _handoff_signature(self, target: str, prompt: str,
+                           reason: Optional[str] = None):
+        """Identity of one handoff: where to, for what ask, for what reason."""
+        def _norm(value):
+            return " ".join(str(value or "").split()).lower()[:200]
+        return (target, _norm(prompt), _norm(reason))
+
+    def _handoff_signature_seen(self, signature) -> bool:
+        """Record a handoff signature for this request tree.
+
+        Returns True when the identical handoff was already taken in this
+        tree -- the loop shape. The set is keyed to the tree id (the active
+        tree's, or the imminent tree's when called at depth 0 just before
+        entry), so a fresh request starts from an empty set.
+        """
+        if getattr(self, "_handoff_tree_active", False):
+            tree_id = int(getattr(self, "_handoff_tree_id", 0) or 0)
+        else:
+            tree_id = int(getattr(self, "_handoff_tree_id", 0) or 0) + 1
+        if getattr(self, "_handoff_signature_tree", None) != tree_id:
+            self._handoff_signatures = set()
+            self._handoff_signature_tree = tree_id
+        if signature in self._handoff_signatures:
+            return True
+        self._handoff_signatures.add(signature)
+        return False
 
     def _handoff_suppressed(self, target: str,
-                            reason: Optional[str] = None) -> bool:
+                            reason: Optional[str] = None, *,
+                            signature=None) -> bool:
         """True when the budget is spent; records the skipped handoff."""
+        if signature is not None and self._handoff_signature_seen(signature):
+            emit("handler_handoff_suppressed", target=target,
+                 depth=self._handler_handoff_depth(),
+                 reason="repeat_signature")
+            return True
         if self._handler_handoff_allowed():
             return False
         emit("handler_handoff_suppressed", target=target,
@@ -97,8 +152,21 @@ class ConversationLifecycleMixin:
 
     @contextmanager
     def _handler_handoff(self):
-        """Count one handler-to-handler handoff; restore the depth on exit."""
+        """Count one handler-to-handler handoff; restore the depth on exit.
+
+        D5 (#1118): entering at depth 0 opens a request tree. The tree's
+        cumulative handoff count is NOT restored on exit -- only the
+        nesting depth is -- so a tree that keeps re-entering at shallow
+        depth still spends its total budget. The tree closes when the
+        depth returns to 0.
+        """
         depth = self._handler_handoff_depth()
+        if depth == 0 and not getattr(self, "_handoff_tree_active", False):
+            self._handoff_tree_active = True
+            self._handoff_tree_id = int(
+                getattr(self, "_handoff_tree_id", 0) or 0) + 1
+            self._handoff_total_value = 0
+        self._handoff_total_value = self._handler_handoff_total() + 1
         self._handler_handoff_depth_value = depth + 1
         try:
             yield
@@ -110,6 +178,7 @@ class ConversationLifecycleMixin:
                     del self._handler_handoff_depth_value
                 except AttributeError:
                     pass
+                self._handoff_tree_active = False
 
     def _handle_conversation(
         self,
@@ -188,8 +257,13 @@ class ConversationLifecycleMixin:
                     hosts = "any public website (SSRF-guarded)"
                 else:
                     hosts = ", ".join(sorted(_allowed)) or "(none configured)"
+                # D3 (#1118): same conditioning as the hourglass lane --
+                # capability note always (the tools were attached), the
+                # no-evidence rider after it when nothing was admitted.
                 system_prompt += "\n\n" + _WEB_CAPABILITY_NOTE.format(
                     hosts=hosts)
+                if not any(s.get("ok") for s in web_sources):
+                    system_prompt += "\n\n" + _NO_EVIDENCE_NOTE
                 context_lines = []
                 for s in web_sources:
                     if s.get("kind") == "reviewer":
@@ -435,6 +509,33 @@ class ConversationLifecycleMixin:
             did_work = bool(web_sources and any(s.get("ok") for s in web_sources))
             if not did_work:
                 defer_reason = self._refusal_reason(response_text)
+        denial = None
+        if web and web_sources:
+            # P2 (#1118): a retrieval-capability denial, but web search was
+            # enabled for this turn and ran -- the claim is false on the
+            # turn's own record. Two shapes: the denial IS the deferral
+            # reason (or rides in a deferring reply), or the denial is the
+            # whole answer with no deferral wrapper -- the owner's
+            # megatheorems sentence matches neither the marker nor the
+            # refusal regex, so it needs the substance test too: a denial
+            # sentence inside delivered content stays untouched (#543).
+            denial = find_retrieval_denial(response_text)
+            if denial is None and defer_reason is not None:
+                denial = find_retrieval_denial(defer_reason)
+            if denial is not None and defer_reason is None:
+                rest = " ".join(
+                    response_text.replace(denial, " ", 1).split())
+                if len(rest.split()) >= self._REFUSAL_SUBSTANCE_WORDS:
+                    denial = None
+        if denial is not None:
+            emit("capability_denial_caught", site="conversation",
+                 denial=denial)
+            response_text = (
+                evidence_state_statement(web_sources)
+                + "\n\nThe reply claimed retrieval was unavailable; "
+                  "that claim is incorrect -- web search was enabled "
+                  "for this request and ran, as recorded above.")
+            defer_reason = None
         if defer_reason is not None:
             next_step = (
                 'route to the plan lane: harness plan --goal "..." '
