@@ -8,6 +8,8 @@ from uuid import uuid4
 from .chat import assess_output, chat_routed, extract_content_and_cost, looks_truncated
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT,
+    evidence_state_statement,
+    find_retrieval_denial,
     _MAX_WEB_CONTEXT_CHARS,
     _MAX_WEB_SOURCES,
     _NO_WEB_DISCLOSURE,
@@ -441,6 +443,33 @@ class ConversationLifecycleMixin:
             did_work = bool(web_sources and any(s.get("ok") for s in web_sources))
             if not did_work:
                 defer_reason = self._refusal_reason(response_text)
+        denial = None
+        if web and web_sources:
+            # P2 (#1118): a retrieval-capability denial, but web search was
+            # enabled for this turn and ran -- the claim is false on the
+            # turn's own record. Two shapes: the denial IS the deferral
+            # reason (or rides in a deferring reply), or the denial is the
+            # whole answer with no deferral wrapper -- the owner's
+            # megatheorems sentence matches neither the marker nor the
+            # refusal regex, so it needs the substance test too: a denial
+            # sentence inside delivered content stays untouched (#543).
+            denial = find_retrieval_denial(response_text)
+            if denial is None and defer_reason is not None:
+                denial = find_retrieval_denial(defer_reason)
+            if denial is not None and defer_reason is None:
+                rest = " ".join(
+                    response_text.replace(denial, " ", 1).split())
+                if len(rest.split()) >= self._REFUSAL_SUBSTANCE_WORDS:
+                    denial = None
+        if denial is not None:
+            emit("capability_denial_caught", site="conversation",
+                 denial=denial)
+            response_text = (
+                evidence_state_statement(web_sources)
+                + "\n\nThe reply claimed retrieval was unavailable; "
+                  "that claim is incorrect -- web search was enabled "
+                  "for this request and ran, as recorded above.")
+            defer_reason = None
         if defer_reason is not None:
             next_step = (
                 'route to the plan lane: harness plan --goal "..." '

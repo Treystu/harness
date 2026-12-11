@@ -247,5 +247,185 @@ class JudgeContextTests(unittest.TestCase):
         self.assertIn("EVIDENCE-TAIL-MARKER", payload_text)
 
 
+def _policy_fns():
+    # Imported lazily so the pristine tree (where these helpers do not
+    # exist) fails these tests individually instead of at module import.
+    from harness.chat_policy import (evidence_state_statement,
+                                     find_retrieval_denial)
+    return evidence_state_statement, find_retrieval_denial
+
+
+_OWNER_DENIAL = ("I have no way to look up or retrieve that information "
+                 "in this session.")
+
+
+class RetrievalDenialUnitTests(unittest.TestCase):
+    """P2/P3 primitives: denial detection and the honest state statement."""
+
+    def test_the_owner_sentence_is_a_retrieval_denial(self):
+        self.assertEqual(_policy_fns()[1](_OWNER_DENIAL), _OWNER_DENIAL)
+        self.assertIsNotNone(_policy_fns()[1](
+            "I don't have internet access, so I cannot check."))
+        self.assertIsNotNone(_policy_fns()[1](
+            "I can't look up current prices."))
+
+    def test_a_substantive_answer_is_not_a_denial(self):
+        answer = ("The unproven megatheorems usually listed are the Riemann "
+                  "hypothesis, P versus NP, and the Hodge conjecture; each "
+                  "has a precise statement and a large partial-results "
+                  "literature.")
+        self.assertIsNone(_policy_fns()[1](answer))
+
+    def test_statement_names_admitted_sources(self):
+        statement = _policy_fns()[0](
+            [{"kind": "search", "ok": True, "title": "Paper A",
+              "url": "https://e.example/a"}])
+        self.assertIn("1 source(s) were admitted", statement)
+        self.assertIn("https://e.example/a", statement)
+
+    def test_statement_names_the_all_excluded_state(self):
+        statement = _policy_fns()[0]([{
+            "kind": "reviewer", "ok": False, "review": "all_excluded",
+            "gathered": 3, "excluded": 3,
+            "found": [{"title": "R0", "url": "https://a.test/0"}],
+            "note": "n"}])
+        self.assertIn("gathered 3 result(s)", statement)
+        self.assertIn("admitted 0", statement)
+        self.assertIn("https://a.test/0", statement)
+
+    def test_statement_names_an_outage_and_an_empty_run(self):
+        outage = _policy_fns()[0]([{
+            "kind": "reviewer", "ok": False, "review": "outage",
+            "note": "reviewer unavailable"}])
+        self.assertIn("reviewer unavailable", outage)
+        empty = _policy_fns()[0]([])
+        self.assertIn("no usable results", empty)
+
+
+def _conversation_result(policy, results, reply_text):
+    reply = {"choices": [{"message": {"content": reply_text}}],
+             "usage": {"cost": 0.0}}
+    with tempfile.TemporaryDirectory() as tmp:
+        agent = AutonomousAgent(settings=load_settings(),
+                                root_dir=Path(tmp), history_dir=Path(tmp))
+        with patch("harness.jev_policy.policy_for", return_value=policy), \
+             patch("harness.web.search_web", return_value=results), \
+             patch("harness.web.fetch_url",
+                   return_value={"url": results[0]["url"], "title": "T",
+                                 "text": "page body"}), \
+             patch("harness.conversation_lifecycle.chat_routed",
+                   return_value=(200, reply)), \
+             patch("harness.conversation_lifecycle.governor_for",
+                   return_value=(None, MagicMock())), \
+             patch("harness.conversation_lifecycle.ledger_for",
+                   return_value=MagicMock()):
+            return agent._handle_conversation(
+                "search for the riemann bound", "p2-sid", web=True,
+                lifecycle_state=None)
+
+
+class ConversationDenialCatchTests(unittest.TestCase):
+    """P2/P3, conversation lane: a denial is not the turn's answer."""
+
+    _RESULTS = [{"title": "Bound moved", "url": "https://e.example/a",
+                 "snippet": "zero-free region extended"}]
+
+    def test_a_bare_denial_is_replaced_by_the_retrieval_state(self):
+        result = _conversation_result(
+            _ExcludingPolicy(), list(self._RESULTS), _OWNER_DENIAL)
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("defer_reason", result)
+        self.assertNotIn("I have no way to look up", result["response"])
+        self.assertIn("admitted 0", result["response"])
+        self.assertIn("that claim is incorrect", result["response"])
+
+    def test_a_caveat_inside_a_delivered_answer_is_untouched(self):
+        # #543's line: the denial sentence rides inside substantive content.
+        answer = ("I can't look up live values, but the standard list is: "
+                  + " ".join(
+                      f"item{i} concerns a major open problem with a precise "
+                      f"statement and decades of partial progress."
+                      for i in range(6)))
+        result = _conversation_result(
+            _AdmittingPolicy(), list(self._RESULTS), answer)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["response"], answer)
+
+
+from types import SimpleNamespace
+
+_ALL_EXCLUDED = [{
+    "kind": "reviewer", "ok": False, "review": "all_excluded",
+    "gathered": 2, "excluded": 2,
+    "found": [{"title": "R0", "url": "https://a.test/0"},
+              {"title": "R1", "url": "https://a.test/1"}],
+    "note": "web search gathered 2 result(s); the evidence reviewer "
+            "admitted 0"}]
+
+
+def _hourglass_result(answer_text, web_sources, *, rounds=1):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        settings = load_settings()
+        settings.allow_escalation = False
+        agent = AutonomousAgent(settings=settings, root_dir=root,
+                                history_dir=root)
+        resp = {"choices": [{"message": {"content": answer_text},
+                             "finish_reason": "stop"}],
+                "usage": {"cost": 0.0}}
+        envelope = {"native": True, "verdict": "iteration_required",
+                    "confidence": {"observed": 0.4, "supported": 0.4,
+                                   "passed": False},
+                    "supported": 0.4, "is_fallback": False}
+        policy = MagicMock()
+        policy.evaluate_answer.return_value = (MagicMock(), {"cost": 0.0})
+        context = ("context", {}, SimpleNamespace(estimated_tokens=10),
+                   list(web_sources))
+        with patch("harness.hourglass_lifecycle.chat_routed",
+                   return_value=(200, resp)) as routed, \
+             patch("harness.hourglass_lifecycle.policy_for",
+                   return_value=policy), \
+             patch("harness.hourglass_lifecycle.ledger_for",
+                   return_value=MagicMock()), \
+             patch("harness.hourglass_lifecycle.governor_for",
+                   return_value=(None, MagicMock())), \
+             patch.object(agent, "_jev_answer_envelope",
+                          return_value=envelope), \
+             patch.object(agent, "_research_plan_decision",
+                          return_value=(None, object(), {"cost": 0.0})), \
+             patch.object(agent, "_hourglass_request_context",
+                          return_value=context):
+            result = agent.run_hourglass_request(
+                "what are the newest results in my field?",
+                session_id="d4-sid", web=True, max_rounds=rounds,
+                request_preflight={"source": "test", "choice": "direct",
+                                    "native": False, "cost": 0.0})
+        return result, routed
+
+
+class HourglassEvidenceDeferTests(unittest.TestCase):
+    """D4: an evidence-empty deferral ends the run honestly, no escalation."""
+
+    def test_evidence_empty_deferral_is_terminal_not_a_loop(self):
+        answer = ("I cannot settle this yet.\n\n"
+                  "HARNESS_DEFER: no web evidence was admitted to verify "
+                  "the current results")
+        result, _routed = _hourglass_result(answer, _ALL_EXCLUDED)
+        self.assertEqual(result.get("stop_reason"),
+                         "evidence_empty_deferral")
+        self.assertEqual(result["evidence_state"]["admitted"], 0)
+        self.assertTrue(result["evidence_state"]["retrieval_ran"])
+        self.assertIn("admitted 0", result["response"])
+        self.assertNotIn("HARNESS_DEFER", result["response"])
+
+    def test_a_terminal_denial_is_replaced_by_the_retrieval_state(self):
+        result, _routed = _hourglass_result(_OWNER_DENIAL, _ALL_EXCLUDED)
+        self.assertEqual(result.get("stop_reason"),
+                         "capability_denial_caught")
+        self.assertNotIn("I have no way to look up", result["response"])
+        self.assertIn("that claim is incorrect", result["response"])
+        self.assertIn("admitted 0", result["response"])
+
+
 if __name__ == "__main__":
     unittest.main()

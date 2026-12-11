@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import script as _script
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT, DEFAULT_RUN_WALL_SECONDS, TRUNCATION_NOTICE,
+    evidence_state_statement,
+    find_retrieval_denial,
     is_research_question,
     _SCRIPT_CAPABILITY_NOTE,
     _DEFAULT_HOURGLASS_CONFIDENCE,
@@ -94,6 +96,18 @@ from .workspace import resolve_workspace_path
 #: checkpoint older than this re-gathers instead of delivering stale snippets
 #: as current evidence (#344).
 _CONTEXT_REUSE_MAX_AGE_S = 300.0
+
+
+_EVIDENCE_DEFER_WORDS = (
+    "evidence", "search", "web", "research", "source", "retriev",
+    "browse", "internet", "look up", "lookup", "verify", "current",
+)
+
+
+def _defer_reason_is_evidence(reason: str) -> bool:
+    """True when a deferral's stated reason is missing evidence (D4)."""
+    lowered = str(reason or "").lower()
+    return any(word in lowered for word in _EVIDENCE_DEFER_WORDS)
 
 
 def _request_identity(prompt: str) -> str:
@@ -1200,7 +1214,7 @@ class HourglassLifecycleMixin:
             for source in web_sources:
                 item = {key: source[key] for key in
                         ("kind", "ok", "url", "title", "note", "evidence",
-                         "pinned", "review")
+                         "pinned", "review", "found", "gathered", "excluded")
                         if key in source}
                 if source.get("text") and remaining_source_chars > 0:
                     text = str(source.get("text"))[:min(
@@ -1489,6 +1503,24 @@ class HourglassLifecycleMixin:
                             + ("; ".join(envelope["reasons"])
                                or "improve sufficiency against the retained context"),
             }
+            if web:
+                # P2 (#1118): a retrieval-capability denial while search
+                # was enabled is a false claim, not feedback to absorb.
+                # Correct it explicitly for the next attempt: the tool
+                # ran, and its true state is the record below.
+                denial = find_retrieval_denial(answer)
+                if denial:
+                    emit("capability_denial_caught", site="hourglass",
+                         round=round_no, denial=denial)
+                    prior["feedback"] += (
+                        " CORRECTION: your previous reply claimed you "
+                        "cannot look up or retrieve information, but web "
+                        "search WAS enabled for this request and ran. "
+                        + evidence_state_statement(web_sources)
+                        + " Answer using the admitted evidence, or answer "
+                        "from your own knowledge labeled as your own "
+                        "knowledge (unverified). Do not claim you lack "
+                        "retrieval.")
             checkpoint.update({
                 "stage": "answer", "next_round": round_no + 1,
                 "prior": prior, "answer": None,
@@ -1566,17 +1598,69 @@ class HourglassLifecycleMixin:
             },
         }
         marker_defer = CAPABILITY_MARKER in answer
+        defer_reason = None
+        if marker_defer:
+            _head, _, _tail = answer.partition(CAPABILITY_MARKER)
+            defer_reason = (_tail.strip().splitlines()[0].strip()
+                            if _tail.strip() else "")
+        # D4 (#1118): a deferral whose stated reason is missing evidence,
+        # when the admitted evidence set is empty, is a strategy signal --
+        # not a routing fact. Escalating on it re-enters the same lanes
+        # with the same empty set (the webloop). The run instead ends with
+        # one honest terminal answer naming the evidence state.
+        retrieval_ran = bool(web and any(
+            s.get("kind") in ("search", "fetch", "reviewer")
+            for s in web_sources))
+        evidence_empty = bool(web and not any(
+            s.get("ok") for s in web_sources))
+        evidence_defer = bool(
+            marker_defer and retrieval_ran and evidence_empty
+            and defer_reason and _defer_reason_is_evidence(defer_reason))
+        # P2/P3 (#1118): a retrieval-capability denial in the final answer
+        # while search was enabled and ran is false on this record; it is
+        # never the run's answer and never a deferral reason. A run Jev
+        # already passed (status ok) is not rewritten -- a caveat sentence
+        # inside a delivered answer is the #543 case, not this one.
+        denial = (find_retrieval_denial(answer)
+                  if retrieval_ran and status != "ok" else None)
+        if evidence_defer or denial:
+            statement = evidence_state_statement(web_sources)
+            if denial:
+                emit("capability_denial_caught", site="hourglass",
+                     round=None, denial=denial)
+                result["response"] = (
+                    statement + "\n\nThe answer model declined to answer "
+                    "from this state and claimed retrieval was "
+                    "unavailable; that claim is incorrect -- web search "
+                    "was enabled for this request and ran, as recorded "
+                    "above.")
+                result["capability_denial"] = denial
+            else:
+                emit("evidence_empty_deferral", site="hourglass",
+                     reason=defer_reason)
+                result["response"] = (
+                    statement + "\n\nThe answer model deferred for lack "
+                    "of evidence instead of answering from this state, "
+                    "so this record is the run's terminal answer.")
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            # The evidence disposition is the run's terminal reason: it,
+            # not the iteration bookkeeping that preceded it, is why the
+            # answer below is the retrieval-state statement.
+            stop_reason = ("evidence_empty_deferral" if evidence_defer
+                           else "capability_denial_caught")
+            result["stop_reason"] = stop_reason
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
-        escalate = (self._escalation_authorized(prompt, marker_defer, status)
+        escalate = (not evidence_defer and not denial
+                    and self._escalation_authorized(prompt, marker_defer, status)
                     and not self._handoff_suppressed("plan_lane"))
         if escalate:
-            defer_reason = None
-            if marker_defer:
-                head, _, tail = answer.partition(CAPABILITY_MARKER)
-                defer_reason = tail.strip().splitlines()[0].strip() if tail.strip() else ""
-            else:
+            if not marker_defer:
                 defer_reason = "execution request routed to plan & execute lane"
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
