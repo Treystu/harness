@@ -72,5 +72,70 @@ class AllExcludedMarkerTests(unittest.TestCase):
             [s for s in out if s.get("review") == "all_excluded"], [])
 
 
+from harness.research_plan import ResearchPlan, execute_plan, propose_plan
+from tests._researchplan import accepted_plan
+
+_RESEARCH_PROMPT = (
+    "please research the newest results in my field from the past "
+    "six months and list the major ones with their impacts")
+
+
+class TwoStepPlanTests(unittest.TestCase):
+    """D2: URL-less research plans fetch the top result pages."""
+
+    def test_urlless_plan_declares_the_fetch_step(self):
+        plan, why = propose_plan(_RESEARCH_PROMPT, request_id="req-d2")
+        self.assertIsNotNone(plan, why)
+        self.assertEqual(plan.fetch_top, 2)
+        self.assertIn("fetch", plan.capabilities)
+        clone = ResearchPlan.from_payload(plan.payload())
+        self.assertIsNotNone(clone)
+        self.assertEqual(clone.fetch_top, 2)
+        self.assertEqual(clone.hash(), plan.hash())
+
+    def test_without_fetch_capability_the_plan_stays_search_only(self):
+        plan, why = propose_plan(_RESEARCH_PROMPT, request_id="req-d2",
+                                 capabilities=("search",))
+        self.assertIsNotNone(plan, why)
+        self.assertEqual(plan.fetch_top, 0)
+
+    def test_a_named_url_plan_gains_no_derived_fetch_step(self):
+        plan, why = propose_plan(
+            "please read https://a.test/paper and summarize it",
+            request_id="req-d2")
+        self.assertIsNotNone(plan, why)
+        self.assertEqual(plan.fetch_top, 0)
+
+    def test_execution_fetches_top_pages_inside_the_source_budget(self):
+        plan, approval = accepted_plan(_RESEARCH_PROMPT, request_id="req-d2")
+        searches = []
+
+        def search_fn(query):
+            searches.append(query)
+            return [{"url": f"https://a.test/{i}", "title": f"t{i}",
+                     "snippet": f"snippet {i}"} for i in range(3)]
+
+        def fetch_fn(url):
+            return {"url": url, "title": "page " + url.rsplit("/", 1)[-1],
+                    "text": "full page text for " + url}
+
+        execution = execute_plan(
+            plan, approval, request_id="req-d2", prompt=_RESEARCH_PROMPT,
+            capabilities=("search", "fetch"),
+            search_fn=search_fn, fetch_fn=fetch_fn)
+        self.assertEqual(execution.state, "executed")
+        self.assertEqual(execution.search_calls, 1)
+        self.assertEqual(execution.fetch_calls, 2)
+        self.assertLessEqual(len(execution.sources), plan.max_sources)
+        fetched = [s for s in execution.sources if s.get("kind") == "fetch"]
+        self.assertEqual(len(fetched), 2)
+        self.assertTrue(all(s["text"].startswith("full page text")
+                            for s in fetched))
+        # Derived fetches earn admission in review; they are not pinned.
+        self.assertTrue(all(not s.get("pinned") for s in fetched))
+        snippets = [s for s in execution.sources if s.get("kind") == "search"]
+        self.assertEqual(len(snippets), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,12 @@ class ResearchPlan:
     evidence_requirements: Tuple[str, ...] = ()
     max_results: int = 3
     max_sources: int = 3
+    # D2 (#1118): for a URL-less research goal the plan is two-step -- after
+    # the search runs, the top ``fetch_top`` result pages are fetched and
+    # their text replaces the snippets, inside the same source budget. A
+    # search-only plan capped evidence at snippets, which honest answer
+    # models correctly judged too thin to answer from.
+    fetch_top: int = 0
     timeout_s: float = 12.0
     max_tokens: int = 0
     max_spend_usd: float = 0.0
@@ -117,6 +123,7 @@ class ResearchPlan:
             "evidence_requirements": [str(e) for e in self.evidence_requirements],
             "max_results": int(self.max_results),
             "max_sources": int(self.max_sources),
+            "fetch_top": int(self.fetch_top),
             "timeout_s": float(self.timeout_s),
             "max_tokens": int(self.max_tokens),
             "max_spend_usd": float(self.max_spend_usd),
@@ -160,6 +167,7 @@ class ResearchPlan:
                     str(e) for e in payload["evidence_requirements"]),
                 max_results=int(payload["max_results"]),
                 max_sources=int(payload["max_sources"]),
+                fetch_top=int(payload.get("fetch_top", 0) or 0),
                 timeout_s=float(payload["timeout_s"]),
                 max_tokens=int(payload["max_tokens"]),
                 max_spend_usd=float(payload["max_spend_usd"]),
@@ -602,12 +610,22 @@ def propose_plan(prompt: str, *, request_id: str,
         queries.append(PlanQuery(
             query_id=f"q{index}", query=url, url=url,
             purpose="read the page the request names"))
+    fetch_top = 0
     if not queries:
         if "search" not in available:
             return None, "capability_missing"
         queries.append(PlanQuery(
             query_id="q1", query=goal[:MAX_QUERY_CHARS].strip(),
             purpose="find current information for the goal"))
+        if "fetch" in available:
+            # D2 (#1118): snippets alone were a hard evidence ceiling for
+            # URL-less research goals. The plan declares the second step --
+            # fetch the top result pages -- so the approval judges it and
+            # execute_plan stays inside the accepted plan's own budget.
+            fetch_top = 2
+    declared = {q.kind for q in queries}
+    if fetch_top:
+        declared.add("fetch")
     return ResearchPlan(
         goal=goal[:PROPOSED_GOAL_CHARS],
         request_id=str(request_id or ""),
@@ -616,7 +634,8 @@ def propose_plan(prompt: str, *, request_id: str,
         freshness=str(freshness or PROPOSED_FRESHNESS),
         evidence_requirements=tuple(
             evidence_requirements or PROPOSED_EVIDENCE),
-        capabilities=tuple(sorted({q.kind for q in queries})),
+        capabilities=tuple(sorted(declared)),
+        fetch_top=fetch_top,
     ), ""
 
 
@@ -761,8 +780,11 @@ def execute_plan(plan: Optional[ResearchPlan],
     """Run exactly the accepted plan, and nothing when it is not accepted.
 
     The only query string sent to the provider is ``query.query`` as approved;
-    the only URL fetched is ``query.url``. A fetch that returns no text ends
-    the run with insufficient evidence -- never a derived search.
+    the only URL fetched is ``query.url`` -- plus, when the accepted plan
+    declares ``fetch_top``, the top result pages of its own search step,
+    which the plan's approval judged as its second step (D2, #1118). A fetch
+    that returns no text ends the run with insufficient evidence -- never a
+    derived search.
     """
     plan_hash = plan.hash() if plan is not None else ""
     check = validate_plan(
@@ -798,6 +820,33 @@ def execute_plan(plan: Optional[ResearchPlan],
         sent.append(query.query)
         sources.extend(_search_sources(
             search_fn, query.query, max_results=int(plan.max_results)))
+    fetch_top = int(getattr(plan, "fetch_top", 0) or 0)
+    if fetch_top > 0:
+        # D2 (#1118) second step: fetch the top search results' pages and
+        # let the page text take its snippet's place. Derived fetches are
+        # NOT pinned -- the result reviewer judges them like any other
+        # retrieval, unlike a page the request itself named.
+        derived: Dict[str, Dict[str, Any]] = {}
+        seen_urls = set()
+        for source in sources:
+            if len(derived) >= fetch_top:
+                break
+            if not (source.get("ok") and source.get("kind") == "search"
+                    and source.get("url")):
+                continue
+            url = str(source["url"])
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            fetches += 1
+            sent.append(url)
+            page = _fetch_source(fetch_fn, url, pinned=False)
+            if page.get("ok"):
+                derived[url] = page
+        if derived:
+            sources = [derived.get(str(s.get("url") or ""), s)
+                       if s.get("kind") == "search" else s
+                       for s in sources]
     # Enforce the accepted plan's aggregate source budget (#82).
     limit = int(getattr(plan, "max_sources", len(sources)) or len(sources))
     if limit > 0 and len(sources) > limit:
@@ -818,7 +867,7 @@ def execute_plan(plan: Optional[ResearchPlan],
         queries_sent=tuple(sent))
 
 
-def _fetch_source(fetch_fn, url: str) -> Dict[str, Any]:
+def _fetch_source(fetch_fn, url: str, *, pinned: bool = True) -> Dict[str, Any]:
     if not callable(fetch_fn):
         return {"kind": "fetch", "ok": False, "url": url,
                 "note": "no fetch capability attached"}
@@ -832,9 +881,14 @@ def _fetch_source(fetch_fn, url: str) -> Dict[str, Any]:
                 "url": (page or {}).get("url") or url,
                 "title": (page or {}).get("title") or "",
                 "note": "empty page (0 chars)"}
-    return {"kind": "fetch", "ok": True, "evidence": "rendered", "pinned": True,
-            "url": (page or {}).get("url") or url,
-            "title": (page or {}).get("title") or "", "text": body}
+    source = {"kind": "fetch", "ok": True, "evidence": "rendered",
+              "url": (page or {}).get("url") or url,
+              "title": (page or {}).get("title") or "", "text": body}
+    if pinned:
+        # A page the plan itself names is admitted by naming; a page derived
+        # from a search result (fetch_top) must earn its admission in review.
+        source["pinned"] = True
+    return source
 
 
 def _search_sources(search_fn, query: str, *,

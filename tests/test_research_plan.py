@@ -613,6 +613,13 @@ class PlanProposalTests(unittest.TestCase):
     def test_the_proposal_declares_only_the_capabilities_it_needs(self):
         plan, _why = propose_plan("latest Python release",
                                   request_id=REQUEST_ID)
+        # D2 (#1118): a URL-less research plan is two-step (search, then
+        # fetch the top result pages), so it declares fetch beside search.
+        # With no fetch capability available it declares search alone.
+        self.assertEqual(plan.capabilities, ("fetch", "search"))
+        plan, _why = propose_plan("latest Python release",
+                                  request_id=REQUEST_ID,
+                                  capabilities=("search",))
         self.assertEqual(plan.capabilities, ("search",))
         plan, why = propose_plan("https://example.test/x",
                                  request_id=REQUEST_ID,
