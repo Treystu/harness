@@ -264,6 +264,27 @@ class MultiplierStatusTests(unittest.TestCase):
         self.assertEqual(status, "priced")
         self.assertLess(mult, 1.0)
 
+    def test_baseline_resolves_from_the_configured_default(self):
+        # Patrol P1 (PR #1113, r4882244481): the fence's 1x baseline is
+        # the configured default paid apply model, not a second literal
+        # -- rebinding the configuration must move the baseline.
+        import importlib
+        from unittest import mock
+        import harness.spend_approval as spend_approval
+        try:
+            with mock.patch.object(config, "DEFAULT_APPLY_MODEL_PAID",
+                                   GPT4O_MINI):
+                reloaded = importlib.reload(spend_approval)
+                self.assertEqual(reloaded.BASELINE_MODEL, GPT4O_MINI)
+                self.assertEqual(
+                    reloaded.multiplier_status(GPT4O_MINI, self.table),
+                    ("priced", 1.0))
+        finally:
+            # Restore AFTER the patch exits: a reload under the patch
+            # would leave the module bound to the patched baseline for
+            # every later test in the process.
+            importlib.reload(spend_approval)
+
     def test_unknown_governed_model_is_unpriced(self):
         status, mult = multiplier_status("acme/not-in-the-record",
                                          self.table)

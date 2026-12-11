@@ -30,14 +30,17 @@ records (GD-1 keeps the Fireworks pack as that route's record).
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from .config import (is_direct_compat_id, is_fireworks_model_path,
-                     is_meta_model_id)
+from .config import (DEFAULT_APPLY_MODEL_PAID, is_direct_compat_id,
+                     is_fireworks_model_path, is_meta_model_id)
 from .errors import HarnessError
 from .routing_table import strip_variant_suffix
 
-# The record's 1x baseline: the default paid apply model, whose snapshot
-# entry defines multiplier 1.0 on both axes.
-BASELINE_MODEL = "deepseek/deepseek-v4.1-flash"
+# The record's 1x baseline: the configured default paid apply model,
+# whose snapshot entry defines multiplier 1.0 on both axes. Resolved
+# from the model-selection configuration (config.DEFAULT_APPLY_MODEL_PAID)
+# -- never a second literal here, so a changed configured default moves
+# the fence's baseline with it (patrol P1, PR #1113).
+BASELINE_MODEL = DEFAULT_APPLY_MODEL_PAID
 # Above this multiplier an automatic dispatch needs a verified approval.
 FENCE_LINE = 1.0
 # Above this multiplier only the owner tier admits an automatic dispatch;
