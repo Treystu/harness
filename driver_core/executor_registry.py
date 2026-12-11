@@ -155,6 +155,26 @@ def _launch_app(action, params):
     return output
 
 
+def _gui_task(action, params):
+    """``gui_task``: run one general GUI task end to end (#994).
+
+    The runner lives in :mod:`driver_core.gui_dispatch` and returns a
+    discharge record for every outcome; this handler's one job is the
+    executor tier's translation of that record -- a completed verdict is
+    the action's output, and any other verdict is a refusal naming it, so
+    a caller branching on ``execution.ok`` never proceeds past a task that
+    stopped at a checkpoint. The import is deferred so this registry keeps
+    loading without the mission machinery the kind's module carries.
+    """
+    from . import gui_dispatch
+
+    plan = gui_dispatch.parse_gui_task(params)
+    record = gui_dispatch.run_gui_task(plan)
+    if record["verdict"] != gui_dispatch.VERDICT_COMPLETED:
+        _refused(f"{record['verdict']}: {record['detail']}")
+    return record
+
+
 #: The mutating and irreversible executors this package can perform itself.
 #: Registered as a group so the gate is one switch with one meaning, rather
 #: than six independently configurable half-capabilities that an operator has
@@ -169,6 +189,7 @@ WRITE_EXECUTORS = {
     "delete_file": _delete_file,
     "submit_irreversible": _submit_irreversible,
     "launch_app": _launch_app,
+    "gui_task": _gui_task,
 }
 
 #: Executors that reach the machine through ``osal.send_input`` and are
@@ -533,7 +554,11 @@ def build_driver_registry(state_provider=None, *, allow_write=False,
                                         input_backend=input_backend)
     if allow_write:
         for name, handler in WRITE_EXECUTORS.items():
-            if name == "launch_app" and not launch_app:
+            if name in ("launch_app", "gui_task") and not launch_app:
+                # gui_task launches applications as its first step, so it
+                # stands behind the same second gate as launch_app: write
+                # authority alone does not enable it, and the refusal names
+                # the gate that is actually closed.
                 registry.disabled_notes[name] = LAUNCH_DISABLED_NOTE
                 continue
             if name in INPUT_BACKED and input_backend is not \

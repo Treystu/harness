@@ -19,7 +19,8 @@ import threading
 
 from . import osal
 from .config import ui_port
-from .server import make_server
+from .server import (acquire_gui_instance_lock, make_server,
+                     release_gui_instance_lock)
 from .ui_auth import load_or_create_ui_token, write_ui_handoff
 
 
@@ -58,9 +59,19 @@ def main(argv=None, *, prog="harness-desktop"):
     if opts.host not in ("127.0.0.1", "localhost", "::1"):
         print("[FATAL] loopback bind only", file=sys.stderr)
         sys.exit(1)
+    # Single-instance guard: desktop and `serve` share one lock.
+    _gui_instance_fd = None
+    try:
+        _gui_instance_fd = acquire_gui_instance_lock()
+    except Exception as exc:  # noqa: BLE001 - fail loudly, never two holders
+        print(f"[FATAL] another Harness GUI instance is already running "
+              f"({exc}); refusing to start", file=sys.stderr)
+        sys.exit(1)
     try:
         owner_token = load_or_create_ui_token()
     except OSError as exc:
+        if _gui_instance_fd is not None:
+            release_gui_instance_lock(_gui_instance_fd)
         print("[FATAL] Cannot persist the Harness owner credential; refusing "
               f"to start so recovery remains possible: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -73,13 +84,17 @@ def main(argv=None, *, prog="harness-desktop"):
     host, port = httpd.server_address[:2]
     url = f"http://{host}:{port}/"
     try:
-        shortcut = write_ui_handoff(url=url, token=owner_token)
+        shortcut = write_ui_handoff(url=url, token=owner_token, identity=httpd.watch_identity)
     except OSError as exc:
         httpd.ui.uninstall_event_sink()
         httpd.server_close()
+        if _gui_instance_fd is not None:
+            release_gui_instance_lock(_gui_instance_fd)
         print("[FATAL] Cannot save the user recovery shortcut; refusing to "
               f"start without it: {exc}", file=sys.stderr)
         sys.exit(1)
+    import atexit
+    atexit.register(release_gui_instance_lock, _gui_instance_fd)
     print(f"[OK] harness desktop at {url} (token-protected)", file=sys.stderr)
     print(f"[OK] user recovery shortcut saved at {shortcut}",
           file=sys.stderr)
@@ -101,6 +116,8 @@ def main(argv=None, *, prog="harness-desktop"):
             t.join()
         except KeyboardInterrupt:
             print("\n[interrupted] UI server stopped", file=sys.stderr)
+    if _gui_instance_fd is not None:
+        release_gui_instance_lock(_gui_instance_fd)
 
 
 if __name__ == "__main__":

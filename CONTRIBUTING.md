@@ -403,6 +403,7 @@ cheap; losing either is not.
 | `harness/first_rung.py` | #280 — calibration-driven first-rung selection and rotation after one unusable sample |
 | `harness/bench_bundle.py` | #281 — versioned, sanitized bench results bundle for the Proof Bench |
 | `harness/api_inventory.py` | #283 — GUI HTTP handler inventory derived from `server.py` and held to test coverage |
+| `harness/driver_readiness.py` | fail-closed admission over authenticated driver control-plane health and scheduled-task ownership; pure classifier with no credential access or system mutation |
 | `harness/agent_eval.py` | #285 — agent-eval layer over the MCP tool surface, scored by tool-selection and chaining pass rate |
 | `harness/mcp_surface.py` | #286 — additive-only MCP tool surface snapshot and compatibility gate |
 | `harness/deps_lock.py` | #289 — lockfile/pyproject dependency surface agreement and drift gate for `uv.lock` |

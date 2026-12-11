@@ -48,6 +48,18 @@ from dataclasses import dataclass
 IS_WINDOWS = os.name == "nt"
 IS_POSIX = not IS_WINDOWS
 
+
+def pid_alive(pid) -> bool:
+    """One probe for every surface: driver_core.process owns pid liveness.
+
+    Measured 2026-12-02: tick pid 30536 died mid-tick and status.json still read
+    state=running_tick, exit_code=null, so a dead driver read healthy until the
+    next tick rewrote the record. The implementation moved to driver_core so the
+    ctl, the watcher and Lane 1's #963 cannot grow three different answers.
+    """
+    from driver_core.process import pid_alive as _pid_alive
+    return _pid_alive(pid)
+
 # Windows binds honour SO_REUSEADDR by letting a second socket take over a
 # live loopback port, which would hand the UI (and its auth token) to another
 # process. POSIX needs it for TIME_WAIT restarts, so it stays there only.

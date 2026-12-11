@@ -1978,6 +1978,17 @@ class UiRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         q = parse_qs(parsed.query)
+        if path == "/api/driver/watch/readiness":
+            from ipaddress import ip_address
+            from driver_core.watch_readiness import prove_readiness
+            from .laptop_driver_ctl import control_path
+
+            envelope = (prove_readiness(self.headers, self.ui.owner_token,
+                                        self.server.watch_identity, control_path())
+                        if self._host_ok() and ip_address(self.client_address[0]).is_loopback else None)
+            if envelope is None:
+                return self._error(401, "watch readiness authentication failed", close=True)
+            return self._send_json(envelope, close=True)
         if path in STATIC_FILES:
             return self._static(STATIC_FILES[path])
         if path.startswith("/site/"):
@@ -2706,8 +2717,14 @@ class UiRequestHandler(BaseHTTPRequestHandler):
 
     def _api_driver_watch_control(self, body):
         from .laptop_driver_ctl import driver_watch_control
-        return self._send_json(driver_watch_control(
-            body.get("action"), driver_root=body.get("driver_root"), by="gui"))
+        try:
+            return self._send_json(driver_watch_control(
+                body.get("action"), driver_root=body.get("driver_root"), by="gui"))
+        except HarnessError as error:
+            if getattr(error, "watch_tasks", ()):
+                return self._send_json({"error": str(error), "error_kind": error.kind,
+                                        "competing_tasks": error.watch_tasks}, code=400)
+            raise
 
     def _api_driver_start(self, body):
         adapter = self._get_driver_adapter(autostart=True)
@@ -2869,6 +2886,9 @@ def make_server(host="127.0.0.1", port=None,
         ttl_seconds=backend_probe_ttl,
         secrets=(ui.auth_token, ui.owner_token))
     httpd = UiServer((host, port), UiRequestHandler)
+    from driver_core.watch_readiness import new_instance
+
+    httpd.watch_identity = new_instance()
     httpd.daemon_threads = True
     httpd.ui = ui
     # #587: the identity of the code being served, read once at start.
@@ -2900,6 +2920,91 @@ def _start_ledger_health():
         lambda: ledger_for(load_settings(), caller="serve")).start()
 
 
+# ---- single-instance guard for the GUI server -----------------------------
+# Only one `harness serve` / `harness desktop` process may run at a time, so
+# two concurrent launches cannot both drive watchers/drivers. The guard is a
+# named lock file (OS-level, auto-released when the process dies), so a
+# crashed holder never leaves a stale lock behind.
+GUI_INSTANCE_LOCK_ENV = "HARNESS_GUI_INSTANCE_LOCK"
+
+
+class GuiInstanceAlreadyRunning(osal.OsalError):
+    """Raised when a second GUI instance tries to start while one holds the guard."""
+
+
+def gui_instance_lock_path():
+    """Where the single-instance guard lock file lives (overridable for tests)."""
+    override = os.environ.get(GUI_INSTANCE_LOCK_ENV, "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".harness" / "gui-server.lock"
+
+
+def acquire_gui_instance_lock(lock_path=None):
+    """Acquire the single-instance guard. Return an fd; raise on contention.
+
+    The lock is OS-level (``osal.acquire_file_lock``), so it is released
+    automatically when the holding process exits -- even on a crash. The
+    holder's pid and start time are recorded for diagnostics.
+    """
+    path = Path(lock_path) if lock_path is not None else gui_instance_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = osal.acquire_file_lock(path)
+    except osal.OsalError as exc:
+        raise GuiInstanceAlreadyRunning(
+            f"GUI instance lock already held ({path}): {exc}") from exc
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        stamp = f"{os.getpid()} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+        os.write(fd, stamp.encode("utf-8"))
+        os.fsync(fd)
+        os.lseek(fd, 0, os.SEEK_SET)
+    except OSError:
+        pass
+    return fd
+
+
+def release_gui_instance_lock(fd):
+    """Release a guard acquired by :func:`acquire_gui_instance_lock`.
+
+    Idempotent: a ``None`` (or already-closed) fd is a no-op.
+    """
+    if fd is None:
+        return
+    try:
+        osal.release_file_lock(fd)
+    except (OSError, ValueError):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+class GuiInstanceGuard:
+    """Context manager wrapping the single-instance guard."""
+
+    def __init__(self, lock_path=None):
+        self.lock_path = lock_path
+        self.fd = None
+
+    def acquire(self):
+        self.fd = acquire_gui_instance_lock(self.lock_path)
+        return self
+
+    def release(self):
+        release_gui_instance_lock(self.fd)
+        self.fd = None
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="harness serve",
@@ -2922,9 +3027,20 @@ def main(argv=None):
         print("[FATAL] the UI server binds loopback only; pass 127.0.0.1, "
               "localhost, or ::1", file=sys.stderr)
         sys.exit(1)
+    # Single-instance guard: only one GUI server may run at a time, so two
+    # concurrent launches cannot both drive watchers/drivers.
+    _gui_instance_fd = None
+    try:
+        _gui_instance_fd = acquire_gui_instance_lock()
+    except (osal.OsalError, RuntimeError, OSError) as exc:
+        print(f"[FATAL] another Harness GUI instance is already running "
+              f"({exc}); refusing to start", file=sys.stderr)
+        sys.exit(1)
     try:
         owner_token = load_or_create_ui_token()
     except OSError as exc:
+        if _gui_instance_fd is not None:
+            release_gui_instance_lock(_gui_instance_fd)
         print("[FATAL] Cannot persist the Harness owner credential; refusing "
               f"to start so recovery remains possible: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -2937,10 +3053,12 @@ def main(argv=None):
     host, port = httpd.server_address[:2]
     url = f"http://{host}:{port}/"
     try:
-        shortcut = write_ui_handoff(url=url, token=owner_token)
+        shortcut = write_ui_handoff(url=url, token=owner_token, identity=httpd.watch_identity)
     except OSError as exc:
         httpd.ui.uninstall_event_sink()
         httpd.server_close()
+        if _gui_instance_fd is not None:
+            release_gui_instance_lock(_gui_instance_fd)
         print("[FATAL] Cannot save the user recovery shortcut; refusing to "
               f"start without it: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -2966,6 +3084,8 @@ def main(argv=None):
     finally:
         if sweeper is not None:
             sweeper.stop()
+        if _gui_instance_fd is not None:
+            release_gui_instance_lock(_gui_instance_fd)
 
 
 if __name__ == "__main__":

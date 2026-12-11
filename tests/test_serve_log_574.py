@@ -34,6 +34,16 @@ def _get(port, path="/"):
 
 
 class ServeLogTests(unittest.TestCase):
+    def test_desktop_refuses_a_second_instance_before_loading_owner_state(self):
+        with (mock.patch("harness.ui.acquire_gui_instance_lock",
+                         side_effect=RuntimeError("already held")),
+              mock.patch("harness.ui.load_or_create_ui_token") as load_token,
+              mock.patch("sys.stderr", new=io.StringIO())):
+            with self.assertRaises(SystemExit) as exc:
+                ui_main([])
+        self.assertEqual(exc.exception.code, 1)
+        load_token.assert_not_called()
+
     def test_startup_marker_names_the_writer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "logs" / "serve.log"

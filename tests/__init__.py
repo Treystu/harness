@@ -39,6 +39,28 @@ LEDGER_ISOLATION_PATH = os.path.join(LEDGER_ISOLATION_DIR, "ledger.jsonl")
 
 os.environ["HARNESS_LEDGER"] = LEDGER_ISOLATION_PATH
 
+#: The suite must never move the operator's foreground. Measured 2026-12-02
+#: 20:28:55Z: a watch-suite run called ``foreground_blocker``, which called
+#: ``SetForegroundWindow`` on the real FreeBuff window while the owner was typing
+#: in ChatGPT (focus-requests.jsonl: caller=windows_freebuff_watch.py:1190,
+#: granted=true, control.json enabled=false since 19:50:39Z). The activation path
+#: now refuses while this flag is set, so a test that forgets its desktop seam
+#: fails to move focus instead of taking it. Focus traces go to a temp file for
+#: the same reason the ledger does.
+FOCUS_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-focus-")
+os.environ["HARNESS_DRIVER_NO_DESKTOP_ACTIVATION"] = "1"
+os.environ["HARNESS_DRIVER_FOCUS_TRACE"] = os.path.join(
+    FOCUS_ISOLATION_DIR, "focus-requests.jsonl")
+
+#: The live control record is an owner artifact: on this laptop it has said
+#: enabled=false since 19:50:39Z, and a suite that reads it treats every wait as
+#: stopped. Pin an enabled control for the process so the stop gate is exercised
+#: only by tests that set their own record.
+CONTROL_ISOLATION_PATH = os.path.join(FOCUS_ISOLATION_DIR, "driver-control.json")
+with open(CONTROL_ISOLATION_PATH, "w", encoding="utf-8") as _control_handle:
+    _control_handle.write('{"enabled": true, "paused": false, "updated_by": "tests"}')
+os.environ["HARNESS_DRIVER_CONTROL_FILE"] = CONTROL_ISOLATION_PATH
+
 #: Operator home and state directory (#656). A test that forgets its own
 #: isolation must still not be able to write the live operator tree, so both
 #: anchors are pinned per process, for the same reason as the ledger path:
@@ -55,6 +77,16 @@ CONFIG_ISOLATION_DIR = os.path.join(HOME_ISOLATION_DIR, "config")
 os.environ["HARNESS_HOME"] = os.path.join(HOME_ISOLATION_DIR, "home")
 os.environ["HARNESS_CONFIG_DIR"] = CONFIG_ISOLATION_DIR
 
+#: The driver's C1 store is live operator state. Under the traced coverage
+#: battery argv is not unittest, so the watch's test-run temp store does not
+#: engage and the claim path resolved the real store; an empty hermetic home
+#: then made eight claim tests fail on a missing pin. Pin a temp store and its
+#: stamp for every run, so the store the suite exercises is never the live one
+#: and never depends on how the suite was started.
+STATE_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-driver-state-")
+os.environ["HARNESS_DRIVER_STATE_DIR"] = STATE_ISOLATION_DIR
+os.environ["HARNESS_DRIVER_SHA"] = "0" * 40
+
 #: Provider availability is real cross-run state (harness/availability.py).
 #: Two rules keep the suite hermetic: never resolve the operator's
 #: ~/.config/harness/availability.json, and never let one test's HTTP 402
@@ -66,6 +98,37 @@ AVAILABILITY_ISOLATION_DIR = tempfile.mkdtemp(
 os.environ["HARNESS_AVAILABILITY_PATH"] = os.path.join(
     AVAILABILITY_ISOLATION_DIR, "availability.json")
 os.environ["HARNESS_AVAILABILITY_TTL"] = "0"
+
+#: The dispatch bus (U1, identity unification). ``scripts.freebuff_queue`` no
+#: longer carries a default issue number: a tick with no readable record refuses
+#: by name. That is right for the driver and wrong for a test that exercises
+#: posting without designating a bus - and the failures it caused were invisible
+#: on an operator machine that happened to hold a live ``queue.json``, so they
+#: surfaced only in CI. The suite therefore designates its OWN bus, in a temp
+#: directory, whatever the ambient environment says (the same override rule as
+#: the ledger above). The number is synthetic (900001) and is not a claim about
+#: any real issue; a test that needs a particular record patches
+#: ``HARNESS_FREEBUFF_QUEUE_STATE`` for its own duration.
+QUEUE_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-queue-")
+QUEUE_ISOLATION_PATH = os.path.join(QUEUE_ISOLATION_DIR, "queue.json")
+with open(QUEUE_ISOLATION_PATH, "w", encoding="utf-8") as _queue_handle:
+    # History names the buses this repository's fixtures are actually filed on
+    # (#684, #843, #844): a receipt or dispatch fixture keeps resolving, which
+    # is the same history rule the driver applies. The current bus stays
+    # synthetic so no test can read the suite's record as a real designation.
+    _queue_handle.write('{"current": 900001, "history": [900000, 844, 843, 684]}')
+os.environ["HARNESS_FREEBUFF_QUEUE_STATE"] = QUEUE_ISOLATION_PATH
+
+#: Driver watch control file (#656-class ambient state). The watch reads
+#: ``$HARNESS_DRIVER_CONTROL_FILE`` (defaulting to the operator's real
+#: ``~/.harness/driver-watch/control.json``), so a test that forgets to pin
+#: it can read a live lane's paused/stopped control state and silently
+#: short-circuit. Pin one nonexistent path per process, matching the ledger /
+#: home isolation above; tests that need a specific control file set the env
+#: var (or patch ``local_control_state``) for their own duration.
+CONTROL_ISOLATION_DIR = tempfile.mkdtemp(prefix="harness-test-control-")
+os.environ["HARNESS_DRIVER_CONTROL_FILE"] = os.path.join(
+    CONTROL_ISOLATION_DIR, "control.json")
 
 
 # ---------------------------------------------------------------------------
