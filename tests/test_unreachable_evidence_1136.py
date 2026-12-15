@@ -185,6 +185,58 @@ class ProductLocalRunTests(unittest.TestCase):
         self.assertIn("Unverified:", result["response"])
         self.assertEqual(result["verification"]["status"], "unverified")
 
+    def test_a_marked_answer_with_a_substantive_head_exits_labeled(self):
+        # The answer carries a HARNESS_DEFER marker AFTER a substantive
+        # head (>= 40 words): the exit keeps the head as the run's
+        # answer and strips the marker tail -- the labeled answer the
+        # owner reads never carries the defer marker itself.
+        head = ("FreeBuff for Windows keeps its data and log files under "
+                "the .freebuff folder inside your user profile, so on "
+                "this machine that is the folder under your home "
+                "directory, and the logs subfolder there holds the "
+                "desktop app's session logs, update logs, and error "
+                "reports from the local client.")
+        self.assertGreaterEqual(len(head.split()), 40)
+        answer = (head + "\n\nHARNESS_DEFER: the local filesystem "
+                  "cannot be read from this lane to confirm the path.")
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            resp = {"choices": [{"message": {"content": answer},
+                                 "finish_reason": "stop"}],
+                    "usage": {"cost": 0.0}}
+            envelope = _envelope(0.22, _EVIDENCE_REASONS)
+            policy = MagicMock()
+            policy.evaluate_answer.return_value = (
+                MagicMock(), {"cost": 0.0, "iteration_required": True})
+            context = ("context", {}, SimpleNamespace(estimated_tokens=10),
+                       [])
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       return_value=(200, resp)) as routed, \
+                    patch("harness.hourglass_lifecycle.policy_for",
+                          return_value=policy), \
+                    patch("harness.hourglass_lifecycle.ledger_for",
+                          return_value=MagicMock()), \
+                    patch("harness.hourglass_lifecycle.governor_for",
+                          return_value=(None, MagicMock())), \
+                    patch.object(agent, "_jev_answer_envelope",
+                                 return_value=envelope), \
+                    patch.object(agent, "_research_plan_decision",
+                                 return_value=(None, object(),
+                                               {"cost": 0.0})), \
+                    patch.object(agent, "_hourglass_request_context",
+                                 return_value=context):
+                result = agent.run_hourglass_request(
+                    _OWNER_QUESTION, session_id="t3-marked", web=True,
+                    max_rounds=3,
+                    request_preflight={"source": "test",
+                                       "choice": "web-research",
+                                       "native": True, "cost": 0.0})
+        self.assertEqual(routed.call_count, 1)
+        self.assertEqual(result.get("stop_reason"), "unreachable_evidence")
+        self.assertIn(".freebuff", result["response"])
+        self.assertNotIn("HARNESS_DEFER:", result["response"])
+        self.assertIn("Unverified:", result["response"])
+
 
 class StalledEvidenceGapTests(unittest.TestCase):
     """F4: sufficiency that cannot move terminates the loop early."""
