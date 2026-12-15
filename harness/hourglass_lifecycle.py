@@ -252,11 +252,13 @@ class HourglassLifecycleMixin:
             # F8 (#1136): below the floor there is nothing to condense --
             # the brief cannot be smaller than its input, so the
             # MicroBrief stage can only cost, never save (in the owner's
-            # trace it ran over a ~110-token context). Skip the stage:
-            # no brief_built ledger event (nothing was built), and the
-            # answer seat reads the gathered material plainly. The
-            # marker brief carries no file content; briefs themselves
-            # still never carry raw bodies at any size.
+            # trace it ran over a ~110-token context). Skip the distill
+            # call: the answer seat reads the gathered material plainly,
+            # and the marker brief carries no file content (briefs never
+            # carry raw bodies at any size). The brief_built ledger
+            # event below still records the intake -- with
+            # condensed=False -- because the event is the request's
+            # context linkage (HV-2), not a claim that condensation ran.
             lines = []
             if summary:
                 lines.append(f"CONTEXT SUMMARY:\n{summary.strip()}\n")
@@ -270,17 +272,19 @@ class HourglassLifecycleMixin:
         else:
             brief = distill_context(
                 files=files, summary=summary, max_tokens=context_tokens)
-            # HV-2 evidence: the condensation is a ledger event, not a
-            # private step -- site=hourglass, schema-v2 pack attached to
-            # the MicroBrief.
-            request_ledger = ledger_for(self.settings, caller="agent")
-            if request_ledger is not None:
-                event = {"site": "hourglass", "schema": 2,
-                         **brief.ledger_fields()}
-                if session_id is not None:
-                    event["task_id"] = session_id
-                request_ledger.append("brief_built", **event)
             context = brief.to_prompt_context()[:context_limit]
+        # HV-2 evidence: the intake brief is a ledger event, not a
+        # private step -- site=hourglass, schema-v2 pack attached to the
+        # MicroBrief when one was distilled; below the F8 floor the
+        # event records condensed=False for the plain intake.
+        request_ledger = ledger_for(self.settings, caller="agent")
+        if request_ledger is not None:
+            event = {"site": "hourglass", "schema": 2,
+                     "condensed": brief.condensed,
+                     **brief.ledger_fields()}
+            if session_id is not None:
+                event["task_id"] = session_id
+            request_ledger.append("brief_built", **event)
         web_sources = []
         detour_note = None
         if web:

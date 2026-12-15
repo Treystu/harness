@@ -5,8 +5,11 @@ trace -- the condenser call site had no minimum-size floor, so the
 stage cost a pipeline step and could return no possible saving. The
 floor now lives at the hourglass intake call site: below
 CONDENSE_MIN_TOKENS of gathered context, _hourglass_request_context
-skips distill_context (and its brief_built ledger event) and the
-answer seat reads the gathered material plainly.
+skips the distill_context call and the answer seat reads the gathered
+material plainly. The brief_built ledger event still records the
+intake (with condensed=False): the event is the request's context
+linkage (HV-2, pinned by tests.test_jev_answer_lifecycle), not a claim
+that condensation ran.
 
 The brief artifact itself is unchanged at every size: briefs carry
 signatures, never raw bodies (the decompose-seat invariant pinned by
@@ -98,6 +101,33 @@ class HourglassFloorTests(unittest.TestCase):
         self.assertTrue(brief.condensed)
         self.assertIn("CONDENSED FILE INTERFACES", context)
         self.assertNotIn("zebra-body-marker", context)
+
+    def test_the_below_floor_intake_still_records_its_brief_event(self):
+        # The brief_built event is the request's context linkage in the
+        # ledger (HV-2): below the floor it records the plain intake
+        # with condensed=False and the offered task id, while the
+        # distill call itself stays skipped.
+        from harness.ledger import AutonomyLedger
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger_path = root / "ledger.jsonl"
+            ledger = AutonomyLedger(str(ledger_path))
+            ledger.ensure_offered_task_id(
+                "floor-req", model="(test)", source="test_setup")
+            settings = load_settings({"ledger_path": str(ledger_path)})
+            agent = AutonomousAgent(settings=settings, root_dir=root,
+                                    history_dir=root)
+            with patch("harness.hourglass_lifecycle.distill_context",
+                       side_effect=AssertionError(
+                           "condenser ran below the floor")):
+                agent._hourglass_request_context(
+                    "Explain this project", workspace=False,
+                    session_id="floor-req")
+            events = [e for e in AutonomyLedger(str(ledger_path)).entries()
+                      if e["event"] == "brief_built"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["task_id"], "floor-req")
+        self.assertFalse(events[0]["condensed"])
 
 
 if __name__ == "__main__":
