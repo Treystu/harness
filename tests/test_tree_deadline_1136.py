@@ -73,6 +73,18 @@ class TreeDeadlineUnitTests(unittest.TestCase):
             inherited_again = agent._tree_bounded_deadline(120.0)
             self.assertLessEqual(inherited_again, time.monotonic())
 
+    def test_tree_close_without_a_deadline_record_does_not_raise(self):
+        # A tree can close after its deadline record is already gone
+        # (consumed by an earlier close in the same tree). The close
+        # must still complete: the missing record is the guarded case,
+        # not an error, and the tree ends inactive either way.
+        agent = self._mixin()
+        agent._handoff_tree_active = True
+        with agent._handler_handoff():
+            self.assertIsNone(agent._request_tree_deadline())
+        self.assertFalse(agent._handoff_tree_active)
+        self.assertIsNone(agent._request_tree_deadline())
+
 
 def _hourglass_run(agent, *, web=True, rounds=1, max_wall_seconds=None,
                    cancel_check=None):
@@ -199,6 +211,65 @@ class AnswerCallTimeoutTests(unittest.TestCase):
         self.assertLess(elapsed, 5.0)
         self.assertEqual(result["status"], "needs_iteration")
         self.assertIn("aborted in flight", result.get("stop_reason") or "")
+        self.assertTrue(result.get("usage_unknown"))
+
+    def test_a_slow_review_call_is_aborted_in_flight_by_the_deadline(self):
+        # The answer lands quickly; the Jev REVIEW call is the slow one.
+        # Its in-flight abort must end the round with the review-specific
+        # honest reason and the killed call's liability marked unknown --
+        # the same conversion as the answer path, at the review site.
+        def fast_routed(*args, **kwargs):
+            return (200, {"choices": [{"message": {"content": "an answer"},
+                                       "finish_reason": "stop"}],
+                          "usage": {"cost": 0.0}})
+
+        def slow_evaluate(*args, **kwargs):
+            check = current_cancel_check()
+            end = time.monotonic() + 10.0
+            while time.monotonic() < end:
+                if check and check():
+                    raise ToolCancelled(
+                        "Prompt execution was cancelled by user",
+                        usage_unknown=True)
+                time.sleep(0.01)
+            return (MagicMock(), {"cost": 0.0})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            envelope = {"native": True, "verdict": "iteration_required",
+                        "confidence": {"observed": 0.4, "supported": 0.4,
+                                       "passed": False},
+                        "supported": 0.4, "is_fallback": False, "reasons": []}
+            policy = MagicMock()
+            policy.evaluate_answer.side_effect = slow_evaluate
+            context = ("context", {}, SimpleNamespace(estimated_tokens=10),
+                       [])
+            started = time.monotonic()
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       side_effect=fast_routed), \
+                    patch("harness.hourglass_lifecycle.policy_for",
+                          return_value=policy), \
+                    patch("harness.hourglass_lifecycle.ledger_for",
+                          return_value=MagicMock()), \
+                    patch("harness.hourglass_lifecycle.governor_for",
+                          return_value=(None, MagicMock())), \
+                    patch.object(agent, "_jev_answer_envelope",
+                                 return_value=envelope), \
+                    patch.object(agent, "_research_plan_decision",
+                                 return_value=(None, object(), {"cost": 0.0})), \
+                    patch.object(agent, "_hourglass_request_context",
+                                 return_value=context):
+                result = agent.run_hourglass_request(
+                    "what are the newest results in my field?",
+                    session_id="t1-slow-review", web=True, max_rounds=1,
+                    max_wall_seconds=0.3,
+                    request_preflight={"source": "test", "choice": "direct",
+                                       "native": False, "cost": 0.0})
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(result["status"], "needs_iteration")
+        self.assertIn("answer review in round 1 aborted in flight",
+                      result.get("stop_reason") or "")
         self.assertTrue(result.get("usage_unknown"))
 
     def test_a_user_cancel_still_raises_instead_of_being_converted(self):
