@@ -87,6 +87,26 @@ class CarriedContextUnitTests(unittest.TestCase):
         # The tree is closed: nothing carries into the next request.
         self.assertIsNone(agent._carried_escalation_context("s1", _PROMPT))
 
+    def test_a_non_dict_carry_is_a_no_op(self):
+        # The carry seam is typed: a non-dict payload stores nothing and
+        # reads back as no carried context, never as a half-set slot.
+        agent = ConversationLifecycleMixin()
+        with agent._handler_handoff():
+            agent._carry_escalation_context("s1", _PROMPT, "not-a-dict")
+            self.assertIsNone(
+                agent._carried_escalation_context("s1", _PROMPT))
+
+    def test_carried_context_does_not_cross_into_a_later_tree(self):
+        # The slot outlives its tree's close as a record, but the read
+        # is keyed to the tree that carried it: a later request tree
+        # (a new tree id) must not read the earlier request's evidence.
+        agent = ConversationLifecycleMixin()
+        with agent._handler_handoff():
+            agent._carry_escalation_context("s1", _PROMPT, self._CONTEXT)
+        with agent._handler_handoff():
+            self.assertIsNone(
+                agent._carried_escalation_context("s1", _PROMPT))
+
 
 def _agent(root):
     settings = load_settings()
@@ -205,6 +225,85 @@ class EscalationCarryingTests(unittest.TestCase):
             self.assertTrue(any(
                 c.kwargs.get("reason") == "repeat_signature"
                 for c in suppressed))
+
+
+class ConversationCarriedReuseTests(unittest.TestCase):
+    """F2 in the chat lane itself: a conversation re-entry inside the
+    tree adopts the carried sources (no gather, no search) and builds
+    on the carried prior answer + feedback as retained context."""
+
+    _REPLY = {"choices": [{"message": {"content": "continued answer"}}],
+              "usage": {"cost": 0.0}}
+
+    def test_conversation_reuses_carried_sources_and_retained_context(self):
+        from tests._researchplan import AcceptingPlanPolicy
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            with agent._handler_handoff():
+                agent._carry_escalation_context(
+                    "t2-conv", _PROMPT,
+                    {"web_sources": list(_SOURCES),
+                     "prior_answer": "the prior draft",
+                     "feedback": "needs sources"})
+                with patch("harness.jev_policy.policy_for",
+                           return_value=AcceptingPlanPolicy()), \
+                        patch("harness.web.search_web",
+                              side_effect=AssertionError(
+                                  "the carried lane must not re-search")), \
+                        patch("harness.web.fetch_url",
+                              return_value={"url": "https://a.test/0",
+                                            "title": "result 0",
+                                            "text": "snippet 0"}), \
+                        patch("harness.conversation_lifecycle.chat_routed",
+                              return_value=(200, self._REPLY)) as routed, \
+                        patch("harness.conversation_lifecycle.governor_for",
+                              return_value=(None, MagicMock())), \
+                        patch("harness.conversation_lifecycle.ledger_for",
+                              return_value=MagicMock()), \
+                        patch.object(
+                            agent, "_gather_web_context",
+                            side_effect=AssertionError(
+                                "carried sources replace the gather")):
+                    result = agent._handle_conversation(
+                        _PROMPT, "t2-conv", web=True)
+            messages = routed.call_args[1]["messages"]
+        system = "\n\n".join(m["content"] for m in messages
+                             if m["role"] == "system")
+        self.assertEqual(result["response"], "continued answer")
+        self.assertEqual(
+            [s["url"] for s in result["web_sources"] if s.get("ok")],
+            ["https://a.test/0"])
+        self.assertIn("Retained from the escalating lane", system)
+        self.assertIn("the prior draft", system)
+        self.assertIn("needs sources", system)
+
+
+class EditEscalationRecordingTests(unittest.TestCase):
+    """F2 at the plan lane's door: _handle_edit records the escalation
+    context on the run state and carries it into the tree, so a chat
+    re-entry during the handling reuses it."""
+
+    def test_handle_edit_records_and_carries_the_escalation_context(self):
+        context = {"web_sources": list(_SOURCES),
+                   "prior_answer": "the prior draft",
+                   "feedback": "needs sources"}
+        state = {"request_id": "req-t2-edit", "status": "complete",
+                 "data": {"result": {"status": "ok",
+                                     "response": "already terminal"}},
+                 "usage": {"known_cost": 0.0}}
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            with agent._handler_handoff():
+                with patch("harness.edit_lifecycle.ledger_for",
+                           return_value=MagicMock()):
+                    result = agent._handle_edit(
+                        _PROMPT, "t2-edit", auto_apply=True,
+                        lifecycle_state=state, escalation_context=context)
+                carried = agent._carried_escalation_context(
+                    "t2-edit", _PROMPT)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(state["data"]["escalation_context"], context)
+        self.assertEqual(carried, context)
 
 
 if __name__ == "__main__":
