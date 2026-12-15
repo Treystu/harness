@@ -259,7 +259,21 @@ class HourglassLifecycleMixin:
             cache = getattr(self, "_web_evidence_cache", None)
             if cache is None:
                 cache = self._web_evidence_cache = {}
-            if cache_key in cache:
+            # T2 (#1136, F2): evidence carried across the plan-lane
+            # escalation outranks even this tree's own cache -- it is the
+            # admitted set the escalating lane judged with, handed over
+            # so this re-entry does not re-search. The research-plan gate
+            # above still ran; carried evidence never widens retrieval.
+            carried = self._carried_escalation_context(session_id, prompt)
+            carried_sources = (
+                carried.get("web_sources")
+                if isinstance(carried, dict) else None)
+            if isinstance(carried_sources, list) and carried_sources:
+                web_sources = [dict(s) for s in carried_sources
+                               if isinstance(s, dict)]
+                emit("web_evidence_carried", task_id=session_id,
+                     sources=len(web_sources))
+            elif cache_key in cache:
                 web_sources = list(cache[cache_key])
                 emit("web_evidence_reused", task_id=session_id,
                      sources=len(web_sources))
@@ -1798,19 +1812,50 @@ class HourglassLifecycleMixin:
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
+        # T2 (#1136, F3): the escalation carries a repeat signature --
+        # target + prompt + the reason it will actually escalate with --
+        # so the IDENTICAL second escalation is suppressed on sight and
+        # the run terminates with this lane's honest best answer instead
+        # of stacking a second full pipeline (the owner's trace).
+        escalation_reason = (
+            defer_reason if marker_defer
+            else "execution request routed to plan & execute lane")
         escalate = (not evidence_defer and not denial
                     and self._escalation_authorized(prompt, marker_defer, status)
-                    and not self._handoff_suppressed("plan_lane"))
+                    and not self._handoff_suppressed(
+                        "plan_lane",
+                        signature=self._handoff_signature(
+                            "plan_lane", prompt, escalation_reason)))
         if escalate:
-            if not marker_defer:
-                defer_reason = "execution request routed to plan & execute lane"
+            defer_reason = escalation_reason
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
                 with self._handler_handoff():
+                    _envelope = last_envelope or best_envelope or {}
                     escalated = self._handle_edit(
                         prompt, sid, auto_apply=True,
                         cancel_check=cancel_check,
                         escalation_note=defer_reason,
+                        # T2 (#1136, F2): the accumulated evidence crosses
+                        # the handoff -- admitted web sources, the
+                        # evidence state, the prior answer, and the
+                        # sufficiency feedback -- so the receiving lane
+                        # reuses them instead of re-searching from zero.
+                        escalation_context={
+                            "web_sources": web_sources,
+                            "evidence_state": {
+                                "retrieval_ran": retrieval_ran,
+                                "admitted": sum(
+                                    1 for s in web_sources if s.get("ok")),
+                                "sources": len(web_sources),
+                            },
+                            "prior_answer": answer,
+                            "feedback": "; ".join(
+                                _envelope.get("reasons") or []),
+                            "sufficiency": (
+                                _envelope.get("confidence") or {}).get(
+                                    "observed"),
+                        },
                         use_jev_completion=True)
                     if isinstance(escalated, dict):
                         escalated.setdefault("hourglass", {
