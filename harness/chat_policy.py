@@ -314,3 +314,37 @@ def is_research_question(prompt: str) -> bool:
     if cleaned.endswith("?"):
         return True
     return cleaned.startswith(_QUESTION_OPENERS)
+
+
+_PRODUCT_LOCAL_HOSTS = (
+    "freebuff", "codebuff", "harness", "this app", "this program",
+    "the app", "the program", "local program", "locally installed",
+    "installed app", "installed program",
+)
+
+_PRODUCT_LOCAL_LAYOUTS = (
+    "log file", "log files", "logs", "folder", "directory", "install",
+    "config file", "configuration file", "settings file", "data folder",
+    "appdata", "on my computer", "on my machine", "for windows",
+    "on windows", "windows", "macos", "on my mac",
+)
+
+
+def is_product_local_request(prompt: str) -> bool:
+    """True when the request's target is the product's own local layout.
+
+    The question is about a locally installed program's host state --
+    where its log files live, its install or config folder -- which no
+    web search can settle: the answer is the product's own install
+    layout, given from product knowledge and labeled unverified
+    (F7, #1136). Deliberately conservative, in the is_artifact_request
+    shape: BOTH a host signal (the product, or a local program) AND a
+    layout signal (logs, a folder, an install, an OS name) are
+    required, so a question merely mentioning the product, or merely
+    mentioning Windows, is not enough.
+    """
+    cleaned = (prompt or "").strip().lower()
+    if not cleaned:
+        return False
+    return (any(term in cleaned for term in _PRODUCT_LOCAL_HOSTS)
+            and any(term in cleaned for term in _PRODUCT_LOCAL_LAYOUTS))
