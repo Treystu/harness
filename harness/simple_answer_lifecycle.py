@@ -61,6 +61,10 @@ class SimpleAnswerLifecycleMixin:
         sid = session_id or "default"
         started = time.monotonic()
         deadline = started + max(0.0, float(max_wall_seconds))
+        # T1 (#1136): publish this lane's deadline so a handoff tree opened
+        # from here (the hourglass dispatch below) inherits this run's
+        # remaining budget instead of a fresh default at the tree open.
+        self._publish_run_deadline(deadline)
         ledger = ledger_for(self.settings, caller="agent")
         ensure_offered_task_id(
             ledger, sid, model="(agent)", required=False,
