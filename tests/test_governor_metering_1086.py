@@ -178,11 +178,15 @@ class VariantPricingIdentityTests(unittest.TestCase):
         # uncatalogued = unpriceable, so fetch_pricing's refusal is the
         # answer -- the dispatch is refused by name before any post, it
         # does not estimate around the refusal or slip through free.
-        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+        # The id is one no fixture registers in the snapshot table (the
+        # live catalog below WOULD price it; the table of record does
+        # not, and the table is what governs).
+        fake = FakeTransport(models=[m("gd1-unpriced/model",
+                                       "0.000001", "0.000002")],
                              posts=[_resp(cost=0.004)])
         gov = SpendGovernor(fake, "sk-test", max_cost=0)
         with self.assertRaises(HarnessError) as caught:
-            chat_routed(fake, "k", "paid/x:nitro",
+            chat_routed(fake, "k", "gd1-unpriced/model:nitro",
                         [{"role": "user", "content": "hi"}], 64,
                         governor=gov)
         self.assertIn("not priced in packs/tiers.snapshot.json",
