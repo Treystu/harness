@@ -233,3 +233,21 @@ class SpendLabelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MetaPresetExclusionTests(_IsolatedHome):
+    """Codex disposition (#1136 c.7759893040), thread 4939226534 (P1):
+    the admission block ran under the muse preset, merged non-Meta ids
+    into the seat pools, and _enforce_meta_allowlist then refused the
+    load entirely. Admission does not run under use_meta."""
+
+    def test_muse_preset_with_a_direct_key_loads_allowlisted_only(self):
+        self._write_key("groq.env", "GROQ_API_KEY=<redacted>\n")
+        self._write_key("meta.env", "META_API_KEY=<redacted>\n")
+        settings = load_settings(
+            overrides={"model_preset": "muse", "use_free": False})
+        self.assertTrue(settings.use_meta)
+        for pool in (settings.panel, settings.panel_pool,
+                     settings.apply_pool, settings.escalation_pool,
+                     settings.specialist_pool):
+            self.assertEqual(_direct_members(list(pool)), [])

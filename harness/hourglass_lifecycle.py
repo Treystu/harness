@@ -1898,6 +1898,7 @@ class HourglassLifecycleMixin:
                                 prompt, context,
                                 cancel_check=_deadline_cancelled,
                                 governor=gov, api_key=api_key,
+                                past_turns=past_turns,
                                 remembered=remembered,
                                 web=False, web_sources=None,
                                 max_tokens=max_tokens,
@@ -1924,6 +1925,17 @@ class HourglassLifecycleMixin:
                 except ToolCancelled:
                     if cancel_check and cancel_check():
                         raise
+                    # The same unknown-usage bookkeeping the adjacent
+                    # handler performs: a deadline-killed fallback call
+                    # may carry an unknown completion liability, and
+                    # the result must say so.
+                    checkpoint["unknown_liability"] = lifecycle_state[
+                        "usage"]["unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
                     answer = ""
                 except Exception:
                     # Any other fallback failure (exhaustion again, the
