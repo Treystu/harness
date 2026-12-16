@@ -85,6 +85,53 @@ class DirectPathMeteringTests(unittest.TestCase):
         self.assertEqual(fake.chat_posts(), [])
         self.assertEqual(gov.spent, 0.0)
 
+    def test_paid_byok_response_is_not_booked_by_chat(self):
+        # A paid BYOK response's charge is invisible to this key: chat
+        # must not book it (the owning layers record_byok themselves),
+        # even though the provider reported a cost.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
+                             posts=[_resp(cost=0.004, is_byok=True)])
+        gov = self._gov(fake)
+        status, _resp_body = chat_routed(
+            fake, "k", "openai/gpt-4.1",
+            [{"role": "user", "content": "hi"}], 64, governor=gov)
+        self.assertEqual(status, 200)
+        self.assertEqual(gov.spent, 0.0)
+
+    def test_free_byok_response_still_books(self):
+        # The BYOK guard's free exception: a free model's BYOK response
+        # has no invisible paid charge to leak, so its reported cost
+        # books normally. (The guard asks is_free about the CANONICAL
+        # id, so the pin uses openrouter/free, whose canonical prices
+        # 0/0 under GD-1; a `:free` variant of an unpriced canonical
+        # refuses inside the guard instead -- GD-1 again.)
+        fake = FakeTransport(models=[m("openrouter/free", "0", "0")],
+                             posts=[_resp(cost=0.004, is_byok=True)])
+        gov = self._gov(fake)
+        status, _resp_body = chat_routed(
+            fake, "k", "openrouter/free",
+            [{"role": "user", "content": "hi"}], 64, governor=gov)
+        self.assertEqual(status, 200)
+        self.assertAlmostEqual(gov.spent, 0.004)
+
+    def test_booking_that_crosses_the_ceiling_lands_as_overrun(self):
+        # The preflight worst case fits the ceiling, but the provider's
+        # reported cost crosses it: the booking still lands (as an
+        # overrun, the governed_completion contract) and the caller is
+        # told the exact amount instead of reading a false $0.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
+                             posts=[_resp(cost=0.004)])
+        gov = self._gov(fake, max_cost=0.002)
+        with self.assertRaises(HarnessError) as caught:
+            chat_routed(fake, "k", "openai/gpt-4.1",
+                        [{"role": "user", "content": "hi"}], 64,
+                        governor=gov)
+        self.assertAlmostEqual(caught.exception.known_cost, 0.004)
+        self.assertTrue(caught.exception.cost_accounted)
+        self.assertAlmostEqual(gov.spent, 0.004)
+
     def test_free_model_stays_zero(self):
         # GD-1 (#1110): a `:free` id prices 0/0 from the snapshot rule
         # itself, so the governed path admits it and it stays zero.
