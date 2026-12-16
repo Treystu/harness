@@ -303,3 +303,87 @@ class AnswerCallTimeoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RequestScopingRegressionTests(unittest.TestCase):
+    """Codex disposition pass (#1136 c.7759893040): the published
+    deadline was never request-scoped -- a later request could inherit
+    a previous request's spent budget. The publish is now consumed at
+    tree open, cleared at tree close, and every run_hourglass_request
+    republishes its own deadline before any branch can open a tree."""
+
+    def test_publish_is_consumed_at_tree_open_and_cleared_at_close(self):
+        agent = ConversationLifecycleMixin()
+        agent._publish_run_deadline(time.monotonic() - 1.0)  # spent
+        with agent._handler_handoff():
+            self.assertLessEqual(agent._request_tree_deadline(),
+                                 time.monotonic())
+            # Consumed: the spent publish is gone while the tree lives.
+            self.assertFalse(hasattr(agent, "_active_run_deadline"))
+        # And it does not leak past the close either.
+        self.assertFalse(hasattr(agent, "_active_run_deadline"))
+        # A later request's tree, opened before any fresh publish, gets
+        # the default budget -- never the earlier request's spent one.
+        before = time.monotonic()
+        with agent._handler_handoff():
+            deadline = agent._request_tree_deadline()
+            self.assertGreaterEqual(deadline, before + 110.0)
+
+    def test_edit_branch_tree_inherits_the_current_requests_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            # A previous request's spent publish is sitting on the agent.
+            agent._publish_run_deadline(time.monotonic() - 5.0)
+            seen = {}
+
+            def fake_edit(prompt, sid, auto_apply, cancel_check, **kw):
+                seen["tree_deadline"] = agent._request_tree_deadline()
+                return {"status": "ok", "response": "edited"}
+
+            with patch.object(agent, "_classify_prompt_intent",
+                              return_value="edit"), \
+                    patch.object(agent, "_handle_edit",
+                                 side_effect=fake_edit):
+                result = agent.run_hourglass_request(
+                    "please edit the file", session_id="t1-edit")
+        self.assertEqual(result["status"], "ok")
+        # The tree the edit branch opened carries THIS request's fresh
+        # budget (~120s), not the previous request's spent one.
+        self.assertGreater(seen["tree_deadline"],
+                            time.monotonic() + 100.0)
+        # Nothing leaks into the next request.
+        self.assertFalse(hasattr(agent, "_active_run_deadline"))
+
+    def test_simple_lane_inside_a_tree_is_bounded_by_the_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._publish_run_deadline(time.monotonic() - 1.0)  # spent
+            with agent._handler_handoff():
+                started = time.monotonic()
+                result = agent.run_simple_request(
+                    "what is two plus two?", session_id="t1-simple",
+                    max_wall_seconds=60.0)
+                elapsed = time.monotonic() - started
+        # The tree's spent deadline governs: the lane defers at its
+        # first stage check instead of spending a fresh 60s.
+        self.assertEqual(result["status"], "deferred")
+        self.assertIn("deadline exhausted", result.get("defer_reason") or "")
+        self.assertEqual(result["simple_request"]["generation_calls"], 0)
+        self.assertLess(elapsed, 10.0)
+
+    def test_conversation_lane_retains_its_bounded_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._publish_run_deadline(time.monotonic() - 1.0)  # spent
+            with agent._handler_handoff():
+                with patch("harness.conversation_lifecycle.governor_for",
+                           return_value=(None, MagicMock())), \
+                        patch("harness.conversation_lifecycle"
+                              ".decide_research_plan") as plan:
+                    with self.assertRaises(ToolCancelled):
+                        agent._handle_conversation(
+                            "search the web for release notes",
+                            "t1-conv", cancel_check=None, web=True)
+        # The retained deadline fired the lane's own cancel check
+        # before any research plan was decided.
+        plan.assert_not_called()

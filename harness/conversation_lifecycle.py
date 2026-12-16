@@ -268,6 +268,13 @@ class ConversationLifecycleMixin:
             self._tree_deadline_value = (
                 float(published) if isinstance(published, (int, float))
                 else time.monotonic() + DEFAULT_RUN_WALL_SECONDS)
+            # The publish is CONSUMED by the tree that read it: a stale
+            # published deadline from an earlier, completed request must
+            # never be inherited by a later request's tree.
+            try:
+                del self._active_run_deadline
+            except AttributeError:
+                pass
         self._handoff_total_value = self._handler_handoff_total() + 1
         self._handler_handoff_depth_value = depth + 1
         try:
@@ -282,9 +289,14 @@ class ConversationLifecycleMixin:
                     pass
                 self._handoff_tree_active = False
                 # T1 (#1136): the tree's deadline dies with the tree; a
-                # spent budget must not leak into the next request.
+                # spent budget must not leak into the next request. Any
+                # publish made inside the tree dies with it too.
                 try:
                     del self._tree_deadline_value
+                except AttributeError:
+                    pass
+                try:
+                    del self._active_run_deadline
                 except AttributeError:
                     pass
 
@@ -307,7 +319,16 @@ class ConversationLifecycleMixin:
         # T1 (#1136): bound this lane by the request tree's deadline and
         # publish the result, so a handoff tree opened from here inherits
         # the remaining budget instead of stacking a fresh one per lane.
-        self._tree_bounded_deadline(DEFAULT_RUN_WALL_SECONDS)
+        # The computed deadline is RETAINED: the lane's own cancel checks
+        # fire at it, so its provider calls are bounded by the tree even
+        # when the caller supplied no cancel_check of its own.
+        deadline = self._tree_bounded_deadline(DEFAULT_RUN_WALL_SECONDS)
+        caller_cancel_check = cancel_check
+
+        def cancel_check() -> bool:  # noqa: F811 - deliberate rebind
+            if caller_cancel_check and caller_cancel_check():
+                return True
+            return time.monotonic() >= deadline
         api_key, gov = governor_for(self.settings)
         target_tokens, lane_effort = effective_lane_policy(
             "chat", max_tokens=max_tokens, reasoning_effort=reasoning_effort
