@@ -1572,6 +1572,53 @@ def laptop_local_pool(*, groq_key=None, cerebras_key=None,
         google_key=google_key)
         + list(free_pool if free_pool is not None else FREE_APPLY_POOL))
 
+
+def _blended_committed_cost(model):
+    """Blended workload cost of a model from its committed price.
+
+    The cross-backend ordering number for seat-pool admission (#1142):
+    the DIRECT_POOL_WORKLOAD token weights over the committed
+    (prompt, completion) price -- _free_committed_price covers the
+    direct offers, the Meta/Fireworks offers, and the OpenRouter
+    catalog snapshot / :free markings, so every backend's ids price
+    from the same committed sources the gates use. None when no
+    committed price exists: callers never order on a guess.
+    """
+    price = _free_committed_price(model)
+    if price is None:
+        return None
+    in_tok, out_tok = DIRECT_POOL_WORKLOAD
+    return in_tok * price[0] + out_tok * price[1]
+
+
+def admit_direct_backends(pool, direct_ids):
+    """Merge key-gated direct-backend ids into a seat pool (#1142).
+
+    Cheapest-capable ACROSS backends: each direct id is inserted
+    before the first existing member whose committed blended cost
+    exceeds its own, and after every member that is cheaper, equal,
+    or unpriceable. Existing members keep their relative order
+    exactly -- their order is a shipped capability judgment, and an
+    unpriceable member is never demoted on a guess. ``direct_ids``
+    arrives cheapest-first (direct_backend_pool's order) and is
+    inserted in that order, so the merged pool's direct subsequence
+    is cheapest-first too.
+    """
+    merged = list(pool or [])
+    for mid in direct_ids or []:
+        if mid in merged:
+            continue
+        cost = _blended_committed_cost(mid)
+        at = len(merged)
+        if cost is not None:
+            for i, member in enumerate(merged):
+                member_cost = _blended_committed_cost(member)
+                if member_cost is not None and member_cost > cost:
+                    at = i
+                    break
+        merged.insert(at, mid)
+    return merged
+
 _ENV_NAMES = {
     "use_free": "HARNESS_USE_FREE",
     "use_fireworks": "HARNESS_USE_FIREWORKS",
@@ -2738,6 +2785,58 @@ def load_settings(overrides=None):
             cloudflare_account_id=cloudflare_account_id or None,
             google_key=google_key or None)
 
+    specialist_pool = _split_list(get(
+        "specialist_pool", ",".join(default_specialist_pool))) \
+        or default_specialist_pool
+
+    # Chat-seat direct admission (#1142): the seat pools above are
+    # composed from the OpenRouter catalog only, so a direct backend
+    # whose key the operator configured in this home (Groq, NIM,
+    # Google AI, Z.ai, Cloudflare, Cerebras, TokenRouter, Kilo) could
+    # never serve a chat seat -- settings.local_pool reached the seats
+    # only through availability.failover_models, which yields direct
+    # ids solely when every primary is already ledger-excluded (a
+    # total-exhaustion corner ordinary rotation never reaches). Admit
+    # the key-gated direct ids here, at pool construction, through the
+    # existing direct_backend_pool machinery, merged cheapest-capable
+    # across backends (admit_direct_backends). Discipline:
+    #   * the stealth and free presets own their loads outright --
+    #     skipped, exactly as their local_pool composition is separate;
+    #   * a plain free session admits only committed-$0 direct ids
+    #     unless paid_failover opted into paid composition -- the
+    #     #1108 rule, applied to direct ids exactly as it already
+    #     applies to the OpenRouter paid pools;
+    #   * Kilo joins only when a real kilo key is configured: the
+    #     bare no-key sentinel admits its one id (a stealth model) to
+    #     the laptop-local pool, but the general seat pools are not
+    #     the stealth lane;
+    #   * an id with no committed offer never enters --
+    #     direct_backend_pool already excludes it (GD-1's
+    #     refuse-by-name at composition), so every admitted id meters
+    #     at its committed price under its provider prefix.
+    if not use_stealth and not use_free_opt:
+        _direct_ids = direct_backend_pool(
+            groq_key=groq_key or None, cerebras_key=cerebras_key or None,
+            kilo_key=(kilo_key if kilo_key
+                      and kilo_key != KILO_NO_KEY_SENTINEL else ""),
+            tokenrouter_key=tokenrouter_key or None,
+            nim_key=nim_key or None, zai_key=zai_key or None,
+            cloudflare_key=cloudflare_key or None,
+            cloudflare_account_id=cloudflare_account_id or None,
+            google_key=google_key or None)
+        if use_free and not paid_failover:
+            _direct_ids = [
+                mid for mid in _direct_ids
+                if _free_committed_price(mid) == (0.0, 0.0)]
+        if _direct_ids:
+            panel = admit_direct_backends(panel, _direct_ids)
+            panel_pool = admit_direct_backends(panel_pool, _direct_ids)
+            apply_pool = admit_direct_backends(apply_pool, _direct_ids)
+            escalation_pool = admit_direct_backends(
+                escalation_pool, _direct_ids)
+            specialist_pool = admit_direct_backends(
+                specialist_pool, _direct_ids)
+
     settings = Settings(
         use_free=use_free,
         use_fireworks=use_fireworks,
@@ -2762,7 +2861,7 @@ def load_settings(overrides=None):
         judge=str(get("judge", default_judge)),
         judge_top=judge_top,
         convergence_model=get("convergence_model", None),
-        specialist_pool=_split_list(get("specialist_pool", ",".join(default_specialist_pool))) or default_specialist_pool,
+        specialist_pool=specialist_pool,
         apply_model=apply_model,
         apply_pool=apply_pool,
         escalation_pool=escalation_pool,

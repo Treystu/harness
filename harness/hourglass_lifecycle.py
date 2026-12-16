@@ -156,6 +156,34 @@ def _unreachable_evidence_gap(prompt: str, answer: str, envelope,
     return False
 
 
+def _answerless_statement(web, web_sources, failure):
+    """The no-model-call terminal for an answerless run (T5, #1141).
+
+    Composed from the run's own record when the answer pool produced
+    no usable content and no budget survives for another attempt: the
+    evidence state (when retrieval ran) and what the pool actually
+    returned, naming what could not be obtained. It invents no answer
+    -- but unlike the bare provider string it replaces, it tells the
+    user what happened and what would have to change.
+    """
+    lines = []
+    if web:
+        lines.append(evidence_state_statement(web_sources))
+        lines.append("")
+    detail = str(failure or "").strip()
+    if len(detail) > 600:
+        detail = detail[:600].rstrip() + "..."
+    lines.append(
+        "No answer could be delivered for this request in this run: "
+        "the answer pool produced no usable content on any attempted "
+        "model, and the run's remaining budget did not permit another "
+        "attempt. What the pool returned: "
+        + (detail or "every attempt errored or returned unusable content")
+        + ". No answer is invented in its place; the request can be "
+        "retried when the pool has capacity.")
+    return "\n".join(lines)
+
+
 def _request_identity(prompt: str) -> str:
     """Normalised identity of the effective request, for checkpoint binding."""
     return " ".join(str(prompt or "").split()).lower()
@@ -427,6 +455,20 @@ class HourglassLifecycleMixin:
              scope=("repository-review" if broad_review else
                     "targeted-workspace" if workspace else "none"))
         return context, files, brief, web_sources
+
+    def _answer_ladder(self):
+        """The answer seat's ladder, cheapest rung first: the configured
+        panel/scout pool, then judge, convergence, and escalation rungs."""
+        ladder = []
+        for source in (getattr(self.settings, "panel_pool", ()),
+                       (getattr(self.settings, "judge", None),),
+                       (getattr(self.settings, "convergence_model", None),),
+                       getattr(self.settings, "escalation_pool", ())):
+            for model in source:
+                if model and model not in ladder:
+                    ladder.append(model)
+        return ladder
+
     def _hourglass_answer_once(self, prompt: str, context: str,
                                prior: Optional[Dict[str, Any]] = None,
                                model_offset: int = 0,
@@ -437,7 +479,8 @@ class HourglassLifecycleMixin:
                                web_sources=None,
                                max_tokens: Optional[int] = None,
                                reasoning_effort: Optional[str] = None,
-                               token_budget: Optional[Any] = None) -> Dict[str, Any]:
+                               token_budget: Optional[Any] = None,
+                               exclude_models=()) -> Dict[str, Any]:
         """Run one cheap-to-capable answer attempt through the shared ladder."""
         if cancel_check and cancel_check():
             raise ToolCancelled("Prompt execution was cancelled by user")
@@ -453,14 +496,7 @@ class HourglassLifecycleMixin:
         # the configured panel/scout pool, then adds judge and escalation
         # rungs; this keeps the first paid attempt cheap and capability grows
         # only when Jev asks for another iteration.
-        ladder = []
-        for source in (getattr(self.settings, "panel_pool", ()),
-                       (getattr(self.settings, "judge", None),),
-                       (getattr(self.settings, "convergence_model", None),),
-                       getattr(self.settings, "escalation_pool", ())):
-            for model in source:
-                if model and model not in ladder:
-                    ladder.append(model)
+        ladder = self._answer_ladder()
         if not ladder:
             raise HarnessError("answer ladder is empty")
         start = max(0, min(int(model_offset), len(ladder) - 1))
@@ -528,6 +564,13 @@ class HourglassLifecycleMixin:
         messages.append({"role": "user", "content": user})
         prompt_text = user
         attempts = []
+        # T5 (#1141): the models this attempt actually dispatched to,
+        # shared with the caller through the instance so the answerless
+        # fallback can exclude them -- a rung that just 429'd or
+        # returned reasoning-only content is not retried as the
+        # "surviving" backend.
+        attempted_models: List[str] = []
+        self._answer_attempted_models = attempted_models
         best_truncated_content = None
         best_truncated_model = None
         best_truncated_cost = 0.0
@@ -575,6 +618,8 @@ class HourglassLifecycleMixin:
         )
         _failover_extended = False
         for model in active_ladder:
+            if exclude_models and model in exclude_models:
+                continue
             if (
                 _failover_extended
                 and model in _candidates
@@ -589,6 +634,7 @@ class HourglassLifecycleMixin:
             if allocated_tokens < 1:
                 attempts.append(f"{model}: insufficient budget for output tokens")
                 continue
+            attempted_models.append(model)
             try:
                 gov.preflight(prompt_text, [("answer", model, allocated_tokens, 0)])
                 status, response = chat_routed(
@@ -1469,6 +1515,13 @@ class HourglassLifecycleMixin:
         stop_reason = route_unknown_reason
         status = "needs_iteration"
         unreachable_evidence = False
+        # T5 (#1141): the answerless shapes -- the ladder exhausted
+        # without usable content, or the deadline killed the round's
+        # call in flight. The fallback after the loop owns delivery
+        # for both; these record which one happened and the pool's
+        # own account of it.
+        answer_exhausted = False
+        answer_failure = ""
         attempt = ({"answer": answer, "model": model,
                     "cost": float(checkpoint.get("answer_cost") or 0.0),
                     "truncated": bool(checkpoint.get("truncated"))}
@@ -1501,6 +1554,9 @@ class HourglassLifecycleMixin:
                 stop_reason = (
                     f"wall-clock budget of {budget_seconds:.0f}s exhausted "
                     f"after round {round_no - 1}")
+                if not answer:
+                    answer_exhausted = True
+                    answer_failure = stop_reason
                 break
             if round_no > 1:
                 remaining = (gov.working_remaining()
@@ -1558,11 +1614,30 @@ class HourglassLifecycleMixin:
                             f"answer call in round {round_no} aborted "
                             f"in flight: wall-clock budget of "
                             f"{budget_seconds:.0f}s exhausted")
+                        if not answer:
+                            answer_exhausted = True
+                            answer_failure = stop_reason
                         break
                     self._checkpoint_interruption(checkpoint, exc, total_cost)
                     self._persist_chat_checkpoint(sid, checkpoint)
                     raise
                 except HarnessError as exc:
+                    if str(exc).startswith(
+                            "answer failed on every ladder model"):
+                        # T5 (#1141): the pool yielded no usable content
+                        # this round -- every rung errored, rate-limited,
+                        # or returned unusable output. That is an
+                        # availability outcome, not a run failure: stop
+                        # iterating and let the answerless fallback after
+                        # the loop deliver the run's terminal answer
+                        # (a surviving-backend attempt, or the composed
+                        # evidence-state statement) instead of raising
+                        # the run dead.
+                        answer_exhausted = True
+                        answer_failure = str(exc)
+                        status = "needs_iteration"
+                        stop_reason = str(exc)
+                        break
                     if "unknown completion" not in str(exc):
                         raise
                     checkpoint["unknown_liability"] = lifecycle_state["usage"][
@@ -1782,6 +1857,89 @@ class HourglassLifecycleMixin:
             })
             self._persist_chat_checkpoint(sid, checkpoint)
 
+        # T5 (#1141): an answerless run must still deliver. The pool
+        # produced no usable content (answer_exhausted) or the budget
+        # died before any round could answer; the old terminal for
+        # this shape was the bare "did not return a recoverable
+        # response" string -- a dead end, not an answer. Two honest
+        # deliveries remain, in order:
+        #   1. budget survives and an untried ladder model exists:
+        #      ONE final attempt on the healthiest surviving backend
+        #      with the plain-answer prompt shape (web=False -- the
+        #      labeled-knowledge form), inside the remaining budget;
+        #   2. otherwise: the evidence-state statement composed from
+        #      the run's own record, with NO model call.
+        answer_fallback = False
+        answerless_statement = None
+        if not answer:
+            _attempted = list(
+                getattr(self, "_answer_attempted_models", []) or [])
+            _survivors = [m for m in self._answer_ladder()
+                          if m not in _attempted]
+            if (_survivors and time.monotonic() < deadline
+                    and not (cancel_check and cancel_check())):
+                try:
+                    with cancellation_context(_deadline_cancelled):
+                        _fb_attempt = self.lifecycle.provider_call(
+                            lifecycle_state,
+                            _chat_receipt_id(
+                                lifecycle_state["request_id"],
+                                generation, "answer_fallback", 1),
+                            lambda: self._hourglass_answer_once(
+                                prompt, context,
+                                cancel_check=_deadline_cancelled,
+                                governor=gov, api_key=api_key,
+                                remembered=remembered,
+                                web=False, web_sources=None,
+                                max_tokens=max_tokens,
+                                reasoning_effort=reasoning_effort,
+                                token_budget=token_budget,
+                                exclude_models=_attempted),
+                            cost=lambda value: float(
+                                value.get("cost") or 0.0),
+                            retry_unknown=True)
+                    answer = _fb_attempt["answer"]
+                    model = _fb_attempt["model"]
+                    _fb_cost = float(_fb_attempt.get("cost") or 0.0)
+                    total_cost += _fb_cost
+                    answer_fallback = True
+                    attempt = _fb_attempt
+                    checkpoint.update({
+                        "answer": answer, "answer_model": model,
+                        "answer_cost": _fb_cost,
+                        "known_cost": round(total_cost, 8),
+                    })
+                    self._persist_chat_checkpoint(sid, checkpoint)
+                    emit("answerless_fallback", site="hourglass",
+                         model=model)
+                except ToolCancelled:
+                    if cancel_check and cancel_check():
+                        raise
+                    answer = ""
+                except Exception:
+                    # Any other fallback failure (exhaustion again, the
+                    # deadline landing mid-call, an unknown-completion
+                    # refusal) falls through to the composed statement
+                    # below -- the run still terminates with a
+                    # delivered, honest terminal. A killed call's
+                    # unknown liability is recorded exactly as the
+                    # in-loop abort paths record it.
+                    checkpoint["unknown_liability"] = lifecycle_state[
+                        "usage"]["unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
+                    answer = ""
+            if not answer:
+                answerless_statement = _answerless_statement(
+                    web, web_sources,
+                    answer_failure or stop_reason
+                    or "the answer pool produced no usable content")
+                emit("answerless_statement", site="hourglass",
+                     exhausted=answer_exhausted)
+
         is_truncated = bool(attempt.get("truncated"))
         result = {
             "status": status,
@@ -1941,6 +2099,54 @@ class HourglassLifecycleMixin:
                 "reason": "unreachable_evidence",
             }
             result["stop_reason"] = "unreachable_evidence"
+        if answer_fallback and not evidence_defer and not denial:
+            # T5 (#1141): the fallback attempt's answer, delivered
+            # labeled -- the primary pool produced no usable content
+            # this run, so the answer is the model's own knowledge
+            # from a surviving backend, not a reviewed answer.
+            labeled = answer
+            if web:
+                labeled += "\n\n" + evidence_state_statement(web_sources)
+            labeled += (
+                "\n\nUnverified: the answer pool produced no usable "
+                "content on its primary rungs in this run (errors, "
+                "rate limits, or unusable output on every attempted "
+                "model); this answer comes from a final fallback "
+                "attempt on a surviving backend and is delivered "
+                "labeled, not verified.")
+            result["response"] = labeled
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "answerless_fallback",
+            }
+            result["stop_reason"] = "answerless_fallback"
+            result["answer_fallback"] = True
+        if answerless_statement is not None and not evidence_defer \
+                and not denial:
+            # T5 (#1141): no budget or no surviving backend -- the
+            # composed statement IS the delivered terminal. Escalation
+            # is suppressed (below): the plan lane would re-run the
+            # same loop against the same degraded pool.
+            result["response"] = answerless_statement
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "answer_pool_exhausted",
+            }
+            result["stop_reason"] = (
+                stop_reason or "answer_pool_exhausted")
+            result["answer_fallback"] = False
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
@@ -1954,6 +2160,7 @@ class HourglassLifecycleMixin:
             else "execution request routed to plan & execute lane")
         escalate = (not evidence_defer and not denial
                     and not unreachable_evidence
+                    and answerless_statement is None
                     and self._escalation_authorized(prompt, marker_defer, status)
                     and not self._handoff_suppressed(
                         "plan_lane",
