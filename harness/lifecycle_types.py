@@ -322,6 +322,9 @@ def validate_lifecycle_state(value: Any) -> LifecycleState:
                 and call["status"] == "dispatched":
             raise HarnessError("terminal lifecycle has an unsettled provider call")
     execution = value["execution"]
+    if (execution.get("attempts") is not None
+            and not isinstance(execution["attempts"], dict)):
+        raise HarnessError("request lifecycle attempt receipts are invalid")
     if (not isinstance(execution.get("effects"), dict)
             or not isinstance(execution.get("completed_steps"), dict)
             or not isinstance(execution.get("approval_state"), dict)

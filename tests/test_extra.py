@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from harness.chat import (
@@ -109,8 +110,17 @@ class PanelRotationTests(unittest.TestCase):
         self.assertEqual(result["panel_results"][0]["model"], P2)
 
     def test_panel_uses_up_to_max_panelists(self):
+        # GD-1 (#1110): the judge's unparseable first verdict rotates to
+        # the :free fallback candidate, and the snapshot now prices that
+        # fallback, so the fallback attempt is genuinely dispatched (the
+        # old live-catalog read aborted it before dispatch). Can a fourth
+        # response -- the fallback judge's parseable verdict.
+        verdict = json.dumps({"verdict": "one", "agreement": "high",
+                              "confidence": 0.9, "disagreements": [],
+                              "defer": False})
         fake = FakeTransport(models=[m(P1), m(P2), m(P3), m(JUDGE)],
-                             posts=[comp("one"), comp("two"), comp("verdict")])
+                             posts=[comp("one"), comp("two"), comp("verdict"),
+                                    comp(verdict)])
         gov = SpendGovernor(fake, "sk-test")
         result = panel_judge(transport=fake, api_key="k", governor=gov, prompt="Q?",
                              panel=[P1, P2, P3], judge=JUDGE, max_panelists=2)

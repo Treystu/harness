@@ -34,6 +34,28 @@ from .decision_trace import DecisionTrace
 from .escalation import (EscalationDriver, _annotate_escalation,
                          jev_escalation_directive)
 
+
+def _counted_jev_component(jev_worst, settings):
+    """The Jev verification price counted against the task's spend cap.
+
+    Under a zero-spend preset (stealth/free) the task cap is the
+    MODEL-spend ceiling, hard-forced to zero by the preset itself
+    (config: "the model-spend ceilings are zero whatever the config
+    says"). The Jev component is verifier spend, not model spend;
+    folding it into the candidate's worst case makes a keyed Jev
+    inadmissible alongside every zero-cost model -- the exact
+    composition (free stealth models, Jev as verifier) the preset
+    exists to serve. The component is still computed and recorded on
+    the preflight record; only the exclusion test ignores it under a
+    zero-spend preset. Every other configuration counts the full
+    worst case, as before.
+    """
+    if jev_worst and settings is not None:
+        from .config import free_preset_active, stealth_preset_active
+        if stealth_preset_active(settings) or free_preset_active(settings):
+            return 0.0
+    return jev_worst
+
 VERIFY_FEEDBACK_CHARS = 6000
 
 #: #472: the routed call's candidate pool (as it stood before the call, plus
@@ -120,6 +142,17 @@ class ApplyEngineMixin:
                      call_id="apply.rotation",
                      spec_ref="apply_policy._record_billable")
 
+    def _receipt_fields(self, model_id, lane):
+        """#1108 receipt fields for one automatic dispatch on this lane
+        (the governor's multiplier + approver for the model). Best-effort
+        like the lane's other evidence: a governor that cannot answer
+        never fails the attempt the row records."""
+        try:
+            fields = self.governor.receipt_fields(model_id, lane)
+        except Exception:
+            return {}
+        return fields if isinstance(fields, dict) else {}
+
     def _record_billable(self, req, model_id, amount, status, **fields):
         """Record every billable apply attempt, including rotated failures."""
         try:
@@ -132,6 +165,12 @@ class ApplyEngineMixin:
             "tracked_cost": amount, "backend": req.backend,
         }
         event_fields.update(fields)
+        # #1108: every automatic dispatch's row carries its receipt
+        # fields; the ledger stamps the receipt id (its own chain hash).
+        # Escalation attempts billed through this funnel are the
+        # escalation lane's dispatches and stamp under that name.
+        event_fields.update(self._receipt_fields(
+            model_id, "escalation" if fields.get("escalation") else "apply"))
         try:
             self.governor.record_actual(amount, model_id)
         except HarnessError:
@@ -144,9 +183,11 @@ class ApplyEngineMixin:
             rejected["tracked_cost"] = 0.0
             rejected["reported_cost"] = amount
             self.ledger.append("model_result", task_id=req.task_id,
+                               stamp_receipt=True,
                                event_note="apply", **rejected)
             raise
         self.ledger.append("model_result", task_id=req.task_id,
+                           stamp_receipt=True,
                            event_note="apply", **event_fields)
         self._record_attempt(req, model_id, status, fields)
         if self.governor.spent - req.task_start_spent > req.task_max_cost:
@@ -344,7 +385,7 @@ class ApplyEngineMixin:
             fallback_pool=self.router.panel_pool,
             min_confidence=req.min_confidence,
             assignment_context=req.assignment_context,
-            token_budget=req.token_budget)
+            token_budget=req.consent_token_budget or req.token_budget)
         if self.governor.spent - req.task_start_spent > req.task_max_cost:
             raise HarnessError(
                 f"consent cost exceeded task ceiling ${req.task_max_cost:.6f}; refusing to dispatch")
@@ -374,7 +415,7 @@ class ApplyEngineMixin:
             model=renew_model, ledger=self.ledger, required=True,
             fallback_pool=renew_pool, min_confidence=req.min_confidence,
             assignment_context=req.assignment_context,
-            token_budget=req.token_budget,
+            token_budget=req.consent_token_budget or req.token_budget,
             staleness_reason=stale_reason)
         if self.governor.spent - req.task_start_spent > req.task_max_cost:
             raise HarnessError(
@@ -485,7 +526,11 @@ class ApplyEngineMixin:
                 from .jev_policy import JEV_MAX_INPUT_TOKENS
                 jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
             if (self.governor.spent - req.task_start_spent
-                    + per_call_estimate + jev_worst > req.task_max_cost):
+                    + per_call_estimate
+                    + _counted_jev_component(
+                        jev_worst,
+                        getattr(self.jev_policy, "settings", None))
+                    > req.task_max_cost):
                 # #805 spend-allowance ruling: an over-budget CANDIDATE is
                 # excluded before its first call and the round narrows to the
                 # next candidate that still fits the remaining balance. The
@@ -564,9 +609,12 @@ class ApplyEngineMixin:
                     self.governor.record_byok(attempt_model)
                     self.ledger.append(
                         "model_result", task_id=req.task_id, event_note="apply",
+                        stamp_receipt=True,
                         model=attempt_model, task_type="code", json_expected=False,
                         json_ok=None, status="error", cost=0.0, tracked_cost=0.0,
-                        reported_cost=cost, backend=req.backend,                        reason="paid BYOK route")
+                        reported_cost=cost, backend=req.backend,
+                        reason="paid BYOK route",
+                        **self._receipt_fields(attempt_model, "apply"))
                     # Billing stays exactly as it was (no tracked charge); the
                     # routing trace still records that this candidate WAS
                     # tried, so per-candidate histories are complete (row 60).
@@ -884,7 +932,10 @@ class ApplyEngineMixin:
             from .jev_policy import JEV_MAX_INPUT_TOKENS
             jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
         if (self.governor.spent - req.task_start_spent
-                + esc_estimate + jev_worst > req.task_max_cost):
+                + esc_estimate
+                + _counted_jev_component(
+                    jev_worst, getattr(self.jev_policy, "settings", None))
+                > req.task_max_cost):
             # #805 spend-allowance ruling: an unaffordable escalation rung is
             # EXCLUDED, and the task narrows to finishing on the rung it
             # already reached. The exclusion stays auditable, so a narrower
@@ -918,9 +969,12 @@ class ApplyEngineMixin:
             self.governor.record_byok(esc["model"])
             self.ledger.append(
                 "model_result", task_id=req.task_id, event_note="escalation",
+                stamp_receipt=True,
                 model=esc["model"], task_type="code", json_expected=False,
                 json_ok=None, status="error", cost=0.0, tracked_cost=0.0,
-                reported_cost=cost, backend=req.backend, reason="paid BYOK route")
+                reported_cost=cost, backend=req.backend,
+                reason="paid BYOK route",
+                **self._receipt_fields(esc["model"], "escalation"))
             content = None
             cost = 0.0
         else:

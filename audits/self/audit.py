@@ -1269,7 +1269,14 @@ def sd_shipped_freshness():
     wired = _defines("config", "shipped_model_ids") and \
         "--check-shipped" in (_src("cli_parser") + _src("cli")) and \
         "shipped_model_ids" in _src("cli")
-    fatal = "not found in live OpenRouter model list" in _src("spend")
+    # The hard-fatal's wording follows the pricing source of record:
+    # pre-GD-1 it named the live catalog; GD-1 (#1110) made the
+    # committed tiers snapshot the table of record, and the refusal now
+    # names it. Either form satisfies this check -- what is verified is
+    # that pricing lookup hard-fatals on an unknown id, never that it
+    # silently prices one.
+    fatal = ("not found in live OpenRouter model list" in _src("spend")
+             or "packs/tiers.snapshot.json, the price table of" in _src("spend"))
     ids = _src("config")
     pools = re.findall(r'"([a-z0-9./:_-]+)"', ids)
     n_free = len({p for p in pools if p.endswith(":free")})

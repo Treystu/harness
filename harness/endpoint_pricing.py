@@ -507,6 +507,66 @@ def fireworks_offers(pack_path=FIREWORKS_PACK):
     return offers
 
 
+DEFAULT_FIREWORKS_PACK_MAX_AGE_DAYS = 14
+
+
+def check_fireworks_pack_freshness(pack_path=None, *, now=None,
+                                   max_age_days=None):
+    """Freshness verdict for the Fireworks pack, mirroring the tiers rule.
+
+    Same shape as ``routing_table.check_tier_snapshot_freshness``: the pack
+    is the Fireworks route's committed price record (GD-1, #1110), so its
+    age is a machine-checkable verdict instead of a date a reader must
+    notice by eye. The pack's ``captured`` is a plain date (the day its
+    rates were live-read); age is measured from that date's UTC midnight.
+    """
+    from datetime import datetime, timezone
+
+    path = pack_path or FIREWORKS_PACK
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "fresh": False, "captured_at": "",
+                "age_days": None,
+                "max_age_days": float(max_age_days
+                                      or DEFAULT_FIREWORKS_PACK_MAX_AGE_DAYS),
+                "warning": f"fireworks endpoints pack is unreadable: {exc}"}
+    limit_days = float(
+        max_age_days if max_age_days is not None
+        else (raw.get("max_age_days") or DEFAULT_FIREWORKS_PACK_MAX_AGE_DAYS))
+    captured_raw = str(raw.get("captured") or "")
+    if not captured_raw:
+        return {"ok": False, "fresh": False, "captured_at": "",
+                "age_days": None, "max_age_days": limit_days,
+                "warning": "fireworks endpoints pack has no captured date"}
+    try:
+        ts_text = (captured_raw[:-1] + "+00:00"
+                   if captured_raw.endswith("Z") else captured_raw)
+        captured_dt = datetime.fromisoformat(ts_text)
+        if captured_dt.tzinfo is None:
+            captured_dt = captured_dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return {"ok": False, "fresh": False, "captured_at": captured_raw,
+                "age_days": None, "max_age_days": limit_days,
+                "warning": f"fireworks endpoints pack captured "
+                           f"{captured_raw!r} is not a valid date"}
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    age_days = max(0.0, (ref_now - captured_dt).total_seconds() / 86400.0)
+    fresh = age_days <= limit_days
+    warning = None
+    if not fresh:
+        warning = (
+            f"fireworks.endpoints.json is {age_days:.1f} days old "
+            f"(exceeds max_age_days={limit_days:g}); re-verify the rates "
+            f"against the Fireworks surface and regenerate the pack via "
+            f"audits/self/refresh_fireworks_pack.py.")
+    return {"ok": fresh, "fresh": fresh, "captured_at": captured_raw,
+            "age_days": round(age_days, 3), "max_age_days": limit_days,
+            "warning": warning}
+
+
 def load_fireworks_endpoints(pack_path=None):
     """Load the committed Fireworks pricing pack into EndpointPrice objects."""
     path = pack_path or FIREWORKS_PACK
@@ -528,6 +588,9 @@ def load_fireworks_endpoints(pack_path=None):
         "schema": raw.get("schema", 1),
         "source": raw.get("source", "fireworks"),
         "captured": raw.get("captured", ""),
+        "max_age_days": raw.get("max_age_days")
+                        or DEFAULT_FIREWORKS_PACK_MAX_AGE_DAYS,
+        "freshness": check_fireworks_pack_freshness(path),
         "endpoints": by_fw,
         "pathless": pathless,
         "offers": offers,

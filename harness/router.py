@@ -9,16 +9,16 @@ failing the whole run.
 Auto-escalation (judge-driven): the escalation_pool is an ordered ladder
 cheapest->most-capable. The judge condenses context and directs rung-by-rung
 stepping. After the escalated model produces a plan, the system de-escalates
-back to the last tier that needed escalation (judge-gated, data-driven).
+back to the last rung that needed escalation (judge-gated, data-driven).
 """
 
 
 from .dynamic_allocation import rank_models_dynamically
 from .sliding_scale import (
-    classify_task_tier,
+    classify_task_rung,
     resolve_frontier_model,
-    tier_cost_ceiling,
-    tier_model_ladder,
+    rung_cost_ceiling,
+    rung_model_ladder,
 )
 
 
@@ -201,13 +201,13 @@ class Router:
     def escalation_pool(self, value):
         self._escalation_pool = list(value or [])
 
-    def route_tier(self, tier: int):
-        # Return the spec for an upfront sliding-scale complexity tier.
-        ladder = tier_model_ladder(tier, use_free=self.use_free, custom_frontier=self.frontier_model)
+    def route_rung(self, rung: int):
+        # Return the spec for an upfront sliding-scale complexity rung.
+        ladder = rung_model_ladder(rung, use_free=self.use_free, custom_frontier=self.frontier_model)
         primary = ladder[0] if ladder else self.apply_model
-        ceiling = tier_cost_ceiling(tier, use_free=self.use_free)
+        ceiling = rung_cost_ceiling(rung, use_free=self.use_free)
         return {
-            "tier": tier,
+            "rung": rung,
             "primary_model": primary,
             "pool": ladder,
             "cost_ceiling": ceiling,
@@ -225,7 +225,7 @@ class Router:
                     jev_route = eval_res.answers.get("route")
             except Exception:
                 pass
-        classification = classify_task_tier(
+        classification = classify_task_rung(
             instruction=instruction,
             target_files=target_files,
             diff_size=diff_size,
@@ -236,7 +236,7 @@ class Router:
             custom_frontier=self.frontier_model,
             jev_route=jev_route,
         )
-        spec = self.route_tier(classification.tier)
+        spec = self.route_rung(classification.rung)
         spec["classification"] = classification
         if jev_route is not None:
             spec["jev_route"] = jev_route

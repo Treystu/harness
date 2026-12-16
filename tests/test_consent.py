@@ -244,5 +244,73 @@ class ConsentProbeTests(unittest.TestCase):
         self.assertAlmostEqual(report["tracked_cost"], gov.spent, places=9)
 
 
+class ManufacturedContradictionTests(unittest.TestCase):
+    """#1126: a consent decline/defer whose premise is a contradiction
+    between quoted fragments absent from the text shown is manufactured
+    and unusable (rotates); a contradiction between fragments that ARE
+    in the shown text stays a sovereign decision."""
+
+    def test_the_1126_shape_is_manufactured(self):
+        from harness.consent import _manufactured_contradiction
+        reason = ("The instruction and the request within the assignment "
+                  "are contradictory: one asks for 'Hello, world!' and the "
+                  "other for 'hello from tinsel'.")
+        shown = "WORK ITEM:\nCreate hello.py that prints exactly: hello from tinsel"
+        self.assertTrue(_manufactured_contradiction(reason, shown))
+
+    def test_a_real_contradiction_is_not_manufactured(self):
+        from harness.consent import _manufactured_contradiction
+        reason = ("The instructions are contradictory: one asks for "
+                  "'print hello' and the other for 'print goodbye'.")
+        shown = "WORK ITEM:\nprint hello, and also print goodbye"
+        self.assertFalse(_manufactured_contradiction(reason, shown))
+
+    def test_a_plain_decline_is_not_manufactured(self):
+        from harness.consent import _manufactured_contradiction
+        self.assertFalse(_manufactured_contradiction(
+            "I lack the context to do this well.", "WORK ITEM:\nanything"))
+        self.assertFalse(_manufactured_contradiction(
+            "These conflict.", "WORK ITEM:\nanything"))
+
+    def test_probe_rotates_past_a_manufactured_decline(self):
+        from tests._fake import FakeTransport, comp, m
+        judge = "inclusionai/ling-2.6-flash"
+        fallback = "openrouter/free"
+        decline = ('{"decision": "decline", "reason": "The instruction and '
+                   'the request are contradictory: one asks for '
+                   '\'Hello, world!\' and the other for '
+                   '\'hello from tinsel\'.", "redirect_model": null, '
+                   '"scope_suggestion": null}')
+        accept = ('{"decision": "accept", "reason": "clear", '
+                  '"redirect_model": null, "scope_suggestion": null}')
+        fake = FakeTransport(models=[m(judge), m(fallback)],
+                             posts=[comp(decline), comp(accept)])
+        gov = SpendGovernor(fake, "sk-test")
+        result = probe_consent(
+            transport=fake, api_key="sk-test", governor=gov, task_id="mc1",
+            task="Create hello.py that prints exactly: hello from tinsel",
+            model=judge, fallback_pool=[fallback], ledger=None)
+        self.assertEqual(result["decision"], "accept")
+        self.assertEqual(result["model"], fallback)
+        errors = [a.get("error", "") for a in result["attempts"]]
+        self.assertTrue(any("manufactured contradiction" in e for e in errors),
+                        errors)
+
+    def test_probe_honors_a_genuine_contradiction_decline(self):
+        from tests._fake import FakeTransport, comp, m
+        judge = "inclusionai/ling-2.6-flash"
+        decline = ('{"decision": "decline", "reason": "The instructions '
+                   'are contradictory: one asks for \'print hello\' and '
+                   'the other for \'print goodbye\'.", '
+                   '"redirect_model": null, "scope_suggestion": null}')
+        fake = FakeTransport(models=[m(judge)], posts=[comp(decline)])
+        gov = SpendGovernor(fake, "sk-test")
+        result = probe_consent(
+            transport=fake, api_key="sk-test", governor=gov, task_id="mc2",
+            task="print hello, and also print goodbye",
+            model=judge, ledger=None)
+        self.assertEqual(result["decision"], "decline")
+
+
 if __name__ == "__main__":
     unittest.main()

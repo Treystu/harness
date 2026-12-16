@@ -11,6 +11,7 @@ morph_lite.py, plus delegate_task.py's --verify/--max-rounds):
    harness ledger   autonomy ledger: tail | verify | report
    harness models   list live free OpenRouter models
    harness spend    key identity & spend status
+  harness spend-approve  write a verified spend approval record (#1108)
    harness trust    trust & correctness standing (read-only)
   harness bench    run a manifest of known-answer tasks through the free tier
 
@@ -77,9 +78,11 @@ from .routing_table import (
     TIER_MODELS,
     SnapshotRefreshError,
     check_tier_snapshot_freshness,
+    load_tier_snapshot,
     refresh_tier_snapshot,
     unlisted_tier_fallbacks,
 )
+from .spend_approval import write_operator_approval
 from .spend import discover_free_models
 from .filesafety import VERIFY_TIMEOUT, validate_target_file, validate_verify_command
 from .flush_loop import run_campaign_file, run_canary_suite_file
@@ -1047,6 +1050,38 @@ def _cmd_spend(opts, settings):
                    f"(remaining=${jv.get('remaining_credit', 5.0):.6f}, "
                    f"{jv.get('used_percent', 0.0):.2f}% used)")
     _emit(status, opts.out)
+
+
+def _cmd_spend_approve(opts, settings):
+    """Operator surface for #1108 approval records: write one approval,
+    bound by the writer to the model's current multiplier in the
+    committed price record, into the run ledger every session governor
+    reads its verified approvals from. Every refusal (stale record,
+    unpriced or $0 model, above the owner line, a requested multiplier
+    that does not match the record, an already-past expiry) is the
+    writer's named HarnessError -- nothing is written on a refusal."""
+    expires_at = getattr(opts, "expires_at", None)
+    if not expires_at:
+        hours = getattr(opts, "hours", None)
+        if hours is None:
+            raise HarnessError(
+                "spend-approve needs an expiry: --expires-at <ISO-8601> "
+                "or --hours <N>")
+        from datetime import datetime, timedelta, timezone
+        expires_at = (datetime.now(timezone.utc)
+                      + timedelta(hours=float(hours))).isoformat(
+                          timespec="seconds")
+    ledger = _ledger(settings)
+    row = write_operator_approval(
+        ledger, model=opts.model, approver=opts.approver,
+        expires_at=expires_at, price_record=load_tier_snapshot(),
+        requested_multiplier=getattr(opts, "max_multiplier", None),
+        task_id=getattr(opts, "task_id", None),
+        reason=getattr(opts, "reason", "") or "")
+    _emit({"status": "approved", "model": row["model"],
+           "max_multiplier": row["max_multiplier"],
+           "approver": row["approver"], "expires_at": row["expires_at"],
+           "receipt_id": row["receipt_id"], "seq": row["seq"]}, opts.out)
 
 
 def _cmd_cost(opts, settings):
@@ -2466,6 +2501,7 @@ _DISPATCH = {
     "capabilities": _cmd_capabilities,
     "gates": _cmd_gates,
     "spend": _cmd_spend,
+    "spend-approve": _cmd_spend_approve,
     "cost": _cmd_cost,
     "trust": _cmd_trust,
     "rankings": _cmd_rankings,

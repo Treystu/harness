@@ -7,7 +7,9 @@ from typing import Any, Dict, List, Optional, Sequence
 from .brief import validate_brief
 from .chat import governed_text
 from .condenser import distill_context
-from .config import ESCALATION_POOL_FREE, ESCALATION_POOL_PAID, FREE_JUDGE
+from .config import (ESCALATION_POOL_FREE, ESCALATION_POOL_PAID, FREE_JUDGE,
+                     stealth_preset_active, stealth_qualifies,
+                     stealth_qualifying_pool)
 from .dag import TaskDAG
 from .errors import HarnessError
 from .output import eprint
@@ -280,6 +282,7 @@ def compose_plan(*, transport, api_key, governor, ledger, opts_goal,
                  brief_tokens: Optional[int] = None,
                  reader=None,
                  context_judgment: Optional[Dict[str, Any]] = None,
+                 request_source: bool = False,
                  **kwargs) -> Dict[str, Any]:
     """ONE owner of the plan-lane flow (CLI and MCP call this).
 
@@ -511,7 +514,17 @@ def compose_plan(*, transport, api_key, governor, ledger, opts_goal,
             # ONE bounded repair before the heuristic (#541): salvage the
             # structure already paid for, at strictly less cost than a second
             # full decomposition call.
-            salvaged = _salvage_decomposition(raw_output)
+            # #1126 site 2: the repair door admits a DAG by the SAME rule as
+            # the direct path -- the goal travels with the body, so a
+            # well-formed substitution is refused here, not re-admitted.
+            try:
+                salvaged = _salvage_decomposition(raw_output, goal=plan_goal)
+            except HarnessError as exc:
+                salvaged = None
+                prior = last_exc
+                last_exc = HarnessError(f"{exc} [salvaged from a failed "
+                                        f"attempt: {prior}]")
+                eprint(f"[plan] salvaged decomposition refused ({exc})")
             if salvaged is not None and salvaged.nodes:
                 decomposed = salvaged
                 decomposition = (f"llm-salvage:{active_model}"
@@ -908,7 +921,8 @@ def compose_plan(*, transport, api_key, governor, ledger, opts_goal,
                 budget=token_budget,
                 stage_budget=planning_stage["budget"],
                 files=candidate_files or (), reader=reader, brief=brief,
-                jev_policy=jev_policy)
+                jev_policy=jev_policy,
+                request_source=bool(request_source))
             planning_payload = planning.to_dict()
             plan_result["planning"] = planning_payload
             if isinstance(planning_payload, dict) and planning_payload.get("jev_signals"):
@@ -1060,6 +1074,21 @@ def resolve_waist_ladder(use_free=True, custom_frontier=None, allow_escalation=F
     - If use_free is False:
         - Paid frontier model, then ESCALATION_POOL_PAID.
     """
+    if use_free and stealth_preset_active():
+        # Under the stealth preset the free pools are all admission-
+        # refused by the preset's own gate, so a ladder composed from
+        # them can never confirm anything. Compose from the committed
+        # qualifying set instead -- the same set the preset's surfaces
+        # use -- so confirmation is reachable under stealth.
+        pool = stealth_qualifying_pool()
+        if pool:
+            out = []
+            if custom_frontier and stealth_qualifies(custom_frontier):
+                out.append(custom_frontier)
+            for m in pool:
+                if m not in out:
+                    out.append(m)
+            return out
     out = []
     if custom_frontier:
         resolved = resolve_frontier_model(custom_frontier, use_free=use_free)
@@ -1247,7 +1276,8 @@ def run_planning(*, goal, budget, stage_budget=None, files=(), reader=None, brie
                  jev_policy=None, planner=None, rounds=2,
                  max_nodes=DEFAULT_MAX_PLAN_NODES,
                  max_evidence_items=MAX_EVIDENCE_QUESTIONS,
-                 site="hourglass-planning"):
+                 site="hourglass-planning",
+                 request_source=False):
     """Run the planning stage: curate, judge sufficiency, and stop honestly.
 
     One round is one allowance, and the round's allowance is what its brief
@@ -1315,7 +1345,19 @@ def run_planning(*, goal, budget, stage_budget=None, files=(), reader=None, brie
         # A brief citing no source is not evidence of anything: without this
         # bound an empty pack reads as a clean, gapless, conflictless brief and
         # planning would stop on it.
-        sufficient = lint_clean and sources > 0 and not missing and not conflicts
+        # Greenfield exception, caller-pinned: when the brief ends with
+        # no file sources at all -- the workspace is empty, or every
+        # candidate was a named-but-not-yet-existing file (the create
+        # case, excluded as unreadable) -- there is nothing to cite but
+        # the request itself: a first file cannot name "the file and line
+        # it is grounded in". The request's sha stands as the cited
+        # source, recorded in the round log; any brief WITH a file source
+        # uses file evidence exactly as before, and any node touching an
+        # existing file still grounds against that file at execution.
+        request_pin = (hashlib.sha256(goal.encode("utf-8")).hexdigest()
+                       if request_source and sources == 0 else None)
+        sufficient = (lint_clean and (sources > 0 or request_pin is not None)
+                      and not missing and not conflicts)
         native = False
         # The semantic question is only asked when the artifact's own facts
         # are inconclusive, a failed lint always wins over a Jev "yes", and a
@@ -1343,6 +1385,7 @@ def run_planning(*, goal, budget, stage_budget=None, files=(), reader=None, brie
             "max_input_tokens": allowance,
             "brief_tokens": pack.get("estimated_tokens"),
             "sources": sources,
+            "request_source_sha256": request_pin,
             "omitted": len(missing),
             "conflicts": len(conflicts),
             "grounding_issues": len(issues),
@@ -1383,7 +1426,8 @@ def run_planning(*, goal, budget, stage_budget=None, files=(), reader=None, brie
         reason = "bounded_evidence_request"
     elif pack is None:
         reason = "no_brief_fit_any_round"
-    elif not ((pack.get("grounding") or {}).get("sources") or []):
+    elif (not ((pack.get("grounding") or {}).get("sources") or [])
+          and not request_source):
         reason = "no_evidence_cited"
     else:
         reason = "nothing_left_to_request"

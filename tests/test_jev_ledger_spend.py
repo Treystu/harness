@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from harness.config import load_settings
 from harness.jev_policy import policy_for
@@ -9,11 +10,35 @@ from harness.ledger import AutonomyLedger
 from harness.spend import SpendGovernor
 from tests._fake import FakeTransport, m
 
+# GD-1 (#1110): fetch_pricing reads the tiers snapshot, never a live
+# catalog, so this module's fixture ids state their fake-catalog rates in
+# the snapshot table for each test (restored on cleanup).
+_FIXTURE_PRICES = {
+    "apply/model": {"prompt_per_token": 0.0, "completion_per_token": 0.0,
+                    "tier": "T1"},
+    "esc/model": {"prompt_per_token": 0.0, "completion_per_token": 0.0,
+                  "tier": "T1"},
+    "jev-test": {"prompt_per_token": 0.0, "completion_per_token": 0.0,
+                 "tier": "T1"},
+    "cheap/model": {"prompt_per_token": 0.0, "completion_per_token": 0.0,
+                    "tier": "T1"},
+    "expensive/model": {"prompt_per_token": 0.001,
+                        "completion_per_token": 0.001, "tier": "T3"},
+}
+
+
+def _start_fixture_prices(case):
+    patcher = mock.patch.dict(
+        "harness.routing_table.SNAPSHOT_PRICE_TABLE", _FIXTURE_PRICES)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
 
 class JevLedgerSpendTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        _start_fixture_prices(self)
 
     def _ledger(self):
         return AutonomyLedger(os.path.join(self.tmp.name, "ledger.jsonl"))
@@ -363,6 +388,7 @@ class SpendAdmissionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        _start_fixture_prices(self)
 
     def _ledger(self):
         return AutonomyLedger(os.path.join(self.tmp.name, "ledger.jsonl"))

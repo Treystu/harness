@@ -49,6 +49,14 @@ def build_decomposition_prompt(
         "   pass already gathered that context. An instruction like 'inspect",
         "   X' or 'determine what to test' is ALWAYS WRONG: fold whatever it",
         "   was meant to learn into the writing node's instruction instead.",
+        "2b. A literal the goal marks exact ('exactly: ...', or a quoted",
+        "   string after 'exactly') is CONTRACTUAL: carry it byte-for-byte",
+        "   into the instruction that implements it. Never substitute a",
+        "   canonical example for it (do not turn a required output string",
+        "   into 'Hello, world!').",
+        "2c. The JSON schema example below shows SHAPE ONLY. Its file",
+        "   names, type names and wording are placeholders: never copy",
+        "   any of them into a plan for a different goal.",
         "3. For each subtask, declare:",
         "   - 'node_id': unique alphanumeric identifier (e.g. 'task_1', 'task_2').",
         "   - 'instruction': the COMPLETE, self-contained change to make to the",
@@ -273,7 +281,7 @@ def parse_decomposition_response(response_text: str) -> TaskDAG:
     data = _parse_json_object(response_text, "task decomposition")
     return TaskDAG.from_dict(data)
 
-def _salvage_decomposition(response_text: str) -> Optional[TaskDAG]:
+def _salvage_structure(response_text: str) -> Optional[TaskDAG]:
     """Deterministic salvage of a malformed decomposition body (#541).
 
     The bounded repair for a parse failure: recover the structure the model
@@ -330,6 +338,27 @@ def _salvage_decomposition(response_text: str) -> Optional[TaskDAG]:
         if dag is not None and dag.nodes:
             return dag
     return None
+
+def _salvage_decomposition(
+    response_text: str,
+    goal: Optional[str] = None,
+) -> Optional[TaskDAG]:
+    """Salvage a malformed body, under the same admission rule as the
+    direct parse path (#541, #1126 site 2).
+
+    ``goal`` is optional only for a caller that holds no goal. When it is
+    given, a salvaged DAG that drops a literal the goal marked exact raises
+    the same harness refusal the direct path raises, instead of being
+    re-admitted through the repair door: a well-formed substitution is not
+    repaired into the plan. The refusal names the literal, so the caller
+    keeps it on the run record; nothing is accepted silently.
+    """
+    dag = _salvage_structure(response_text)
+    if dag is not None and goal:
+        _refuse_missing_contractual_literal(
+            goal, dag, "LLM decomposition salvage")
+        _refuse_example_copy(goal, dag, "LLM decomposition salvage")
+    return dag
 
 def decomposition_repair_record(exc: Exception, raw: str) -> Dict[str, Any]:
     """The run-record evidence for one decomposition repair attempt (#541).
@@ -440,6 +469,115 @@ def heuristic_decompose_goal(goal: str, candidate_files: Optional[Sequence[str]]
 
     return TaskDAG(nodes=nodes)
 
+_CONTRACTUAL_PATTERNS = (
+    re.compile(r"exactly\s*:\s*(.+?)(?:[.\n]|$)"),
+    re.compile(r"exactly\s+['\u2018]([^'\u2019]+)['\u2019]"),
+    re.compile(r"exactly\s+\"([^\"]+)\""),
+    re.compile(r"verbatim\s*:\s*(.+?)(?:[.\n]|$)"),
+)
+
+
+def _contractual_literals(goal: str) -> List[str]:
+    """Literals the goal marks as exact -- the contract a plan may not
+    rewrite. Measured 2026-12-11 (#1126, second manufacturing site): the
+    goal "prints exactly: hello from tinsel" was decomposed into a node
+    instruction requiring 'Hello, world!' -- the decomposer substituted
+    the canonical example for the contractual output, and every
+    downstream check then (correctly) found a conflict between the plan
+    and the assignment. A decomposition may elaborate HOW; it may not
+    substitute WHAT the goal marked exact."""
+    out = []
+    for pattern in _CONTRACTUAL_PATTERNS:
+        for match in pattern.finditer(goal or ""):
+            literal = " ".join(match.group(1).split()).strip(" .")
+            if literal and literal not in out:
+                out.append(literal)
+    return out
+
+
+def _decomposition_drops_contractual_literal(goal: str, dag) -> Optional[str]:
+    """The first contractual literal absent from every node instruction,
+    or None. Presence in ANY node carries the contract (a decomposition
+    may split work so only one node implements the literal)."""
+    for literal in _contractual_literals(goal):
+        needle = " ".join(literal.lower().split())
+        if not any(needle in " ".join(node.instruction.lower().split())
+                   for node in dag.nodes.values()):
+            return literal
+    return None
+
+
+def _refuse_missing_contractual_literal(
+    goal: str,
+    dag,
+    source: str,
+) -> None:
+    """The ONE admission check both DAG doors call (#1126 site 2).
+
+    The direct parse gate and the salvage repair gate both admit a
+    model-authored DAG, so both ask this question and both answer it with
+    the same named refusal. ``source`` names the door, never the rule.
+    """
+    dropped = _decomposition_drops_contractual_literal(goal, dag)
+    if dropped is None:
+        return
+    raise HarnessError(
+        f"{source} dropped the goal's contractual literal {dropped!r} "
+        f"(marked exact in the goal; no node instruction carries it) -- "
+        f"refusing the decomposition; the caller's heuristic fallback "
+        f"carries the goal verbatim")
+
+
+# The schema example's distinctive artifacts. A decomposition naming any
+# of them for a goal that never mentions them copied the example instead
+# of planning the goal -- measured 2026-12-11 (#1129): a one-file
+# "create hello.py" goal decomposed into a node creating pkg/types.py
+# with a ShipmentsFilter dataclass, the example's literal content.
+_EXAMPLE_ARTIFACTS = ("pkg/types.py", "ShipmentsFilter")
+
+
+def _decomposition_copies_example(goal: str, dag) -> bool:
+    """The measured example-copy detector: a two-marker denylist.
+
+    It cures the measured imitation (#1129: a one-file "create hello.py"
+    goal decomposed into a node creating ``pkg/types.py`` with a
+    ``ShipmentsFilter`` dataclass, the schema example's literal content).
+    It is NOT general example-copy detection: a model that invents other
+    names can still imitate the example's shape. Do not read it as more
+    than this targeted cure.
+    """
+    lowered_goal = goal.lower()
+    for marker in _EXAMPLE_ARTIFACTS:
+        if marker.lower() in lowered_goal:
+            continue
+        for node in dag.nodes.values():
+            haystacks = [node.instruction or "",
+                         *(node.target_files or ()),
+                         *(node.create_files or ())]
+            if any(marker.lower() in str(h).lower() for h in haystacks):
+                return True
+    return False
+
+
+def _refuse_example_copy(goal: str, dag, source: str) -> None:
+    """The ONE example-copy admission check (#1129).
+
+    Both DAG doors call this function and no door has its own copy: the
+    direct path in :func:`decompose_via_llm` and the repair path in
+    :func:`_salvage_decomposition`, beside their contractual-literal
+    check. The schema example's artifacts in a plan for a goal that never
+    mentions them are an imitation, not a plan, and are refused by name at
+    either door. ``source`` names the door so the refusal on the run record
+    says which path was closed.
+    """
+    if _decomposition_copies_example(goal, dag):
+        raise HarnessError(
+            f"{source} copied the schema example's artifacts "
+            f"(the example's file or type names appear in the plan but "
+            f"not in the goal) -- refusing the decomposition; the "
+            f"caller's heuristic fallback carries the goal verbatim")
+
+
 def decompose_via_llm(
     chat_fn,
     goal: str,
@@ -468,4 +606,6 @@ def decompose_via_llm(
             raise HarnessError(
                 f"LLM decomposition node {node.node_id!r} instruction exceeds "
                 f"{MAX_INSTRUCTION_CHARS} chars (would fail apply validation)")
+    _refuse_missing_contractual_literal(goal, dag, "LLM decomposition")
+    _refuse_example_copy(goal, dag, "LLM decomposition")
     return dag

@@ -242,5 +242,156 @@ class Hv2LedgerEvidenceTests(unittest.TestCase):
         self.assertNotIn("SECRET_RAW_BODY_MARKER", context)
 
 
+class ContractualLiteralFidelityTests(unittest.TestCase):
+    """#1126, second manufacturing site: an LLM decomposition may
+    elaborate HOW, but may not substitute WHAT the goal marked exact.
+    Measured: "prints exactly: hello from tinsel" decomposed into a
+    node requiring 'Hello, world!' -- the canonical example replaced
+    the contractual output, and downstream consent then (correctly)
+    found a conflict between the plan and the assignment."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def _dag_json(self, instruction):
+        import json as _json
+        return _json.dumps({"nodes": [{
+            "node_id": "task_1", "instruction": instruction,
+            "target_files": ["hello.py"], "create_files": ["hello.py"],
+            "depends_on": []}]})
+
+    def test_contractual_literals_are_extracted(self):
+        from harness.plan_decompose import _contractual_literals
+        self.assertEqual(_contractual_literals(self.GOAL), ["hello from tinsel"])
+        self.assertEqual(_contractual_literals("Refactor the parser"), [])
+
+    def test_a_substituting_decomposition_is_refused(self):
+        from harness.plan_decompose import decompose_via_llm
+        from harness.errors import HarnessError
+        bad = self._dag_json(
+            "Create hello.py as a minimal runnable Python script that "
+            "prints 'Hello, world!' to standard output.")
+        with self.assertRaises(HarnessError) as ctx:
+            decompose_via_llm(lambda prompt: bad, self.GOAL)
+        self.assertIn("contractual literal", str(ctx.exception))
+
+    def test_a_carrying_decomposition_is_accepted(self):
+        from harness.plan_decompose import decompose_via_llm
+        good = self._dag_json(
+            "Create hello.py that prints exactly: hello from tinsel, "
+            "with an if __name__ == '__main__': guard.")
+        dag = decompose_via_llm(lambda prompt: good, self.GOAL)
+        self.assertEqual(len(dag.nodes), 1)
+
+    def test_no_contractual_literal_no_refusal(self):
+        from harness.plan_decompose import decompose_via_llm
+        dag = decompose_via_llm(
+            lambda prompt: self._dag_json("Create the parser module."),
+            "Refactor the parser")
+        self.assertEqual(len(dag.nodes), 1)
+
+    def test_a_well_formed_substituting_salvage_is_refused(self):
+        """The repair door (#541) is held to the same rule as the direct
+        path: a well-formed body the strict gate refuses for its literal
+        may not be recovered by salvage and re-admitted."""
+        from harness.plan_decompose import _salvage_decomposition
+        from harness.errors import HarnessError
+        bad = self._dag_json(
+            "Create hello.py as a minimal runnable Python script that "
+            "prints 'Hello, world!' to standard output.")
+        with self.assertRaises(HarnessError) as ctx:
+            _salvage_decomposition(bad, goal=self.GOAL)
+        self.assertIn("contractual literal", str(ctx.exception))
+        self.assertIn("hello from tinsel", str(ctx.exception))
+        self.assertIn("salvage", str(ctx.exception))
+
+    def test_a_carrying_salvage_is_still_accepted(self):
+        from harness.plan_decompose import _salvage_decomposition
+        good = self._dag_json(
+            "Create hello.py that prints exactly: hello from tinsel.")
+        dag = _salvage_decomposition(good, goal=self.GOAL)
+        self.assertEqual(len(dag.nodes), 1)
+
+
+class ExampleCopyFidelityTests(unittest.TestCase):
+    """#1129, second defect: the decomposition schema example is shape
+    only. A plan copying its artifacts (pkg/types.py, ShipmentsFilter)
+    for a goal that never mentions them is an imitation, refused at
+    both admission doors; a goal that genuinely names them plans
+    freely."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def _dag_json(self, instruction, target):
+        import json as _json
+        return _json.dumps({"nodes": [{
+            "node_id": "task_1", "instruction": instruction,
+            "target_files": [target], "create_files": [target],
+            "depends_on": []}]})
+
+    def test_an_example_copy_is_refused_at_the_direct_door(self):
+        from harness.plan_decompose import decompose_via_llm
+        from harness.errors import HarnessError
+        import json as _json
+        bad = _json.dumps({"nodes": [
+            {"node_id": "task_1",
+             "instruction": "Create pkg/types.py defining the "
+                            "ShipmentsFilter dataclass with fields "
+                            "query (str), limit (int, default 20).",
+             "target_files": ["pkg/types.py"],
+             "create_files": ["pkg/types.py"], "depends_on": []},
+            {"node_id": "task_2",
+             "instruction": "Create hello.py that prints exactly: "
+                            "hello from tinsel",
+             "target_files": ["hello.py"], "create_files": ["hello.py"],
+             "depends_on": []}]})
+        with self.assertRaises(HarnessError) as ctx:
+            decompose_via_llm(lambda prompt: bad, self.GOAL)
+        self.assertIn("copied the schema example", str(ctx.exception))
+
+    def test_a_goal_naming_the_example_files_plans_freely(self):
+        from harness.plan_decompose import decompose_via_llm
+        good = self._dag_json(
+            "Create pkg/types.py defining the ShipmentsFilter dataclass.",
+            "pkg/types.py")
+        dag = decompose_via_llm(
+            lambda prompt: good,
+            "Create pkg/types.py defining the ShipmentsFilter dataclass "
+            "with fields query and limit")
+        self.assertEqual(len(dag.nodes), 1)
+
+    def test_an_example_copy_is_refused_at_the_salvage_door(self):
+        from harness.plan_decompose import _salvage_decomposition
+        from harness.errors import HarnessError
+        # A malformed body (a bare node object, no DAG envelope) reaches the
+        # repair door. The recovered node copies the schema example, so the
+        # one admission check must refuse it there too -- the same fix Dot
+        # required for the contractual-literal check beside it.
+        # Two bare node objects (no DAG envelope) so the goal's literal is
+        # still carried by node 2, exactly like the direct-door case; the
+        # example-copy check must then be the one that fires.
+        bad = ('{"node_id": "task_1", "instruction": "Create '
+               'pkg/types.py defining the ShipmentsFilter dataclass with '
+               'fields query (str), limit (int, default 20).", '
+               '"target_files": ["pkg/types.py"], '
+               '"create_files": ["pkg/types.py"]}'
+               '{"node_id": "task_2", "instruction": "Create hello.py '
+               'that prints exactly: hello from tinsel", '
+               '"target_files": ["hello.py"], '
+               '"create_files": ["hello.py"]}')
+        with self.assertRaises(HarnessError) as ctx:
+            _salvage_decomposition(bad, goal=self.GOAL)
+        self.assertIn("copied the schema example", str(ctx.exception))
+        self.assertIn("salvage", str(ctx.exception))
+
+    def test_the_detector_keys_on_goal_absence(self):
+        from harness.plan_decompose import (
+            _decomposition_copies_example, decompose_via_llm)
+        dag = decompose_via_llm(
+            lambda prompt: self._dag_json("Create hello.py printing "
+                                          "hello from tinsel.", "hello.py"),
+            self.GOAL)
+        self.assertFalse(_decomposition_copies_example(self.GOAL, dag))
+
+
 if __name__ == "__main__":
     unittest.main()

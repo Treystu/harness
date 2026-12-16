@@ -22,7 +22,8 @@ from harness.errors import ProviderUsageUnknown, ToolCancelled
 from harness.jev import JevEvaluationResult
 from harness.jev_completion import DEFAULT_COMPLETION_PACK
 from harness.jev_packs import PHASE_COMPLETION_SITE
-from harness.jev_policy import JevPolicy, policy_for
+from harness.jev_policy import (
+    JEV_MAX_INPUT_TOKENS, JevPolicy, policy_for)
 from harness.ledger import AutonomyLedger
 from harness.provider_errors import ProviderSpendLimitError
 from tests.test_jev_bar_sentiment import _JevTransport, _build_live_answers
@@ -108,7 +109,8 @@ class FamilyOwnershipTests(unittest.TestCase):
         self.assertIs(args[1], state)
         self.assertIs(args[2], pack)
         self.assertEqual(kwargs["site"], PHASE_COMPLETION_SITE)
-        self.assertEqual(kwargs["max_input_tokens"], 4096)
+        self.assertEqual(kwargs["max_input_tokens"],
+                         JEV_MAX_INPUT_TOKENS)
 
     def test_owner_does_not_import_the_policy_at_module_scope(self):
         tree = ast.parse(_owner_source())

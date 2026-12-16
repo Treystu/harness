@@ -1228,5 +1228,33 @@ class AgentPausedPresentationTests(unittest.TestCase):
                 mock_drive.call_args.kwargs["max_rounds"], 5)
 
 
+class NextRoundGoalGuardTests(unittest.TestCase):
+    """#1126, third manufacturing site: a model-authored remaining-scope
+    that substitutes the goal's contractual literal must not become the
+    next round's goal; the original goal governs."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def test_a_substituting_remaining_scope_is_refused(self):
+        from harness.orchestrator import _next_round_goal
+        candidate = ("Create hello.py as a minimal runnable Python script "
+                     "that prints 'Hello, world!' to standard output.")
+        self.assertEqual(_next_round_goal(self.GOAL, candidate), self.GOAL)
+
+    def test_a_carrying_remaining_scope_governs(self):
+        from harness.orchestrator import _next_round_goal
+        candidate = "hello.py is missing; create it printing 'hello from tinsel'"
+        self.assertEqual(_next_round_goal(self.GOAL, candidate), candidate)
+
+    def test_a_status_note_without_quotes_governs(self):
+        from harness.orchestrator import _next_round_goal
+        candidate = "one or more execution nodes did not complete"
+        self.assertEqual(_next_round_goal(self.GOAL, candidate), candidate)
+
+    def test_an_empty_candidate_keeps_the_goal(self):
+        from harness.orchestrator import _next_round_goal
+        self.assertEqual(_next_round_goal(self.GOAL, ""), self.GOAL)
+
+
 if __name__ == "__main__":
     unittest.main()

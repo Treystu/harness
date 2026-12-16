@@ -260,9 +260,12 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(pending["coverage"]["pending_chunks"], 1)
         self.assertEqual(pending["coverage"]["stop_reason"], "resume_pending")
         self.assertIsNotNone(pending["coverage"]["resume_cursor"])
+        # Report spend fields are rounded to 6 decimals; expectations
+        # are compared at that precision (the unrounded comparison only
+        # held at the old 4096-token budget by rounding luck).
         self.assertAlmostEqual(
             pending["spend"]["pending_possible_spend_usd"],
-            jev_cost(JEV_MAX_INPUT_TOKENS))
+            round(jev_cost(JEV_MAX_INPUT_TOKENS), 6))
 
         recovered_policy = FakePolicy()
         recovered = self._run(
@@ -272,7 +275,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(recovered["coverage"]["recovered_chunks"], 1)
         self.assertAlmostEqual(
             recovered["spend"]["unknown_prior_attempt_reservations_usd"],
-            jev_cost(JEV_MAX_INPUT_TOKENS))
+            round(jev_cost(JEV_MAX_INPUT_TOKENS), 6))
         self.assertAlmostEqual(recovered["spend"]["actual_spend_usd"], 0.006)
 
         final_policy = FakePolicy()
@@ -281,7 +284,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(final["spend"]["calls_this_run"], 0)
         self.assertAlmostEqual(
             final["spend"]["unknown_prior_attempt_reservations_usd"],
-            jev_cost(JEV_MAX_INPUT_TOKENS))
+            round(jev_cost(JEV_MAX_INPUT_TOKENS), 6))
 
     def test_failed_chunk_can_be_recovered_without_repeating_completed_receipts(self):
         state_name = "failed.sqlite3"
@@ -305,7 +308,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(recovered["spend"]["calls"], 6)
         self.assertAlmostEqual(
             recovered["spend"]["unknown_prior_attempt_reservations_usd"],
-            jev_cost(JEV_MAX_INPUT_TOKENS))
+            round(jev_cost(JEV_MAX_INPUT_TOKENS), 6))
 
     def test_recovery_preflight_counts_unknown_prior_reservation(self):
         state_name = "recovery-budget.sqlite3"
@@ -324,7 +327,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertEqual(report["coverage"]["stop_reason"], "run_budget")
         self.assertEqual(report["coverage"]["recovered_chunks"], 1)
         self.assertAlmostEqual(report["spend"]["pending_possible_spend_usd"],
-                               reservation)
+                               round(reservation, 6))
 
         resumed = FakePolicy()
         final = self._run(resumed, state_name=state_name)
@@ -332,7 +335,7 @@ class SourceAuditTests(unittest.TestCase):
         self.assertTrue(final["coverage"]["complete"])
         self.assertAlmostEqual(
             final["spend"]["unknown_prior_attempt_reservations_usd"],
-            reservation)
+            round(reservation, 6))
 
     def test_same_state_lock_refuses_another_process_and_releases_on_close(self):
         state_file = self.root / ".harness" / "locked.sqlite3"

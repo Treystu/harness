@@ -99,6 +99,16 @@ os.environ["HARNESS_AVAILABILITY_PATH"] = os.path.join(
     AVAILABILITY_ISOLATION_DIR, "availability.json")
 os.environ["HARNESS_AVAILABILITY_TTL"] = "0"
 
+#: The tiers snapshot's freshness window is a wall-clock verdict on a
+#: committed file (GD-1, #1110): priced against the real clock, every
+#: hermetic suite that prices through the snapshot starts refusing the
+#: day the committed capture ages past max_age_days -- a calendar bomb
+#: in the fixtures, not a product signal (Codex patrol, PR #1115). The
+#: suite pins the freshness reference clock one day after the committed
+#: snapshot's 2026-12-11 capture. Tests that exercise staleness pass an
+#: explicit ``now`` or patch the checker, both of which outrank the pin.
+os.environ["HARNESS_SNAPSHOT_NOW"] = "2026-12-12T00:00:00+00:00"
+
 #: The dispatch bus (U1, identity unification). ``scripts.freebuff_queue`` no
 #: longer carries a default issue number: a tick with no readable record refuses
 #: by name. That is right for the driver and wrong for a test that exercises

@@ -140,17 +140,22 @@ class LocalPoolTests(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
-    def test_no_keys_means_free_rungs_only(self):
+    def test_no_keys_means_kilo_then_free_rungs_only(self):
         s = self._settings()
         self.assertEqual(s.groq_key, "")
         self.assertEqual(s.cerebras_key, "")
-        self.assertEqual(s.local_pool, list(config.FREE_APPLY_POOL))
+        # Kilo is keyless, so its $0 id heads the local pool by default;
+        # every keyed backend is absent without a key.
+        self.assertEqual(
+            s.local_pool,
+            list(config.DEFAULT_KILO_POOL) + list(config.FREE_APPLY_POOL))
 
     def test_groq_key_adds_groq_ids_cheapest_first_then_free(self):
         s = self._settings(env={"GROQ_API_KEY": "gsk-test"})
         self.assertEqual(
             s.local_pool,
-            list(config.DEFAULT_GROQ_POOL) + list(config.FREE_APPLY_POOL))
+            list(config.DEFAULT_KILO_POOL) + list(config.DEFAULT_GROQ_POOL)
+            + list(config.FREE_APPLY_POOL))
 
     def test_cerebras_and_meta_keys_order_by_blended_cost(self):
         s = self._settings(env={"CEREBRAS_API_KEY": "c-test",

@@ -342,9 +342,12 @@ class SettingsEscalationTests(unittest.TestCase):
                         f"paid escalation pool should include non-free models: {s2.escalation_pool}")
 
     def test_paid_key_defaults_escalation_on_with_saturation_ladder(self):
-        # The saturation ladder is the default when a paid key is connected:
-        # free rungs first, then the paid ladder cheapest-first, escalation
-        # armed. Without a key: free-only ladder, escalation disarmed.
+        # #1108 contract (supersedes the key-arms-it default this test used
+        # to pin): a connected paid key alone arms NOTHING -- escalation
+        # stays off and the ladder is free-only. The saturation ladder
+        # (free rungs first, then the paid ladder cheapest-first) returns
+        # only on the session's explicit opt-in: allow_escalation for the
+        # escalation walk, paid_failover for the combined pools.
         # Hermetic: CONFIG_DIR stays patched for every scenario so the
         # machine's config.json (which may pin its own escalation_pool /
         # allow_escalation) never leaks into the assertions.
@@ -354,7 +357,15 @@ class SettingsEscalationTests(unittest.TestCase):
                 mock.patch("harness.config.CONFIG_DIR", cfg):
             with mock.patch("harness.config.resolve_api_key",
                             return_value="k"):
-                armed = load_settings({"use_free": True})
+                keyed = load_settings({"use_free": True})
+            self.assertFalse(keyed.allow_escalation)
+            self.assertEqual(keyed.escalation_pool, ESCALATION_POOL_FREE)
+
+            with mock.patch("harness.config.resolve_api_key",
+                            return_value="k"):
+                armed = load_settings({"use_free": True,
+                                       "allow_escalation": True,
+                                       "paid_failover": True})
             self.assertTrue(armed.allow_escalation)
             self.assertEqual(armed.escalation_pool,
                              ESCALATION_POOL_FREE + ESCALATION_POOL_PAID)

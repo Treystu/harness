@@ -4,6 +4,7 @@ include THREAT_MODEL.md
 include LICENSE
 include README.md
 recursive-include docs *.md
+recursive-include packs *.json
 
 # Operator-lane handoffs contain absolute local paths and machine-specific
 # launch recipes. They stay in git for the maintainers but must not ship in a

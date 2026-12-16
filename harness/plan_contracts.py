@@ -51,7 +51,15 @@ STAGE_INPUT_DECAY = 0.5
 
 STAGE_OUTPUT_DECAY = 0.5
 
-MIN_STAGE_INPUT_TOKENS = 1024
+# Floor for a stage's input ceiling. 1024 starved execution: a node's
+# call carries the goal + instruction + apply framing before any file
+# content, and the smallest real node calls measured in the local
+# dogfood (2026-12-07) were 1070 and 1128 tokens -- both refused at a
+# 1024 floor before dispatch. The value is squeezed from above by the
+# strict-decrease contract (a 3000-token brief narrows 3000 -> 1500 ->
+# next, so the floor must stay under 1500 for the last stage to remain
+# strictly smaller); 1280 sits between the two bounds.
+MIN_STAGE_INPUT_TOKENS = 1280
 
 MIN_STAGE_OUTPUT_TOKENS = 256
 

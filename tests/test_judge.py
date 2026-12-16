@@ -62,8 +62,13 @@ class JudgeRecurationTests(unittest.TestCase):
         for pool in (FREE_PANEL_POOL, FREE_APPLY_POOL):
             self.assertNotEqual(pool[0], "cohere/north-mini-code:free",
                                 "a reasoning-fragile model must not lead a lane")
-            self.assertIn("cohere/north-mini-code:free", pool,
-                          "demoted, not removed")
+            # Was "demoted, not removed": the 2026-11-29 live OpenRouter
+            # catalog pull shows cohere/north-mini-code:free DELISTED
+            # (absent from /api/v1/models), and a delisted id hard-fatals
+            # the shipped pools at fetch_pricing (the DF-MS-4 precedent),
+            # so removal supersedes demotion.
+            self.assertNotIn("cohere/north-mini-code:free", pool,
+                             "delisted from the live catalog 2026-11-29")
             self.assertEqual(pool[-1], "openrouter/free")
 
 

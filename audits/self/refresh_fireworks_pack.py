@@ -23,6 +23,9 @@ ROOT = HERE.parent.parent
 SNAPSHOT = HERE / "dogfood" / "fireworks-price-snapshot.md"
 PACK = ROOT / "packs" / "fireworks.endpoints.json"
 SNAPSHOT_REL = "audits/self/dogfood/fireworks-price-snapshot.md"
+# The pack is the Fireworks route's committed price record (GD-1, #1110);
+# it carries the same freshness rule as the tiers snapshot.
+MAX_AGE_DAYS = 14
 
 _CAPTURED = re.compile(r"\*\*Captured:\*\*\s*(\d{4}-\d{2}-\d{2})")
 _TRIPLE = re.compile(r"^([0-9]+(?:\.[0-9]+)?) / ([0-9]+(?:\.[0-9]+)?) / ([0-9]+(?:\.[0-9]+)?)$")
@@ -73,6 +76,7 @@ def build_pack(text):
                      f"{SNAPSHOT_REL}. Do not hand-edit."),
         "source": SNAPSHOT_REL,
         "captured": captured.group(1),
+        "max_age_days": MAX_AGE_DAYS,
         "unit": "usd_per_1m_tokens",
         "models": models,
     }

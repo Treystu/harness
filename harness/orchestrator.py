@@ -13,6 +13,7 @@ from typing import Callable, Dict, List
 
 from .chat import _extract_json
 from .errors import HarnessError, ToolCancelled
+from .plan_decompose import _contractual_literals
 from .restart_policy import (
     ASSISTANCE_REQUESTED_EVENT,
     consume_restart_decision,
@@ -416,6 +417,31 @@ def deliverable_content_evidence(paths, root_dir):
             "unavailable": unavailable}
 
 
+def _next_round_goal(original_goal: str, candidate: str) -> str:
+    """The goal the next round plans against.
+
+    A model-authored remaining-scope (the completion judge's ``remaining``,
+    the completion nouls' remaining) is a RESTATED instruction when it
+    carries quoted literals, and a restatement can substitute them --
+    measured 2026-12-11 (#1126, third manufacturing site): the judge's
+    remaining text rewrote "prints exactly: hello from tinsel" as a
+    request to print 'Hello, world!', and the next round planned against
+    the rewrite. When a candidate drops a contractual literal of the
+    original goal while carrying quoted text of its own, the original
+    goal governs the next round; the candidate still stands as the
+    recorded remaining_scope for reporting.
+    """
+    if not candidate:
+        return original_goal
+    lowered = " ".join(candidate.lower().split())
+    if "'" not in candidate and '"' not in candidate:
+        return candidate
+    for literal in _contractual_literals(original_goal):
+        if " ".join(literal.lower().split()) not in lowered:
+            return original_goal
+    return candidate
+
+
 def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
           root_dir, plan_round: Callable[[str], Dict],
           execute_plan: Callable[[Dict], Dict],
@@ -695,23 +721,40 @@ def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
                                                   or pre_judge["reason"]),
                                                  content_remaining]
                                                 if part)
-                    current_goal = remaining_scope or goal
+                    current_goal = _next_round_goal(goal, remaining_scope)
                     # Code-owned fail: do not spend the generative judge.
                     continue
             # A live Jev completion signal can require another round before
             # the generative judge is allowed to spend.  The threshold is
             # opt-in so existing library callers retain their historical
             # contract; the agent lane supplies the operator's confidence gate.
+            # Operator ruling (2026-12-07): the bar is "verifiably done" --
+            # a round whose work is verifiably done (every node ok incl.
+            # the final verification gate, no missing artifacts, no
+            # unavailable deliverable content) is not held for another
+            # round by the probabilistic support score; the score stays
+            # recorded in the round history. Rounds that are NOT
+            # verifiably done keep the full threshold.
             jev_supported = pre_judge.get("jev_supported")
+            verifiably_done = bool(round_ok) and not missing \
+                and not content_unavailable
             if (pre_judge.get("jev_native")
                     and jev_completion_threshold is not None
                     and isinstance(jev_supported, (int, float))
-                    and float(jev_supported) < float(jev_completion_threshold)):
+                    and float(jev_supported) < float(jev_completion_threshold)
+                    and not verifiably_done):
                 final_all_ok = False
                 remaining_scope = (
                     f"Jev completion support {float(jev_supported):.3f} is below "
                     f"the required {float(jev_completion_threshold):.3f}")
-                current_goal = remaining_scope
+                # The deficit here is certification, not scope: the work
+                # itself is the original goal, so the next round keeps
+                # that goal. Replacing it with this status sentence (the
+                # pattern the cannot-complete branch uses for genuinely
+                # actionable scope) makes later rounds plan and judge
+                # against a sentence about the judge -- measured support
+                # decayed across rounds (0.97, 0.75, 0.82) on identical
+                # completed work.
                 emit("orchestration_note", note=remaining_scope)
                 continue
         try:
@@ -752,7 +795,7 @@ def drive(*, goal: str, target_files: List[str], initial_plan: Dict,
             final_all_ok = True
             break
         remaining_scope = verdict["remaining"] or verdict["reason"]
-        current_goal = remaining_scope or goal
+        current_goal = _next_round_goal(goal, remaining_scope)
 
     return {
         **({"status": "deferred", "handoff": consent_handoff}

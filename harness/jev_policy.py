@@ -123,12 +123,19 @@ from .jev_claims import (
 # audit or plan was judged as a document that stops mid-sentence (measured
 # 2026-10-23: a substantive site audit scored answer_sufficient 0.30 and was
 # marked needs_iteration). The judge must see the answer it is judging.
-JEV_MAX_INPUT_TOKENS = 4096
+# 4352: widened with the judge context share (D6) so the three field
+# caps still fit the shared input budget (4114 estimated tokens).
+JEV_MAX_INPUT_TOKENS = 4352
 
 # Per-field share of that budget (chars ~ tokens * 3.5 for English and code).
 # The answer gets the largest slice because it is the thing being judged.
 JEV_REQUEST_MAX_CHARS = 1400
-JEV_CONTEXT_MAX_CHARS = 2400
+# D6 (#1118): the retained context is budgeted at 6000 chars on the answer
+# side (_MAX_HOURGLASS_CONTEXT_CHARS) with the evidence appended after the
+# brief; at 2400 the judge scored sufficiency on the brief plus a fraction
+# of the evidence the answer model actually saw. The judge now reads the
+# same retained context the answerer did.
+JEV_CONTEXT_MAX_CHARS = 6000
 JEV_ANSWER_MAX_CHARS = 7000
 
 # Safety net: a fallback row never lands without a reason. Sites name their
@@ -755,6 +762,16 @@ class JevPolicy:
         if self.governor is None:
             raise HarnessError(
                 "keyed Jev evaluation requires the shared spend governor")
+        from .config import free_preset_active, stealth_preset_active
+        if stealth_preset_active() or free_preset_active():
+            # Zero-spend preset: the governor's ceiling is the MODEL-spend
+            # ceiling, hard-zeroed by the preset. Reserving the Jev worst
+            # case against it refuses every keyed evaluation, so the
+            # verifier can never run alongside the zero-cost models the
+            # preset serves. Jev spend is verifier spend on its own
+            # account; the evaluator still records each call's real cost
+            # in the ledger. Other configurations reserve as before.
+            return None
         label = "jev:" + site
         worst = jev_cost(max_input_tokens)
         reserve = getattr(self.governor, "reserve", None)

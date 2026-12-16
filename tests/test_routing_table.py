@@ -108,7 +108,7 @@ class RoutingTableTests(unittest.TestCase):
         self.assertEqual(payload["provider"]["max_price"], {"prompt": 0.50, "completion": 2.00})
 
     def test_ev2_snapshot_freshness_and_unlisted_fallbacks(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
         from harness.routing_table import (
             TIER_MODELS,
             check_tier_snapshot_freshness,
@@ -126,11 +126,16 @@ class RoutingTableTests(unittest.TestCase):
         for stale in ("gemini-2.0-flash-exp", "llama-3.3-70b", "qwen-2.5-coder", "o3-mini"):
             self.assertFalse(any(stale in m for m in all_ids), f"stale {stale} in TIER_MODELS")
 
-        fresh = check_tier_snapshot_freshness(
-            now=datetime(2026, 10, 20, tzinfo=timezone.utc))
+        # Fresh/stale are judged relative to the committed captured_at, so a
+        # snapshot refresh (S2/#1110) does not silently invert this test.
+        from datetime import timedelta
+        captured = datetime.fromisoformat(
+            snap["captured_at"][:-1] + "+00:00"
+            if snap["captured_at"].endswith("Z") else snap["captured_at"])
+        fresh = check_tier_snapshot_freshness(now=captured + timedelta(days=1))
         self.assertTrue(fresh["fresh"])
         stale_check = check_tier_snapshot_freshness(
-            now=datetime(2026, 12, 1, tzinfo=timezone.utc))
+            now=captured + timedelta(days=int(snap["max_age_days"]) + 1))
         self.assertFalse(stale_check["fresh"])
         self.assertIn("tiers.snapshot.json", stale_check["warning"])
 

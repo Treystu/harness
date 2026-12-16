@@ -45,8 +45,8 @@ def confidence_to_start_rung(confidence, ladder_size, *,
     """Map calibrated Jev confidence to a starting rung (JEV-P2-dead-code).
 
     Pure, code-owned arithmetic over the TWO non-terminal capability buckets
-    (``decide_probe_verify_escalate`` currently knows TIER_1_DISTILLER and
-    TIER_2_FRONTIER; a ladder rung index is its production form).
+    (``decide_probe_verify_escalate`` currently knows RUNG_1_DISTILLER and
+    RUNG_2_FRONTIER; a ladder rung index is its production form).
     ``confidence`` is confidence in ANOTHER ATTEMPT AT THE CURRENT TIER
     (the exact signal ``should_abstain``/``decide_probe_verify_escalate``
     consume -- low confidence means escalate):
@@ -146,21 +146,21 @@ def jev_escalation_directive(result, *, ladder_size, current_rung=0,
         # Jev abstains: do not spend an escalation rung on this failure.
         return {"kind": "abstain", "confidence": confidence,
                 "budget_noul": budget_noul, "decision": "abstain"}
-    tier = decide_probe_verify_escalate(
+    rung = decide_probe_verify_escalate(
         "escalation", confidence=confidence, structural_valid=True,
-        current_tier=1, min_confidence=0.70)
+        current_rung=1, min_confidence=0.70)
     start_rung, bucket = confidence_to_start_rung(
         confidence, ladder_size, current_rung=current_rung)
     # Coherent by construction on one axis (0.70 is the decision function's
-    # own min_confidence): TIER_2 (conf < 0.70) pairs with the escalate/retry
-    # buckets; TIER_1 (conf >= 0.70) pairs with retry-shaped (rung 0).
+    # own min_confidence): RUNG_2 (conf < 0.70) pairs with the escalate/retry
+    # buckets; RUNG_1 (conf >= 0.70) pairs with retry-shaped (rung 0).
     marker = (f"[JEV-DIRECTED ESCALATION] Jev confidence {confidence:.2f} "
               f"({bucket}); failure evidence follows.")
     condensed = (f"{marker}\n{condensed_context}" if condensed_context
                  else marker)
     return {"kind": "escalate", "confidence": confidence,
             "budget_noul": budget_noul,
-            "tier": int(tier), "decision": bucket,
+            "rung": int(rung), "decision": bucket,
             "start_rung": start_rung,
             "condensed_context": condensed}
 
@@ -491,11 +491,22 @@ class EscalationDriver:
     def _ledger(self, model, rung, status, cost, reason=None):
         if not (self.ledger and self.task_id):
             return
+        # #1108: the rung's row carries its receipt fields (the
+        # governor's multiplier + approver for the model) and the ledger
+        # stamps the receipt id. Best-effort: a governor that cannot
+        # answer never fails the walk the row records.
+        try:
+            receipt = self.governor.receipt_fields(model, "escalation")
+        except Exception:
+            receipt = {}
+        if not isinstance(receipt, dict):
+            receipt = {}
         self.ledger.append(
-            "model_result", task_id=self.task_id,
+            "model_result", task_id=self.task_id, stamp_receipt=True,
             event_note=f"escalation_rung_{rung}",
             model=model, task_type="code",
             json_expected=False, json_ok=None,
             status=status, cost=cost, reported_cost=cost,
+            **receipt,
             **({"reason": reason} if reason else {}),
         )

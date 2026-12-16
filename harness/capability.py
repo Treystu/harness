@@ -26,20 +26,52 @@ from dataclasses import dataclass, replace
 
 from .ledger_canary import evidence_rows
 from .config import (CAPABILITIES_PATH, CAPABILITIES_TTL,
-                     is_fireworks_model_path, is_meta_model_id)
+                     is_direct_compat_id, is_fireworks_model_path,
+                     is_meta_model_id)
 from .output import eprint
 
 
 def is_direct_provider_path(model_id):
     """True when the id names its own backend instead of an OpenRouter model.
 
-    A confirmed Fireworks path (``accounts/fireworks/models/...``) and a Muse
-    id route and price from their own provider surface, so the OpenRouter
-    ``/models`` catalog is not the authority on whether they exist. #492: this
-    predicate exists so the catalog-membership filter below cannot drop them
-    as "unknown".
+    A confirmed Fireworks path (``accounts/fireworks/models/...``), a Muse
+    id, and every namespaced direct-compat id (``groq/``, ``kilo/``,
+    ``tokenrouter/``, ...) route and price from their own provider surface,
+    so the OpenRouter ``/models`` catalog is not the authority on whether
+    they exist. #492: this predicate exists so the catalog-membership filter
+    below cannot drop them as "unknown" -- a Kilo rung absent from the
+    OpenRouter catalog was being dropped exactly that way.
     """
-    return is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+    return (is_fireworks_model_path(model_id) or is_meta_model_id(model_id)
+            or is_direct_compat_id(model_id))
+
+
+def _has_committed_offer(model_id):
+    """True when a direct-provider id resolves to a committed offer.
+
+    is_direct_provider_path matches an id's SHAPE; shape alone does not
+    make an id dispatchable. An uncommitted wire id under a known
+    prefix (``groq/<unlisted>``, ``nim/<unlisted>``) has no committed
+    offer behind it, so its offer resolution raises at pricing time
+    and kills the run. ordered_pool's catalog filter therefore holds
+    a direct id out only when the offer actually exists (F-892-26);
+    a resolver that errors confirms nothing and counts as no offer.
+    """
+    try:
+        if is_direct_compat_id(model_id):
+            from .direct_compat import resolve_offer
+            resolve_offer(model_id)
+        elif is_fireworks_model_path(model_id):
+            from .fireworks import resolve_offer
+            resolve_offer(model_id)
+        elif is_meta_model_id(model_id):
+            from .meta import resolve_offer
+            resolve_offer(model_id)
+        else:
+            return False
+    except Exception:
+        return False
+    return True
 
 # ---- score weights (task-aware) ----------------------------------------------
 # Capability is blended from three declared signals. Structured JSON is the
@@ -571,6 +603,21 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
     """
     from .chat import (chat_routed, extract_content_and_cost, _extract_json,
                        _reported_cost, _chat_reservation_slots)
+
+    def _receipt_fields(model):
+        # #1108: a probe call is an automatic dispatch; its row carries
+        # the receipt fields like every other lane's. This lane tolerates
+        # partial governor doubles (check_byok-only), so the lookup is
+        # guarded exactly like record_byok/record_actual below.
+        receipt_fields = getattr(governor, "receipt_fields", None)
+        if receipt_fields is None:
+            return {}
+        try:
+            fields = receipt_fields(model, "capability")
+        except Exception:
+            return {}
+        return fields if isinstance(fields, dict) else {}
+
     results = {}
     generated_task_id = task_id is None
     tid = "bench/probe" if generated_task_id else task_id
@@ -675,11 +722,11 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                 calls += skipped
                 if ledger is not None:
                     ledger.append(
-                        "model_result", task_id=tid,
+                        "model_result", task_id=tid, stamp_receipt=True,
                         event_note="probe", model=m,
                         task_type="structured", json_expected=True,
                         json_ok=False, correct=False, status="error",
-                        error=error_message)
+                        error=error_message, **_receipt_fields(m))
                 break
             if status == 200:
                 try:
@@ -701,10 +748,11 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                 correct += 1
             if ledger is not None:
                 ledger.append("model_result", task_id=tid, event_note="probe",
+                              stamp_receipt=True,
                               model=m, task_type="structured", json_expected=True,
                               json_ok=ok, correct=corr,
                               status="ok" if status == 200 and ok else "error",
-                              error=error_message)
+                              error=error_message, **_receipt_fields(m))
         results[m] = {
             "calls": calls, "errors": errors,
             "json_ok_rate": round(json_ok / calls, 3) if calls else None,
@@ -850,13 +898,19 @@ def ordered_pool(pool, *, governor, ledger, task, free_tier, profiles=None,
             # model catalog" and never reached dispatch at all). Such ids are
             # held at their caller-given position and re-inserted below, so the
             # capability ordering of the OpenRouter members cannot silently
-            # reorder a provider the caller named.
+            # reorder a provider the caller named. The hold is
+            # confirmed, not shape-only: the id must resolve to a
+            # committed offer (_has_committed_offer), or it is dropped
+            # here like an uncatalogued OpenRouter id -- an uncommitted
+            # wire id cannot dispatch, and leaving it in would fail
+            # the whole run later at offer resolution (F-892-26).
             known = set(profiles_)
             kept = []
             for idx, m_ in enumerate(pool_):
                 if m_ in known:
                     kept.append(m_)
-                elif is_direct_provider_path(m_):
+                elif (is_direct_provider_path(m_)
+                        and _has_committed_offer(m_)):
                     direct.append((idx, m_))
             pool_ = kept
         report = ledger.participation_report() if ledger is not None else None

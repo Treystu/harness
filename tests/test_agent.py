@@ -929,8 +929,10 @@ class TestChatDeferral(unittest.TestCase):
         # the prose before the marker is kept; the marker line is stripped
         self.assertIn("multi-step repo refactor", res["response"])
         self.assertNotIn("HARNESS_DEFER:", res["response"])
-        fake_ledger.append.assert_called_once()
-        args, kwargs = fake_ledger.append.call_args
+        # #1108: the attempt row lands first (the model did answer), then
+        # the terminal deferred row this test has always pinned.
+        self.assertEqual(fake_ledger.append.call_count, 2)
+        args, kwargs = fake_ledger.append.call_args_list[-1]
         self.assertEqual(args[0], "model_result")
         self.assertEqual(kwargs["status"], "deferred")
         self.assertEqual(kwargs["category"], "capability")
@@ -996,7 +998,10 @@ class TestChatDeferral(unittest.TestCase):
         self.assertEqual(res["status"], "deferred")
         self.assertTrue(res["defer_reason"].lower().startswith("i can't"))
         self.assertIn("reframe within this lane", res["next_step"])
-        fake_ledger.append.assert_called_once()
+        # #1108: attempt row + the terminal deferred row.
+        self.assertEqual(fake_ledger.append.call_count, 2)
+        self.assertEqual(
+            fake_ledger.append.call_args_list[-1][1]["status"], "deferred")
 
     def test_completed_answer_with_a_capability_caveat_stays_ok(self):
         # #543: the transcript delivered the full logarithmic scale plus
@@ -1026,7 +1031,12 @@ class TestChatDeferral(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertNotIn("defer_reason", res)
         self.assertIn("logarithmic scale", res["response"])
-        fake_ledger.append.assert_not_called()
+        # #1108: no DEFERRED row is written for an ok turn -- the only
+        # append is the attempt's own model_result receipt row.
+        fake_ledger.append.assert_called_once()
+        _args, _kwargs = fake_ledger.append.call_args
+        self.assertEqual(_args[0], "model_result")
+        self.assertEqual(_kwargs["status"], "ok")
 
     def test_refusal_caveat_inside_successful_web_turn_stays_ok(self):
         # A turn that DID retrieve evidence is not a deferral even when its
@@ -1054,7 +1064,9 @@ class TestChatDeferral(unittest.TestCase):
                 res = agent.run_prompt("verify the claim", session_id="d5",
                                        web=True, force_conversation=True)
         self.assertEqual(res["status"], "ok")
-        fake_ledger.append.assert_not_called()
+        # #1108: only the attempt's receipt row; no deferred row.
+        fake_ledger.append.assert_called_once()
+        self.assertEqual(fake_ledger.append.call_args[1]["status"], "ok")
 
 
 class TestChatTruncation(unittest.TestCase):
@@ -1116,8 +1128,9 @@ class TestChatTruncation(unittest.TestCase):
         self.assertEqual(res["response"], cut2)
         self.assertIn("continue", res["next_step"])
         self.assertIn("plan lane", res["next_step"])
-        fake_ledger.append.assert_called_once()
-        kwargs = fake_ledger.append.call_args[1]
+        # #1108: one error row per truncated rung, then the deferred row.
+        self.assertGreater(fake_ledger.append.call_count, 1)
+        kwargs = fake_ledger.append.call_args_list[-1][1]
         self.assertEqual(kwargs["status"], "deferred")
 
     def test_truncation_defer_persists_the_turn(self):

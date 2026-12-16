@@ -1,0 +1,1907 @@
+{
+ "captured_at": "2026-12-08T00:40:08Z",
+ "models": {
+  "aion-labs/aion-2.0": {
+   "completion_per_token": 1.6e-06,
+   "prompt_per_token": 8e-07
+  },
+  "aion-labs/aion-3.0": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 3e-06
+  },
+  "aion-labs/aion-3.0-mini": {
+   "completion_per_token": 1.4e-06,
+   "prompt_per_token": 7e-07
+  },
+  "aion-labs/aion-3.5": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 3e-06
+  },
+  "aion-labs/aion-3.5-mini": {
+   "completion_per_token": 1.4e-06,
+   "prompt_per_token": 7e-07
+  },
+  "aion-labs/aion-rp-llama-3.1-8b": {
+   "completion_per_token": 1.6e-06,
+   "prompt_per_token": 8e-07
+  },
+  "amazon/ergo-1.0": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 1e-06
+  },
+  "amazon/nova-2-lite-v1": {
+   "completion_per_token": 2.75e-06,
+   "prompt_per_token": 3.3e-07
+  },
+  "amazon/nova-lite-v1": {
+   "completion_per_token": 2.4e-07,
+   "prompt_per_token": 6e-08
+  },
+  "amazon/nova-micro-v1": {
+   "completion_per_token": 1.4e-07,
+   "prompt_per_token": 3.5e-08
+  },
+  "amazon/nova-premier-v1": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "amazon/nova-pro-v1": {
+   "completion_per_token": 3.2e-06,
+   "prompt_per_token": 8e-07
+  },
+  "anthropic/claude-fable-5": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "anthropic/claude-fable-5.1": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "anthropic/claude-fable-5.1:batch": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-fable-5.2": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "anthropic/claude-fable-5.2:batch": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "anthropic/claude-fable-5:batch": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-haiku-4.5": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "anthropic/claude-haiku-4.5:batch": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "anthropic/claude-haiku-5.5": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "anthropic/claude-haiku-5.5:batch": {
+   "completion_per_token": 2.5e-07,
+   "prompt_per_token": 5e-08
+  },
+  "anthropic/claude-mythos-5": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "anthropic/claude-mythos-5.1": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "anthropic/claude-mythos-5.2": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "anthropic/claude-opus-4.1": {
+   "completion_per_token": 7.5e-05,
+   "prompt_per_token": 1.5e-05
+  },
+  "anthropic/claude-opus-4.1:batch": {
+   "completion_per_token": 3.75e-05,
+   "prompt_per_token": 7.5e-06
+  },
+  "anthropic/claude-opus-4.5": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-opus-4.5:batch": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "anthropic/claude-opus-4.6": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-opus-4.6:batch": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "anthropic/claude-opus-4.7": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-opus-4.7:batch": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "anthropic/claude-opus-4.8": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-opus-4.8:batch": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "anthropic/claude-opus-5": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "anthropic/claude-opus-5.5": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "anthropic/claude-opus-5.5:batch": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "anthropic/claude-opus-5:batch": {
+   "completion_per_token": 1.25e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "anthropic/claude-sonnet-4.5": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "anthropic/claude-sonnet-4.6": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "anthropic/claude-sonnet-4.6:batch": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "anthropic/claude-sonnet-5": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "anthropic/claude-sonnet-5.5": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "anthropic/claude-sonnet-5.5:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "anthropic/claude-sonnet-5:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "baidu/ernie-5.5-flash-preview": {
+   "completion_per_token": 1.13e-06,
+   "prompt_per_token": 2.8e-07
+  },
+  "baidu/ernie-light-dt-1.0-intl": {
+   "completion_per_token": 3.94e-06,
+   "prompt_per_token": 1.13e-06
+  },
+  "bytedance-seed/seed-2-1-turbo": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "bytedance-seed/seed-2.0-lite": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "bytedance-seed/seed-2.0-mini": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 1e-07
+  },
+  "bytedance/ui-tars-1.5-7b": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 1e-07
+  },
+  "cognitivecomputations/dolphin-mistral-24b-venice-edition": {
+   "completion_per_token": 9e-07,
+   "prompt_per_token": 2e-07
+  },
+  "cohere/command-a": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "cohere/command-a-plus": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 3e-07
+  },
+  "cohere/command-r-08-2024": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "cohere/command-r-plus-08-2024": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "cohere/command-r7b-12-2024": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 3.75e-08
+  },
+  "deepseek/deepseek-chat": {
+   "completion_per_token": 8.9e-07,
+   "prompt_per_token": 3.2e-07
+  },
+  "deepseek/deepseek-chat-v3-0324": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "deepseek/deepseek-chat-v3.1": {
+   "completion_per_token": 9.5e-07,
+   "prompt_per_token": 2.5e-07
+  },
+  "deepseek/deepseek-r1-0528": {
+   "completion_per_token": 2.15e-06,
+   "prompt_per_token": 5e-07
+  },
+  "deepseek/deepseek-v3.1-terminus": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 2.7e-07
+  },
+  "deepseek/deepseek-v3.2": {
+   "completion_per_token": 4.2e-07,
+   "prompt_per_token": 2.8e-07
+  },
+  "deepseek/deepseek-v3.2-exp": {
+   "completion_per_token": 4.1e-07,
+   "prompt_per_token": 2.7e-07
+  },
+  "deepseek/deepseek-v4-flash": {
+   "completion_per_token": 1.8e-07,
+   "prompt_per_token": 9e-08
+  },
+  "deepseek/deepseek-v4-flash-0731": {
+   "completion_per_token": 1.8e-07,
+   "prompt_per_token": 6e-08
+  },
+  "deepseek/deepseek-v4-flash-0731:batch": {
+   "completion_per_token": 1.44e-07,
+   "prompt_per_token": 4.8e-08
+  },
+  "deepseek/deepseek-v4-flash-vision-exp": {
+   "completion_per_token": 6.468e-07,
+   "prompt_per_token": 2.156e-07
+  },
+  "deepseek/deepseek-v4-pro": {
+   "completion_per_token": 1.5069e-06,
+   "prompt_per_token": 8.9e-07
+  },
+  "deepseek/deepseek-v4-pro-0813": {
+   "completion_per_token": 4.4e-06,
+   "prompt_per_token": 3e-07
+  },
+  "deepseek/deepseek-v4.1-flash": {
+   "completion_per_token": 4.8e-07,
+   "prompt_per_token": 5.03e-08
+  },
+  "deepseek/deepseek-v4.1-flash-1017": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 2e-08
+  },
+  "deepseek/deepseek-v4.1-flash-1017:batch": {
+   "completion_per_token": 1.49e-07,
+   "prompt_per_token": 3.5e-08
+  },
+  "deepseek/deepseek-v4.1-flash-1017:tee": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "deepseek/deepseek-v4.1-flash:batch": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 5e-08
+  },
+  "elorian/glimpse": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 6e-07
+  },
+  "fireworks/ember-1": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "google/gemini-2.5-flash-image": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 3e-07
+  },
+  "google/gemini-2.5-flash-lite": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 1e-07
+  },
+  "google/gemini-2.5-pro-preview": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 1.25e-06
+  },
+  "google/gemini-3-flash-preview": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 5e-07
+  },
+  "google/gemini-3-flash-preview:batch": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "google/gemini-3-pro-image": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-3-pro-image-preview": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-3.1-flash-image": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 5e-07
+  },
+  "google/gemini-3.1-flash-image-preview": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 5e-07
+  },
+  "google/gemini-3.1-flash-lite": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "google/gemini-3.1-flash-lite-image": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "google/gemini-3.1-flash-lite-preview": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "google/gemini-3.1-flash-lite:batch": {
+   "completion_per_token": 7.5e-07,
+   "prompt_per_token": 1.25e-07
+  },
+  "google/gemini-3.1-pro-preview": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-3.1-pro-preview-customtools": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-3.1-pro-preview:batch": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 1e-06
+  },
+  "google/gemini-3.5-flash": {
+   "completion_per_token": 9e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemini-3.5-flash-lite": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 3e-07
+  },
+  "google/gemini-3.5-flash-lite:batch": {
+   "completion_per_token": 1.25e-06,
+   "prompt_per_token": 1.5e-07
+  },
+  "google/gemini-3.5-flash:batch": {
+   "completion_per_token": 4.5e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "google/gemini-3.6-flash": {
+   "completion_per_token": 3.75e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "google/gemini-3.6-flash:batch": {
+   "completion_per_token": 1.875e-06,
+   "prompt_per_token": 3.75e-07
+  },
+  "google/gemini-3.7-flash": {
+   "completion_per_token": 3.75e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "google/gemini-3.7-flash:batch": {
+   "completion_per_token": 1.875e-06,
+   "prompt_per_token": 3.75e-07
+  },
+  "google/gemini-3.8-flash": {
+   "completion_per_token": 4.125e-06,
+   "prompt_per_token": 8.25e-07
+  },
+  "google/gemini-3.8-flash:batch": {
+   "completion_per_token": 1.875e-06,
+   "prompt_per_token": 3.75e-07
+  },
+  "google/gemini-4-argon": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "google/gemini-4-argon:batch": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-4-carbon": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "google/gemini-4-carbon:batch": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "google/gemini-4-hydrogen": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemini-4-hydrogen:batch": {
+   "completion_per_token": 3.75e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "google/gemini-4-neon": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "google/gemini-4-neon:batch": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemini-nano-banana-2.1": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemini-omni-1.1-flash": {
+   "completion_per_token": 9e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemini-omni-1.2-flash": {
+   "completion_per_token": 9e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "google/gemma-2-27b-it": {
+   "completion_per_token": 6.5e-07,
+   "prompt_per_token": 6.5e-07
+  },
+  "google/gemma-3-12b-it": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 5e-08
+  },
+  "google/gemma-3-27b-it": {
+   "completion_per_token": 1.6e-07,
+   "prompt_per_token": 8e-08
+  },
+  "google/gemma-3-4b-it": {
+   "completion_per_token": 5e-08,
+   "prompt_per_token": 4e-08
+  },
+  "google/gemma-4-26b-a4b-it": {
+   "completion_per_token": 1.6335e-07,
+   "prompt_per_token": 4.455e-08
+  },
+  "google/gemma-4-26b-a4b-it:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "google/gemma-4-26b-a4b-it:tee": {
+   "completion_per_token": 1.65e-07,
+   "prompt_per_token": 4.5e-08
+  },
+  "google/gemma-4-31b-it": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 2e-07
+  },
+  "google/gemma-4-31b-it:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "google/lyria-3-clip-preview": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "google/lyria-3-pro-preview": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "gryphe/mythomax-l2-13b": {
+   "completion_per_token": 1.1e-07,
+   "prompt_per_token": 8e-08
+  },
+  "ibm-granite/granite-4.2-8b": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 6e-08
+  },
+  "inclusionai/ling-3.0-flash": {
+   "completion_per_token": 6.3e-08,
+   "prompt_per_token": 2.1e-08
+  },
+  "inclusionai/ling-3.0-flash-vl": {
+   "completion_per_token": 1.8e-07,
+   "prompt_per_token": 6e-08
+  },
+  "inclusionai/ling-3.1-flash": {
+   "completion_per_token": 9e-07,
+   "prompt_per_token": 3e-07
+  },
+  "inclusionai/ling-3.2-air": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 5e-07
+  },
+  "inclusionai/ling-3.2-flash": {
+   "completion_per_token": 9e-07,
+   "prompt_per_token": 3e-07
+  },
+  "inclusionai/lingsante-3.1-air-vl": {
+   "completion_per_token": 3.6e-07,
+   "prompt_per_token": 1.2e-07
+  },
+  "inference-net/schematron-v2-small": {
+   "completion_per_token": 2.3e-07,
+   "prompt_per_token": 5e-08
+  },
+  "inference-net/schematron-v2-turbo": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 3e-08
+  },
+  "kt/midm-k-3.0-pro": {
+   "completion_per_token": 8e-07,
+   "prompt_per_token": 2e-07
+  },
+  "liquid/lfm-2.5-24b-a2b": {
+   "completion_per_token": 7e-07,
+   "prompt_per_token": 5e-08
+  },
+  "liquid/lfm-3-1.7b": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 8e-08
+  },
+  "liquid/lfm-3-1.7b:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "meta-llama/llama-3.1-70b-instruct": {
+   "completion_per_token": 7.2e-07,
+   "prompt_per_token": 7.2e-07
+  },
+  "meta-llama/llama-3.1-8b-instruct": {
+   "completion_per_token": 8e-08,
+   "prompt_per_token": 5e-08
+  },
+  "meta-llama/llama-3.2-3b-instruct": {
+   "completion_per_token": 3.3e-07,
+   "prompt_per_token": 5e-08
+  },
+  "meta-llama/llama-3.3-70b-instruct": {
+   "completion_per_token": 7.9e-07,
+   "prompt_per_token": 5.9e-07
+  },
+  "meta-llama/llama-4-maverick": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 3.5e-07
+  },
+  "meta-llama/llama-4-scout": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 1e-07
+  },
+  "meta-llama/llama-guard-4-12b": {
+   "completion_per_token": 1.8e-07,
+   "prompt_per_token": 1.8e-07
+  },
+  "meta/muse-ember": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "meta/muse-glimmer-30b": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "meta/muse-glimmer-30b:batch": {
+   "completion_per_token": 9.6e-07,
+   "prompt_per_token": 2.4e-07
+  },
+  "meta/muse-spark-1.1": {
+   "completion_per_token": 4.25e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "meta/muse-spark-1.2": {
+   "completion_per_token": 4.25e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "meta/muse-spark-1.2-contributor": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 1e-07
+  },
+  "meta/muse-spark-1.3": {
+   "completion_per_token": 4.25e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "meta/muse-spark-1.3-contributor": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 1e-07
+  },
+  "meta/muse-spark-open": {
+   "completion_per_token": 4.25e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "meta/muse-wonder": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "microsoft/phi-4": {
+   "completion_per_token": 1.4e-07,
+   "expiration_date": "2026-12-31",
+   "prompt_per_token": 7e-08
+  },
+  "minimax/minimax-m2.5": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "minimax/minimax-m2.7": {
+   "completion_per_token": 1.8e-06,
+   "prompt_per_token": 6e-07
+  },
+  "minimax/minimax-m3": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "minimax/minimax-m3.1-flash": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "minimax/minimax-m3:batch": {
+   "completion_per_token": 8.8e-07,
+   "prompt_per_token": 2.24e-07
+  },
+  "minimax/minimax-m4": {
+   "completion_per_token": 3.1e-06,
+   "prompt_per_token": 8e-07
+  },
+  "mistralai/codestral-2508": {
+   "completion_per_token": 9e-07,
+   "expiration_date": "2026-12-31",
+   "prompt_per_token": 3e-07
+  },
+  "mistralai/codestral-2508:batch": {
+   "completion_per_token": 4.5e-07,
+   "expiration_date": "2026-12-31",
+   "prompt_per_token": 1.5e-07
+  },
+  "mistralai/ministral-14b-2512": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 2e-07
+  },
+  "mistralai/ministral-3b-2512": {
+   "completion_per_token": 1e-07,
+   "prompt_per_token": 1e-07
+  },
+  "mistralai/ministral-8b-2512": {
+   "completion_per_token": 1.5e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "mistralai/ministral-8b-2512:batch": {
+   "completion_per_token": 7.5e-08,
+   "prompt_per_token": 7.5e-08
+  },
+  "mistralai/mistral-large-2512": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "mistralai/mistral-large-2512:batch": {
+   "completion_per_token": 7.5e-07,
+   "prompt_per_token": 2.5e-07
+  },
+  "mistralai/mistral-large-4-0": {
+   "completion_per_token": 2.1e-06,
+   "prompt_per_token": 7e-07
+  },
+  "mistralai/mistral-medium-3-5": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "mistralai/mistral-medium-3-5:batch": {
+   "completion_per_token": 3.75e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "mistralai/mistral-nemo": {
+   "completion_per_token": 3e-08,
+   "prompt_per_token": 2.9e-08
+  },
+  "mistralai/mistral-small-24b-instruct-2501": {
+   "completion_per_token": 8e-08,
+   "prompt_per_token": 5e-08
+  },
+  "mistralai/mistral-small-2603": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "mistralai/mistral-small-2603:batch": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "mistralai/mistral-small-3.1-24b-instruct": {
+   "completion_per_token": 5.55e-07,
+   "prompt_per_token": 3.51e-07
+  },
+  "mistralai/mistral-small-3.2-24b-instruct": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "mistralai/pixtral-large-2502": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "mistralai/voxtral-small-24b-2507": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 1e-07
+  },
+  "moonshotai/kimi-k2.5": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "moonshotai/kimi-k2.6": {
+   "completion_per_token": 4e-06,
+   "prompt_per_token": 9.5e-07
+  },
+  "moonshotai/kimi-k2.7-code": {
+   "completion_per_token": 3.5e-06,
+   "prompt_per_token": 6.3e-07
+  },
+  "moonshotai/kimi-k3": {
+   "completion_per_token": 1.59e-05,
+   "prompt_per_token": 1.92e-07
+  },
+  "moonshotai/kimi-k3.1-pro": {
+   "completion_per_token": 8.1e-06,
+   "prompt_per_token": 2.53e-07
+  },
+  "moonshotai/kimi-k3.1-pro:batch": {
+   "completion_per_token": 5.583e-06,
+   "prompt_per_token": 3.72e-07
+  },
+  "moonshotai/kimi-k3:batch": {
+   "completion_per_token": 1.14e-05,
+   "prompt_per_token": 2.28e-06
+  },
+  "morph/morph-v3-fast": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 8e-07
+  },
+  "morph/morph-v3-fast:batch": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 4e-07
+  },
+  "morph/morph-v3-large": {
+   "completion_per_token": 1.9e-06,
+   "prompt_per_token": 9e-07
+  },
+  "morph/morph-v3-large:batch": {
+   "completion_per_token": 9.5e-07,
+   "prompt_per_token": 4.5e-07
+  },
+  "motif-technologies/motif-3": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "nousresearch/hermes-4-405b": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 1e-06
+  },
+  "nvidia/nemotron-3-nano-30b-a3b": {
+   "completion_per_token": 2.4e-07,
+   "prompt_per_token": 6e-08
+  },
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "nvidia/nemotron-3-super-120b-a12b": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "nvidia/nemotron-3-ultra-550b-a55b": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "nvidia/nemotron-3-ultra-550b-a55b:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "nvidia/nemotron-3.5-lightning": {
+   "completion_per_token": 1.6e-07,
+   "prompt_per_token": 6e-08
+  },
+  "nvidia/nemotron-3.5-lightning:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "nvidia/nemotron-3.5-super-vl": {
+   "completion_per_token": 4.7e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "nvidia/nemotron-3.5-super-vl:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "nvidia/switchyard": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openai/gpt-4.1": {
+   "completion_per_token": 8e-06,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-4.1-mini": {
+   "completion_per_token": 1.6e-06,
+   "prompt_per_token": 4e-07
+  },
+  "openai/gpt-4.1-mini:batch": {
+   "completion_per_token": 8e-07,
+   "prompt_per_token": 2e-07
+  },
+  "openai/gpt-4.1-nano": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-4.1:batch": {
+   "completion_per_token": 4e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-4o": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-4o-2024-05-13": {
+   "completion_per_token": 1.5e-05,
+   "expiration_date": "2027-01-13",
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-4o-2024-08-06": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-4o-2024-11-20": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-4o-mini": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "openai/gpt-4o-mini-2024-07-18": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "openai/gpt-4o-mini:batch": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "openai/gpt-4o:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5": {
+   "completion_per_token": 1e-05,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5-image": {
+   "completion_per_token": 1e-05,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 1e-05
+  },
+  "openai/gpt-5-mini": {
+   "completion_per_token": 2e-06,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 2.5e-07
+  },
+  "openai/gpt-5-mini:batch": {
+   "completion_per_token": 1e-06,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 1.25e-07
+  },
+  "openai/gpt-5-nano": {
+   "completion_per_token": 4e-07,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 5e-08
+  },
+  "openai/gpt-5-nano:batch": {
+   "completion_per_token": 2e-07,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 2.5e-08
+  },
+  "openai/gpt-5-pro": {
+   "completion_per_token": 0.00012,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 1.5e-05
+  },
+  "openai/gpt-5-pro:batch": {
+   "completion_per_token": 6e-05,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 7.5e-06
+  },
+  "openai/gpt-5.1": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5.1-codex": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5.1-codex-max": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5.1-codex-mini": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "openai/gpt-5.1:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 6.25e-07
+  },
+  "openai/gpt-5.2": {
+   "completion_per_token": 1.4e-05,
+   "prompt_per_token": 1.75e-06
+  },
+  "openai/gpt-5.2-chat": {
+   "completion_per_token": 1.4e-05,
+   "prompt_per_token": 1.75e-06
+  },
+  "openai/gpt-5.2-codex": {
+   "completion_per_token": 1.4e-05,
+   "prompt_per_token": 1.75e-06
+  },
+  "openai/gpt-5.2-pro": {
+   "completion_per_token": 0.000168,
+   "prompt_per_token": 2.1e-05
+  },
+  "openai/gpt-5.2-pro:batch": {
+   "completion_per_token": 8.4e-05,
+   "prompt_per_token": 1.05e-05
+  },
+  "openai/gpt-5.2:batch": {
+   "completion_per_token": 7e-06,
+   "prompt_per_token": 8.75e-07
+  },
+  "openai/gpt-5.3-codex": {
+   "completion_per_token": 1.4e-05,
+   "prompt_per_token": 1.75e-06
+  },
+  "openai/gpt-5.4": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-5.4-image-2": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 8e-06
+  },
+  "openai/gpt-5.4-mini": {
+   "completion_per_token": 4.5e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "openai/gpt-5.4-mini:batch": {
+   "completion_per_token": 2.25e-06,
+   "prompt_per_token": 3.75e-07
+  },
+  "openai/gpt-5.4-nano": {
+   "completion_per_token": 1.25e-06,
+   "prompt_per_token": 2e-07
+  },
+  "openai/gpt-5.4-nano:batch": {
+   "completion_per_token": 6.25e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-5.4-pro": {
+   "completion_per_token": 0.00018,
+   "prompt_per_token": 3e-05
+  },
+  "openai/gpt-5.4-pro:batch": {
+   "completion_per_token": 9e-05,
+   "prompt_per_token": 1.5e-05
+  },
+  "openai/gpt-5.4:batch": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "openai/gpt-5.5": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-5.5-pro": {
+   "completion_per_token": 0.00018,
+   "prompt_per_token": 3e-05
+  },
+  "openai/gpt-5.5-pro:batch": {
+   "completion_per_token": 9e-05,
+   "prompt_per_token": 1.5e-05
+  },
+  "openai/gpt-5.5:batch": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-5.6-cyber": {
+   "completion_per_token": 7.5e-05,
+   "prompt_per_token": 1.25e-05
+  },
+  "openai/gpt-5.6-luna": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 2e-07
+  },
+  "openai/gpt-5.6-luna-pro": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 2e-07
+  },
+  "openai/gpt-5.6-luna-pro:batch": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-5.6-luna:batch": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-5.6-sol": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-5.6-sol-pro": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-5.6-sol-pro:batch": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-5.6-sol:batch": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-5.6-terra": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-5.6-terra-pro": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-5.6-terra-pro:batch": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-5.6-terra:batch": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-5:batch": {
+   "completion_per_token": 5e-06,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 6.25e-07
+  },
+  "openai/gpt-6-astra": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "openai/gpt-6-astra-pro": {
+   "completion_per_token": 5e-05,
+   "prompt_per_token": 1e-05
+  },
+  "openai/gpt-6-astra-pro:batch": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-6-astra:batch": {
+   "completion_per_token": 2.5e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-6-luna": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-6-luna-pro": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "openai/gpt-6-luna-pro:batch": {
+   "completion_per_token": 2.5e-07,
+   "prompt_per_token": 5e-08
+  },
+  "openai/gpt-6-luna:batch": {
+   "completion_per_token": 2.5e-07,
+   "prompt_per_token": 5e-08
+  },
+  "openai/gpt-6-sol": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6-sol-pro": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6-sol-pro:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6-sol:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.1-sol": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6.1-sol-pro": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6.1-sol-pro:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.1-sol:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.1-terra": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.1-terra-pro": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.1-terra-pro:batch": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "openai/gpt-6.1-terra:batch": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 5e-07
+  },
+  "openai/gpt-6.2-astra": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "openai/gpt-6.2-astra-pro": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "openai/gpt-6.2-astra-pro:batch": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "openai/gpt-6.2-astra:batch": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "openai/gpt-6.2-sol": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6.2-sol-pro": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "openai/gpt-6.2-sol-pro:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-6.2-sol:batch": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "openai/gpt-audio": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2.5e-06
+  },
+  "openai/gpt-audio-mini": {
+   "completion_per_token": 2.4e-06,
+   "prompt_per_token": 6e-07
+  },
+  "openai/gpt-chat-latest": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "openai/gpt-oss-120b": {
+   "completion_per_token": 3.6e-07,
+   "prompt_per_token": 9e-08
+  },
+  "openai/gpt-oss-120b:batch": {
+   "completion_per_token": 1.36e-07,
+   "prompt_per_token": 2.96e-08
+  },
+  "openai/gpt-oss-20b": {
+   "completion_per_token": 1.3e-07,
+   "prompt_per_token": 3e-08
+  },
+  "openai/gpt-oss-20b:batch": {
+   "completion_per_token": 1.12e-07,
+   "prompt_per_token": 2.4e-08
+  },
+  "openai/gpt-oss-safeguard-20b": {
+   "completion_per_token": 3.6e-07,
+   "prompt_per_token": 1.7e-07
+  },
+  "openai/o3": {
+   "completion_per_token": 8e-06,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 2e-06
+  },
+  "openai/o3-pro": {
+   "completion_per_token": 8e-05,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 2e-05
+  },
+  "openai/o3:batch": {
+   "completion_per_token": 4e-06,
+   "expiration_date": "2026-12-11",
+   "prompt_per_token": 1e-06
+  },
+  "openrouter/auto": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openrouter/auto-beta": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openrouter/auto-code": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openrouter/bodybuilder": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openrouter/free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "openrouter/fusion": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "openrouter/pareto-code": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "particle-ai/particle-1": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 7e-08
+  },
+  "particle-ai/particle-1:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "perceptron/perceptron-mk1": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 1.5e-07
+  },
+  "perceptron/perceptron-mk1.5": {
+   "completion_per_token": 1.5e-06,
+   "prompt_per_token": 1.5e-07
+  },
+  "perplexity/sonar": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 1e-06
+  },
+  "perplexity/sonar-deep-research": {
+   "completion_per_token": 8e-06,
+   "prompt_per_token": 2e-06
+  },
+  "perplexity/sonar-pro": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "perplexity/sonar-pro-search": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "perplexity/sonar-reasoning-pro": {
+   "completion_per_token": 8e-06,
+   "prompt_per_token": 2e-06
+  },
+  "prism-ml/ternary-bonsai-2-27b": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 7.5e-08
+  },
+  "prism-ml/ternary-bonsai-2-9b": {
+   "completion_per_token": 1.3e-07,
+   "prompt_per_token": 8e-08
+  },
+  "qwen/qwen-2.5-72b-instruct": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 3.6e-07
+  },
+  "qwen/qwen-2.5-coder-32b-instruct": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 6.6e-07
+  },
+  "qwen/qwen-plus": {
+   "completion_per_token": 7.8e-07,
+   "prompt_per_token": 2.6e-07
+  },
+  "qwen/qwen2.5-vl-72b-instruct": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 8e-07
+  },
+  "qwen/qwen3-14b": {
+   "completion_per_token": 2.4e-07,
+   "prompt_per_token": 1.2e-07
+  },
+  "qwen/qwen3-235b-a22b-2507": {
+   "completion_per_token": 8e-07,
+   "prompt_per_token": 1.4e-07
+  },
+  "qwen/qwen3-30b-a3b": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1.2e-07
+  },
+  "qwen/qwen3-30b-a3b-instruct-2507": {
+   "completion_per_token": 3e-07,
+   "prompt_per_token": 1e-07
+  },
+  "qwen/qwen3-32b": {
+   "completion_per_token": 2.8e-07,
+   "prompt_per_token": 8e-08
+  },
+  "qwen/qwen3-coder": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 3e-07
+  },
+  "qwen/qwen3-coder-30b-a3b-instruct": {
+   "completion_per_token": 2.8e-07,
+   "prompt_per_token": 7e-08
+  },
+  "qwen/qwen3-coder-flash": {
+   "completion_per_token": 9.75e-07,
+   "prompt_per_token": 1.95e-07
+  },
+  "qwen/qwen3-coder-next": {
+   "completion_per_token": 8e-07,
+   "prompt_per_token": 1.2e-07
+  },
+  "qwen/qwen3-next-80b-a3b-instruct": {
+   "completion_per_token": 1.1e-06,
+   "prompt_per_token": 1e-07
+  },
+  "qwen/qwen3-vl-235b-a22b-instruct": {
+   "completion_per_token": 1.9e-06,
+   "prompt_per_token": 2.1e-07
+  },
+  "qwen/qwen3-vl-30b-a3b-instruct": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "qwen/qwen3-vl-8b-instruct": {
+   "completion_per_token": 7.5e-07,
+   "prompt_per_token": 2.5e-07
+  },
+  "qwen/qwen3.5-122b-a10b": {
+   "completion_per_token": 2.08e-06,
+   "prompt_per_token": 2.6e-07
+  },
+  "qwen/qwen3.5-27b": {
+   "completion_per_token": 2.6e-06,
+   "prompt_per_token": 2.6e-07
+  },
+  "qwen/qwen3.5-35b-a3b": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 1.4e-07
+  },
+  "qwen/qwen3.5-397b-a17b": {
+   "completion_per_token": 3.6e-06,
+   "prompt_per_token": 5e-07
+  },
+  "qwen/qwen3.5-9b": {
+   "completion_per_token": 1.25e-07,
+   "prompt_per_token": 8.5e-08
+  },
+  "qwen/qwen3.5-flash-02-23": {
+   "completion_per_token": 2.6e-07,
+   "prompt_per_token": 6.5e-08
+  },
+  "qwen/qwen3.5-plus-02-15": {
+   "completion_per_token": 1.56e-06,
+   "prompt_per_token": 2.6e-07
+  },
+  "qwen/qwen3.5-plus-20260420": {
+   "completion_per_token": 1.8e-06,
+   "prompt_per_token": 3e-07
+  },
+  "qwen/qwen3.6-27b": {
+   "completion_per_token": 2.43e-06,
+   "prompt_per_token": 2.5e-07
+  },
+  "qwen/qwen3.6-35b-a3b": {
+   "completion_per_token": 9e-07,
+   "prompt_per_token": 1.2e-07
+  },
+  "qwen/qwen3.6-flash": {
+   "completion_per_token": 1.125e-06,
+   "prompt_per_token": 1.875e-07
+  },
+  "qwen/qwen3.6-plus": {
+   "completion_per_token": 1.95e-06,
+   "prompt_per_token": 3.25e-07
+  },
+  "qwen/qwen3.7-flash": {
+   "completion_per_token": 1.3e-07,
+   "prompt_per_token": 3e-08
+  },
+  "qwen/qwen3.7-max": {
+   "completion_per_token": 4.425e-06,
+   "prompt_per_token": 1.475e-06
+  },
+  "qwen/qwen3.7-plus": {
+   "completion_per_token": 1.28e-06,
+   "prompt_per_token": 3.2e-07
+  },
+  "qwen/qwen3.7-plus:batch": {
+   "completion_per_token": 9.2e-07,
+   "prompt_per_token": 2.3e-07
+  },
+  "qwen/qwen3.8-2.4t-a95b": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "qwen/qwen3.8-27b": {
+   "completion_per_token": 1.96e-06,
+   "prompt_per_token": 6e-08
+  },
+  "qwen/qwen3.8-27b:batch": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 1.6e-07
+  },
+  "qwen/qwen3.8-flash": {
+   "completion_per_token": 4.7e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "qwen/qwen3.8-max-0902": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "qwen/qwen3.8-max-0902:batch": {
+   "completion_per_token": 3.45e-06,
+   "prompt_per_token": 1.15e-06
+  },
+  "qwen/qwen3.8-max-prime": {
+   "completion_per_token": 1.2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "qwen/qwen3.8-omni-flash": {
+   "completion_per_token": 4.7e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "qwen/qwen4-35b-a3b": {
+   "completion_per_token": 3.6e-07,
+   "prompt_per_token": 6e-08
+  },
+  "qwen/qwen4-35b-a3b:tee": {
+   "completion_per_token": 2.9e-07,
+   "prompt_per_token": 3.9e-08
+  },
+  "qwen/qwen4-max": {
+   "completion_per_token": 4.275e-06,
+   "prompt_per_token": 1.425e-06
+  },
+  "radixark/daisyrose-27b": {
+   "completion_per_token": 1.875e-06,
+   "prompt_per_token": 1.5e-07
+  },
+  "recursive/flint-v1.1:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "reflection/beam-1.0-501b-a23b": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 3e-07
+  },
+  "rekaai/reka-edge": {
+   "completion_per_token": 1e-07,
+   "prompt_per_token": 1e-07
+  },
+  "rekaai/reka-flash-3": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 1e-07
+  },
+  "relace/relace-apply-3": {
+   "completion_per_token": 1.25e-06,
+   "prompt_per_token": 8.5e-07
+  },
+  "relace/relace-search": {
+   "completion_per_token": 3e-06,
+   "prompt_per_token": 1e-06
+  },
+  "ricursiveai/ripple-65b-preview": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 2e-07
+  },
+  "sakana/fugu-max": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "sakana/fugu-ultra": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "sakana/fugu-ultra-v2": {
+   "completion_per_token": 3e-05,
+   "prompt_per_token": 5e-06
+  },
+  "sakana/sakana-namazu": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 1.9e-06
+  },
+  "sao10k/l3-lunaris-8b": {
+   "completion_per_token": 5e-08,
+   "prompt_per_token": 4e-08
+  },
+  "scaledown/extract": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 4e-08
+  },
+  "scaledown/summarize": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 4e-08
+  },
+  "scaledown/toolcall:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "stealth/tinsel-alpha": {
+   "completion_per_token": 0.0,
+   "expiration_date": "2026-12-08",
+   "prompt_per_token": 0.0
+  },
+  "stepfun/step-3.7-flash": {
+   "completion_per_token": 1.15e-06,
+   "prompt_per_token": 2e-07
+  },
+  "stepfun/step-5": {
+   "completion_per_token": 2.7e-06,
+   "prompt_per_token": 1e-06
+  },
+  "tencent/hy-mt2-1.8b": {
+   "completion_per_token": 1.77e-07,
+   "prompt_per_token": 4.4e-08
+  },
+  "tencent/hy-mt2-30b-a3b": {
+   "completion_per_token": 2.95e-07,
+   "prompt_per_token": 7.4e-08
+  },
+  "tencent/hy-mt2-7b": {
+   "completion_per_token": 2.95e-07,
+   "prompt_per_token": 7.4e-08
+  },
+  "tencent/hy3": {
+   "completion_per_token": 5.28e-07,
+   "prompt_per_token": 1.32e-07
+  },
+  "tencent/hy4": {
+   "completion_per_token": 2.501e-06,
+   "prompt_per_token": 8.34e-07
+  },
+  "tencent/hy4-flash": {
+   "completion_per_token": 2.81e-07,
+   "prompt_per_token": 7e-08
+  },
+  "tencent/hy4-preview": {
+   "completion_per_token": 2.501e-06,
+   "prompt_per_token": 8.34e-07
+  },
+  "thedrummer/cydonia-24b-v4.1": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 3e-07
+  },
+  "thedrummer/skyfall-36b-v2": {
+   "completion_per_token": 8e-07,
+   "prompt_per_token": 5.5e-07
+  },
+  "thedrummer/unslopnemo-12b": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 4e-07
+  },
+  "thinkingmachines/inkling": {
+   "completion_per_token": 4.05e-06,
+   "prompt_per_token": 1e-06
+  },
+  "thinkingmachines/inkling-2-mini": {
+   "completion_per_token": 9.9e-08,
+   "prompt_per_token": 2.475e-08
+  },
+  "thinkingmachines/inkling-2-mini:tee": {
+   "completion_per_token": 1e-07,
+   "prompt_per_token": 2.5e-08
+  },
+  "thinkingmachines/inkling-2-small": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "thinkingmachines/inkling-small": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 4.5e-07
+  },
+  "thinkingmachines/inkling-small:batch": {
+   "completion_per_token": 9.6e-07,
+   "prompt_per_token": 3.6e-07
+  },
+  "tngtech/deepseek-r1t2-chimera": {
+   "completion_per_token": 2.625e-06,
+   "prompt_per_token": 1e-06
+  },
+  "typesafe/jev-router": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "upstage/solar-mini-4-5": {
+   "completion_per_token": 4e-08,
+   "prompt_per_token": 1e-08
+  },
+  "upstage/solar-pro-4-contributor": {
+   "completion_per_token": 3.6e-07,
+   "prompt_per_token": 9e-08
+  },
+  "upstage/solar-pro4": {
+   "completion_per_token": 6e-07,
+   "prompt_per_token": 1.5e-07
+  },
+  "writer/palmyra-x5": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 6e-07
+  },
+  "x-ai/grok-4.20": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "x-ai/grok-4.20-multi-agent": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "x-ai/grok-4.3": {
+   "completion_per_token": 2.5e-06,
+   "prompt_per_token": 1.25e-06
+  },
+  "x-ai/grok-4.3:batch": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 1e-06
+  },
+  "x-ai/grok-4.5": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "x-ai/grok-4.6": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "x-ai/grok-4.6:batch": {
+   "completion_per_token": 4.8e-06,
+   "prompt_per_token": 1.6e-06
+  },
+  "x-ai/grok-4.7": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "x-ai/grok-4.7:batch": {
+   "completion_per_token": 4.8e-06,
+   "prompt_per_token": 1.6e-06
+  },
+  "xiaomi/mimo-v2.6-flash": {
+   "completion_per_token": 2.8e-07,
+   "prompt_per_token": 1.4e-07
+  },
+  "xiaomi/mimo-v2.6-flash-mopd": {
+   "completion_per_token": 1e-06,
+   "prompt_per_token": 5e-07
+  },
+  "xiaomi/mimo-v2.6-pro": {
+   "completion_per_token": 8.7e-07,
+   "prompt_per_token": 4.35e-07
+  },
+  "xiaomi/mimo-v2.6-pro-ultraspeed": {
+   "completion_per_token": 8.7e-06,
+   "prompt_per_token": 4.35e-06
+  },
+  "z-ai/glm-4.5": {
+   "completion_per_token": 2.2e-06,
+   "expiration_date": "2026-12-31",
+   "prompt_per_token": 6e-07
+  },
+  "z-ai/glm-4.5-air": {
+   "completion_per_token": 1.1e-06,
+   "prompt_per_token": 2e-07
+  },
+  "z-ai/glm-4.5v": {
+   "completion_per_token": 1.8e-06,
+   "expiration_date": "2026-12-31",
+   "prompt_per_token": 6e-07
+  },
+  "z-ai/glm-4.6": {
+   "completion_per_token": 2e-06,
+   "prompt_per_token": 5e-07
+  },
+  "z-ai/glm-4.6v": {
+   "completion_per_token": 9e-07,
+   "prompt_per_token": 3e-07
+  },
+  "z-ai/glm-4.7": {
+   "completion_per_token": 1.75e-06,
+   "prompt_per_token": 4e-07
+  },
+  "z-ai/glm-4.7-flash": {
+   "completion_per_token": 4e-07,
+   "prompt_per_token": 6.05e-08
+  },
+  "z-ai/glm-5": {
+   "completion_per_token": 3.2e-06,
+   "prompt_per_token": 1e-06
+  },
+  "z-ai/glm-5-turbo": {
+   "completion_per_token": 4e-06,
+   "prompt_per_token": 1.2e-06
+  },
+  "z-ai/glm-5.1": {
+   "completion_per_token": 4.4e-06,
+   "prompt_per_token": 1.4e-06
+  },
+  "z-ai/glm-5.1:tee": {
+   "completion_per_token": 2.75e-06,
+   "prompt_per_token": 8.5e-07
+  },
+  "z-ai/glm-5.2": {
+   "completion_per_token": 5.8e-06,
+   "prompt_per_token": 7e-09
+  },
+  "z-ai/glm-5.2:tee": {
+   "completion_per_token": 1.75e-06,
+   "prompt_per_token": 5.5e-07
+  },
+  "z-ai/glm-5.3": {
+   "completion_per_token": 1.4e-06,
+   "prompt_per_token": 6.97e-08
+  },
+  "z-ai/glm-5.3-flash": {
+   "completion_per_token": 7.84e-08,
+   "prompt_per_token": 3.99e-08
+  },
+  "z-ai/glm-5.3-flash:batch": {
+   "completion_per_token": 6.8e-08,
+   "prompt_per_token": 2.3e-08
+  },
+  "z-ai/glm-5.3-flash:tee": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 8e-08
+  },
+  "z-ai/glm-5.3-flashx": {
+   "completion_per_token": 1.25e-06,
+   "prompt_per_token": 3.7e-07
+  },
+  "z-ai/glm-5.3-flashx-legal": {
+   "completion_per_token": 1.25e-06,
+   "prompt_per_token": 3.7e-07
+  },
+  "z-ai/glm-5.3-prime": {
+   "completion_per_token": 5.28e-06,
+   "prompt_per_token": 1.68e-06
+  },
+  "z-ai/glm-5.3:batch": {
+   "completion_per_token": 1.249e-06,
+   "prompt_per_token": 2.8e-07
+  },
+  "z-ai/glm-5.4": {
+   "completion_per_token": 4.4e-06,
+   "prompt_per_token": 1.4e-06
+  },
+  "z-ai/glm-5v-turbo": {
+   "completion_per_token": 4e-06,
+   "prompt_per_token": 1.2e-06
+  },
+  "~anthropic/claude-fable-latest": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "~anthropic/claude-haiku-latest": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "~anthropic/claude-opus-latest": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "~anthropic/claude-sonnet-latest": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "~deepseek/deepseek-flash-latest": {
+   "completion_per_token": 2e-07,
+   "prompt_per_token": 2e-08
+  },
+  "~deepseek/deepseek-flash-latest:tee": {
+   "completion_per_token": 1.2e-06,
+   "prompt_per_token": 3e-07
+  },
+  "~deepseek/deepseek-pro-latest": {
+   "completion_per_token": 4.4e-06,
+   "prompt_per_token": 3e-07
+  },
+  "~deepseek/deepseek-v4-flash-latest": {
+   "completion_per_token": 2.7e-07,
+   "prompt_per_token": 4.58e-08
+  },
+  "~google/gemini-carbon-latest": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "~google/gemini-flash-latest": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "~google/gemini-hydrogen-latest": {
+   "completion_per_token": 7.5e-06,
+   "prompt_per_token": 1.5e-06
+  },
+  "~google/gemini-neon-latest": {
+   "completion_per_token": 1.5e-05,
+   "prompt_per_token": 3e-06
+  },
+  "~google/gemini-pro-latest": {
+   "completion_per_token": 2e-05,
+   "prompt_per_token": 4e-06
+  },
+  "~moonshotai/kimi-latest": {
+   "completion_per_token": 1.22894e-05,
+   "prompt_per_token": 1.453e-07
+  },
+  "~moonshotai/kimi-pro-latest": {
+   "completion_per_token": 8.1523e-06,
+   "prompt_per_token": 2.403e-07
+  },
+  "~openai/gpt-astra-latest": {
+   "completion_per_token": 4e-05,
+   "prompt_per_token": 8e-06
+  },
+  "~openai/gpt-luna-latest": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 1e-07
+  },
+  "~openai/gpt-mini-latest": {
+   "completion_per_token": 4.5e-06,
+   "prompt_per_token": 7.5e-07
+  },
+  "~openai/gpt-sol-latest": {
+   "completion_per_token": 1e-05,
+   "prompt_per_token": 2e-06
+  },
+  "~openai/gpt-terra-latest": {
+   "completion_per_token": 5e-06,
+   "prompt_per_token": 1e-06
+  },
+  "~recursive/flint-latest:free": {
+   "completion_per_token": 0.0,
+   "prompt_per_token": 0.0
+  },
+  "~unbiased/pareto-latest": {
+   "completion_per_token": -1.0,
+   "prompt_per_token": -1.0
+  },
+  "~x-ai/grok-latest": {
+   "completion_per_token": 6e-06,
+   "prompt_per_token": 2e-06
+  },
+  "~z-ai/glm-flash-latest": {
+   "completion_per_token": 7.84e-08,
+   "prompt_per_token": 3.99e-08
+  },
+  "~z-ai/glm-flash-latest:tee": {
+   "completion_per_token": 5e-07,
+   "prompt_per_token": 8e-08
+  },
+  "~z-ai/glm-latest": {
+   "completion_per_token": 4e-06,
+   "prompt_per_token": 1.2e-06
+  }
+ },
+ "note": "Committed per-token pricing extracted from OpenRouter's live catalog at captured_at. Consulted by harness.config's committed-price gate as point-in-time evidence; no network lookup happens at admission or dispatch time.",
+ "schema": 1,
+ "source": "https://openrouter.ai/api/v1/models"
+}
