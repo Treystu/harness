@@ -435,9 +435,12 @@ def _ensure_accounted(governor, model, resp, usage):
 
     A reported zero stays zero (the free tier). A *missing* cost on a free
     model is 0. On a paid model it is estimated from the reported token
-    counts against live pricing and flagged cost_estimated; with neither
-    cost nor counts the call fails closed -- billing blind is how a paid
-    lane silently free-rides past its ceiling.
+    counts against the GD-1 pricing of record (packs/tiers.snapshot.json,
+    #1110) and flagged cost_estimated; a model the snapshot does not price
+    is unpriceable and fetch_pricing's GD-1 refusal decides here too --
+    never an estimate from a live catalog read. With neither cost nor
+    counts the call fails closed -- billing blind is how a paid lane
+    silently free-rides past its ceiling.
     """
     if governor.is_free(model):
         usage["cost"] = 0.0
@@ -702,35 +705,51 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         # #1086: chat owns the preflight when no outer layer does. The
         # reservation slots are the same upper bound the governed lanes
         # preflight with: a reasoning-param rejection may draw one retry,
-        # so one logical request can be two provider calls. The check is
-        # skipped when the model cannot be priced from the governor's
-        # catalog (a stale snapshot must not hard-fail a call the
-        # provider would serve and price in its response): the ceiling
-        # is still enforced at booking, where record_actual raises and
-        # the overrun is recorded.
+        # so one logical request can be two provider calls. Pricing is
+        # GD-1's (#1110): packs/tiers.snapshot.json is the price table of
+        # record and fetch_pricing refuses an id it does not price (or a
+        # stale table) by name. That refusal is the answer here -- an
+        # uncatalogued paid model is refused before dispatch with the
+        # GD-1 refusal named, never dispatched unpriced on the hope the
+        # provider prices it in its response. The check is skipped only
+        # when pricing fails WITHOUT a refusal (a governor double whose
+        # pricing surface errors instead of deciding); the ceiling is
+        # still enforced at booking for those, where record_actual
+        # raises and the overrun is recorded.
         preflight = getattr(governor, "preflight", None)
         if callable(preflight):
             fetch_pricing = getattr(governor, "fetch_pricing", None)
-            # Price the REQUESTED identity first: a variant the catalog
+            # Price the REQUESTED identity first: a variant the snapshot
             # carries as its own entry (a :free variant is priced 0/0)
             # must reserve at its own price, not its canonical sibling's
             # -- pricing `paid/x:free` as `paid/x` refuses free requests
             # outright once the paid budget is gone (Codex patrol on
-            # PR #1098). A variant the catalog does not carry (:floor /
-            # :nitro routing suffixes) falls back to the canonical
-            # identity, which is the price the provider charges for it.
-            # The check is skipped only when neither identity prices.
+            # PR #1098). A variant suffix on a CATALOGUED canonical
+            # (:floor / :nitro routing suffixes) prices as the canonical
+            # id under GD-1's own identity rule in the snapshot reader.
+            # A variant whose canonical the snapshot does not price is
+            # uncatalogued: GD-1 refuses it, and so does this dispatch.
             priced_model = canonical_model
+            pricing_refusal = None
             if callable(fetch_pricing):
                 priced_model = None
                 for candidate in dict.fromkeys(
                         m_ for m_ in (model, canonical_model) if m_):
                     try:
                         fetch_pricing([candidate])
+                    except HarnessError as exc:
+                        # A GD-1 pricing refusal (unpriced id, stale
+                        # table): the first one decides the dispatch if
+                        # neither identity prices.
+                        if pricing_refusal is None:
+                            pricing_refusal = exc
+                        continue
                     except Exception:
                         continue
                     priced_model = candidate
                     break
+            if priced_model is None and pricing_refusal is not None:
+                raise pricing_refusal
             if priced_model is not None:
                 prompt_text = "\n".join(
                     str(message.get("content") or "")
@@ -820,10 +839,14 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                     try:
                         _ensure_accounted(governor, canonical_model, resp, usage)
                     except HarnessError as exc:
+                        # The cause is named on the surface, not buried in
+                        # the chain: when _ensure_accounted refused because
+                        # the model is unpriceable, the GD-1 refusal text
+                        # is the reason this response cannot be accepted.
                         unknown = ProviderUsageUnknown(
                             f"provider omitted usage accounting for paid model "
                             f"'{canonical_model}'; refusing to accept a response "
-                            "whose cost cannot be established",
+                            f"whose cost cannot be established: {exc}",
                             known_cost=retry_cost)
                         account_unknown_usage(unknown, payload)
                         raise unknown from exc

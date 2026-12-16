@@ -35,49 +35,66 @@ class DirectPathMeteringTests(unittest.TestCase):
         return SpendGovernor(fake, "sk-test", **kw)
 
     def test_reported_cost_is_booked(self):
-        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+        # GD-1 (#1110): the model must be priced in the tiers snapshot
+        # for the governed path to dispatch it at all (openai/gpt-4.1
+        # is); the provider-reported cost is then booked exactly.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
                              posts=[_resp(cost=0.004)])
         gov = self._gov(fake)
-        status, resp = chat_routed(fake, "k", "paid/x",
+        status, resp = chat_routed(fake, "k", "openai/gpt-4.1",
                                    [{"role": "user", "content": "hi"}], 64,
                                    governor=gov)
         self.assertEqual(status, 200)
         self.assertEqual(resp["usage"]["cost"], 0.004)
         self.assertAlmostEqual(gov.spent, 0.004)
-        self.assertAlmostEqual(gov.cost_by_model()["paid/x"], 0.004)
+        self.assertAlmostEqual(gov.cost_by_model()["openai/gpt-4.1"], 0.004)
 
     def test_estimated_cost_is_booked(self):
         # No provider cost: _ensure_accounted estimates from token counts
-        # (1000 x $1e-6 + 500 x $2e-6 = $0.002); the estimate is what the
+        # against the GD-1 pricing of record (#1110: the tiers snapshot,
+        # never a live catalog read). openai/gpt-4.1 is priced in the
+        # snapshot at $2e-6 prompt / $8e-6 completion per token, so
+        # 1000 x $2e-6 + 500 x $8e-6 = $0.006; the estimate is what the
         # governor must accumulate, not $0.
-        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
                              posts=[_resp(prompt_tokens=1000,
                                           completion_tokens=500)])
         gov = self._gov(fake)
-        status, resp = chat_routed(fake, "k", "paid/x",
+        status, resp = chat_routed(fake, "k", "openai/gpt-4.1",
                                    [{"role": "user", "content": "hi"}], 64,
                                    governor=gov)
         self.assertEqual(status, 200)
         self.assertTrue(resp["usage"]["cost_estimated"])
-        self.assertAlmostEqual(gov.spent, 0.002)
+        self.assertAlmostEqual(gov.spent, 0.006)
 
     def test_preflight_refuses_before_dispatch_when_over_ceiling(self):
-        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+        # GD-1 (#1110): the model is priced from the tiers snapshot
+        # (openai/gpt-4.1, $2e-6 / $8e-6 per token), so the worst-case
+        # preflight estimate clears the $1e-6 ceiling and refuses before
+        # any dispatch.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
                              posts=[_resp(cost=0.004)])
         gov = self._gov(fake, max_cost=0.000001)
         with self.assertRaises(HarnessError):
-            chat_routed(fake, "k", "paid/x",
+            chat_routed(fake, "k", "openai/gpt-4.1",
                         [{"role": "user", "content": "hi"}], 64,
                         governor=gov)
         self.assertEqual(fake.chat_posts(), [])
         self.assertEqual(gov.spent, 0.0)
 
     def test_free_model_stays_zero(self):
-        fake = FakeTransport(models=[m("free/x", "0", "0")],
+        # GD-1 (#1110): a `:free` id prices 0/0 from the snapshot rule
+        # itself, so the governed path admits it and it stays zero.
+        fake = FakeTransport(models=[m("google/gemma-4-31b-it:free",
+                                       "0", "0")],
                              posts=[_resp(cost=0.0)])
         gov = self._gov(fake)
         status, _resp_body = chat_routed(
-            fake, "k", "free/x", [{"role": "user", "content": "hi"}], 64,
+            fake, "k", "google/gemma-4-31b-it:free",
+            [{"role": "user", "content": "hi"}], 64,
             governor=gov)
         self.assertEqual(status, 200)
         self.assertEqual(gov.spent, 0.0)
@@ -87,9 +104,12 @@ class VariantPricingIdentityTests(unittest.TestCase):
     """Preflight prices the REQUESTED variant's identity (Codex patrol,
     PR #1098): a `:free` variant is a distinct catalog entry priced 0/0,
     so reserving against its paid canonical sibling refuses free
-    requests outright once the paid budget is gone. A variant the
-    catalog does not carry falls back to the canonical price, and the
-    ceiling still refuses a genuinely paid request."""
+    requests outright once the paid budget is gone. Under GD-1 (#1110)
+    the tiers snapshot is the price table of record: a variant suffix on
+    a catalogued canonical prices as the canonical id (the snapshot
+    reader's identity rule), a variant whose canonical the snapshot
+    does not price is refused by name before dispatch, and the ceiling
+    still refuses a genuinely paid request."""
 
     CATALOG = None  # built per test: paid sibling + its :free variant
 
@@ -123,28 +143,52 @@ class VariantPricingIdentityTests(unittest.TestCase):
     def test_paid_model_still_refused_at_zero_budget(self):
         # The variant fix must not open the ceiling: the canonical paid
         # request itself still reserves at its real price and refuses.
-        fake = FakeTransport(models=self._catalog(),
+        # GD-1 (#1110): the price is the snapshot's (openai/gpt-4.1 is
+        # priced in packs/tiers.snapshot.json), not a live catalog read.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
                              posts=[_resp(cost=0.004)])
         gov = SpendGovernor(fake, "sk-test", max_cost=0)
         with self.assertRaises(HarnessError):
-            chat_routed(fake, "k", "paid/x",
+            chat_routed(fake, "k", "openai/gpt-4.1",
                         [{"role": "user", "content": "hi"}], 64,
                         governor=gov)
         self.assertEqual(fake.chat_posts(), [])
         self.assertEqual(gov.spent, 0.0)
 
-    def test_uncatalogued_variant_falls_back_to_canonical_pricing(self):
-        # `:nitro` is a routing suffix with no catalog entry of its own:
-        # it prices as the canonical model (refused at a zero budget),
-        # it does not hard-fail the pricing lookup or slip through free.
-        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+    def test_variant_of_catalogued_canonical_prices_as_canonical(self):
+        # GD-1 (#1110) identity rule: `:nitro` is a routing suffix with
+        # no snapshot entry of its own, and its canonical IS priced in
+        # the snapshot, so the variant prices as the canonical model --
+        # and the zero ceiling refuses it, before dispatch.
+        fake = FakeTransport(models=[m("openai/gpt-4.1",
+                                       "0.000002", "0.000008")],
                              posts=[_resp(cost=0.004)])
         gov = SpendGovernor(fake, "sk-test", max_cost=0)
         with self.assertRaises(HarnessError):
-            chat_routed(fake, "k", "paid/x:nitro",
+            chat_routed(fake, "k", "openai/gpt-4.1:nitro",
                         [{"role": "user", "content": "hi"}], 64,
                         governor=gov)
         self.assertEqual(fake.chat_posts(), [])
+        self.assertEqual(gov.spent, 0.0)
+
+    def test_uncatalogued_variant_refused_under_gd1(self):
+        # GD-1 (#1110) governs, replacing the old live-catalog fallback:
+        # a variant whose canonical the snapshot does not price is
+        # uncatalogued = unpriceable, so fetch_pricing's refusal is the
+        # answer -- the dispatch is refused by name before any post, it
+        # does not estimate around the refusal or slip through free.
+        fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+                             posts=[_resp(cost=0.004)])
+        gov = SpendGovernor(fake, "sk-test", max_cost=0)
+        with self.assertRaises(HarnessError) as caught:
+            chat_routed(fake, "k", "paid/x:nitro",
+                        [{"role": "user", "content": "hi"}], 64,
+                        governor=gov)
+        self.assertIn("not priced in packs/tiers.snapshot.json",
+                      str(caught.exception))
+        self.assertEqual(fake.chat_posts(), [])
+        self.assertEqual(gov.spent, 0.0)
 
 
 class NoDoubleBookingTests(unittest.TestCase):
