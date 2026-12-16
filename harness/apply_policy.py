@@ -486,13 +486,29 @@ class ApplyEngineMixin:
         the public routing boundary, but a library caller can still supply
         stale ids. Exclude those ids from the reservation and rotation
         sequence rather than discovering the problem only after a failed
-        model has already consumed a call."""
+        model has already consumed a call.
+
+        #1148: an informed (plan-supplied) ladder is a preference order,
+        not a wall. A node whose route ladder is the 3-rung scout ladder
+        ([panel head pair, openrouter/free]) exhausted it live -- 429,
+        429, reasoning-only -- and the run died while the seat's own
+        apply pool still held untried models. The run's candidate ladder
+        is therefore composed the way the verifier ladder is (#1145):
+        the request's ordered ladder first, then the router's apply
+        pool members not already in it. The trace keeps the supplied
+        ladder as ``configured_pool``, so the extension stays auditable
+        as pool-beyond-configured rather than silently rewriting what
+        the caller asked for."""
         pool_order = req.ordered if req.profiles is not None else self.router.apply_pool
         configured = getattr(req, "configured_pool", None) or pool_order
         candidates = []
         for m_ in ([req.model] + list(pool_order)):
             if m_ not in candidates:
                 candidates.append(m_)
+        if req.profiles is not None:
+            for m_ in (self.router.apply_pool or []):
+                if m_ not in candidates:
+                    candidates.append(m_)
         try:
             known_models = {entry.get("id") for entry in self.governor.fetch_models()}
             candidates = [m_ for m_ in candidates if m_ in known_models]
