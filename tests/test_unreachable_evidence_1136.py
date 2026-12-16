@@ -307,3 +307,33 @@ class StalledEvidenceGapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductLocalResearchOverrideTests(unittest.TestCase):
+    """Codex disposition (#1136 c.7759893040), threads 4936624510 /
+    4936670342: the two-signal substring classifier marked explicitly
+    requested public research as product-local and forced web=False.
+    An explicit external-research instruction now defeats the
+    classification; the owner's local-layout question is unchanged."""
+
+    def test_codex_examples_are_not_product_local(self):
+        self.assertFalse(is_product_local_request(
+            "Find current Codebuff release notes for macOS"))
+        self.assertFalse(is_product_local_request(
+            "Search the web for the latest Harness installation "
+            "instructions for Windows"))
+
+    def test_owner_q1_stays_product_local(self):
+        self.assertTrue(is_product_local_request(
+            "can you help me audit a local program? I want to ensure "
+            "it's setup appropriately - please help me find the folder "
+            "that contains the logs - it's freebuff for windows, where "
+            "can I find the log files?"))
+
+    def test_currency_term_without_a_research_verb_stays_local(self):
+        self.assertTrue(is_product_local_request(
+            "where are the latest harness logs on my machine?"))
+
+    def test_lookup_phrasing_defeats_locality(self):
+        self.assertFalse(is_product_local_request(
+            "look up the current harness version for windows"))
