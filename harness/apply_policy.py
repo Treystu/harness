@@ -583,6 +583,15 @@ class ApplyEngineMixin:
                         reasoning_tokens=reasoning_toks,
                         cached_tokens=cached_toks,
                         source=USAGE_ACTUAL)
+                elif str(status) == "429":
+                    # #1144: a 429 is a provider door refusal -- no generation,
+                    # no billing, no tokens consumed. Settling it UNAVAILABLE
+                    # would charge the full worst-case reservation, and two
+                    # such charges exhaust a composed stage ceiling so the
+                    # rotation ladder dies at rung 2 on a BudgetRefusal.
+                    # Release the reservation instead: nothing was billed,
+                    # and saying so is the point of cancel().
+                    req.token_budget.cancel(token_allowance)
                 else:
                     req.token_budget.settle(token_allowance,
                                             source=USAGE_UNAVAILABLE)
@@ -596,6 +605,11 @@ class ApplyEngineMixin:
                 state.failed_models.add(attempt_model)
                 self._note_model_health(attempt_model, ok=False)
                 state.rotations += 1
+                if str(status) == "429":
+                    # #1144: a door refusal is capacity-walking, not quality
+                    # churn; it is reported in rotations but does not spend
+                    # the max_rot break budget (see the loop tail).
+                    state.rate_limited_rotations += 1
                 eprint(f"[apply] {attempt_model} FAILED: {err} -- rotating.")
                 _events.emit("rotation", task_id=req.task_id, model=attempt_model,
                              reason="http_error", http_status=status, error=err,
@@ -711,7 +725,12 @@ class ApplyEngineMixin:
                             outcome.content = content
                             outcome.ready = ready
                             break
-            if state.rotations > req.max_rot:
+            if (state.rotations - state.rate_limited_rotations
+                    > req.max_rot):
+                # #1144: only rotations that consumed something (a generated
+                # response, a billed call) spend the rotation budget; a walk
+                # across 429'd rungs continues until the ladder is exhausted
+                # or a real budget bound ends the run.
                 break
             attempt_model = self._next_candidate(state)
         outcome.model = attempt_model
