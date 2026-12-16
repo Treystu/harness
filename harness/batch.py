@@ -50,6 +50,7 @@ class BatchOptions:
     max_workers: object = 4
     require_diff_authorization: object = None
     attest_model: object = None
+    attest_ladder: object = None
 
 
 def run_batch(engine, files, *, task_id=None, apply_pool=None,

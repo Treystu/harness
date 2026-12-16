@@ -77,7 +77,8 @@ class ApplyEngine(ApplyEngineMixin):
                  default_task_max_cost=0.10, use_free=False,
                  allowed_roots=None, jev_policy=None, min_confidence=0.70,
                  default_require_diff_authorization=False,
-                 default_attest_model=None, trace=None):
+                 default_attest_model=None, default_attest_ladder=None,
+                 trace=None):
         self.transport = transport
         self.api_key = api_key
         self.governor = governor
@@ -103,6 +104,11 @@ class ApplyEngine(ApplyEngineMixin):
         # independent second voice; independence from the apply model is
         # the caller's responsibility when overriding).
         self.default_attest_model = default_attest_model
+        # #1145: the fallback ladder behind the verifier judge. The
+        # pinned judge always leads it; the ladder only decides who is
+        # asked next when that judge cannot return a usable verdict.
+        self.default_attest_ladder = (list(default_attest_ladder)
+                                      if default_attest_ladder else None)
         # Free-tier flag for capability-aware pool ordering (cheap-first on
         # the paid tier, reliability-first when every model costs $0).
         self.use_free = bool(use_free)
@@ -373,6 +379,16 @@ class ApplyEngine(ApplyEngineMixin):
         attest_model = (kwargs.get("attest_model")
                         or self.default_attest_model
                         or getattr(self.router, "judge", None))
+        # #1145: the verifier ladder for this request -- an explicitly
+        # threaded ladder wins, then the engine default; the resolved
+        # judge always leads it. No ladder anywhere leaves the request
+        # with the pinned judge alone, exactly as before.
+        attest_ladder = []
+        for candidate in [attest_model] + list(
+                kwargs.get("attest_ladder") or self.default_attest_ladder
+                or ()):
+            if candidate and candidate not in attest_ladder:
+                attest_ladder.append(candidate)
 
         # ---- trust gates (bipolar -11..+11, hard) ----
         # The model is known and no file has been read yet: deny before
@@ -435,7 +451,8 @@ class ApplyEngine(ApplyEngineMixin):
             trust_combined=_trust_decision["combined"],
             trust_correctness=_trust_decision["correctness"],
             require_diff_authorization=require_auth,
-            attest_model=attest_model, min_confidence=self.min_confidence,
+            attest_model=attest_model, attest_models=attest_ladder,
+            min_confidence=self.min_confidence,
             token_budget=kwargs.get("token_budget"),
             consent_token_budget=kwargs.get("consent_token_budget"),
             assignment_context=kwargs.get("assignment_context"))

@@ -176,7 +176,8 @@ class GatePolicy:
                 task_id=req.task_id, model=req.attest_model,
                 file_path=req.file_path, instruction=req.instruction,
                 current_content=state.current_content, new_content=content,
-                round_no=state.round_no, max_tokens=req.max_tokens)
+                round_no=state.round_no, max_tokens=req.max_tokens,
+                models=getattr(req, "attest_models", None))
         if state.backup is None and not getattr(req, "create", False):
             # #456: a create has no original to preserve -- the file did not
             # exist before this write, so there is nothing a restore could

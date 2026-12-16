@@ -38,6 +38,10 @@ class ApplyRequest:
     trust_correctness: int = 0
     require_diff_authorization: bool = False
     attest_model: object = None
+    # #1145: the verifier ladder behind attest_model (fallbacks the
+    # verifier rotates through when the pinned judge cannot serve a
+    # usable verdict). None = the pinned judge alone, as before.
+    attest_models: object = None
     min_confidence: float = 0.70
     token_budget: object = None
     # The consent probes (initial + renewals) draw on this budget when one

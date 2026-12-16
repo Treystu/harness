@@ -193,13 +193,39 @@ def _new_nonce():
     return os.urandom(32).hex()
 
 
+def _record_attest_attempt(ledger, *, task_id, model, round_no, status,
+                           outcome, detail=""):
+    """Ledger one judge's failed attempt in the verifier ladder walk, so
+    an exhaustion refusal can name every judge tried and why none could
+    serve. Attempts are their own event: a ``diff_attestation`` row is
+    still written only for the judge whose verdict decided the write."""
+    if ledger is not None:
+        ledger.append("diff_attestation_attempt", task_id=task_id,
+                      model=model, round=round_no, status=status,
+                      outcome=outcome, detail=detail)
+    _events.emit("diff_attestation_attempt", task_id=task_id,
+                 round=round_no, model=model, outcome=outcome)
+
+
 def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                    file_path, instruction, current_content, new_content,
-                   round_no, max_tokens=None):
-    """Ask the independent verifier model to authorize the EXACT bytes about
-    to be written. Returns the attestation record (also ledgered). Raises
-    HarnessError on deny, unparseable output, transport error -- every
-    failure path refuses the write (fail-closed, no fallback to intent)."""
+                   round_no, max_tokens=None, models=None):
+    """Ask the independent verifier to authorize the EXACT bytes about to
+    be written. Returns the attestation record (also ledgered). Raises
+    HarnessError on deny and on ladder exhaustion -- every failure path
+    refuses the write (fail-closed, no fallback to intent).
+
+    The verifier walks a ladder (#1145): ``model`` -- the pinned judge --
+    first, then ``models`` in order (the run's fallbacks: panel pool,
+    then escalation pool, as composed by ``session.attest_ladder_for``).
+    A judge that returns no usable verdict -- a non-200 (most sharply a
+    provider 429), a transport error, or unparseable / reasoning-only
+    content -- is ledgered as a ``diff_attestation_attempt`` and the walk
+    moves to the next judge; the exclusion is scoped to THIS
+    verification, so the next verification offers every judge fresh. A
+    usable verdict (allow or deny) is the verdict of record and stops
+    the walk. Only when every judge has been tried without a usable
+    verdict does the call refuse, and the refusal names them all."""
     from .chat import chat_routed, extract_content_and_cost, _extract_json, \
         _reported_cost, REASONING_FALLBACK_PREFIX
 
@@ -219,47 +245,76 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
         f"sha256(EXACT content that will be written if you allow): {new_sha}\n"
         f"--- EXACT resulting content ---\n{new_content}\n"
         f"--- end ---")
-    preflight = getattr(governor, "preflight", None)
-    if preflight is not None:
-        preflight(DIFF_AUTH_SYSTEM_PROMPT + "\n" + user,
-                  [(f"attest:{model}", model, budget, 0)])
-    governor.check_byok(model)
-    status, resp = chat_routed(transport, api_key, model,
-                        [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
-                         {"role": "user", "content": user}],
-                        budget, reasoning_effort="none", governor=governor)
-    raw = ""
-    if status == 200:
-        content, _, _, is_byok = extract_content_and_cost(resp)
-        reported = _reported_cost(resp)
-        if reported:
-            governor.record_actual(reported, model)
-        if content and not content.startswith(REASONING_FALLBACK_PREFIX):
-            raw = content
-    parsed = _extract_json(raw) if raw else None
-    verdict = (parsed or {}).get("verdict") if isinstance(parsed, dict) else None
-    reason = str((parsed or {}).get("reason") or "")
-    if verdict not in ("allow", "deny"):
+    ladder = []
+    for candidate in [model] + list(models or ()):
+        if candidate and candidate not in ladder:
+            ladder.append(candidate)
+    tried = []
+    for judge in ladder:
+        tried.append(judge)
+        preflight = getattr(governor, "preflight", None)
+        if preflight is not None:
+            preflight(DIFF_AUTH_SYSTEM_PROMPT + "\n" + user,
+                      [(f"attest:{judge}", judge, budget, 0)])
+        governor.check_byok(judge)
+        try:
+            status, resp = chat_routed(
+                transport, api_key, judge,
+                [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
+                 {"role": "user", "content": user}],
+                budget, reasoning_effort="none", governor=governor)
+        except HarnessError:
+            raise
+        except Exception as exc:  # transport error: this judge cannot serve
+            _record_attest_attempt(ledger, task_id=task_id, model=judge,
+                                   round_no=round_no, status=None,
+                                   outcome="transport_error",
+                                   detail=str(exc)[:200])
+            continue
+        raw = ""
+        reported = None
+        if status == 200:
+            content, _, _, is_byok = extract_content_and_cost(resp)
+            reported = _reported_cost(resp)
+            if reported:
+                governor.record_actual(reported, judge)
+            if content and not content.startswith(REASONING_FALLBACK_PREFIX):
+                raw = content
+        parsed = _extract_json(raw) if raw else None
+        verdict = (parsed or {}).get("verdict") if isinstance(parsed, dict) else None
+        reason = str((parsed or {}).get("reason") or "")
+        if verdict not in ("allow", "deny"):
+            _record_attest_attempt(
+                ledger, task_id=task_id, model=judge, round_no=round_no,
+                status=status,
+                outcome=("no_usable_verdict" if status == 200
+                         else "http_error"))
+            continue
+        nonce = _new_nonce()
+        record = {
+            "schema": DIFF_ATTESTATION_VERSION, "verifier_id": judge,
+            "verdict": verdict, "diff_sha256": new_sha,
+            "base_sha256": base_sha,
+            "round_nonce": nonce, "response_sha256":
+                hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            "reason": reason, "round": round_no,
+        }
+        if ledger is not None:
+            ledger.append("diff_attestation", task_id=task_id, model=judge,
+                          verdict=verdict, diff_sha256=new_sha,
+                          base_sha256=base_sha, round=round_no,
+                          cost=reported, reason=reason[:200])
+        _events.emit("diff_attestation", task_id=task_id, round=round_no,
+                     verdict=verdict, model=judge)
+        if verdict != "allow":
+            raise HarnessError(
+                f"diff verifier denied the write for {file_path}: "
+                f"{reason or 'no reason given'}")
+        return record
+    if len(tried) == 1:
         raise HarnessError(
-            f"diff verifier ({model}) returned no usable verdict; refusing "
-            "the write fail-closed")
-    nonce = _new_nonce()
-    record = {
-        "schema": DIFF_ATTESTATION_VERSION, "verifier_id": model,
-        "verdict": verdict, "diff_sha256": new_sha, "base_sha256": base_sha,
-        "round_nonce": nonce, "response_sha256":
-            hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-        "reason": reason, "round": round_no,
-    }
-    if ledger is not None:
-        ledger.append("diff_attestation", task_id=task_id, model=model,
-                      verdict=verdict, diff_sha256=new_sha,
-                      base_sha256=base_sha, round=round_no,
-                      cost=reported, reason=reason[:200])
-    _events.emit("diff_attestation", task_id=task_id, round=round_no,
-                 verdict=verdict, model=model)
-    if verdict != "allow":
-        raise HarnessError(
-            f"diff verifier denied the write for {file_path}: "
-            f"{reason or 'no reason given'}")
-    return record
+            f"diff verifier ({tried[0]}) returned no usable verdict; "
+            "refusing the write fail-closed")
+    raise HarnessError(
+        "diff verifier returned no usable verdict from any judge tried "
+        f"({', '.join(tried)}); refusing the write fail-closed")
