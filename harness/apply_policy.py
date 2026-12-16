@@ -375,16 +375,29 @@ class ApplyEngineMixin:
                              round=state.round_no)
                 next_model = self._next_candidate(state)
                 if next_model is None:
-                    return self._attach_envelopes(result, state)
+                    return self._refusal_terminal(state, result)
                 state.round_ctx = state.jev_refusals[-1]["feedback"]
                 outcome = self._attempt_round(req, state, next_model)
                 if outcome.model_used is None:
                     empty = self._empty_outcome_result(req, state, outcome)
                     if empty is not None:
                         return empty
-                    return self._attach_envelopes(result, state)
+                    return self._refusal_terminal(state, result)
 
         result = self._escalate(req, state) or self.gate.terminal_failure(req, state)
+        return self._attach_envelopes(result, state)
+
+    def _refusal_terminal(self, state, result):
+        """Return the gate's saved Jev-refusal terminal with its scalar
+        accounting refreshed from the live governor / run state. The
+        gate built the result at the (first) refusal; a rotated walk
+        that then yields nothing usable spends further attempts and
+        rotations those saved scalars predate, while the shared
+        rounds list is already current. Refreshing at return keeps
+        the terminal's cost/rotations equal to what the run actually
+        spent (Codex P2 on PR #1152)."""
+        result["cost"] = self.governor.spent
+        result["rotations"] = state.rotations
         return self._attach_envelopes(result, state)
 
     def _empty_outcome_result(self, req, state, outcome):

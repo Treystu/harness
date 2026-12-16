@@ -179,6 +179,43 @@ class ExhaustionNamesEveryRefusalTests(ApplyFixture):
         self.assertEqual(completes, [])
 
 
+class RotatedWalkAccountingTests(ApplyFixture):
+    def test_terminal_accounting_is_refreshed_after_the_rotated_walk(self):
+        """Codex P2 on PR #1152: the gate builds the jev_failed
+        terminal at the first refusal; when the rotated walk then
+        spends further attempts and yields nothing usable, the saved
+        terminal's cost/rotations must still equal what the run
+        actually spent, not the first refusal's snapshot."""
+        p = self.make_file()
+        stub = _RefusingJevPolicy()
+        reasoning_only = comp(None, reasoning="thinking about it...")
+        fake, gov, ledger, engine = self.make_env(
+            models=[m(x) for x in POOL],
+            posts=[comp(REFUSED)] + [reasoning_only] * (len(POOL) - 1),
+            run=scripted_run([(0, "")]),
+            router_kw={"apply_pool": list(POOL)},
+            jev_policy=stub)
+        result = engine.apply_edit(
+            task_id="t1", file_path=p, instruction="change",
+            verify_cmd="check", require_consent=False,
+            model=POOL[0], apply_pool=[POOL[0]])
+        self.assertEqual(result["status"], "jev_failed")
+        # The walk went past the refused candidate and spent further
+        # attempts (the rotation budget, not the ladder's end, is what
+        # stops it here).
+        attempted = _attempted_models(fake)
+        self.assertEqual(attempted[0], POOL[0])
+        self.assertGreaterEqual(len(attempted), 3)
+        # The terminal's scalars are the run's real totals, not the
+        # first refusal's snapshot (cost after one billed attempt,
+        # rotations 0).
+        self.assertEqual(result["cost"], gov.spent)
+        self.assertGreater(result["rotations"], 0)
+        self.assertEqual(len(result["jev_refusals"]), 1)
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(f.read(), ORIGINAL)
+
+
 class HealthyCandidateUntouchedTests(ApplyFixture):
     def test_passing_first_candidate_sees_no_rotation(self):
         p = self.make_file()
