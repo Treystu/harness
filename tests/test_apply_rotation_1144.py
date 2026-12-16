@@ -23,7 +23,6 @@ The cure: a 429 attempt with no usable usage CANCELS its allowance
 still counts every rotation for reporting; other failure classes are
 unchanged.
 """
-import os
 import tempfile
 import unittest
 from pathlib import Path
