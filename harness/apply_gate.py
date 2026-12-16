@@ -150,7 +150,8 @@ class GatePolicy:
         return bound_gate(req.continuation_gate, req.verify_cmd,
                           req.task_runner)
 
-    def write_candidate(self, req, state, content, marker=None):
+    def write_candidate(self, req, state, content, marker=None,
+                        author_model=None):
         """Back up and atomically write a changed candidate."""
         # Write-time trust gate: unknown trust with no verification gate
         # never lands unreviewed bytes on disk (consent/readiness/deferral
@@ -177,7 +178,8 @@ class GatePolicy:
                 file_path=req.file_path, instruction=req.instruction,
                 current_content=state.current_content, new_content=content,
                 round_no=state.round_no, max_tokens=req.max_tokens,
-                models=getattr(req, "attest_models", None))
+                models=getattr(req, "attest_models", None),
+                author_model=author_model)
         if state.backup is None and not getattr(req, "create", False):
             # #456: a create has no original to preserve -- the file did not
             # exist before this write, so there is nothing a restore could
@@ -241,7 +243,8 @@ class GatePolicy:
         if req.verify_only:
             return self.preview(req, state, outcome, new_content, changed)
         if changed:
-            self.write_candidate(req, state, new_content)
+            self.write_candidate(req, state, new_content,
+                                 author_model=outcome.model_used)
         return self.write_and_verify(req, state, outcome, changed)
 
     def preview(self, req, state, outcome, new_content, changed):
@@ -340,7 +343,8 @@ class GatePolicy:
                      phase="gate")
         changed = bool(content_available) and new_content != state.current_content
         if changed:
-            self.write_candidate(req, state, new_content, marker="esc")
+            self.write_candidate(req, state, new_content, marker="esc",
+                                 author_model=model)
         if content_available:
             rc, out = self.run_gate(req)
         else:

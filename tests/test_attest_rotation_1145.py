@@ -21,11 +21,12 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from harness.apply_gate import GatePolicy
 from harness.apply_state import ApplyRequest, RunState
 from harness.attest import authorize_diff
-from harness.errors import HarnessError
+from harness.errors import HarnessError, ToolCancelled
 from harness.session import attest_ladder_for
 from harness.spend import SpendGovernor
 from tests._fake import FakeTransport, comp, m
@@ -244,3 +245,123 @@ class WriteCandidateVerifierRotationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CancellationAndAuthorTests(unittest.TestCase):
+    """Codex disposition (#1136 c.7759893040), threads 4940192427 /
+    4940192436 (both P1): ToolCancelled is not a HarnessError, so the
+    walk swallowed it as a transport failure and rotated -- a
+    cancelled request could spend on more judges and still write; and
+    the ladder never excluded the candidate's author, so an edit
+    could be self-authorized."""
+
+    def test_a_cancelled_first_judge_stops_the_verification(self):
+        calls = []
+
+        def cancelling_routed(transport, api_key, model, messages,
+                              *args, **kwargs):
+            calls.append(model)
+            raise ToolCancelled("cancelled by user")
+
+        ledger = _Ledger()
+        fake = FakeTransport(models=[m(J1), m(J2), m(J3)], posts=[])
+        gov = SpendGovernor(fake, "sk-test")
+        with mock.patch("harness.chat.chat_routed",
+                        side_effect=cancelling_routed):
+            with self.assertRaises(ToolCancelled):
+                authorize_diff(
+                    fake, "k", gov, ledger, task_id="t", model=J1,
+                    models=[J2, J3], file_path="x.py",
+                    instruction="make it better",
+                    current_content="old\n", new_content="new\n",
+                    round_no=1)
+        # No rotation: the second judge was never called, and no
+        # verdict or transport-failure attempt was recorded.
+        self.assertEqual(calls, [J1])
+        self.assertEqual(ledger.of("diff_attestation"), [])
+        self.assertEqual(ledger.of("diff_attestation_attempt"), [])
+
+    def test_author_as_sole_judge_refuses_fail_closed(self):
+        ledger = _Ledger()
+        fake = FakeTransport(models=[m(J1)], posts=[])
+        gov = SpendGovernor(fake, "sk-test")
+        with self.assertRaises(HarnessError) as ctx:
+            authorize_diff(
+                fake, "k", gov, ledger, task_id="t", model=J1,
+                models=[], file_path="x.py",
+                instruction="make it better", current_content="old\n",
+                new_content="new\n", round_no=1, author_model=J1)
+        self.assertIn(J1, str(ctx.exception))
+        self.assertIn("author", str(ctx.exception))
+        # The author was never called as its own judge.
+        self.assertEqual(_attempted(fake), [])
+        attempts = ledger.of("diff_attestation_attempt")
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["outcome"], "author_excluded")
+
+    def test_author_in_the_ladder_is_skipped(self):
+        ledger = _Ledger()
+        fake, record = None, None
+        fake = FakeTransport(models=[m(J1), m(J2), m(J3)],
+                             posts=[RATE_LIMITED, _allow()])
+        gov = SpendGovernor(fake, "sk-test")
+        record = authorize_diff(
+            fake, "k", gov, ledger, task_id="t", model=J1,
+            models=[J2, J3], file_path="x.py",
+            instruction="make it better", current_content="old\n",
+            new_content="new\n", round_no=1, author_model=J2)
+        # J1 429'd, the author J2 was never called, J3's verdict
+        # governs.
+        self.assertEqual(_attempted(fake), [J1, J3])
+        self.assertEqual(record["verifier_id"], J3)
+        excluded = [a for a in ledger.of("diff_attestation_attempt")
+                    if a["outcome"] == "author_excluded"]
+        self.assertEqual(len(excluded), 1)
+        self.assertEqual(excluded[0]["model"], J2)
+
+
+class WriteCandidateCancellationTests(unittest.TestCase):
+    """The seam end-to-end: a verification cancelled mid-walk writes
+    nothing."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.target = os.path.join(self._tmp.name, "t.py")
+        with open(self.target, "w", encoding="utf-8", newline="") as f:
+            f.write("original\n")
+        self.ledger = _Ledger()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_cancelled_verification_writes_nothing(self):
+        from harness.attest import DIFF_AUTH_SYSTEM_PROMPT
+
+        def routed(transport, api_key, model, messages, *args, **kwargs):
+            text = " ".join(str(msg.get("content") or "")
+                            for msg in messages)
+            if DIFF_AUTH_SYSTEM_PROMPT[:40] in text:
+                raise ToolCancelled("cancelled by user")
+            return _allow()
+
+        fake = FakeTransport(models=[m(J1), m(J2)], posts=[])
+        gate = GatePolicy(self.ledger, SpendGovernor(fake, "sk-test"),
+                          fake, "k")
+        req = ApplyRequest(
+            task_id="t", file_path=self.target, instruction="do the thing",
+            edit_snippet=None, verify_cmd="true", backend="harness",
+            verify_only=False, max_lines=500, max_rounds=3, max_tokens=512,
+            task_max_cost=0.1, max_rot=3, reasoning="auto", renew=True,
+            allow_escalation=None, model="m", ordered=None, profiles=None,
+            want_consent=False, original="original\n", task_start_spent=0.0,
+            continuation={}, continuation_gate=None,
+            task_runner=lambda cmd: (0, "ok"), cancel_check=None,
+            require_diff_authorization=True, attest_model=J1,
+            attest_models=[J2])
+        state = RunState(rounds=[], history=[],
+                         current_content="original\n")
+        with mock.patch("harness.chat.chat_routed", side_effect=routed):
+            with self.assertRaises(ToolCancelled):
+                gate.write_candidate(req, state, "new\n")
+        with open(self.target, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "original\n")

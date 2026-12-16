@@ -28,7 +28,7 @@ import re
 from typing import Callable
 
 from . import events as _events
-from .errors import HarnessError
+from .errors import HarnessError, ToolCancelled
 
 DIFF_ATTESTATION_VERSION = "sovereign-diff-v1"
 
@@ -209,7 +209,7 @@ def _record_attest_attempt(ledger, *, task_id, model, round_no, status,
 
 def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                    file_path, instruction, current_content, new_content,
-                   round_no, max_tokens=None, models=None):
+                   round_no, max_tokens=None, models=None, author_model=None):
     """Ask the independent verifier to authorize the EXACT bytes about to
     be written. Returns the attestation record (also ledgered). Raises
     HarnessError on deny and on ladder exhaustion -- every failure path
@@ -225,7 +225,16 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
     verification, so the next verification offers every judge fresh. A
     usable verdict (allow or deny) is the verdict of record and stops
     the walk. Only when every judge has been tried without a usable
-    verdict does the call refuse, and the refusal names them all."""
+    verdict does the call refuse, and the refusal names them all.
+
+    Two hard stops outrank the walk (#1147 Codex P1s): a cancellation
+    (ToolCancelled) is re-raised immediately -- it is not a transport
+    failure, and a cancelled request must never spend on further judges
+    or write; and the candidate's author (``author_model``) is excluded
+    from the ladder -- the verifier's own contract is that it did NOT
+    produce the proposed content, so an edit may never be
+    self-authorized. If the exclusion empties the ladder, the refusal
+    names it and still refuses fail-closed."""
     from .chat import chat_routed, extract_content_and_cost, _extract_json, \
         _reported_cost, REASONING_FALLBACK_PREFIX
 
@@ -249,6 +258,21 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
     for candidate in [model] + list(models or ()):
         if candidate and candidate not in ladder:
             ladder.append(candidate)
+    if author_model and author_model in ladder:
+        # The author may not judge its own candidate. The exclusion is
+        # ledgered so the verification's record shows why the ladder
+        # served differs from the composed one.
+        _record_attest_attempt(ledger, task_id=task_id, model=author_model,
+                               round_no=round_no, status=None,
+                               outcome="author_excluded",
+                               detail="candidate author excluded from "
+                                      "its own verification ladder")
+        ladder = [judge for judge in ladder if judge != author_model]
+        if not ladder:
+            raise HarnessError(
+                f"diff verifier ladder for {file_path} contains only the "
+                f"candidate's author ({author_model}); refusing the write "
+                "fail-closed -- a candidate may not authorize itself")
     tried = []
     for judge in ladder:
         tried.append(judge)
@@ -263,6 +287,13 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                 [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
                  {"role": "user", "content": user}],
                 budget, reasoning_effort="none", governor=governor)
+        except ToolCancelled:
+            # Cancellation is not a transport failure: it stops the
+            # verification immediately. Rotating would spend on more
+            # judges for a request that has been cancelled -- and a
+            # later judge's allow would then write the file after
+            # cancellation.
+            raise
         except HarnessError:
             raise
         except Exception as exc:  # transport error: this judge cannot serve
