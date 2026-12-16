@@ -41,7 +41,7 @@ from .config import (
     resolve_hourglass,
 )
 from .errors import HarnessError, ProviderUsageUnknown, ToolCancelled
-from .events import emit
+from .events import cancellation_context, emit
 from .history import (
     ChatResumePayload,
     clear_chat_checkpoint,
@@ -259,7 +259,21 @@ class HourglassLifecycleMixin:
             cache = getattr(self, "_web_evidence_cache", None)
             if cache is None:
                 cache = self._web_evidence_cache = {}
-            if cache_key in cache:
+            # T2 (#1136, F2): evidence carried across the plan-lane
+            # escalation outranks even this tree's own cache -- it is the
+            # admitted set the escalating lane judged with, handed over
+            # so this re-entry does not re-search. The research-plan gate
+            # above still ran; carried evidence never widens retrieval.
+            carried = self._carried_escalation_context(session_id, prompt)
+            carried_sources = (
+                carried.get("web_sources")
+                if isinstance(carried, dict) else None)
+            if isinstance(carried_sources, list) and carried_sources:
+                web_sources = [dict(s) for s in carried_sources
+                               if isinstance(s, dict)]
+                emit("web_evidence_carried", task_id=session_id,
+                     sources=len(web_sources))
+            elif cache_key in cache:
                 web_sources = list(cache[cache_key])
                 emit("web_evidence_reused", task_id=session_id,
                      sources=len(web_sources))
@@ -860,6 +874,15 @@ class HourglassLifecycleMixin:
             raise HarnessError("confidence_threshold must be between 0 and 1")
         rounds = max(1, min(int(max_rounds), _MAX_HOURGLASS_ANSWER_ROUNDS))
         sid = session_id or "default"
+        # T1 (#1136) request-scoping: publish THIS request's deadline
+        # before ANY branch can open a handoff tree. The edit branch
+        # below enters _handler_handoff() before the fall-through
+        # publish, and the tree reads the published value at open -- an
+        # entry publish here means the tree always inherits the CURRENT
+        # request's budget, never a previous request's spent one.
+        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
+                       else float(max_wall_seconds))
+        self._tree_bounded_deadline(wall_budget)
         if self._handler_handoff_depth() == 0:
             # D7 (#1118): a top-level run opens a new evidence scope. Lane
             # re-entries inside the run (handoff depth >= 1) share it, so
@@ -903,9 +926,15 @@ class HourglassLifecycleMixin:
         web = False if no_tools_requested(prompt) else (
             bool(web) or is_research_question(prompt)
             or is_current_information_request(prompt))
-        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
-                       else float(max_wall_seconds))
-        deadline = time.monotonic() + max(0.0, wall_budget)
+        # wall_budget was computed and published at this run's entry
+        # (request-scoping); inside a request tree this run inherits the
+        # tree's REMAINING budget instead of a fresh wall_budget -- one
+        # deadline per request, however many lanes it crosses. The helper
+        # also publishes the resulting deadline for any tree this run
+        # opens.
+        run_started = time.monotonic()
+        deadline = self._tree_bounded_deadline(wall_budget)
+        budget_seconds = max(0.0, deadline - run_started)
         checkpoint = dict(resume_state or {})
         resuming = bool(resume_state)
         if not resuming:
@@ -1371,6 +1400,17 @@ class HourglassLifecycleMixin:
                     "cost": float(checkpoint.get("answer_cost") or 0.0),
                     "truncated": bool(checkpoint.get("truncated"))}
                    if pending_review else {})
+        def _deadline_cancelled():
+            # T1 (#1136): the run/tree deadline expressed as a cancellation
+            # signal, so it binds INSIDE a provider call -- through the
+            # transport's cancellation context -- and not only between
+            # rounds. One 75s answer call used to be uninterruptible by
+            # the deadline it was spending. A user cancel stays
+            # distinguishable: it is the caller's own cancel_check firing
+            # while the deadline has not passed.
+            return bool((cancel_check and cancel_check())
+                        or time.monotonic() >= deadline)
+
         for round_no in range(first_round, rounds + 1):
             if cancel_check and cancel_check():
                 if not (pending_review and round_no == first_round):
@@ -1386,7 +1426,7 @@ class HourglassLifecycleMixin:
                 # honest disclosure, never a bare dead end.
                 status = "needs_iteration"
                 stop_reason = (
-                    f"wall-clock budget of {wall_budget:.0f}s exhausted "
+                    f"wall-clock budget of {budget_seconds:.0f}s exhausted "
                     f"after round {round_no - 1}")
                 break
             if round_no > 1:
@@ -1405,23 +1445,47 @@ class HourglassLifecycleMixin:
                 })
                 self._persist_chat_checkpoint(sid, checkpoint)
                 try:
-                    attempt = self.lifecycle.provider_call(
-                        lifecycle_state,
-                        _chat_receipt_id(lifecycle_state["request_id"],
-                                         generation, "answer", round_no),
-                        lambda: self._hourglass_answer_once(
-                            prompt, context, prior=prior,
-                            model_offset=round_no - 1,
-                            cancel_check=cancel_check, governor=gov,
-                            api_key=api_key, past_turns=past_turns,
-                            remembered=remembered,
-                            web=web, web_sources=web_sources,
-                            max_tokens=max_tokens,
-                            reasoning_effort=reasoning_effort,
-                            token_budget=token_budget),
-                        cost=lambda value: float(value.get("cost") or 0.0),
-                        retry_unknown=True)
+                    with cancellation_context(_deadline_cancelled):
+                        attempt = self.lifecycle.provider_call(
+                            lifecycle_state,
+                            _chat_receipt_id(lifecycle_state["request_id"],
+                                             generation, "answer", round_no),
+                            lambda: self._hourglass_answer_once(
+                                prompt, context, prior=prior,
+                                model_offset=round_no - 1,
+                                cancel_check=_deadline_cancelled, governor=gov,
+                                api_key=api_key, past_turns=past_turns,
+                                remembered=remembered,
+                                web=web, web_sources=web_sources,
+                                max_tokens=max_tokens,
+                                reasoning_effort=reasoning_effort,
+                                token_budget=token_budget),
+                            cost=lambda value: float(value.get("cost") or 0.0),
+                            retry_unknown=True)
                 except (ToolCancelled, ProviderUsageUnknown) as exc:
+                    if (not (cancel_check and cancel_check())
+                            and time.monotonic() >= deadline):
+                        # T1 (#1136): the deadline, not the user, stopped
+                        # this call in flight. Abort the round and keep
+                        # whatever was answered so far, with the honest
+                        # reason -- the same terminal shape as the
+                        # between-rounds deadline stop above. The killed
+                        # call's completion is unknown; its liability is
+                        # recorded exactly as the unknown-completion path
+                        # below records it.
+                        checkpoint["unknown_liability"] = lifecycle_state["usage"][
+                            "unknown_liability"]
+                        checkpoint["usage_unknown"] = bool(
+                            checkpoint["unknown_liability"] or any(
+                                call.get("status") == "unknown"
+                                for call in lifecycle_state["usage"][
+                                    "provider_calls"].values()))
+                        status = "needs_iteration"
+                        stop_reason = (
+                            f"answer call in round {round_no} aborted "
+                            f"in flight: wall-clock budget of "
+                            f"{budget_seconds:.0f}s exhausted")
+                        break
                     self._checkpoint_interruption(checkpoint, exc, total_cost)
                     self._persist_chat_checkpoint(sid, checkpoint)
                     raise
@@ -1482,14 +1546,35 @@ class HourglassLifecycleMixin:
                     return {"envelope": envelope,
                             "structural": dict(structural or {})}
 
-                reviewed = self.lifecycle.provider_call(
-                    lifecycle_state, jev_call_id, evaluate_answer_once,
-                    cost=lambda value: float(
-                        value.get("structural", {}).get("cost") or 0.0),
-                    retry_unknown=True)
+                with cancellation_context(_deadline_cancelled):
+                    reviewed = self.lifecycle.provider_call(
+                        lifecycle_state, jev_call_id, evaluate_answer_once,
+                        cost=lambda value: float(
+                            value.get("structural", {}).get("cost") or 0.0),
+                        retry_unknown=True)
                 envelope = reviewed["envelope"]
                 jev_structural = reviewed["structural"]
             except (ToolCancelled, ProviderUsageUnknown) as exc:
+                if (not (cancel_check and cancel_check())
+                        and time.monotonic() >= deadline):
+                    # T1 (#1136): the deadline stopped the review call in
+                    # flight, not the user. Abort the round with the
+                    # honest reason; the best envelope so far still
+                    # stands, and the killed call's unknown liability is
+                    # recorded as below.
+                    checkpoint["unknown_liability"] = lifecycle_state["usage"][
+                        "unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
+                    status = "needs_iteration"
+                    stop_reason = (
+                        f"answer review in round {round_no} aborted "
+                        f"in flight: wall-clock budget of "
+                        f"{budget_seconds:.0f}s exhausted")
+                    break
                 self._checkpoint_interruption(checkpoint, exc, total_cost)
                 self._persist_chat_checkpoint(sid, checkpoint)
                 raise
@@ -1736,19 +1821,50 @@ class HourglassLifecycleMixin:
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
+        # T2 (#1136, F3): the escalation carries a repeat signature --
+        # target + prompt + the reason it will actually escalate with --
+        # so the IDENTICAL second escalation is suppressed on sight and
+        # the run terminates with this lane's honest best answer instead
+        # of stacking a second full pipeline (the owner's trace).
+        escalation_reason = (
+            defer_reason if marker_defer
+            else "execution request routed to plan & execute lane")
         escalate = (not evidence_defer and not denial
                     and self._escalation_authorized(prompt, marker_defer, status)
-                    and not self._handoff_suppressed("plan_lane"))
+                    and not self._handoff_suppressed(
+                        "plan_lane",
+                        signature=self._handoff_signature(
+                            "plan_lane", prompt, escalation_reason)))
         if escalate:
-            if not marker_defer:
-                defer_reason = "execution request routed to plan & execute lane"
+            defer_reason = escalation_reason
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
                 with self._handler_handoff():
+                    _envelope = last_envelope or best_envelope or {}
                     escalated = self._handle_edit(
                         prompt, sid, auto_apply=True,
                         cancel_check=cancel_check,
                         escalation_note=defer_reason,
+                        # T2 (#1136, F2): the accumulated evidence crosses
+                        # the handoff -- admitted web sources, the
+                        # evidence state, the prior answer, and the
+                        # sufficiency feedback -- so the receiving lane
+                        # reuses them instead of re-searching from zero.
+                        escalation_context={
+                            "web_sources": web_sources,
+                            "evidence_state": {
+                                "retrieval_ran": retrieval_ran,
+                                "admitted": sum(
+                                    1 for s in web_sources if s.get("ok")),
+                                "sources": len(web_sources),
+                            },
+                            "prior_answer": answer,
+                            "feedback": "; ".join(
+                                _envelope.get("reasons") or []),
+                            "sufficiency": (
+                                _envelope.get("confidence") or {}).get(
+                                    "observed"),
+                        },
                         use_jev_completion=True)
                     if isinstance(escalated, dict):
                         escalated.setdefault("hourglass", {

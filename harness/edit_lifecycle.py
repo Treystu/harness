@@ -183,6 +183,7 @@ class AutoEditLifecycleMixin:
         use_jev_completion: bool = False,
         lifecycle_state=None,
         verify_only: bool = False,
+        escalation_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         # Handle code edit/refactor requests: the orchestrator drives the
         # hourglass -- relevance triage over the whole repo, DAG decomposition
@@ -205,6 +206,16 @@ class AutoEditLifecycleMixin:
         state = lifecycle_state or adapter.begin(
             session_id, prompt, data={"auto_apply": bool(auto_apply),
                                       "verify_only": bool(verify_only)})
+        if escalation_context is not None:
+            # T2 (#1136, F2): what the escalating lane already learned
+            # rides into this lane -- recorded on the run state, and
+            # carried in the request tree so a chat-lane re-entry inside
+            # this handling (the no-workspace fallback below, a declined
+            # route back to the hourglass) reuses the admitted evidence
+            # instead of re-searching from zero.
+            state["data"]["escalation_context"] = escalation_context
+            self._carry_escalation_context(
+                session_id, prompt, escalation_context)
         # A resumed run keeps the mode it was offered under; the trust
         # gate's own remedy (preview runs that earn trust) is only
         # reachable if this flag survives into the engine call.
