@@ -591,7 +591,31 @@ class ApplyEngineMixin:
                     # rotation ladder dies at rung 2 on a BudgetRefusal.
                     # Release the reservation instead: nothing was billed,
                     # and saying so is the point of cancel().
-                    req.token_budget.cancel(token_allowance)
+                    #
+                    # #1146 (Codex P2): that premise fails when the 429's
+                    # usage carries a billed retry_cost -- the transport
+                    # folds the spend of dropped transient attempts into
+                    # the terminal body, so real attempts WERE metered
+                    # before the refusal. Cancelling then would zero the
+                    # counters and reopen the stage ceiling the walk is
+                    # spending against. The terminal body carries no
+                    # token counts for those attempts (only their folded
+                    # cost), so the billed portion settles under the
+                    # budget's own unreadable-usage rule: the reservation
+                    # is charged. A pure door refusal (retry_cost absent
+                    # or zero) still cancels in full.
+                    _retry_cost = 0.0
+                    if isinstance(usage, dict):
+                        try:
+                            _retry_cost = max(
+                                0.0, float(usage.get("retry_cost") or 0.0))
+                        except (TypeError, ValueError):
+                            _retry_cost = 0.0
+                    if _retry_cost > 0.0:
+                        req.token_budget.settle(
+                            token_allowance, source=USAGE_UNAVAILABLE)
+                    else:
+                        req.token_budget.cancel(token_allowance)
                 else:
                     req.token_budget.settle(token_allowance,
                                             source=USAGE_UNAVAILABLE)

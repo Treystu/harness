@@ -209,3 +209,48 @@ class DirectProviderRungTests(ApplyFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryCost429Tests(ApplyFixture):
+    """Codex disposition (#1136 c.7759893040), thread 4939862479: the
+    429 branch cancelled unconditionally, but a terminal 429 can carry
+    billed retry spend (usage.retry_cost, folded in by the transport
+    from dropped transient attempts). Cancelling that allowance
+    zeroed the counters and reopened the stage ceiling. A 429 with
+    retry_cost settles; a pure door refusal still cancels."""
+
+    def test_a_429_with_retry_cost_settles_its_reservation(self):
+        p = self.make_file()
+        instruction = "change"
+        prompt = build_apply_prompt(p, instruction, None, ORIGINAL, None,
+                                    None, backend="harness")
+        est = estimate_prompt_tokens(prompt)
+        ceiling = est * 2 + 5
+        run_budget = TokenBudget("run", max_input_tokens=100000,
+                                 max_output_tokens=100000)
+        stage = run_budget.stage("execution", max_input_tokens=ceiling,
+                                 max_output_tokens=16000)
+        attempt = stage.stage("execution:attempt1",
+                              max_input_tokens=ceiling,
+                              max_output_tokens=16000)
+        billed = (429, {"error": {"message": "rate limited"},
+                        "usage": {"retry_cost": 0.0025}})
+        fake, _, _, engine = self.make_env(
+            models=[m(x) for x in LADDER],
+            posts=[billed, comp(CHANGED)],
+            run=scripted_run([(0, "")]),
+            router_kw={"apply_pool": list(LADDER)})
+        result = engine.apply_edit(
+            task_id="t1", file_path=p, instruction=instruction,
+            verify_cmd="check", require_consent=False,
+            model=LADDER[0], apply_pool=list(LADDER),
+            token_budget=attempt)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(_attempted_models(fake), LADDER[:2])
+        snap = stage.snapshot()
+        # Two charges landed: the billed 429's reservation (settled
+        # UNAVAILABLE -- its attempts' token counts are not in the
+        # body) and the serving rung's own. Had the 429 cancelled, only
+        # the serving rung's charge would appear.
+        self.assertEqual(snap["calls"], 2)
+        self.assertGreaterEqual(snap["used_input_tokens"], est * 2)
