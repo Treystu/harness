@@ -2802,6 +2802,10 @@ def load_settings(overrides=None):
     # across backends (admit_direct_backends). Discipline:
     #   * the stealth and free presets own their loads outright --
     #     skipped, exactly as their local_pool composition is separate;
+    #   * the muse preset (use_meta) pins every surface to the Meta
+    #     allowlist -- admission does not run under it at all, or the
+    #     admitted non-Meta ids make _enforce_meta_allowlist refuse
+    #     the load (#1143 Codex P1);
     #   * a plain free session admits only committed-$0 direct ids
     #     unless paid_failover opted into paid composition -- the
     #     #1108 rule, applied to direct ids exactly as it already
@@ -2814,7 +2818,7 @@ def load_settings(overrides=None):
     #     direct_backend_pool already excludes it (GD-1's
     #     refuse-by-name at composition), so every admitted id meters
     #     at its committed price under its provider prefix.
-    if not use_stealth and not use_free_opt:
+    if not use_stealth and not use_free_opt and not use_meta:
         _direct_ids = direct_backend_pool(
             groq_key=groq_key or None, cerebras_key=cerebras_key or None,
             kilo_key=(kilo_key if kilo_key

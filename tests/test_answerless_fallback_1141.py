@@ -212,3 +212,74 @@ class HealthyPoolUntouchedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FallbackCompletenessTests(unittest.TestCase):
+    """Codex disposition (#1136 c.7759893040), threads 4939226541 /
+    4939226546: the T5 fallback call omitted past_turns (the primary
+    passes it), and its ToolCancelled handler omitted the
+    unknown-usage bookkeeping the adjacent handler performs."""
+
+    def test_the_fallback_receives_the_same_past_turns_as_the_primary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._rate_circuit = RateCircuit(cooldown_s=0.2)
+            agent._rate_circuit.note_rate_limited(_SURVIVOR)
+            turns = [{"role": "user", "content": "earlier question"},
+                     {"role": "assistant", "content": "earlier answer"}]
+
+            def routed(transport, api_key, model, **kwargs):
+                if model in (_GEMMA31, _GEMMA26):
+                    return 429, {"error": {"message": "rate limited"}}
+                if model == _NEMOTRON:
+                    time.sleep(0.5)
+                    return _empty()
+                if model == _SURVIVOR:
+                    return _ok(_SURVIVOR_ANSWER)
+                raise AssertionError(f"unexpected model {model}")
+
+            original = agent._hourglass_answer_once
+            seen_past_turns = []
+
+            def spy(*args, **kwargs):
+                seen_past_turns.append(kwargs.get("past_turns"))
+                return original(*args, **kwargs)
+
+            with patch("harness.hourglass_lifecycle.assemble_history",
+                       return_value=turns), \
+                    patch.object(agent, "_hourglass_answer_once",
+                                 side_effect=spy):
+                result = _run(agent, routed)
+        self.assertTrue(result["answer_fallback"])
+        # Every answer call -- primary rounds and the fallback alike --
+        # was handed the assembled history.
+        self.assertGreaterEqual(len(seen_past_turns), 2)
+        self.assertTrue(all(seen == turns for seen in seen_past_turns))
+
+    def test_a_cancelled_fallback_records_its_unknown_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._rate_circuit = RateCircuit(cooldown_s=0.2)
+            agent._rate_circuit.note_rate_limited(_SURVIVOR)
+
+            def routed(transport, api_key, model, **kwargs):
+                if model in (_GEMMA31, _GEMMA26):
+                    return 429, {"error": {"message": "rate limited"}}
+                if model == _NEMOTRON:
+                    time.sleep(0.5)
+                    return _empty()
+                if model == _SURVIVOR:
+                    # The fallback's call is killed after dispatch: its
+                    # completion (and therefore its usage) is unknown.
+                    raise ToolCancelled("killed in flight",
+                                        usage_unknown=True)
+                raise AssertionError(f"unexpected model {model}")
+
+            result = _run(agent, routed)
+        # The run still terminates with the composed statement, and the
+        # result carries the unknown-usage bookkeeping.
+        self.assertFalse(result["answer_fallback"])
+        self.assertTrue(result["response"].startswith(
+            "No answer could be delivered for this request"))
+        self.assertTrue(result.get("usage_unknown"))
+        self.assertIn("unknown_cost_reserve", result)
