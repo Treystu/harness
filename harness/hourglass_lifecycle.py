@@ -919,6 +919,15 @@ class HourglassLifecycleMixin:
             raise HarnessError("confidence_threshold must be between 0 and 1")
         rounds = max(1, min(int(max_rounds), _MAX_HOURGLASS_ANSWER_ROUNDS))
         sid = session_id or "default"
+        # T1 (#1136) request-scoping: publish THIS request's deadline
+        # before ANY branch can open a handoff tree. The edit branch
+        # below enters _handler_handoff() before the fall-through
+        # publish, and the tree reads the published value at open -- an
+        # entry publish here means the tree always inherits the CURRENT
+        # request's budget, never a previous request's spent one.
+        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
+                       else float(max_wall_seconds))
+        self._tree_bounded_deadline(wall_budget)
         if self._handler_handoff_depth() == 0:
             # D7 (#1118): a top-level run opens a new evidence scope. Lane
             # re-entries inside the run (handoff depth >= 1) share it, so
@@ -962,12 +971,12 @@ class HourglassLifecycleMixin:
         web = False if no_tools_requested(prompt) else (
             bool(web) or is_research_question(prompt)
             or is_current_information_request(prompt))
-        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
-                       else float(max_wall_seconds))
-        # T1 (#1136): inside a request tree this run inherits the tree's
-        # REMAINING budget instead of a fresh wall_budget -- one deadline
-        # per request, however many lanes it crosses. The helper also
-        # publishes the resulting deadline for any tree this run opens.
+        # wall_budget was computed and published at this run's entry
+        # (request-scoping); inside a request tree this run inherits the
+        # tree's REMAINING budget instead of a fresh wall_budget -- one
+        # deadline per request, however many lanes it crosses. The helper
+        # also publishes the resulting deadline for any tree this run
+        # opens.
         run_started = time.monotonic()
         deadline = self._tree_bounded_deadline(wall_budget)
         budget_seconds = max(0.0, deadline - run_started)
