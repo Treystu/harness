@@ -417,6 +417,10 @@ def deliverable_content_evidence(paths, root_dir):
             "unavailable": unavailable}
 
 
+_BARE_ARTIFACT_RE = re.compile(
+    r"[\w\-./]+\.(?:py|js|ts|tsx|jsx|md|json|toml|yaml|yml)")
+
+
 def _next_round_goal(original_goal: str, candidate: str) -> str:
     """The goal the next round plans against.
 
@@ -430,8 +434,19 @@ def _next_round_goal(original_goal: str, candidate: str) -> str:
     original goal while carrying quoted text of its own, the original
     goal governs the next round; the candidate still stands as the
     recorded remaining_scope for reporting.
+
+    #1148: a candidate that is only a bare filename (or a list of them)
+    is not a restatement at all -- the completion nouls' remaining for a
+    missing artifact is the artifact's path ("palindrome.py"), and
+    planning a round against a filename gives execution nothing to
+    dispatch. The original goal governs; the candidate still stands as
+    the recorded remaining_scope for reporting.
     """
     if not candidate:
+        return original_goal
+    parts = [part.strip() for part in re.split(r"[;,]", candidate)
+             if part.strip()]
+    if parts and all(_BARE_ARTIFACT_RE.fullmatch(part) for part in parts):
         return original_goal
     lowered = " ".join(candidate.lower().split())
     if "'" not in candidate and '"' not in candidate:
