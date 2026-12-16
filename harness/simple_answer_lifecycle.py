@@ -61,6 +61,15 @@ class SimpleAnswerLifecycleMixin:
         sid = session_id or "default"
         started = time.monotonic()
         deadline = started + max(0.0, float(max_wall_seconds))
+        # T1 (#1136): inside a request tree (this lane is invoked from
+        # _handle_edit inside a live handoff) the fresh per-lane budget
+        # is bounded by the tree's REMAINING budget -- a 60s lane budget
+        # must never exceed what the tree has left. The lane's cancel
+        # closures consult `deadline`, so bounding the value bounds the
+        # lane.
+        tree_deadline = self._request_tree_deadline()
+        if tree_deadline is not None:
+            deadline = min(deadline, tree_deadline)
         # T1 (#1136): publish this lane's deadline so a handoff tree opened
         # from here (the hourglass dispatch below) inherits this run's
         # remaining budget instead of a fresh default at the tree open.
