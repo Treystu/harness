@@ -4,7 +4,9 @@ A model reaches a direct backend only when it is named by its Harness
 namespace id (``groq/<wire>``, ``cerebras/<wire>``, ``kilo/<wire>``,
 ``tokenrouter/<wire>``, ``nim/<wire>``, ``zai/<wire>``,
 ``cloudflare/<wire>`` or ``googleai/<wire>``) and
-that wire id has a committed offer below. Every other model stays on its
+that wire id has a committed offer below -- or a trustworthy refreshed
+price from the provider's own catalog feed (``catalog_refresh``, which
+never overrides a committed offer). Every other model stays on its
 existing provider, so no existing pool, panel, or apply lane changes
 dispatch because this module exists. An id carrying a ``groq/``,
 ``cerebras/`` or ``kilo/`` prefix but no committed offer fails closed: the
@@ -303,10 +305,15 @@ def provider_for(model):
 
 
 def resolve_offer(model):
-    """The committed direct offer for a namespaced id, else raise.
+    """The direct offer for a namespaced id, else raise.
 
-    An unknown wire id under a known prefix is refused -- the prefix claims
-    the direct lane, so falling back to another provider would silently move
+    Committed offers win. An id the committed tables do not carry falls
+    to the refreshed catalog (``catalog_refresh``): the provider's own
+    /models feed, cached under the config dir, may price it -- but only
+    at a trustworthy provider-reported price (both sides, inside the
+    plausibility bound). An unknown wire id under a known prefix with no
+    trustworthy refreshed price is refused -- the prefix claims the
+    direct lane, so falling back to another provider would silently move
     a pinned model, and guessing a price would silently misbill it.
     """
     offers = None
@@ -329,6 +336,9 @@ def resolve_offer(model):
     else:
         raise HarnessError(f"model '{model}' names no direct backend")
     offer = offers.get(model)
+    if offer is None:
+        from .catalog_refresh import refreshed_offer
+        offer = refreshed_offer(model)
     if offer is None:
         raise HarnessError(f"no committed direct endpoint for '{model}'")
     return offer

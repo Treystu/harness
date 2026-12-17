@@ -1282,6 +1282,18 @@ def _cmd_economics(opts, settings):
         }, opts.out, force_json=getattr(opts, "json", False))
         return
 
+    if getattr(opts, "refresh_catalogs", False):
+        # The direct-backend catalog refresh writer (catalog_refresh):
+        # one /models GET per keyed backend, $0.00, no chat calls. Per-
+        # backend failures are reported, never fatal -- each failed
+        # backend keeps its previous cache entry and the committed
+        # catalogs stand.
+        from .catalog_refresh import refresh_catalogs
+        report = refresh_catalogs(force=True)
+        _emit({"ok": True, "backends": report}, opts.out,
+              force_json=getattr(opts, "json", False))
+        return
+
     if getattr(opts, "refresh_snapshot", False):
         # The gate's advertised cure (#446 / DF-EV-5): the missing writer for
         # packs/tiers.snapshot.json. One catalog GET, $0.00, no chat call.

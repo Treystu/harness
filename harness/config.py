@@ -663,14 +663,38 @@ def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
     only when) the matching key is present -- an explicit key wins,
     else the configured key resolves. The Cloudflare tier needs its
     account id beside the token. Without a key the result is exactly
-    FREE_OPTIMIZED_POOL and that tier's rungs stay catalog-only."""
+    FREE_OPTIMIZED_POOL and that tier's rungs stay catalog-only.
+    Each tier additionally gains the refreshed-catalog rungs its
+    provider's own feed prices at exactly $0/$0 (catalog_refresh),
+    under the same key gate; with no refresh cache the ladder is
+    exactly the committed one."""
     ladder = list(FREE_OPTIMIZED_POOL)
     at = len(FREE_TIER1_POOL) + len(FREE_TIER2_KILO_POOL)
-    for pool, key, resolver in (
+    # Refreshed-catalog admission (catalog_refresh): models the provider's
+    # own /models feed prices at exactly $0 in AND $0 out join their
+    # backend's tier automatically -- no committed rung required -- under
+    # the same key gate as the committed pool. A feed that reports no
+    # pricing (NIM, Z.ai, Cloudflare, Google) admits nothing this way;
+    # its committed rungs stand as they are. The cache read is local and
+    # failure-free by construction (a missing/corrupt cache reads empty).
+    from .catalog_refresh import refreshed_free_models
+
+    def _insert_refreshed(provider, at):
+        added = 0
+        for rung in reversed(refreshed_free_models(provider)):
+            if rung not in ladder:
+                ladder.insert(at, rung)
+                added += 1
+        return at + added
+
+    # Kilo's tier is keyless and already in the static pool; its refreshed
+    # $0 rungs extend the tier at its tail boundary.
+    at = _insert_refreshed(KILO_PROVIDER, at)
+    for pool, key, resolver, provider in (
             (FREE_TIER2_TOKENROUTER_POOL, tokenrouter_key,
-             resolve_tokenrouter_key),
-            (FREE_TIER2_NIM_POOL, nim_key, resolve_nim_key),
-            (FREE_TIER2_ZAI_POOL, zai_key, resolve_zai_key)):
+             resolve_tokenrouter_key, TOKENROUTER_PROVIDER),
+            (FREE_TIER2_NIM_POOL, nim_key, resolve_nim_key, NIM_PROVIDER),
+            (FREE_TIER2_ZAI_POOL, zai_key, resolve_zai_key, ZAI_PROVIDER)):
         if key is None:
             key = resolver()
         if key:
@@ -678,6 +702,7 @@ def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
                 if rung not in ladder:
                     ladder.insert(at, rung)
             at += len(pool)
+            at = _insert_refreshed(provider, at)
     cf_key = cloudflare_key
     if cf_key is None:
         cf_key = resolve_cloudflare_key()
@@ -689,6 +714,7 @@ def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
             if rung not in ladder:
                 ladder.insert(at, rung)
         at += len(FREE_TIER2_CLOUDFLARE_POOL)
+        at = _insert_refreshed(CLOUDFLARE_PROVIDER, at)
     g_key = google_key
     if g_key is None:
         g_key = resolve_google_key()
@@ -697,6 +723,7 @@ def free_ladder(tokenrouter_key=None, nim_key=None, zai_key=None,
             if rung not in ladder:
                 ladder.insert(at, rung)
         at += len(FREE_TIER2_GOOGLEAI_POOL)
+        at = _insert_refreshed(GOOGLEAI_PROVIDER, at)
     # Baseline admission records govern the ladder's edge (PR #892
     # finding 3: the records had no runtime consumer). The records
     # file's own rule is per-activity -- a model is admitted to the
