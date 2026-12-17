@@ -9,7 +9,7 @@ from pathlib import Path
 
 # Only used when neither installed-dist metadata nor pyproject.toml is
 # reachable (should not happen in practice).
-_FALLBACK_VERSION = "0.5.1"
+_FALLBACK_VERSION = "0.6.0"
 
 
 def _detect_version() -> str:

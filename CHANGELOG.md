@@ -11,6 +11,43 @@ break APIs between minor versions).
 
 Nothing yet.
 
+## [0.6.0] — 2026-12-17
+
+### Fixed
+
+- **Conversation pipeline efficiency (#1136 stack).**
+  - **T1 (#1137): one wall-clock deadline per request tree.** The deadline is
+    created when the tree opens and cleared when it closes, so a spent budget
+    never leaks into the next request; runs inside a tree inherit the
+    remaining budget.
+  - **T2 (#1138): escalation evidence carried across the plan-lane handoff**,
+    with repeat-signature detection.
+  - **T3 (#1139): unreachable-evidence exit and product-local route guard.**
+    Explicit external research defeats the product-local classifier.
+  - **T4 (#1140): condenser minimum-size floor at the hourglass intake.**
+  - **T5+T6 (#1143): answerless runs deliver labeled; direct backends serve
+    chat seats.** The Muse-only preset is excluded from direct-backend
+    admission.
+  - **T7 (#1146): apply-seat rotation walks the ladder past 429'd rungs.**
+    A 429 carrying billed `retry_cost` settles instead of cancelling.
+  - **T8 (#1147): the diff verifier walks its judge ladder instead of one
+    pinned model.** Cancellation stops the verifier walk and the author
+    never judges its own candidate.
+- **Apply lane rotation fallbacks.** #1150 (#1148): the apply walk rotates
+  past an exhausted informed ladder, and a bare filename never becomes the
+  next round's goal. #1152 (#1151): a structural Jev refusal at the apply
+  site rotates the apply candidate walk and refreshes terminal accounting.
+- **Consent (#1134): a contraction apostrophe is not a quotation delimiter**
+  (#1133).
+- **Spend governance.** #1098 (#1086): SpendGovernor metering on the
+  `chat`/`chat_routed` library path. #1128 (census F1, #1110): Fireworks
+  pricing fails closed on a stale pack; pack re-captured 2026-12-11.
+
+### Changed
+
+- **Test isolation (#1099, #1090):** PinRefreshTests isolated from the
+  suite-shared claim store.
+
 ## [0.5.1] — 2026-10-25
 
 ### Fixed
