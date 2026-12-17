@@ -331,14 +331,26 @@ def _kill_tree(process):
     Windows: ``taskkill /T`` walks the parent links from the still-live
     root. A grandchild whose parent already exited cannot be found that way;
     :func:`run_tree` still returns on time because it abandons the pipes.
+
+    Returns ``True`` when every step available succeeded and ``False`` when one
+    failed -- a failed step means a descendant may survive, which the caller can
+    now report instead of assuming the child is dead. The return is advisory:
+    every existing caller ignores it and behaves exactly as before.
     """
+    clean = True
     if IS_WINDOWS:
         try:
-            subprocess.run(
+            done = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(process.pid)],
                 capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+            # ``taskkill`` reports a partial tree kill in its exit status: a
+            # descendant it could not find is still alive. Before this read the
+            # status was discarded, so a survivor was indistinguishable from a
+            # clean kill and every caller believed the child dead.
+            if getattr(done, "returncode", 0) not in (0, None):
+                clean = False
         except (OSError, subprocess.SubprocessError):
-            pass
+            clean = False
     else:
         try:
             killpg = getattr(os, "killpg")
@@ -346,11 +358,12 @@ def _kill_tree(process):
             killpg(getpgid(process.pid),
                    getattr(signal, "SIGKILL", signal.SIGTERM))
         except OSError:
-            pass
+            clean = False
     try:
         process.kill()
     except OSError:
-        pass
+        clean = False
+    return clean
 
 
 def run_tree(argv, cwd=None, timeout=None, env=None, cancel_check=None):
