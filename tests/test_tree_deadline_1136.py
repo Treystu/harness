@@ -301,6 +301,107 @@ class AnswerCallTimeoutTests(unittest.TestCase):
                                            "native": False, "cost": 0.0})
 
 
+class StalledProviderReplayTests(unittest.TestCase):
+    """Commission 1 (#1136 c.7802138057): the stalled-provider replay.
+
+    The sharpest form of the T1 acceptance shape: the provider double
+    in round 2 NEVER returns within the test window (a 30s stall
+    against a 1s tree budget) -- it is not a fast fake and it does not
+    finish early. It honors the transport cancellation context exactly
+    as the real cancellable transport does; absent cancellation it
+    would return a late answer after the full stall, which the
+    assertions below would catch (wrong response text, blown elapsed).
+
+    Round 1 lands the best available answer and Jev asks for another
+    round, so all three commissioned assertions bind in one run:
+    (a) the stalled in-flight call is cancelled when the deadline
+        fires;
+    (b) the run returns round 1's answer -- the best available --
+        inside the tree budget;
+    (c) no fresh budget is granted after the deadline: rounds 3-5 are
+        available and are never bought (the F1 defect shape).
+    """
+
+    def test_stalled_round_two_call_is_cancelled_best_answer_returned(self):
+        calls = []
+        cancelled = []
+
+        def routed(*args, **kwargs):
+            calls.append(time.monotonic())
+            if len(calls) == 1:
+                return (200, {"choices": [{"message": {
+                    "content": "the round-one answer"},
+                    "finish_reason": "stop"}], "usage": {"cost": 0.0}})
+            check = current_cancel_check()
+            end = time.monotonic() + 30.0
+            while time.monotonic() < end:
+                if check and check():
+                    cancelled.append(True)
+                    raise ToolCancelled(
+                        "Prompt execution was cancelled by user",
+                        usage_unknown=True)
+                time.sleep(0.005)
+            return (200, {"choices": [{"message": {
+                "content": "the late round-two answer"},
+                "finish_reason": "stop"}], "usage": {"cost": 0.0}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            envelope = {"native": True, "verdict": "iteration_required",
+                        "confidence": {"observed": 0.4, "supported": 0.4,
+                                       "passed": False},
+                        "supported": 0.4, "is_fallback": False,
+                        "reasons": []}
+            policy = MagicMock()
+            policy.evaluate_answer.return_value = (
+                MagicMock(), {"cost": 0.0, "iteration_required": True})
+            context = ("context", {}, SimpleNamespace(estimated_tokens=10),
+                       [])
+            started = time.monotonic()
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       side_effect=routed), \
+                    patch("harness.hourglass_lifecycle.policy_for",
+                          return_value=policy), \
+                    patch("harness.hourglass_lifecycle.ledger_for",
+                          return_value=MagicMock()), \
+                    patch("harness.hourglass_lifecycle.governor_for",
+                          return_value=(None, MagicMock())), \
+                    patch.object(agent, "_jev_answer_envelope",
+                                 return_value=envelope), \
+                    patch.object(agent, "_research_plan_decision",
+                                 return_value=(None, object(),
+                                               {"cost": 0.0})), \
+                    patch.object(agent, "_hourglass_request_context",
+                                 return_value=context):
+                result = agent.run_hourglass_request(
+                    "what are the newest results in my field?",
+                    session_id="c1-stall", web=True, max_rounds=5,
+                    max_wall_seconds=1.0,
+                    request_preflight={"source": "test", "choice": "direct",
+                                       "native": False, "cost": 0.0})
+            elapsed = time.monotonic() - started
+
+        # (a) The stalled call was cancelled in flight by the deadline:
+        # the double observed the cancellation context fire and raised,
+        # the run converted it to the honest abort reason, and the
+        # killed call's cost is marked unknown -- all long before the
+        # 30s stall could have returned on its own.
+        self.assertEqual(cancelled, [True])
+        self.assertLess(elapsed, 10.0)
+        self.assertIn("answer call in round 2 aborted in flight",
+                      result.get("stop_reason") or "")
+        self.assertTrue(result.get("usage_unknown"))
+        # (b) The best available answer -- round 1's -- is what the run
+        # returns, inside the tree budget (elapsed above), not the
+        # late round-2 answer and not a bare dead end.
+        self.assertEqual(result["status"], "needs_iteration")
+        self.assertEqual(result["response"], "the round-one answer")
+        # (c) No fresh budget after the deadline: with rounds 3-5 still
+        # available, exactly two provider calls were ever made and the
+        # whole run ended at the one deadline.
+        self.assertEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 
