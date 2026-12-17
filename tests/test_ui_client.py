@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -51,6 +52,31 @@ class ShortcutReaderTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(ui_client.read_owner_token(temp), "dummy-token")
+
+    def test_shortcut_token_prefix_and_malformed_fragment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            shortcut = Path(temp) / "gui-open.url"
+            shortcut.write_text(
+                "[InternetShortcut]\nURL=http://127.0.0.1:8765/#token=dummy-token\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_client.read_owner_token(temp), "dummy-token")
+        self.assertEqual(
+            ui_client._shortcut_token("http://127.0.0.1:8765/#/ignored"), "")
+        with mock.patch("harness.ui_client.urllib.parse.unquote",
+                        side_effect=ValueError("bad escape")):
+            self.assertEqual(
+                ui_client._shortcut_token("http://127.0.0.1:8765/#abc"), "")
+
+    def test_shortcut_symlink_and_missing_url_line_are_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            shortcut = Path(temp) / "gui-open.url"
+            shortcut.write_text("[InternetShortcut]\n", encoding="utf-8")
+            with self.assertRaisesRegex(HarnessError, "no URL="):
+                ui_client.read_shortcut_url(temp)
+            with mock.patch("harness.ui_client.os.path.islink", return_value=True):
+                with self.assertRaisesRegex(HarnessError, "symlinked"):
+                    ui_client.read_shortcut_url(temp)
 
 
 class AuthenticatedStatusTests(unittest.TestCase):
@@ -116,6 +142,62 @@ class AuthenticatedStatusTests(unittest.TestCase):
         self.assertEqual(payload["url"], f"http://127.0.0.1:{self.port}/")
         self.assertEqual(payload["version"], "0.5.1")
         self.assertNotIn(OWNER_TOKEN, out.getvalue())
+
+    def test_host_and_port_validation(self):
+        with mock.patch.dict(os.environ, {"HARNESS_UI_PORT": "8765"}):
+            self.assertEqual(
+                ui_client._base_url("127.0.0.1", None), "http://127.0.0.1:8765/")
+        with self.assertRaisesRegex(HarnessError, "loopback"):
+            ui_client.fetch_status(host="example.com", port=self.port,
+                                   config_dir=self.cfg)
+        for invalid in (0, 65536, True, "8765"):
+            with self.assertRaisesRegex(HarnessError, "port"):
+                ui_client._base_url("127.0.0.1", invalid)
+
+    def test_http_error_variants_are_named_without_secrets(self):
+        class _UnreadableBody(urllib.error.HTTPError):
+            def read(self, *args, **kwargs):
+                raise OSError("body already gone")
+
+            def close(self):
+                pass
+
+        url = f"http://127.0.0.1:{self.port}/api/status"
+        for error, expected in (
+            (_UnreadableBody(url, 503, "down", None, None), "HTTP 503"),
+            (urllib.error.HTTPError(url, 500, "boom", None, io.BytesIO(b"bad")),
+             "HTTP 500"),
+        ):
+            with mock.patch("harness.ui_client.urllib.request.urlopen",
+                            side_effect=error):
+                with self.assertRaisesRegex(HarnessError, expected) as raised:
+                    ui_client.fetch_status(port=self.port, config_dir=self.cfg)
+            self.assertNotIn(OWNER_TOKEN, str(raised.exception))
+
+    def test_connection_error_and_invalid_payload_are_rejected(self):
+        with mock.patch("harness.ui_client.urllib.request.urlopen",
+                        side_effect=OSError("socket failed")):
+            with self.assertRaisesRegex(HarnessError, "not reachable"):
+                ui_client.fetch_status(port=self.port, config_dir=self.cfg)
+
+        class _Response:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, _size):
+                return self.body
+
+        for body, expected in ((b"not json", "non-JSON"), (b"[]", "unexpected")):
+            with mock.patch("harness.ui_client.urllib.request.urlopen",
+                            return_value=_Response(body)):
+                with self.assertRaisesRegex(HarnessError, expected):
+                    ui_client.fetch_status(port=self.port, config_dir=self.cfg)
 
     def test_cli_returns_nonzero_when_server_is_down(self):
         # Reserve and release a loopback port so nothing is listening there.

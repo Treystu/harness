@@ -8,14 +8,16 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "windows_harness_status_icon.ps1"
+SCRIPT = ROOT / "scripts" / "windows_harness_service.ps1"
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell")
 
 
@@ -147,6 +149,78 @@ class WindowsStatusIconTests(unittest.TestCase):
         snapshot = json.loads(result.stdout)
         self.assertFalse(snapshot["state_fresh"])
         self.assertFalse(snapshot["mcp"])
+
+    def test_one_entrypoint_owns_supervisor_and_tray(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("NotifyIcon", text)
+        self.assertIn("Invoke-SupervisorCycle", text)
+        self.assertIn("Start-HarnessServer", text)
+        self.assertNotIn("Harness-Status-Tray", text)
+
+    def test_headless_service_starts_and_stops_the_server_in_one_process(self):
+        port = _free_port()
+        fake = self.base / "fake_server.py"
+        fake.write_text(
+            "import socket, sys, time\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "s.bind(('127.0.0.1', int(sys.argv[1])))\n"
+            "s.listen(5)\n"
+            "while True:\n"
+            "    time.sleep(1)\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT),
+             "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
+             "-ConfigDir", str(self.config), "-Port", str(port),
+             "-ServerExe", sys.executable,
+             "-ServerArgumentsTemplate", f'"{fake}" {{port}}',
+             "-RunForSeconds", "4"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(self._cleanup_process, proc, port)
+        state = None
+        deadline = time.time() + 12
+        state_path = self.supervisor / "state.json"
+        while time.time() < deadline:
+            if state_path.exists():
+                try:
+                    candidate = json.loads(state_path.read_text(encoding="utf-8-sig"))
+                    if candidate.get("gui_pid", 0) > 0:
+                        state = candidate
+                        break
+                except (OSError, ValueError):
+                    pass
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        self.assertIsNotNone(state, "unified supervisor did not publish a running state")
+        self.assertTrue(state.get("unified"))
+        self.assertEqual(state.get("supervisor_pid"), proc.pid)
+        self.assertEqual(state.get("port"), port)
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+        _out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=0.5)
+
+    def _cleanup_process(self, proc, port):
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        subprocess.run(
+            [POWERSHELL, "-NoProfile", "-Command",
+             "$c = Get-NetTCPConnection -State Listen -LocalPort "
+             f"{port} -ErrorAction SilentlyContinue | Select-Object -First 1; "
+             "if ($c) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }"],
+            capture_output=True, text=True, timeout=15,
+        )
 
     def test_stop_action_waits_for_the_stop_script_to_finish(self):
         marker = self.base / "stopped.marker"
