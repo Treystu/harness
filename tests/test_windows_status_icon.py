@@ -156,6 +156,9 @@ class WindowsStatusIconTests(unittest.TestCase):
         self.assertIn("Invoke-SupervisorCycle", text)
         self.assertIn("Start-HarnessServer", text)
         self.assertNotIn("Harness-Status-Tray", text)
+        no_json = text[text.index("if (-not $line) {"):text.index("MCP probe no-json")]
+        self.assertIn("$script:mcpOk = $false", no_json)
+        self.assertIn("$script:mcpTools = 0", no_json)
 
     def test_headless_service_starts_and_stops_the_server_in_one_process(self):
         port = _free_port()

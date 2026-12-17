@@ -21,6 +21,16 @@ from .ui_auth import read_ui_token
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so the owner credential never leaves loopback."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 def _check_host(host):
     value = str(host or "").strip().lower()
     if value not in _LOOPBACK_HOSTS:
@@ -120,7 +130,7 @@ def fetch_status(*, host="127.0.0.1", port=None, config_dir=None, timeout=20.0):
         headers={"X-Harness-Auth": token, "Accept": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read(1024 * 1024)
     except urllib.error.HTTPError as exc:
         code = exc.code

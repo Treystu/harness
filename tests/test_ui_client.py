@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -168,15 +169,15 @@ class AuthenticatedStatusTests(unittest.TestCase):
             (urllib.error.HTTPError(url, 500, "boom", None, io.BytesIO(b"bad")),
              "HTTP 500"),
         ):
-            with mock.patch("harness.ui_client.urllib.request.urlopen",
-                            side_effect=error):
+            with mock.patch.object(ui_client._OPENER, "open",
+                                   side_effect=error):
                 with self.assertRaisesRegex(HarnessError, expected) as raised:
                     ui_client.fetch_status(port=self.port, config_dir=self.cfg)
             self.assertNotIn(OWNER_TOKEN, str(raised.exception))
 
     def test_connection_error_and_invalid_payload_are_rejected(self):
-        with mock.patch("harness.ui_client.urllib.request.urlopen",
-                        side_effect=OSError("socket failed")):
+        with mock.patch.object(ui_client._OPENER, "open",
+                               side_effect=OSError("socket failed")):
             with self.assertRaisesRegex(HarnessError, "not reachable"):
                 ui_client.fetch_status(port=self.port, config_dir=self.cfg)
 
@@ -194,10 +195,55 @@ class AuthenticatedStatusTests(unittest.TestCase):
                 return self.body
 
         for body, expected in ((b"not json", "non-JSON"), (b"[]", "unexpected")):
-            with mock.patch("harness.ui_client.urllib.request.urlopen",
-                            return_value=_Response(body)):
+            with mock.patch.object(ui_client._OPENER, "open",
+                                   return_value=_Response(body)):
                 with self.assertRaisesRegex(HarnessError, expected):
                     ui_client.fetch_status(port=self.port, config_dir=self.cfg)
+
+    def test_redirects_are_refused_without_forwarding_the_owner_token(self):
+        seen = []
+
+        class _TargetHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("X-Harness-Auth"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        target = ThreadingHTTPServer(("127.0.0.1", 0), _TargetHandler)
+        target_url = f"http://127.0.0.1:{target.server_address[1]}/api/status"
+
+        class _RedirectHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", target_url)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        redirect = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        threads = []
+        for server in (target, redirect):
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            threads.append(thread)
+
+            def _stop(server=server, thread=thread):
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=10)
+
+            self.addCleanup(_stop)
+
+        with self.assertRaisesRegex(HarnessError, "HTTP 302") as raised:
+            ui_client.fetch_status(port=redirect.server_address[1],
+                                   config_dir=self.cfg)
+        self.assertNotIn(OWNER_TOKEN, str(raised.exception))
+        self.assertEqual(seen, [])
 
     def test_cli_returns_nonzero_when_server_is_down(self):
         # Reserve and release a loopback port so nothing is listening there.

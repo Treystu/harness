@@ -479,6 +479,8 @@ function Complete-McpProbeIfDone {
         $err = $p.StandardError.ReadToEnd()
         $line = ($raw -split "`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)
         if (-not $line) {
+            $script:mcpOk = $false
+            $script:mcpTools = 0
             Write-ServiceLog ('MCP probe no-json output={0}' -f (($raw + ' ' + $err).Trim()))
         } else {
             $res = $line | ConvertFrom-Json
