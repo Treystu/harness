@@ -176,6 +176,7 @@ def node_apply_kwargs(
     explicit_task_max_cost: Optional[float] = None,
     allow_escalation: Optional[bool] = None,
     attest_model: Optional[str] = None,
+    attest_ladder: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Per-request apply kwargs for executing one planned DAG node.
 
@@ -203,7 +204,10 @@ def node_apply_kwargs(
     caller supplies them, so a lane whose node can fail a gate carries the
     escalation arming and the verifier identity explicitly instead of
     inheriting them silently from the session defaults. ``None`` omits the
-    key, leaving the engine/settings default in charge.
+    key, leaving the engine/settings default in charge. ``attest_ladder``
+    (#1145) threads the same way: the verifier's fallback ladder rides
+    beside the pinned judge so a node never inherits a single-model
+    verifier silently either.
     """
     if explicit_model is not None:
         return {}
@@ -228,6 +232,10 @@ def node_apply_kwargs(
         kwargs["allow_escalation"] = bool(allow_escalation)
     if attest_model:
         kwargs["attest_model"] = str(attest_model)
+    if attest_ladder:
+        ladder = [str(m).strip() for m in attest_ladder if str(m).strip()]
+        if ladder:
+            kwargs["attest_ladder"] = ladder
     # A chunked large-file node carries the engine's own backend vocabulary;
     # anything else stays out (the engine validates it again at the boundary).
     backend = detail.get("backend")

@@ -38,6 +38,10 @@ class ApplyRequest:
     trust_correctness: int = 0
     require_diff_authorization: bool = False
     attest_model: object = None
+    # #1145: the verifier ladder behind attest_model (fallbacks the
+    # verifier rotates through when the pinned judge cannot serve a
+    # usable verdict). None = the pinned judge alone, as before.
+    attest_models: object = None
     min_confidence: float = 0.70
     token_budget: object = None
     # The consent probes (initial + renewals) draw on this budget when one
@@ -77,6 +81,11 @@ class RunState:
     # a failed attempt) so a narrower candidate can still complete the task.
     excluded_models: set = field(default_factory=set)
     rotations: int = 0
+    # #1144: rotations caused by an HTTP 429 door refusal. They are counted
+    # in ``rotations`` for reporting but do not spend the max_rot break
+    # budget: a 429 walk is capacity-walking the admitted ladder, not
+    # quality churn, and capping it truncates the ladder mid-walk.
+    rate_limited_rotations: int = 0
     backup: object = None
     consent_attempts: list = field(default_factory=list)
     # Auto-escalation / de-escalation state
@@ -86,6 +95,12 @@ class RunState:
     # for the escalation driver (ONE consumer); None = no Jev signal.
     pending_jev_directive: object = None
     structural: object = None
+    # #1151: structural Jev refusals recorded per candidate by the gate
+    # (model + verdict + evaluator reasons + the feedback text the next
+    # candidate's prompt carries). The dispatch rotates on a refusal, so
+    # this list is both the walk's memory and the exhaustion terminal's
+    # evidence: a jev_failed result names every entry here.
+    jev_refusals: list = field(default_factory=list)
     # MS envelope: the requested primary for this run (ApplyRequest.model).
     # rounds[] already record every model that actually served (observed).
     model_requested: object = None

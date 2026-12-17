@@ -326,48 +326,103 @@ class ApplyEngineMixin:
 
             outcome = self._attempt_round(req, state, attempt_model)
             if outcome.model_used is None:
-                if outcome.last_defer_reason is not None:
-                    # A readiness defer is evidence that the current rung
-                    # cannot finish the task, not a terminal handoff. Give
-                    # the configured paid ladder its chance before returning
-                    # the honest deferral envelope.
-                    escalated = self._escalate(req, state)
-                    if escalated is not None:
-                        return escalated
-                    return self._attach_envelopes(
-                        self._readiness_deferral(req, state, outcome), state)
-                state.rounds.append(_round_entry(
-                    round_no, req.model or outcome.model, "api_error",
-                    cost=_reported_cost(outcome.resp), verify_output="",
-                    error=(outcome.last_error or "no model reachable")))
+                empty = self._empty_outcome_result(req, state, outcome)
+                if empty is not None:
+                    return empty
                 break
 
-            if CAPABILITY_MARKER in outcome.content:
-                deferred = self._capability_deferral(req, state, outcome)
-                escalated = self._escalate(req, state)
-                return self._attach_envelopes(escalated or deferred, state)
+            while True:
+                if CAPABILITY_MARKER in outcome.content:
+                    deferred = self._capability_deferral(req, state, outcome)
+                    escalated = self._escalate(req, state)
+                    return self._attach_envelopes(escalated or deferred, state)
 
-            if req.backend == "diff":
-                # Strict-match merge (#11): a non-matching or malformed diff is
-                # never written; it is recorded as a failed attempt WITH the
-                # error as next-round feedback (the promise the strict contract
-                # was built on -- dogfooding caught it propagating as FATAL).
-                new_content = self._merge_or_extract(req, state, outcome)
-                if new_content is None:
-                    if outcome.ready == "missing":
-                        self._note_model_health(outcome.model_used, ok=False)
-                    continue
-            else:
-                new_content = _extract_file_content(outcome.content)
-            result = self.gate.apply_candidate(req, state, outcome, new_content)
-            if outcome.ready == "missing":
-                passed = result is not None and result.get("status") in ("ok", "preview")
-                self._note_model_health(outcome.model_used, ok=passed)
-            if result is not None:
-                return self._attach_envelopes(result, state)
+                if req.backend == "diff":
+                    # Strict-match merge (#11): a non-matching or malformed diff is
+                    # never written; it is recorded as a failed attempt WITH the
+                    # error as next-round feedback (the promise the strict contract
+                    # was built on -- dogfooding caught it propagating as FATAL).
+                    new_content = self._merge_or_extract(req, state, outcome)
+                    if new_content is None:
+                        if outcome.ready == "missing":
+                            self._note_model_health(outcome.model_used, ok=False)
+                        break
+                else:
+                    new_content = _extract_file_content(outcome.content)
+                result = self.gate.apply_candidate(req, state, outcome, new_content)
+                if outcome.ready == "missing":
+                    passed = result is not None and result.get("status") in ("ok", "preview")
+                    self._note_model_health(outcome.model_used, ok=passed)
+                if result is None:
+                    break
+                if result.get("status") != "jev_failed":
+                    return self._attach_envelopes(result, state)
+                # #1151: the gate refused THIS candidate on structural
+                # grounds and recorded the refusal in state.jev_refusals.
+                # Rotate the walk within this round -- the refused model
+                # joins failed_models, the refusal's feedback becomes the
+                # next candidate's context -- instead of ending the
+                # dispatch on one candidate's verdict. The jev_failed
+                # terminal stands only when the ladder is exhausted (or
+                # the rotated walk yields nothing usable), and it names
+                # every refusal recorded.
+                refused_model = outcome.model_used
+                state.failed_models.add(refused_model)
+                state.rotations += 1
+                self._note_model_health(refused_model, ok=False)
+                _events.emit("rotation", task_id=req.task_id,
+                             model=refused_model, reason="jev_refusal",
+                             round=state.round_no)
+                next_model = self._next_candidate(state)
+                if next_model is None:
+                    return self._refusal_terminal(state, result)
+                state.round_ctx = state.jev_refusals[-1]["feedback"]
+                outcome = self._attempt_round(req, state, next_model)
+                if outcome.model_used is None:
+                    empty = self._empty_outcome_result(req, state, outcome)
+                    if empty is not None:
+                        return empty
+                    return self._refusal_terminal(state, result)
 
         result = self._escalate(req, state) or self.gate.terminal_failure(req, state)
         return self._attach_envelopes(result, state)
+
+    def _refusal_terminal(self, state, result):
+        """Return the gate's saved Jev-refusal terminal with its scalar
+        accounting refreshed from the live governor / run state. The
+        gate built the result at the (first) refusal; a rotated walk
+        that then yields nothing usable spends further attempts and
+        rotations those saved scalars predate, while the shared
+        rounds list is already current. Refreshing at return keeps
+        the terminal's cost/rotations equal to what the run actually
+        spent (Codex P2 on PR #1152)."""
+        result["cost"] = self.governor.spent
+        result["rotations"] = state.rotations
+        return self._attach_envelopes(result, state)
+
+    def _empty_outcome_result(self, req, state, outcome):
+        """Terminal handling when an attempt walk produced no usable
+        candidate. Returns the result ``_apply_edit`` should return, or
+        None when the caller closes the round loop and falls through to
+        escalation / terminal assembly (the api_error path, whose round
+        entry is appended here). Shared by the round's first walk and
+        the #1151 Jev-refusal rotation's re-walk, so both walks end the
+        same honest ways."""
+        if outcome.last_defer_reason is not None:
+            # A readiness defer is evidence that the current rung
+            # cannot finish the task, not a terminal handoff. Give
+            # the configured paid ladder its chance before returning
+            # the honest deferral envelope.
+            escalated = self._escalate(req, state)
+            if escalated is not None:
+                return escalated
+            return self._attach_envelopes(
+                self._readiness_deferral(req, state, outcome), state)
+        state.rounds.append(_round_entry(
+            state.round_no, req.model or outcome.model, "api_error",
+            cost=_reported_cost(outcome.resp), verify_output="",
+            error=(outcome.last_error or "no model reachable")))
+        return None
 
     # ---------------- phases ----------------------------------------------
 
@@ -446,6 +501,12 @@ class ApplyEngineMixin:
         if not state.rounds:
             return None, False
         last = state.rounds[-1]
+        if last.get("status") == "jev_refused":
+            # #1151: the gate recorded the refusal's own feedback text as
+            # this entry's output; it IS the retry context, correctly
+            # phrased (the generic text below would claim the attempt
+            # "was applied", which a refused candidate never was).
+            return (last.get("verify_output") or None), False
         tail = (last.get("verify_output") or "")[-VERIFY_FEEDBACK_CHARS:]
         prev_outputs = [r.get("verify_output") or "" for r in state.rounds
                         if r.get("status") == "verify_failed"]
@@ -486,13 +547,29 @@ class ApplyEngineMixin:
         the public routing boundary, but a library caller can still supply
         stale ids. Exclude those ids from the reservation and rotation
         sequence rather than discovering the problem only after a failed
-        model has already consumed a call."""
+        model has already consumed a call.
+
+        #1148: an informed (plan-supplied) ladder is a preference order,
+        not a wall. A node whose route ladder is the 3-rung scout ladder
+        ([panel head pair, openrouter/free]) exhausted it live -- 429,
+        429, reasoning-only -- and the run died while the seat's own
+        apply pool still held untried models. The run's candidate ladder
+        is therefore composed the way the verifier ladder is (#1145):
+        the request's ordered ladder first, then the router's apply
+        pool members not already in it. The trace keeps the supplied
+        ladder as ``configured_pool``, so the extension stays auditable
+        as pool-beyond-configured rather than silently rewriting what
+        the caller asked for."""
         pool_order = req.ordered if req.profiles is not None else self.router.apply_pool
         configured = getattr(req, "configured_pool", None) or pool_order
         candidates = []
         for m_ in ([req.model] + list(pool_order)):
             if m_ not in candidates:
                 candidates.append(m_)
+        if req.profiles is not None:
+            for m_ in (self.router.apply_pool or []):
+                if m_ not in candidates:
+                    candidates.append(m_)
         try:
             known_models = {entry.get("id") for entry in self.governor.fetch_models()}
             candidates = [m_ for m_ in candidates if m_ in known_models]
@@ -583,6 +660,39 @@ class ApplyEngineMixin:
                         reasoning_tokens=reasoning_toks,
                         cached_tokens=cached_toks,
                         source=USAGE_ACTUAL)
+                elif str(status) == "429":
+                    # #1144: a 429 is a provider door refusal -- no generation,
+                    # no billing, no tokens consumed. Settling it UNAVAILABLE
+                    # would charge the full worst-case reservation, and two
+                    # such charges exhaust a composed stage ceiling so the
+                    # rotation ladder dies at rung 2 on a BudgetRefusal.
+                    # Release the reservation instead: nothing was billed,
+                    # and saying so is the point of cancel().
+                    #
+                    # #1146 (Codex P2): that premise fails when the 429's
+                    # usage carries a billed retry_cost -- the transport
+                    # folds the spend of dropped transient attempts into
+                    # the terminal body, so real attempts WERE metered
+                    # before the refusal. Cancelling then would zero the
+                    # counters and reopen the stage ceiling the walk is
+                    # spending against. The terminal body carries no
+                    # token counts for those attempts (only their folded
+                    # cost), so the billed portion settles under the
+                    # budget's own unreadable-usage rule: the reservation
+                    # is charged. A pure door refusal (retry_cost absent
+                    # or zero) still cancels in full.
+                    _retry_cost = 0.0
+                    if isinstance(usage, dict):
+                        try:
+                            _retry_cost = max(
+                                0.0, float(usage.get("retry_cost") or 0.0))
+                        except (TypeError, ValueError):
+                            _retry_cost = 0.0
+                    if _retry_cost > 0.0:
+                        req.token_budget.settle(
+                            token_allowance, source=USAGE_UNAVAILABLE)
+                    else:
+                        req.token_budget.cancel(token_allowance)
                 else:
                     req.token_budget.settle(token_allowance,
                                             source=USAGE_UNAVAILABLE)
@@ -596,6 +706,11 @@ class ApplyEngineMixin:
                 state.failed_models.add(attempt_model)
                 self._note_model_health(attempt_model, ok=False)
                 state.rotations += 1
+                if str(status) == "429":
+                    # #1144: a door refusal is capacity-walking, not quality
+                    # churn; it is reported in rotations but does not spend
+                    # the max_rot break budget (see the loop tail).
+                    state.rate_limited_rotations += 1
                 eprint(f"[apply] {attempt_model} FAILED: {err} -- rotating.")
                 _events.emit("rotation", task_id=req.task_id, model=attempt_model,
                              reason="http_error", http_status=status, error=err,
@@ -711,7 +826,12 @@ class ApplyEngineMixin:
                             outcome.content = content
                             outcome.ready = ready
                             break
-            if state.rotations > req.max_rot:
+            if (state.rotations - state.rate_limited_rotations
+                    > req.max_rot):
+                # #1144: only rotations that consumed something (a generated
+                # response, a billed call) spend the rotation budget; a walk
+                # across 429'd rungs continues until the ladder is exhausted
+                # or a real budget bound ends the run.
                 break
             attempt_model = self._next_candidate(state)
         outcome.model = attempt_model

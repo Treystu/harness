@@ -13,6 +13,7 @@ from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT, DEFAULT_RUN_WALL_SECONDS, TRUNCATION_NOTICE,
     evidence_state_statement,
     find_retrieval_denial,
+    is_product_local_request,
     is_research_question,
     _SCRIPT_CAPABILITY_NOTE,
     _DEFAULT_HOURGLASS_CONFIDENCE,
@@ -34,14 +35,14 @@ from .chat import (
     extract_content_and_cost,
     looks_truncated,
 )
-from .condenser import distill_context
+from .condenser import CONDENSE_MIN_TOKENS, MicroBrief, distill_context
 from .config import (
     effective_lane_policy,
     resolve_api_key,
     resolve_hourglass,
 )
 from .errors import HarnessError, ProviderUsageUnknown, ToolCancelled
-from .events import emit
+from .events import cancellation_context, emit
 from .history import (
     ChatResumePayload,
     clear_chat_checkpoint,
@@ -88,6 +89,7 @@ from .simple_request import (
     is_workspace_inspection_request,
 )
 from .token_budget import resolve_lane_max_tokens as _resolve_lane_max_tokens
+from .tokens import estimate_prompt_tokens
 from .web import extract_site_target, resolve_fetch_allowlist, source_label
 from .workspace import resolve_workspace_path
 
@@ -108,6 +110,78 @@ def _defer_reason_is_evidence(reason: str) -> bool:
     """True when a deferral's stated reason is missing evidence (D4)."""
     lowered = str(reason or "").lower()
     return any(word in lowered for word in _EVIDENCE_DEFER_WORDS)
+
+
+def _envelope_observed(envelope) -> Optional[float]:
+    value = ((envelope or {}).get("confidence") or {}).get("observed")
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _unreachable_evidence_gap(prompt: str, answer: str, envelope,
+                              history) -> bool:
+    """True when another answer round cannot raise sufficiency (T3, #1136).
+
+    The reviewer's named gap must be evidence-shaped (its reasons name
+    missing evidence or verification), and the evidence must be
+    unobtainable by this lane, in one of two deterministic shapes:
+
+    * the request's target is the product's own local layout (F7) --
+      host state no web or workspace evidence can settle; or
+    * sufficiency did not move across the last two rounds while the
+      reasons stayed evidence-shaped: the evidence set is fixed at
+      intake, so a further round only re-answers against the same set.
+
+    A retrieval denial in the current answer is never this exit -- the
+    in-loop correction (P2, #1118) owns that shape, and a second round
+    genuinely can fix it.
+    """
+    if find_retrieval_denial(answer):
+        return False
+    reasons = [str(r) for r in (envelope.get("reasons") or [])]
+    if not any(_defer_reason_is_evidence(r) for r in reasons):
+        return False
+    if is_product_local_request(prompt):
+        return True
+    if len(history) >= 2:
+        current = _envelope_observed(history[-1].get("jev"))
+        previous = _envelope_observed(history[-2].get("jev"))
+        previous_reasons = [
+            str(r) for r in
+            ((history[-2].get("jev") or {}).get("reasons") or [])]
+        if (current is not None and previous is not None
+                and current <= previous
+                and any(_defer_reason_is_evidence(r)
+                        for r in previous_reasons)):
+            return True
+    return False
+
+
+def _answerless_statement(web, web_sources, failure):
+    """The no-model-call terminal for an answerless run (T5, #1141).
+
+    Composed from the run's own record when the answer pool produced
+    no usable content and no budget survives for another attempt: the
+    evidence state (when retrieval ran) and what the pool actually
+    returned, naming what could not be obtained. It invents no answer
+    -- but unlike the bare provider string it replaces, it tells the
+    user what happened and what would have to change.
+    """
+    lines = []
+    if web:
+        lines.append(evidence_state_statement(web_sources))
+        lines.append("")
+    detail = str(failure or "").strip()
+    if len(detail) > 600:
+        detail = detail[:600].rstrip() + "..."
+    lines.append(
+        "No answer could be delivered for this request in this run: "
+        "the answer pool produced no usable content on any attempted "
+        "model, and the run's remaining budget did not permit another "
+        "attempt. What the pool returned: "
+        + (detail or "every attempt errored or returned unusable content")
+        + ". No answer is invented in its place; the request can be "
+        "retried when the pool has capacity.")
+    return "\n".join(lines)
 
 
 def _request_identity(prompt: str) -> str:
@@ -200,18 +274,45 @@ class HourglassLifecycleMixin:
                 "review sample: ground findings in the selected evidence and "
                 "name important areas that were not inspected instead of "
                 "claiming exhaustive coverage.")
-        brief = distill_context(
-            files=files, summary=summary, max_tokens=context_tokens)
-        # HV-2 evidence: the condensation is a ledger event, not a private
-        # step -- site=hourglass, schema-v2 pack attached to the MicroBrief.
+        gathered_tokens = estimate_prompt_tokens(
+            summary + "".join(files[path] for path in sorted(files)))
+        if gathered_tokens < CONDENSE_MIN_TOKENS:
+            # F8 (#1136): below the floor there is nothing to condense --
+            # the brief cannot be smaller than its input, so the
+            # MicroBrief stage can only cost, never save (in the owner's
+            # trace it ran over a ~110-token context). Skip the distill
+            # call: the answer seat reads the gathered material plainly,
+            # and the marker brief carries no file content (briefs never
+            # carry raw bodies at any size). The brief_built ledger
+            # event below still records the intake -- with
+            # condensed=False -- because the event is the request's
+            # context linkage (HV-2), not a claim that condensation ran.
+            lines = []
+            if summary:
+                lines.append(f"CONTEXT SUMMARY:\n{summary.strip()}\n")
+            for path in sorted(files):
+                lines.append(f"--- File: {path} ---")
+                lines.append(files[path].strip())
+            context = "\n".join(lines).strip()[:context_limit]
+            brief = MicroBrief(
+                summary=summary, condensed=False,
+                estimated_tokens=estimate_prompt_tokens(context))
+        else:
+            brief = distill_context(
+                files=files, summary=summary, max_tokens=context_tokens)
+            context = brief.to_prompt_context()[:context_limit]
+        # HV-2 evidence: the intake brief is a ledger event, not a
+        # private step -- site=hourglass, schema-v2 pack attached to the
+        # MicroBrief when one was distilled; below the F8 floor the
+        # event records condensed=False for the plain intake.
         request_ledger = ledger_for(self.settings, caller="agent")
         if request_ledger is not None:
             event = {"site": "hourglass", "schema": 2,
+                     "condensed": brief.condensed,
                      **brief.ledger_fields()}
             if session_id is not None:
                 event["task_id"] = session_id
             request_ledger.append("brief_built", **event)
-        context = brief.to_prompt_context()[:context_limit]
         web_sources = []
         detour_note = None
         if web:
@@ -259,7 +360,21 @@ class HourglassLifecycleMixin:
             cache = getattr(self, "_web_evidence_cache", None)
             if cache is None:
                 cache = self._web_evidence_cache = {}
-            if cache_key in cache:
+            # T2 (#1136, F2): evidence carried across the plan-lane
+            # escalation outranks even this tree's own cache -- it is the
+            # admitted set the escalating lane judged with, handed over
+            # so this re-entry does not re-search. The research-plan gate
+            # above still ran; carried evidence never widens retrieval.
+            carried = self._carried_escalation_context(session_id, prompt)
+            carried_sources = (
+                carried.get("web_sources")
+                if isinstance(carried, dict) else None)
+            if isinstance(carried_sources, list) and carried_sources:
+                web_sources = [dict(s) for s in carried_sources
+                               if isinstance(s, dict)]
+                emit("web_evidence_carried", task_id=session_id,
+                     sources=len(web_sources))
+            elif cache_key in cache:
                 web_sources = list(cache[cache_key])
                 emit("web_evidence_reused", task_id=session_id,
                      sources=len(web_sources))
@@ -335,10 +450,25 @@ class HourglassLifecycleMixin:
             web_sources.append({"kind": "detour", "ok": False,
                                 "note": detour_note})
         emit("context_condensed", estimated_tokens=brief.estimated_tokens,
+             condensed=brief.condensed,
              files=list(files), web_sources=len(web_sources),
              scope=("repository-review" if broad_review else
                     "targeted-workspace" if workspace else "none"))
         return context, files, brief, web_sources
+
+    def _answer_ladder(self):
+        """The answer seat's ladder, cheapest rung first: the configured
+        panel/scout pool, then judge, convergence, and escalation rungs."""
+        ladder = []
+        for source in (getattr(self.settings, "panel_pool", ()),
+                       (getattr(self.settings, "judge", None),),
+                       (getattr(self.settings, "convergence_model", None),),
+                       getattr(self.settings, "escalation_pool", ())):
+            for model in source:
+                if model and model not in ladder:
+                    ladder.append(model)
+        return ladder
+
     def _hourglass_answer_once(self, prompt: str, context: str,
                                prior: Optional[Dict[str, Any]] = None,
                                model_offset: int = 0,
@@ -349,7 +479,8 @@ class HourglassLifecycleMixin:
                                web_sources=None,
                                max_tokens: Optional[int] = None,
                                reasoning_effort: Optional[str] = None,
-                               token_budget: Optional[Any] = None) -> Dict[str, Any]:
+                               token_budget: Optional[Any] = None,
+                               exclude_models=()) -> Dict[str, Any]:
         """Run one cheap-to-capable answer attempt through the shared ladder."""
         if cancel_check and cancel_check():
             raise ToolCancelled("Prompt execution was cancelled by user")
@@ -365,14 +496,7 @@ class HourglassLifecycleMixin:
         # the configured panel/scout pool, then adds judge and escalation
         # rungs; this keeps the first paid attempt cheap and capability grows
         # only when Jev asks for another iteration.
-        ladder = []
-        for source in (getattr(self.settings, "panel_pool", ()),
-                       (getattr(self.settings, "judge", None),),
-                       (getattr(self.settings, "convergence_model", None),),
-                       getattr(self.settings, "escalation_pool", ())):
-            for model in source:
-                if model and model not in ladder:
-                    ladder.append(model)
+        ladder = self._answer_ladder()
         if not ladder:
             raise HarnessError("answer ladder is empty")
         start = max(0, min(int(model_offset), len(ladder) - 1))
@@ -440,6 +564,13 @@ class HourglassLifecycleMixin:
         messages.append({"role": "user", "content": user})
         prompt_text = user
         attempts = []
+        # T5 (#1141): the models this attempt actually dispatched to,
+        # shared with the caller through the instance so the answerless
+        # fallback can exclude them -- a rung that just 429'd or
+        # returned reasoning-only content is not retried as the
+        # "surviving" backend.
+        attempted_models: List[str] = []
+        self._answer_attempted_models = attempted_models
         best_truncated_content = None
         best_truncated_model = None
         best_truncated_cost = 0.0
@@ -487,6 +618,8 @@ class HourglassLifecycleMixin:
         )
         _failover_extended = False
         for model in active_ladder:
+            if exclude_models and model in exclude_models:
+                continue
             if (
                 _failover_extended
                 and model in _candidates
@@ -501,6 +634,7 @@ class HourglassLifecycleMixin:
             if allocated_tokens < 1:
                 attempts.append(f"{model}: insufficient budget for output tokens")
                 continue
+            attempted_models.append(model)
             try:
                 gov.preflight(prompt_text, [("answer", model, allocated_tokens, 0)])
                 status, response = chat_routed(
@@ -860,6 +994,15 @@ class HourglassLifecycleMixin:
             raise HarnessError("confidence_threshold must be between 0 and 1")
         rounds = max(1, min(int(max_rounds), _MAX_HOURGLASS_ANSWER_ROUNDS))
         sid = session_id or "default"
+        # T1 (#1136) request-scoping: publish THIS request's deadline
+        # before ANY branch can open a handoff tree. The edit branch
+        # below enters _handler_handoff() before the fall-through
+        # publish, and the tree reads the published value at open -- an
+        # entry publish here means the tree always inherits the CURRENT
+        # request's budget, never a previous request's spent one.
+        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
+                       else float(max_wall_seconds))
+        self._tree_bounded_deadline(wall_budget)
         if self._handler_handoff_depth() == 0:
             # D7 (#1118): a top-level run opens a new evidence scope. Lane
             # re-entries inside the run (handoff depth >= 1) share it, so
@@ -903,9 +1046,15 @@ class HourglassLifecycleMixin:
         web = False if no_tools_requested(prompt) else (
             bool(web) or is_research_question(prompt)
             or is_current_information_request(prompt))
-        wall_budget = (DEFAULT_RUN_WALL_SECONDS if max_wall_seconds is None
-                       else float(max_wall_seconds))
-        deadline = time.monotonic() + max(0.0, wall_budget)
+        # wall_budget was computed and published at this run's entry
+        # (request-scoping); inside a request tree this run inherits the
+        # tree's REMAINING budget instead of a fresh wall_budget -- one
+        # deadline per request, however many lanes it crosses. The helper
+        # also publishes the resulting deadline for any tree this run
+        # opens.
+        run_started = time.monotonic()
+        deadline = self._tree_bounded_deadline(wall_budget)
+        budget_seconds = max(0.0, deadline - run_started)
         checkpoint = dict(resume_state or {})
         resuming = bool(resume_state)
         if not resuming:
@@ -1112,6 +1261,13 @@ class HourglassLifecycleMixin:
         elif (route_preflight.get("source") == "simple_strategy"
               and route_preflight.get("choice") == "web_research"):
             web = True
+        if is_product_local_request(prompt):
+            # F7 (#1136): the target is the product's own local layout --
+            # host state web results cannot settle, however the route was
+            # proposed. The lane answers from product knowledge; when
+            # sufficiency cannot be met the T3 exit labels the answer
+            # unverified instead of searching or escalating.
+            web = False
         if (route_preflight.get("choice") in {
                 "workspace-inspection", "workspace_inspection"}
                 and self.root_dir is None):
@@ -1367,10 +1523,29 @@ class HourglassLifecycleMixin:
             default=None)
         stop_reason = route_unknown_reason
         status = "needs_iteration"
+        unreachable_evidence = False
+        # T5 (#1141): the answerless shapes -- the ladder exhausted
+        # without usable content, or the deadline killed the round's
+        # call in flight. The fallback after the loop owns delivery
+        # for both; these record which one happened and the pool's
+        # own account of it.
+        answer_exhausted = False
+        answer_failure = ""
         attempt = ({"answer": answer, "model": model,
                     "cost": float(checkpoint.get("answer_cost") or 0.0),
                     "truncated": bool(checkpoint.get("truncated"))}
                    if pending_review else {})
+        def _deadline_cancelled():
+            # T1 (#1136): the run/tree deadline expressed as a cancellation
+            # signal, so it binds INSIDE a provider call -- through the
+            # transport's cancellation context -- and not only between
+            # rounds. One 75s answer call used to be uninterruptible by
+            # the deadline it was spending. A user cancel stays
+            # distinguishable: it is the caller's own cancel_check firing
+            # while the deadline has not passed.
+            return bool((cancel_check and cancel_check())
+                        or time.monotonic() >= deadline)
+
         for round_no in range(first_round, rounds + 1):
             if cancel_check and cancel_check():
                 if not (pending_review and round_no == first_round):
@@ -1386,8 +1561,11 @@ class HourglassLifecycleMixin:
                 # honest disclosure, never a bare dead end.
                 status = "needs_iteration"
                 stop_reason = (
-                    f"wall-clock budget of {wall_budget:.0f}s exhausted "
+                    f"wall-clock budget of {budget_seconds:.0f}s exhausted "
                     f"after round {round_no - 1}")
+                if not answer:
+                    answer_exhausted = True
+                    answer_failure = stop_reason
                 break
             if round_no > 1:
                 remaining = (gov.working_remaining()
@@ -1405,27 +1583,70 @@ class HourglassLifecycleMixin:
                 })
                 self._persist_chat_checkpoint(sid, checkpoint)
                 try:
-                    attempt = self.lifecycle.provider_call(
-                        lifecycle_state,
-                        _chat_receipt_id(lifecycle_state["request_id"],
-                                         generation, "answer", round_no),
-                        lambda: self._hourglass_answer_once(
-                            prompt, context, prior=prior,
-                            model_offset=round_no - 1,
-                            cancel_check=cancel_check, governor=gov,
-                            api_key=api_key, past_turns=past_turns,
-                            remembered=remembered,
-                            web=web, web_sources=web_sources,
-                            max_tokens=max_tokens,
-                            reasoning_effort=reasoning_effort,
-                            token_budget=token_budget),
-                        cost=lambda value: float(value.get("cost") or 0.0),
-                        retry_unknown=True)
+                    with cancellation_context(_deadline_cancelled):
+                        attempt = self.lifecycle.provider_call(
+                            lifecycle_state,
+                            _chat_receipt_id(lifecycle_state["request_id"],
+                                             generation, "answer", round_no),
+                            lambda: self._hourglass_answer_once(
+                                prompt, context, prior=prior,
+                                model_offset=round_no - 1,
+                                cancel_check=_deadline_cancelled, governor=gov,
+                                api_key=api_key, past_turns=past_turns,
+                                remembered=remembered,
+                                web=web, web_sources=web_sources,
+                                max_tokens=max_tokens,
+                                reasoning_effort=reasoning_effort,
+                                token_budget=token_budget),
+                            cost=lambda value: float(value.get("cost") or 0.0),
+                            retry_unknown=True)
                 except (ToolCancelled, ProviderUsageUnknown) as exc:
+                    if (not (cancel_check and cancel_check())
+                            and time.monotonic() >= deadline):
+                        # T1 (#1136): the deadline, not the user, stopped
+                        # this call in flight. Abort the round and keep
+                        # whatever was answered so far, with the honest
+                        # reason -- the same terminal shape as the
+                        # between-rounds deadline stop above. The killed
+                        # call's completion is unknown; its liability is
+                        # recorded exactly as the unknown-completion path
+                        # below records it.
+                        checkpoint["unknown_liability"] = lifecycle_state["usage"][
+                            "unknown_liability"]
+                        checkpoint["usage_unknown"] = bool(
+                            checkpoint["unknown_liability"] or any(
+                                call.get("status") == "unknown"
+                                for call in lifecycle_state["usage"][
+                                    "provider_calls"].values()))
+                        status = "needs_iteration"
+                        stop_reason = (
+                            f"answer call in round {round_no} aborted "
+                            f"in flight: wall-clock budget of "
+                            f"{budget_seconds:.0f}s exhausted")
+                        if not answer:
+                            answer_exhausted = True
+                            answer_failure = stop_reason
+                        break
                     self._checkpoint_interruption(checkpoint, exc, total_cost)
                     self._persist_chat_checkpoint(sid, checkpoint)
                     raise
                 except HarnessError as exc:
+                    if str(exc).startswith(
+                            "answer failed on every ladder model"):
+                        # T5 (#1141): the pool yielded no usable content
+                        # this round -- every rung errored, rate-limited,
+                        # or returned unusable output. That is an
+                        # availability outcome, not a run failure: stop
+                        # iterating and let the answerless fallback after
+                        # the loop deliver the run's terminal answer
+                        # (a surviving-backend attempt, or the composed
+                        # evidence-state statement) instead of raising
+                        # the run dead.
+                        answer_exhausted = True
+                        answer_failure = str(exc)
+                        status = "needs_iteration"
+                        stop_reason = str(exc)
+                        break
                     if "unknown completion" not in str(exc):
                         raise
                     checkpoint["unknown_liability"] = lifecycle_state["usage"][
@@ -1482,14 +1703,35 @@ class HourglassLifecycleMixin:
                     return {"envelope": envelope,
                             "structural": dict(structural or {})}
 
-                reviewed = self.lifecycle.provider_call(
-                    lifecycle_state, jev_call_id, evaluate_answer_once,
-                    cost=lambda value: float(
-                        value.get("structural", {}).get("cost") or 0.0),
-                    retry_unknown=True)
+                with cancellation_context(_deadline_cancelled):
+                    reviewed = self.lifecycle.provider_call(
+                        lifecycle_state, jev_call_id, evaluate_answer_once,
+                        cost=lambda value: float(
+                            value.get("structural", {}).get("cost") or 0.0),
+                        retry_unknown=True)
                 envelope = reviewed["envelope"]
                 jev_structural = reviewed["structural"]
             except (ToolCancelled, ProviderUsageUnknown) as exc:
+                if (not (cancel_check and cancel_check())
+                        and time.monotonic() >= deadline):
+                    # T1 (#1136): the deadline stopped the review call in
+                    # flight, not the user. Abort the round with the
+                    # honest reason; the best envelope so far still
+                    # stands, and the killed call's unknown liability is
+                    # recorded as below.
+                    checkpoint["unknown_liability"] = lifecycle_state["usage"][
+                        "unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
+                    status = "needs_iteration"
+                    stop_reason = (
+                        f"answer review in round {round_no} aborted "
+                        f"in flight: wall-clock budget of "
+                        f"{budget_seconds:.0f}s exhausted")
+                    break
                 self._checkpoint_interruption(checkpoint, exc, total_cost)
                 self._persist_chat_checkpoint(sid, checkpoint)
                 raise
@@ -1577,6 +1819,22 @@ class HourglassLifecycleMixin:
                 stop_reason = (
                     "Jev review did not authorize another bounded answer attempt")
                 break
+            if _unreachable_evidence_gap(prompt, answer, envelope, history):
+                # T3 (#1136, F4): the reviewer's gap is evidence this lane
+                # cannot obtain -- another round re-answers against the
+                # same fixed evidence set and cannot raise sufficiency.
+                # Terminate here with the run's answer, labeled
+                # unverified (the composition below), instead of burning
+                # the remaining rounds and escalating into a second full
+                # pipeline. A bare marker defer is not an answer worth
+                # labeling, though: it keeps the D4/escalation semantics.
+                _marker = CAPABILITY_MARKER in answer
+                _head = answer.partition(CAPABILITY_MARKER)[0].strip()
+                if not _marker or len(_head.split()) >= 40:
+                    status = "needs_iteration"
+                    stop_reason = "unreachable_evidence"
+                    unreachable_evidence = True
+                    break
             prior = {
                 "answer": answer,
                 "feedback": "Jev says another answer attempt is needed: "
@@ -1607,6 +1865,101 @@ class HourglassLifecycleMixin:
                 "answer_model": None, "answer_cost": 0.0,
             })
             self._persist_chat_checkpoint(sid, checkpoint)
+
+        # T5 (#1141): an answerless run must still deliver. The pool
+        # produced no usable content (answer_exhausted) or the budget
+        # died before any round could answer; the old terminal for
+        # this shape was the bare "did not return a recoverable
+        # response" string -- a dead end, not an answer. Two honest
+        # deliveries remain, in order:
+        #   1. budget survives and an untried ladder model exists:
+        #      ONE final attempt on the healthiest surviving backend
+        #      with the plain-answer prompt shape (web=False -- the
+        #      labeled-knowledge form), inside the remaining budget;
+        #   2. otherwise: the evidence-state statement composed from
+        #      the run's own record, with NO model call.
+        answer_fallback = False
+        answerless_statement = None
+        if not answer:
+            _attempted = list(
+                getattr(self, "_answer_attempted_models", []) or [])
+            _survivors = [m for m in self._answer_ladder()
+                          if m not in _attempted]
+            if (_survivors and time.monotonic() < deadline
+                    and not (cancel_check and cancel_check())):
+                try:
+                    with cancellation_context(_deadline_cancelled):
+                        _fb_attempt = self.lifecycle.provider_call(
+                            lifecycle_state,
+                            _chat_receipt_id(
+                                lifecycle_state["request_id"],
+                                generation, "answer_fallback", 1),
+                            lambda: self._hourglass_answer_once(
+                                prompt, context,
+                                cancel_check=_deadline_cancelled,
+                                governor=gov, api_key=api_key,
+                                past_turns=past_turns,
+                                remembered=remembered,
+                                web=False, web_sources=None,
+                                max_tokens=max_tokens,
+                                reasoning_effort=reasoning_effort,
+                                token_budget=token_budget,
+                                exclude_models=_attempted),
+                            cost=lambda value: float(
+                                value.get("cost") or 0.0),
+                            retry_unknown=True)
+                    answer = _fb_attempt["answer"]
+                    model = _fb_attempt["model"]
+                    _fb_cost = float(_fb_attempt.get("cost") or 0.0)
+                    total_cost += _fb_cost
+                    answer_fallback = True
+                    attempt = _fb_attempt
+                    checkpoint.update({
+                        "answer": answer, "answer_model": model,
+                        "answer_cost": _fb_cost,
+                        "known_cost": round(total_cost, 8),
+                    })
+                    self._persist_chat_checkpoint(sid, checkpoint)
+                    emit("answerless_fallback", site="hourglass",
+                         model=model)
+                except ToolCancelled:
+                    if cancel_check and cancel_check():
+                        raise
+                    # The same unknown-usage bookkeeping the adjacent
+                    # handler performs: a deadline-killed fallback call
+                    # may carry an unknown completion liability, and
+                    # the result must say so.
+                    checkpoint["unknown_liability"] = lifecycle_state[
+                        "usage"]["unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
+                    answer = ""
+                except Exception:
+                    # Any other fallback failure (exhaustion again, the
+                    # deadline landing mid-call, an unknown-completion
+                    # refusal) falls through to the composed statement
+                    # below -- the run still terminates with a
+                    # delivered, honest terminal. A killed call's
+                    # unknown liability is recorded exactly as the
+                    # in-loop abort paths record it.
+                    checkpoint["unknown_liability"] = lifecycle_state[
+                        "usage"]["unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(
+                        checkpoint["unknown_liability"] or any(
+                            call.get("status") == "unknown"
+                            for call in lifecycle_state["usage"][
+                                "provider_calls"].values()))
+                    answer = ""
+            if not answer:
+                answerless_statement = _answerless_statement(
+                    web, web_sources,
+                    answer_failure or stop_reason
+                    or "the answer pool produced no usable content")
+                emit("answerless_statement", site="hourglass",
+                     exhausted=answer_exhausted)
 
         is_truncated = bool(attempt.get("truncated"))
         result = {
@@ -1733,22 +2086,137 @@ class HourglassLifecycleMixin:
             stop_reason = ("evidence_empty_deferral" if evidence_defer
                            else "capability_denial_caught")
             result["stop_reason"] = stop_reason
+        if unreachable_evidence and not evidence_defer and not denial:
+            # T3 (#1136, F4): the honest terminal for an unobtainable-
+            # evidence gap -- the run's answer, delivered with the
+            # evidence state (when retrieval ran) and labeled unverified,
+            # per the product's own standing rule for this shape. No
+            # further rounds were burned and the escalation below is
+            # suppressed: the plan lane would re-run the same loop
+            # against the same evidence.
+            emit("unreachable_evidence_exit", site="hourglass",
+                 round=len(history))
+            best_answer = answer
+            if CAPABILITY_MARKER in best_answer:
+                best_answer = (best_answer.partition(CAPABILITY_MARKER)[0]
+                               .strip() or best_answer)
+            labeled = best_answer
+            if web:
+                labeled += "\n\n" + evidence_state_statement(web_sources)
+            labeled += (
+                "\n\nUnverified: this answer is given from the model's "
+                "own knowledge. The review asked for evidence this lane "
+                "cannot obtain, so no further round could raise its "
+                "sufficiency; it is delivered labeled, not verified.")
+            result["response"] = labeled
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "unreachable_evidence",
+            }
+            result["stop_reason"] = "unreachable_evidence"
+        if answer_fallback and not evidence_defer and not denial:
+            # T5 (#1141): the fallback attempt's answer, delivered
+            # labeled -- the primary pool produced no usable content
+            # this run, so the answer is the model's own knowledge
+            # from a surviving backend, not a reviewed answer.
+            labeled = answer
+            if web:
+                labeled += "\n\n" + evidence_state_statement(web_sources)
+            labeled += (
+                "\n\nUnverified: the answer pool produced no usable "
+                "content on its primary rungs in this run (errors, "
+                "rate limits, or unusable output on every attempted "
+                "model); this answer comes from a final fallback "
+                "attempt on a surviving backend and is delivered "
+                "labeled, not verified.")
+            result["response"] = labeled
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "answerless_fallback",
+            }
+            result["stop_reason"] = "answerless_fallback"
+            result["answer_fallback"] = True
+        if answerless_statement is not None and not evidence_defer \
+                and not denial:
+            # T5 (#1141): no budget or no surviving backend -- the
+            # composed statement IS the delivered terminal. Escalation
+            # is suppressed (below): the plan lane would re-run the
+            # same loop against the same degraded pool.
+            result["response"] = answerless_statement
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "answer_pool_exhausted",
+            }
+            result["stop_reason"] = (
+                stop_reason or "answer_pool_exhausted")
+            result["answer_fallback"] = False
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
+        # T2 (#1136, F3): the escalation carries a repeat signature --
+        # target + prompt + the reason it will actually escalate with --
+        # so the IDENTICAL second escalation is suppressed on sight and
+        # the run terminates with this lane's honest best answer instead
+        # of stacking a second full pipeline (the owner's trace).
+        escalation_reason = (
+            defer_reason if marker_defer
+            else "execution request routed to plan & execute lane")
         escalate = (not evidence_defer and not denial
+                    and not unreachable_evidence
+                    and answerless_statement is None
                     and self._escalation_authorized(prompt, marker_defer, status)
-                    and not self._handoff_suppressed("plan_lane"))
+                    and not self._handoff_suppressed(
+                        "plan_lane",
+                        signature=self._handoff_signature(
+                            "plan_lane", prompt, escalation_reason)))
         if escalate:
-            if not marker_defer:
-                defer_reason = "execution request routed to plan & execute lane"
+            defer_reason = escalation_reason
             emit("chat_escalated", reason=defer_reason, target="plan_lane")
             try:
                 with self._handler_handoff():
+                    _envelope = last_envelope or best_envelope or {}
                     escalated = self._handle_edit(
                         prompt, sid, auto_apply=True,
                         cancel_check=cancel_check,
                         escalation_note=defer_reason,
+                        # T2 (#1136, F2): the accumulated evidence crosses
+                        # the handoff -- admitted web sources, the
+                        # evidence state, the prior answer, and the
+                        # sufficiency feedback -- so the receiving lane
+                        # reuses them instead of re-searching from zero.
+                        escalation_context={
+                            "web_sources": web_sources,
+                            "evidence_state": {
+                                "retrieval_ran": retrieval_ran,
+                                "admitted": sum(
+                                    1 for s in web_sources if s.get("ok")),
+                                "sources": len(web_sources),
+                            },
+                            "prior_answer": answer,
+                            "feedback": "; ".join(
+                                _envelope.get("reasons") or []),
+                            "sufficiency": (
+                                _envelope.get("confidence") or {}).get(
+                                    "observed"),
+                        },
                         use_jev_completion=True)
                     if isinstance(escalated, dict):
                         escalated.setdefault("hourglass", {
