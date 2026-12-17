@@ -50,6 +50,14 @@ When `harness serve` or `harness desktop` starts without disabling auth,
 3. `gui-auth-handoff.txt` — token-free human-readable recovery guide pointing to
    `gui-open.url` and `harness serve --open`.
 
+`harness ui-status --port <port>` is the CLI client for the running local
+server: it reads the saved owner credential from `desktop_token` (or the
+`gui-open.url` fragment), sends `GET /api/status` with `X-Harness-Auth`, and
+prints a summarized JSON status without printing the credential. The Windows
+status icon opens `gui-open.url` itself (not its text), treats a stopped/stale
+state as offline so old green MCP dots do not remain, and waits for the
+supported stop script before refreshing the icon.
+
 ## First-Use Acceptance Flow (No Stranded User)
 
 Every check below must pass before declaring GUI onboarding healthy:
