@@ -32,6 +32,7 @@ from harness.config import (CEREBRAS_PROVIDER, CLOUDFLARE_PROVIDER,
                             DEFAULT_KILO_POOL,
                             DEFAULT_NIM_POOL, DEFAULT_TOKENROUTER_POOL,
                             DEFAULT_ZAI_POOL, FREE_APPLY_POOL,
+                            FREE_TIER2_TOKENROUTER_POOL,
                             GOOGLEAI_PROVIDER,
                             GROQ_PROVIDER, KILO_PROVIDER,
                             KILO_NO_KEY_SENTINEL, NIM_PROVIDER,
@@ -731,9 +732,30 @@ class TokenRouterNamespaceTests(_DefaultUrlTests):
             self.assertEqual(offer.prompt, 0.0)
             self.assertEqual(offer.completion, 0.0)
         self.assertEqual(DEFAULT_TOKENROUTER_POOL, [
+            "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
             "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+            "tokenrouter/z-ai/glm-5.3-flash-free",
             "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         ])
+
+    def test_2026_12_15_free_expansion_offers_are_committed(self):
+        # TokenRouter's 2026-12-15 free-tier announcement added two
+        # -free catalog ids billing at $0 for every account; both are
+        # committed at exactly $0/$0 in the 1017 -free shape, with the
+        # wire id equal to the announced id.
+        for mid, wire in (
+                ("tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+                 "deepseek/deepseek-v4.1-flash-1214-free"),
+                ("tokenrouter/z-ai/glm-5.3-flash-free",
+                 "z-ai/glm-5.3-flash-free")):
+            self.assertTrue(is_tokenrouter_model_id(mid), mid)
+            self.assertEqual(wire_model(mid), wire)
+            self.assertEqual(chat_url_for(mid), TR_URL)
+            offer = resolve_offer(mid)
+            self.assertEqual(offer.provider, TOKENROUTER_PROVIDER)
+            self.assertEqual(offer.prompt, 0.0)
+            self.assertEqual(offer.completion, 0.0)
+            self.assertIn(mid, FREE_TIER2_TOKENROUTER_POOL)
 
     def test_bare_paid_id_and_unknown_ids_fail_closed(self):
         # The bare deepseek-v4.1-flash-1017 id is catalog PAID on
