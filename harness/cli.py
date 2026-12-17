@@ -2551,6 +2551,11 @@ def main(argv=None):
     if args[:1] == ["desktop"]:
         from .ui import main as _desktop
         return _desktop(args[1:], prog="harness desktop")
+    if args[:1] == ["ui-status"]:
+        # Local server read with the saved owner credential: no provider key
+        # or settings load is needed, and the token is never printed.
+        from .ui_client import run_cli as _ui_status_cli
+        return _ui_status_cli(args[1:])
     if args[:1] == ["media"]:
         # Media generation via sovereign-media (adapter parses its own
         # subarguments; mirrors the serve/desktop early-intercept pattern).
