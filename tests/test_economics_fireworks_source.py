@@ -55,7 +55,13 @@ class PackParityTests(unittest.TestCase):
     def test_pack_is_freshly_dated_from_the_snapshot_it_names(self):
         pack = json.loads(FIREWORKS_PACK.read_text(encoding="utf-8"))
         self.assertEqual(pack["source"], gen.SNAPSHOT_REL)
-        self.assertEqual(pack["captured"], "2026-10-08")
+        # Parity, not a frozen date: the pack's captured date is the
+        # snapshot's own Captured date, whatever the current capture is.
+        # (The literal 2026-10-08 stood here until the 2026-12-11
+        # re-capture on the census-F1 cure branch.)
+        captured = gen._CAPTURED.search(SNAPSHOT_TEXT)
+        self.assertIsNotNone(captured)
+        self.assertEqual(pack["captured"], captured.group(1))
         self.assertEqual(pack["unit"], "usd_per_1m_tokens")
 
 

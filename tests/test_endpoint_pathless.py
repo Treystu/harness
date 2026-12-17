@@ -62,7 +62,7 @@ class PathlessLoaderTests(unittest.TestCase):
         # and every pathless slug maps to its display name for reporting.
         pack = load_fireworks_endpoints()
         self.assertEqual(len(pack["offers"]), len(pack["models"]))
-        self.assertEqual(pack["pathless"]["glm-5p2"], "GLM 5.2")
+        self.assertEqual(pack["pathless"]["glm-5p3-flash"], "GLM 5.3 Flash")
         by_slug = {row["slug"]: row for row in pack["models"]}
         for slug in pack["pathless"]:
             self.assertIsNone(by_slug[slug]["path"],
@@ -92,13 +92,13 @@ class PathlessPricingTests(unittest.TestCase):
         self.dir.cleanup()
 
     def test_pathless_row_says_pathless_not_not_found(self):
-        mid = "accounts/fireworks/models/glm-5p2"
+        mid = "accounts/fireworks/models/glm-5p3-flash"
         with self.assertRaises(HarnessError) as ctx:
             self.gov.fetch_pricing([mid])
         msg = str(ctx.exception)
         self.assertIn(
-            "is priced in the fireworks endpoints pack as 'GLM 5.2'", msg)
-        self.assertIn("confirm slug 'glm-5p2'", msg)
+            "is priced in the fireworks endpoints pack as 'GLM 5.3 Flash'", msg)
+        self.assertIn("confirm slug 'glm-5p3-flash'", msg)
         self.assertIn("fireworks-price-snapshot.md", msg)
         self.assertNotIn("not found in fireworks endpoints pack", msg)
 
