@@ -311,6 +311,39 @@ class ManufacturedContradictionTests(unittest.TestCase):
             model=judge, ledger=None)
         self.assertEqual(result["decision"], "decline")
 
+    def test_a_contraction_decline_is_not_manufactured(self):
+        """#1133: a contraction apostrophe is not a quotation delimiter.
+        "I can't accept because 'print hello' conflicts with 'print
+        goodbye'." must extract the two real fragments (both in the
+        shown text) -- pairing the apostrophe in "can't" with the first
+        opening quote extracts prose instead and discards a genuine
+        decline as manufactured."""
+        from harness.consent import _manufactured_contradiction
+        reason = ("I can't accept because 'print hello' conflicts "
+                  "with 'print goodbye'.")
+        shown = "WORK ITEM:\nprint hello, and also print goodbye"
+        self.assertFalse(_manufactured_contradiction(reason, shown))
+
+    def test_probe_honors_a_contraction_decline_as_sovereign(self):
+        from tests._fake import FakeTransport, comp, m
+        judge = "inclusionai/ling-2.6-flash"
+        fallback = "openrouter/free"
+        decline = ('{"decision": "decline", "reason": "I can\'t accept '
+                   'because \'print hello\' conflicts with \'print '
+                   'goodbye\'.", "redirect_model": null, '
+                   '"scope_suggestion": null}')
+        accept = ('{"decision": "accept", "reason": "clear", '
+                  '"redirect_model": null, "scope_suggestion": null}')
+        fake = FakeTransport(models=[m(judge), m(fallback)],
+                             posts=[comp(decline), comp(accept)])
+        gov = SpendGovernor(fake, "sk-test")
+        result = probe_consent(
+            transport=fake, api_key="<redacted>", governor=gov, task_id="mc3",
+            task="print hello, and also print goodbye",
+            model=judge, fallback_pool=[fallback], ledger=None)
+        self.assertEqual(result["decision"], "decline")
+        self.assertEqual(result["model"], judge)
+
 
 if __name__ == "__main__":
     unittest.main()
