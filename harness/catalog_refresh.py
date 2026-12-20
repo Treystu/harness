@@ -43,15 +43,20 @@ Admission rules (the invariants this module must never break)
   one. A failed refresh changes nothing: the previous cache (or no
   cache) stands and the report says why.
 
-Feed shapes, live-verified 2026-12-16 (catalog GETs only): OpenRouter
-style ``{"data": [...]}`` with per-token string pricing on Groq, Kilo and
-(by its gateway design) TokenRouter; bare ``{"data": [...]}`` with no
-pricing on NIM and Z.ai (presence only); Cloudflare's account model
-search ``{"result": [...]}`` (presence only -- Workers AI bills in
-Neurons, not per-token prices); Google's native ``{"models": [...]}``
-behind the ``x-goog-api-key`` header (presence only). Cerebras shares the
-OpenAI-compatible shape; no Cerebras key is held on the operator seat, so
-that lane is wired and fixture-tested, not live-proven.
+Feed shapes (catalog GETs only): OpenRouter style ``{"data": [...]}``
+with per-token string pricing on Groq, Kilo and (by its gateway design)
+TokenRouter; bare ``{"data": [...]}`` with no pricing on NIM and Z.ai
+(presence only); Cloudflare's account model search ``{"result": [...]}``
+(presence only -- Workers AI bills in Neurons, not per-token prices);
+Google's native ``{"models": [...]}`` behind the ``x-goog-api-key``
+header (presence only). Live-proven 2026-12-20 from the operator seat:
+Groq (rows + per-token pricing), NIM, Z.ai, Cloudflare, Google.
+Fixture-proven only: TokenRouter (its credential is rejected
+provider-side; see #1136), Cerebras (no key held on the operator seat),
+and Kilo -- Kilo's catalog endpoint answered the keyless pull with
+HTTP 401 ``invalid_token`` on 2026-12-20, so that lane reports
+``failed`` and the committed catalog stands until a live Kilo key is
+configured; its parse/admission path is fixture-proven.
 """
 from __future__ import annotations
 
@@ -343,6 +348,13 @@ def refresh_catalogs(fetch=None, path=None, force=False, now=None,
             report[provider] = {"status": "skipped-no-key", "models": 0,
                                 "priced": 0, "error": None}
             continue
+        if (provider == _config.KILO_PROVIDER
+                and key == _config.KILO_NO_KEY_SENTINEL):
+            # Kilo's keyless mode: dispatch translates the sentinel to
+            # an empty posted key (chat.py), because Kilo rejects bearer
+            # <redacted> it did not issue. The catalog fetch must do the
+            # same or the keyless lane's refresh fails on every pull.
+            key = ""
         if (not force and isinstance(entry, dict)
                 and now - float(entry.get("fetched_at") or 0)
                 < CATALOG_REFRESH_TTL):
@@ -378,7 +390,18 @@ def refresh_catalogs(fetch=None, path=None, force=False, now=None,
 
 
 def refresh_catalogs_best_effort(**kwargs):
-    """Server-start trigger: refresh, and never let it break the caller."""
+    """Server-start trigger: refresh, and never let it break the caller.
+
+    The one opt-out is ``HARNESS_CATALOG_REFRESH_DISABLE=1``: the unit
+    suite pins it in ``tests/__init__`` (the ledger/focus/control
+    isolation pattern), because a server start inside a test must stay
+    hermetic -- key resolvers legitimately find the operator's real
+    keys, and a catalog pull from a test is a real network call. The
+    manual ``harness economics --refresh-catalogs`` path is NOT gated:
+    an explicit operator request always runs.
+    """
+    if os.environ.get("HARNESS_CATALOG_REFRESH_DISABLE") == "1":
+        return {}
     try:
         return refresh_catalogs(**kwargs)
     except Exception as exc:  # pragma: no cover - belt and braces

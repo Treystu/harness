@@ -43,6 +43,13 @@ TOKENROUTER_FEED = {"data": [
      "pricing": {"prompt": "-1", "completion": "-1"}},
 ]}
 
+CEREBRAS_FEED = {"data": [
+    {"id": "acme/cerebras-free-1",
+     "pricing": {"prompt": "0", "completion": "0"}},
+    {"id": "acme/cerebras-paid-1",
+     "pricing": {"prompt": "0.0000001", "completion": "0.0000001"}},
+]}
+
 KILO_FEED = {"data": [
     {"id": "kilo-auto/free", "pricing": {"prompt": "0", "completion": "0"}},
     {"id": "upstage/solar-mini-4-5-free",
@@ -82,6 +89,7 @@ CLOUDFLARE_FEED = {"result": [
 
 FEEDS = {
     "tokenrouter": TOKENROUTER_FEED,
+    "cerebras": CEREBRAS_FEED,
     "kilo": KILO_FEED,
     "groq": GROQ_FEED,
     "nim": NIM_FEED,
@@ -101,6 +109,8 @@ def _fetch_for(feeds, calls=None):
             calls.append(url)
         for provider, payload in feeds.items():
             if provider == "tokenrouter" and "tokenrouter" in url:
+                return payload
+            if provider == "cerebras" and "cerebras" in url:
                 return payload
             if provider == "kilo" and "kilo" in url:
                 return payload
@@ -249,6 +259,56 @@ class AdmissionRefusalTests(_IsolatedHome):
         offer = resolve_offer("groq/openai/gpt-oss-120b")
         self.assertAlmostEqual(offer.prompt, 0.15 / 1_000_000)
         self.assertAlmostEqual(offer.completion, 0.60 / 1_000_000)
+
+
+class CerebrasAndKiloKeylessTests(_IsolatedHome):
+    def test_cerebras_feed_prices_and_admits_free(self):
+        # Cerebras shares the OpenAI-compatible shape; no key is held
+        # on the operator seat, so this lane is fixture-proven only.
+        report = self._refresh(["cerebras"])
+        self.assertEqual(report["cerebras"]["status"], "refreshed")
+        self.assertEqual(refreshed_free_models("cerebras"),
+                         ["cerebras/acme/cerebras-free-1"])
+        offer = resolve_offer("cerebras/acme/cerebras-paid-1")
+        self.assertAlmostEqual(offer.prompt, 0.1 / 1_000_000)
+
+    def test_kilo_sentinel_fetches_with_an_empty_key(self):
+        # The keyless sentinel must never be posted as a bearer token:
+        # dispatch translates it to "" (chat.py) and the catalog fetch
+        # does the same, or Kilo rejects the pull it did not issue.
+        seen = {}
+
+        def fetch(url, api_key, auth="bearer"):
+            seen["api_key"] = api_key
+            return KILO_FEED
+
+        keys = dict(_ALL_KEYS, kilo=config.KILO_NO_KEY_SENTINEL)
+        report = refresh_catalogs(fetch=fetch, keys=keys)
+        self.assertEqual(report["kilo"]["status"], "refreshed")
+        self.assertEqual(seen["api_key"], "")
+
+
+class BestEffortGateTests(_IsolatedHome):
+    def test_best_effort_is_inert_while_the_suite_pin_is_set(self):
+        # tests/__init__ pins HARNESS_CATALOG_REFRESH_DISABLE=1 for the
+        # whole suite; a server start inside a test must not fetch.
+        def fetch(url, api_key, auth="bearer"):
+            raise AssertionError("best-effort refresh fetched in a test")
+
+        with mock.patch.dict(os.environ,
+                             {"HARNESS_CATALOG_REFRESH_DISABLE": "1"}):
+            self.assertEqual(
+                catalog_refresh.refresh_catalogs_best_effort(fetch=fetch),
+                {})
+
+    def test_best_effort_refreshes_when_the_pin_is_absent(self):
+        env = {k: v for k, v in os.environ.items()
+               if k != "HARNESS_CATALOG_REFRESH_DISABLE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            report = catalog_refresh.refresh_catalogs_best_effort(
+                fetch=_fetch_for(FEEDS),
+                keys=dict(_ALL_KEYS, tokenrouter="k"))
+        self.assertEqual(report["tokenrouter"]["status"], "refreshed")
 
 
 class FeedShapeTests(_IsolatedHome):
