@@ -10,14 +10,19 @@ on this tree neither deepseek-v4.1-flash-1214-free nor
 z-ai/glm-5.3-flash-free has a committed offer or a committed ladder
 rung, so both can only arrive via the refresh.
 """
+import io
 import json
 import os
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from harness import catalog_refresh, config
+from harness import catalog_refresh, cli, config
+from harness.cli_parser import build_parser
 from harness.catalog_refresh import (CATALOG_REFRESH_TTL, refresh_catalogs,
                                      refreshed_free_models, refreshed_models,
                                      refreshed_offer)
@@ -87,12 +92,18 @@ CLOUDFLARE_FEED = {"result": [
     {"id": "uuid-1", "name": "@cf/acme/new-1", "task": {"name": "Text Generation"}},
 ]}
 
+ZAI_FEED = {"data": [
+    {"id": "glm-z1", "object": "model"},
+    {"id": "glm-z2", "object": "model"},
+]}
+
 FEEDS = {
     "tokenrouter": TOKENROUTER_FEED,
     "cerebras": CEREBRAS_FEED,
     "kilo": KILO_FEED,
     "groq": GROQ_FEED,
     "nim": NIM_FEED,
+    "zai": ZAI_FEED,
     "googleai": GOOGLE_FEED,
     "cloudflare": CLOUDFLARE_FEED,
 }
@@ -117,6 +128,8 @@ def _fetch_for(feeds, calls=None):
             if provider == "groq" and "groq" in url:
                 return payload
             if provider == "nim" and "nvidia" in url:
+                return payload
+            if provider == "zai" and "z.ai" in url:
                 return payload
             if provider == "googleai" and "googleapis" in url:
                 return payload
@@ -404,6 +417,154 @@ class FallbackAndTtlTests(_IsolatedHome):
         entry = data["backends"]["tokenrouter"]
         self.assertIsNone(entry["error"])
         self.assertEqual(len(entry["models"]), 4)
+
+
+class EdgeCaseTests(_IsolatedHome):
+    def test_refreshed_offer_unknown_prefix_and_cache_miss(self):
+        self.assertIsNone(refreshed_offer("bogus/model-1"))
+        self.assertIsNone(refreshed_offer("groq/not-in-any-feed"))
+        self._refresh(["groq"])
+        self.assertIsNone(refreshed_offer("groq/still-not-in-the-feed"))
+
+    def test_non_dict_and_envelopeless_feeds_fail_the_backend(self):
+        keys = dict(_ALL_KEYS, groq="k", nim="k")
+
+        def fetch(url, api_key, auth="bearer"):
+            if "groq" in url:
+                return ["not", "an", "object"]
+            return {"unexpected": []}
+
+        report = refresh_catalogs(fetch=fetch, keys=keys)
+        self.assertEqual(report["groq"]["status"], "failed")
+        self.assertIn("not an object", report["groq"]["error"])
+        self.assertEqual(report["nim"]["status"], "failed")
+        self.assertIn("no 'data' list", report["nim"]["error"])
+
+    def test_non_dict_cache_json_reads_as_no_cache(self):
+        Path(self.cache_path).write_text('["a", "list"]', encoding="utf-8")
+        self.assertEqual(catalog_refresh.load_catalog_cache(), {})
+
+
+class ZaiFeedTests(_IsolatedHome):
+    def test_zai_presence_only_feed(self):
+        report = self._refresh(["zai"])
+        self.assertEqual(report["zai"]["status"], "refreshed")
+        rows = refreshed_models("zai")
+        self.assertEqual([r["wire"] for r in rows], ["glm-z1", "glm-z2"])
+        self.assertEqual(refreshed_free_models("zai"), [])
+
+
+class _FakeResponse:
+    def __init__(self, body):
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+class DefaultFetchTests(unittest.TestCase):
+    """The real catalog GET (_default_fetch) with urlopen mocked out:
+    the suite never touches the network, but the fetch's own lines --
+    headers, error translation, JSON parsing -- are executed here."""
+
+    def _run(self, urlopen, url="https://api.example.test/v1/models",
+             key="k-1", auth="bearer"):
+        with mock.patch.object(urllib.request, "urlopen", urlopen):
+            return catalog_refresh._default_fetch(url, key, auth=auth)
+
+    def test_bearer_success_and_header(self):
+        seen = {}
+
+        def urlopen(req, timeout=None):
+            seen["auth"] = req.get_header("Authorization")
+            return _FakeResponse(b'{"data": [{"id": "m1"}]}')
+
+        payload = self._run(urlopen)
+        self.assertEqual(payload, {"data": [{"id": "m1"}]})
+        self.assertEqual(seen["auth"], "Bearer k-1")
+
+    def test_google_auth_header(self):
+        seen = {}
+
+        def urlopen(req, timeout=None):
+            seen["goog"] = req.get_header("X-goog-api-key")
+            seen["auth"] = req.get_header("Authorization")
+            return _FakeResponse(b'{"models": []}')
+
+        self._run(urlopen, url="https://generativelanguage.googleapis.com"
+                               "/v1beta/models", auth="google")
+        self.assertEqual(seen["goog"], "k-1")
+        self.assertIsNone(seen["auth"])
+
+    def test_http_error_names_status_and_body(self):
+        def urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url, 503, "unavailable", None,
+                io.BytesIO(b"slow down"))
+
+        with self.assertRaises(HarnessError) as ctx:
+            self._run(urlopen)
+        self.assertIn("HTTP 503", str(ctx.exception))
+        self.assertIn("slow down", str(ctx.exception))
+
+    def test_url_error_is_a_harness_error(self):
+        def urlopen(req, timeout=None):
+            raise urllib.error.URLError("no route")
+
+        with self.assertRaises(HarnessError) as ctx:
+            self._run(urlopen)
+        self.assertIn("failed", str(ctx.exception))
+
+    def test_non_json_body_is_a_harness_error(self):
+        def urlopen(req, timeout=None):
+            return _FakeResponse(b"<html>not json</html>")
+
+        with self.assertRaises(HarnessError) as ctx:
+            self._run(urlopen)
+        self.assertIn("non-JSON", str(ctx.exception))
+
+    def test_error_payload_is_a_harness_error(self):
+        def urlopen(req, timeout=None):
+            return _FakeResponse(b'{"error": {"message": "bad key"}}')
+
+        with self.assertRaises(HarnessError) as ctx:
+            self._run(urlopen)
+        self.assertIn("bad key", str(ctx.exception))
+
+
+class SaveCacheFailureTests(_IsolatedHome):
+    def test_failed_replace_cleans_up_and_raises(self):
+        cache = {"schema_version": 1, "backends": {}}
+        with mock.patch.object(catalog_refresh.os, "replace",
+                               side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                catalog_refresh.save_catalog_cache(cache)
+        leftovers = [p for p in Path(self.config_dir).iterdir()
+                     if p.name.startswith(".catalog_refresh-")]
+        self.assertEqual(leftovers, [])
+        self.assertFalse(os.path.exists(self.cache_path))
+
+
+class CliRefreshEntryTests(_IsolatedHome):
+    def test_economics_refresh_catalogs_flag_runs_the_writer(self):
+        opts = build_parser().parse_args(["economics", "--refresh-catalogs"])
+        self.assertTrue(opts.refresh_catalogs)
+        report = {"groq": {"status": "refreshed", "models": 11,
+                           "priced": 6, "error": None}}
+        buf = io.StringIO()
+        with mock.patch.object(cli, "refresh_catalogs",
+                               return_value=report) as writer:
+            with redirect_stdout(buf):
+                cli._cmd_economics(opts, None)
+        writer.assert_called_once_with(force=True)
+        self.assertIn('"groq"', buf.getvalue())
+        self.assertIn('"refreshed"', buf.getvalue())
 
 
 if __name__ == "__main__":
