@@ -1,6 +1,7 @@
 """Conversational fallback generation and web evidence handling."""
 
 import re
+import time
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
@@ -8,6 +9,7 @@ from uuid import uuid4
 from .chat import assess_output, chat_routed, extract_content_and_cost, looks_truncated
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT,
+    DEFAULT_RUN_WALL_SECONDS,
     evidence_state_statement,
     find_retrieval_denial,
     _MAX_WEB_CONTEXT_CHARS,
@@ -150,6 +152,50 @@ class ConversationLifecycleMixin:
              depth=self._handler_handoff_depth(), reason=reason)
         return True
 
+    def _request_tree_deadline(self) -> Optional[float]:
+        """The active request tree's wall-clock deadline, or None.
+
+        T1 (#1136): the handoff budget bounds how OFTEN lanes may re-enter,
+        but each re-entry used to buy a fresh per-run wall budget, so one
+        question could stack a pipeline per handoff (the owner's trace:
+        two full pipelines, 12+ minutes, no answer). The tree therefore
+        owns ONE deadline, created when the tree opens in _handler_handoff
+        and cleared when it closes; lane runs inside the tree inherit the
+        REMAINING budget instead of a fresh one. No tree, no tree deadline:
+        a top-level run uses its own budget.
+        """
+        if not getattr(self, "_handoff_tree_active", False):
+            return None
+        value = getattr(self, "_tree_deadline_value", None)
+        return float(value) if isinstance(value, (int, float)) else None
+
+    def _publish_run_deadline(self, deadline: float) -> None:
+        """Publish this run's deadline for a handoff tree it may open.
+
+        Read only at tree open (in _handler_handoff). Every lane entry
+        that can escalate republishes at its own entry, so the deadline a
+        tree inherits belongs to the run that opened it -- never to an
+        earlier, completed request. A tree opened before any lane entry
+        published (a plan-lane fallback) falls back to the default run
+        budget from the open, so it is still bounded.
+        """
+        self._active_run_deadline = float(deadline)
+
+    def _tree_bounded_deadline(self, wall_budget: float) -> float:
+        """This run's deadline: its own budget, bounded by the tree's.
+
+        Inside a request tree the run inherits whatever of the tree's
+        budget is left; at the top level its own budget governs. Either
+        way the resulting deadline is published for any tree this run
+        opens, so the bound propagates down the whole tree.
+        """
+        deadline = time.monotonic() + max(0.0, float(wall_budget))
+        tree_deadline = self._request_tree_deadline()
+        if tree_deadline is not None:
+            deadline = min(deadline, tree_deadline)
+        self._publish_run_deadline(deadline)
+        return deadline
+
     @contextmanager
     def _handler_handoff(self):
         """Count one handler-to-handler handoff; restore the depth on exit.
@@ -166,6 +212,20 @@ class ConversationLifecycleMixin:
             self._handoff_tree_id = int(
                 getattr(self, "_handoff_tree_id", 0) or 0) + 1
             self._handoff_total_value = 0
+            # T1 (#1136): the tree's one wall-clock deadline is born with
+            # the tree -- the enclosing run's published deadline when it
+            # set one, else the default run budget from here.
+            published = getattr(self, "_active_run_deadline", None)
+            self._tree_deadline_value = (
+                float(published) if isinstance(published, (int, float))
+                else time.monotonic() + DEFAULT_RUN_WALL_SECONDS)
+            # The publish is CONSUMED by the tree that read it: a stale
+            # published deadline from an earlier, completed request must
+            # never be inherited by a later request's tree.
+            try:
+                del self._active_run_deadline
+            except AttributeError:
+                pass
         self._handoff_total_value = self._handler_handoff_total() + 1
         self._handler_handoff_depth_value = depth + 1
         try:
@@ -179,6 +239,17 @@ class ConversationLifecycleMixin:
                 except AttributeError:
                     pass
                 self._handoff_tree_active = False
+                # T1 (#1136): the tree's deadline dies with the tree; a
+                # spent budget must not leak into the next request. Any
+                # publish made inside the tree dies with it too.
+                try:
+                    del self._tree_deadline_value
+                except AttributeError:
+                    pass
+                try:
+                    del self._active_run_deadline
+                except AttributeError:
+                    pass
 
     def _handle_conversation(
         self,
@@ -196,6 +267,19 @@ class ConversationLifecycleMixin:
         persist: bool = True,
     ) -> Dict[str, Any]:
         # Handle informational or technical questions with conversational routing
+        # T1 (#1136): bound this lane by the request tree's deadline and
+        # publish the result, so a handoff tree opened from here inherits
+        # the remaining budget instead of stacking a fresh one per lane.
+        # The computed deadline is RETAINED: the lane's own cancel checks
+        # fire at it, so its provider calls are bounded by the tree even
+        # when the caller supplied no cancel_check of its own.
+        deadline = self._tree_bounded_deadline(DEFAULT_RUN_WALL_SECONDS)
+        caller_cancel_check = cancel_check
+
+        def cancel_check() -> bool:  # noqa: F811 - deliberate rebind
+            if caller_cancel_check and caller_cancel_check():
+                return True
+            return time.monotonic() >= deadline
         api_key, gov = governor_for(self.settings)
         target_tokens, lane_effort = effective_lane_policy(
             "chat", max_tokens=max_tokens, reasoning_effort=reasoning_effort
