@@ -445,6 +445,94 @@ class EdgeCaseTests(_IsolatedHome):
         self.assertEqual(catalog_refresh.load_catalog_cache(), {})
 
 
+class RemainingBranchTests(_IsolatedHome):
+    """The error/edge branches the CI coverage audit (D12) named after
+    the first cure round: raises and skips that only a deliberately
+    malformed feed or a direct call reaches."""
+
+    def test_cloudflare_without_account_id_fails_the_backend(self):
+        with mock.patch.object(config, "resolve_cloudflare_account_id",
+                               return_value=None):
+            report = self._refresh(["cloudflare"])
+        self.assertEqual(report["cloudflare"]["status"], "failed")
+        self.assertIn("account id", report["cloudflare"]["error"])
+
+    def test_unknown_provider_raises_at_both_seams(self):
+        with self.assertRaises(HarnessError):
+            catalog_refresh._catalog_url("bogus")
+        with self.assertRaises(HarnessError):
+            catalog_refresh.provider_prefix("bogus")
+        with self.assertRaises(HarnessError):
+            refreshed_free_models("bogus")
+
+    def test_non_numeric_price_is_presence_only(self):
+        feed = {"data": [{"id": "acme/broken-price",
+                          "pricing": {"prompt": "not-a-number",
+                                      "completion": "0"}}]}
+        keys = dict(_ALL_KEYS, groq="k")
+        report = refresh_catalogs(fetch=_fetch_for({"groq": feed}),
+                                  keys=keys)
+        self.assertEqual(report["groq"]["status"], "refreshed")
+        self.assertIsNone(refreshed_offer("groq/acme/broken-price"))
+        with self.assertRaises(HarnessError):
+            resolve_offer("groq/acme/broken-price")
+
+    def test_unusable_rows_are_skipped_and_empty_parse_fails(self):
+        feed = {"data": ["a-string-row", {"id": 42}, {"name": ""},
+                         {"id": "acme/usable",
+                          "pricing": {"prompt": "0", "completion": "0"}}]}
+        keys = dict(_ALL_KEYS, groq="k")
+        report = refresh_catalogs(fetch=_fetch_for({"groq": feed}),
+                                  keys=keys)
+        self.assertEqual(report["groq"]["status"], "refreshed")
+        self.assertEqual([r["wire"] for r in refreshed_models("groq")],
+                         ["acme/usable"])
+
+        empty = {"data": [{"id": 42}]}
+        report = refresh_catalogs(fetch=_fetch_for({"groq": empty}),
+                                  keys=keys, force=True)
+        self.assertEqual(report["groq"]["status"], "failed")
+        self.assertIn("no usable rows", report["groq"]["error"])
+
+    def test_google_row_with_non_string_name_is_skipped(self):
+        feed = {"models": [
+            {"name": 123,
+             "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-ok",
+             "supportedGenerationMethods": ["generateContent"]},
+        ]}
+        report = self._refresh(["googleai"], feeds={"googleai": feed})
+        self.assertEqual(report["googleai"]["status"], "refreshed")
+        self.assertEqual([r["wire"] for r in refreshed_models("googleai")],
+                         ["gemini-ok"])
+
+    def test_resolver_path_when_no_keys_are_injected(self):
+        # refresh_catalogs() with keys=None resolves each backend's key
+        # itself: in the isolated home only Kilo's keyless sentinel
+        # resolves, so Kilo refreshes and the rest skip.
+        report = refresh_catalogs(fetch=_fetch_for(FEEDS))
+        self.assertEqual(report["kilo"]["status"], "refreshed")
+        for provider in ("tokenrouter", "groq", "nim", "zai",
+                         "cloudflare", "googleai"):
+            self.assertEqual(report[provider]["status"], "skipped-no-key",
+                             provider)
+
+    def test_refreshed_zero_rows_join_cloudflare_and_google_tiers(self):
+        cache = {"schema_version": 1, "backends": {
+            "cloudflare": {"fetched_at": 0, "error": None, "models": [
+                {"wire": "@cf/acme/refreshed-free", "prompt": 0.0,
+                 "completion": 0.0, "context_length": 0}]},
+            "googleai": {"fetched_at": 0, "error": None, "models": [
+                {"wire": "gemini-refreshed-free", "prompt": 0.0,
+                 "completion": 0.0, "context_length": 0}]},
+        }}
+        catalog_refresh.save_catalog_cache(cache)
+        ladder = config.free_ladder("", "", "", "cf-key", "acct-1",
+                                    "g-key")
+        self.assertIn("cloudflare/@cf/acme/refreshed-free", ladder)
+        self.assertIn("googleai/gemini-refreshed-free", ladder)
+
+
 class ZaiFeedTests(_IsolatedHome):
     def test_zai_presence_only_feed(self):
         report = self._refresh(["zai"])
