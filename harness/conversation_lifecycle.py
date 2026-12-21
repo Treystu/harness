@@ -1,5 +1,6 @@
 """Conversational fallback generation and web evidence handling."""
 
+import hashlib
 import re
 import time
 from contextlib import contextmanager
@@ -196,6 +197,54 @@ class ConversationLifecycleMixin:
         self._publish_run_deadline(deadline)
         return deadline
 
+    def _carry_escalation_context(self, session_id: Optional[str],
+                                  prompt: str,
+                                  context: Optional[Dict[str, Any]]) -> None:
+        """Record what an escalating lane hands to the receiving lane.
+
+        T2 (#1136, F2): an escalation used to pass only a one-line note,
+        so the receiving lane re-ran intent classification, the identical
+        web search, condensation, and answer generation from zero. The
+        carried context (admitted web sources, the evidence state, the
+        prior answer, the sufficiency feedback) is keyed to the request
+        tree that is open NOW and is readable only while that same tree
+        is active -- carried evidence can never leak into a later request.
+        """
+        if not isinstance(context, dict):
+            return
+        self._carried_escalation_value = {
+            "tree_id": int(getattr(self, "_handoff_tree_id", 0) or 0),
+            "session_id": session_id or "",
+            "prompt_hash": hashlib.sha256(
+                (prompt or "").encode("utf-8")).hexdigest()[:16],
+            "context": context,
+        }
+
+    def _carried_escalation_context(self, session_id: Optional[str],
+                                    prompt: str) -> Optional[Dict[str, Any]]:
+        """The context a lane carried into this request tree, or None.
+
+        Matches only inside the tree the context was carried in, for the
+        same session and the same prompt; anything else is a different
+        request and starts from zero, as before.
+        """
+        slot = getattr(self, "_carried_escalation_value", None)
+        if not isinstance(slot, dict):
+            return None
+        if not getattr(self, "_handoff_tree_active", False):
+            return None
+        if slot.get("tree_id") != int(
+                getattr(self, "_handoff_tree_id", 0) or 0):
+            return None
+        if slot.get("session_id") != (session_id or ""):
+            return None
+        digest = hashlib.sha256(
+            (prompt or "").encode("utf-8")).hexdigest()[:16]
+        if slot.get("prompt_hash") != digest:
+            return None
+        context = slot.get("context")
+        return context if isinstance(context, dict) else None
+
     @contextmanager
     def _handler_handoff(self):
         """Count one handler-to-handler handoff; restore the depth on exit.
@@ -324,18 +373,34 @@ class ConversationLifecycleMixin:
                     reason=(plan_record.get("reason")
                             or plan_record.get("state") or "declined"))
             else:
-                try:
-                    web_sources = self._gather_web_context(
-                        prompt, named_hosts, jev_policy=web_policy,
-                        task_id=session_id, plan=plan, approval=approval,
-                        request_id=request_id)
-                    web_review_cost = float(
-                        getattr(web_sources, "cost", 0.0) or 0.0)
-                except ToolCancelled:
-                    raise
-                except Exception as e:  # web tools must never kill the chat
-                    web_sources = [{"kind": "web", "ok": False,
-                                    "note": f"web tools error: {e}"}]
+                # T2 (#1136, F2): evidence an escalating lane already
+                # gathered and had admitted in this request tree is
+                # reused, not re-searched. The plan gate above still ran:
+                # carried evidence never widens retrieval, it only spares
+                # repeating it.
+                carried = self._carried_escalation_context(
+                    session_id, prompt)
+                carried_sources = (
+                    carried.get("web_sources")
+                    if isinstance(carried, dict) else None)
+                if isinstance(carried_sources, list) and carried_sources:
+                    web_sources = [dict(s) for s in carried_sources
+                                   if isinstance(s, dict)]
+                    emit("web_evidence_carried", task_id=session_id,
+                         sources=len(web_sources))
+                else:
+                    try:
+                        web_sources = self._gather_web_context(
+                            prompt, named_hosts, jev_policy=web_policy,
+                            task_id=session_id, plan=plan, approval=approval,
+                            request_id=request_id)
+                        web_review_cost = float(
+                            getattr(web_sources, "cost", 0.0) or 0.0)
+                    except ToolCancelled:
+                        raise
+                    except Exception as e:  # web tools must never kill the chat
+                        web_sources = [{"kind": "web", "ok": False,
+                                        "note": f"web tools error: {e}"}]
                 _allowed, _any = resolve_fetch_allowlist(self.settings)
                 if _any:
                     hosts = "any public website (SSRF-guarded)"
@@ -374,6 +439,24 @@ class ConversationLifecycleMixin:
                     )
         else:
             system_prompt += "\n\n" + _NO_WEB_DISCLOSURE
+        # T2 (#1136, F2): the prior candidate and the sufficiency feedback
+        # that sent this request here ride along as retained context, so
+        # this lane continues the request instead of restarting it.
+        carried = self._carried_escalation_context(session_id, prompt)
+        if isinstance(carried, dict):
+            prior_answer = str(carried.get("prior_answer") or "").strip()
+            feedback = str(carried.get("feedback") or "").strip()
+            if prior_answer or feedback:
+                retained = ["[Retained from the escalating lane -- the "
+                            "prior candidate answer and the review "
+                            "feedback that routed this request here. "
+                            "Build on them; do not restart the question.]"]
+                if prior_answer:
+                    retained.append("Prior candidate answer:\n"
+                                    + prior_answer[:2400])
+                if feedback:
+                    retained.append("Review feedback:\n" + feedback[:1200])
+                system_prompt += "\n\n" + "\n\n".join(retained)
         if untrusted_evidence:
             # Evidence produced by the approved script is attached at the
             # system level, delimited and labeled as data. It is never merged
@@ -698,7 +781,14 @@ class ConversationLifecycleMixin:
                     # #705: when the budget is spent the plan lane has already
                     # come back to this one; the defer text below is the
                     # honest answer for this turn.
-                    and not self._handoff_suppressed("plan_lane", defer_reason)):
+                    # T2 (#1136, F3): the repeat signature suppresses the
+                    # IDENTICAL escalation on sight, inside the budget --
+                    # the second pipeline in the owner's trace was this
+                    # exact re-entry.
+                    and not self._handoff_suppressed(
+                        "plan_lane", defer_reason,
+                        signature=self._handoff_signature(
+                            "plan_lane", prompt, defer_reason))):
                 emit("chat_escalated", reason=defer_reason, target="plan_lane")
                 try:
                     with self._handler_handoff():
@@ -708,6 +798,24 @@ class ConversationLifecycleMixin:
                             auto_apply=True,
                             cancel_check=cancel_check,
                             escalation_note=defer_reason,
+                            # T2 (#1136, F2): what this lane already
+                            # learned rides into the receiving lane.
+                            escalation_context={
+                                "web_sources": web_sources,
+                                "evidence_state": {
+                                    "retrieval_ran": bool(
+                                        web and any(
+                                            s.get("kind") in (
+                                                "search", "fetch", "reviewer")
+                                            for s in web_sources)),
+                                    "admitted": sum(
+                                        1 for s in web_sources
+                                        if s.get("ok")),
+                                    "sources": len(web_sources),
+                                },
+                                "prior_answer": response_text,
+                                "feedback": defer_reason or "",
+                            },
                         )
                 except HarnessError as e:
                     # The handoff failed (no routable target files, plan
