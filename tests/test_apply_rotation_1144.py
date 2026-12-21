@@ -254,3 +254,39 @@ class RetryCost429Tests(ApplyFixture):
         # the serving rung's charge would appear.
         self.assertEqual(snap["calls"], 2)
         self.assertGreaterEqual(snap["used_input_tokens"], est * 2)
+
+    def test_a_429_with_unparseable_retry_cost_cancels_as_a_door_refusal(self):
+        # A garbled retry_cost is treated as zero: the parse guard falls
+        # back, nothing was provably billed, and the allowance cancels.
+        p = self.make_file()
+        instruction = "change"
+        prompt = build_apply_prompt(p, instruction, None, ORIGINAL, None,
+                                    None, backend="harness")
+        est = estimate_prompt_tokens(prompt)
+        ceiling = est * 2 + 5
+        run_budget = TokenBudget("run", max_input_tokens=100000,
+                                 max_output_tokens=100000)
+        stage = run_budget.stage("execution", max_input_tokens=ceiling,
+                                 max_output_tokens=16000)
+        attempt = stage.stage("execution:attempt1",
+                              max_input_tokens=ceiling,
+                              max_output_tokens=16000)
+        garbled = (429, {"error": {"message": "rate limited"},
+                         "usage": {"retry_cost": "not-a-number"}})
+        fake, _, _, engine = self.make_env(
+            models=[m(x) for x in LADDER],
+            posts=[garbled, comp(CHANGED)],
+            run=scripted_run([(0, "")]),
+            router_kw={"apply_pool": list(LADDER)})
+        result = engine.apply_edit(
+            task_id="t1", file_path=p, instruction=instruction,
+            verify_cmd="check", require_consent=False,
+            model=LADDER[0], apply_pool=list(LADDER),
+            token_budget=attempt)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(_attempted_models(fake), LADDER[:2])
+        snap = stage.snapshot()
+        # Only the serving rung's own reservation was charged; the
+        # garbled 429 cancelled its allowance and charged nothing.
+        self.assertEqual(snap["calls"], 1)
+        self.assertLessEqual(snap["used_input_tokens"], est * 2)
