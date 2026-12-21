@@ -583,6 +583,39 @@ class ApplyEngineMixin:
                         reasoning_tokens=reasoning_toks,
                         cached_tokens=cached_toks,
                         source=USAGE_ACTUAL)
+                elif str(status) == "429":
+                    # #1144: a 429 is a provider door refusal -- no generation,
+                    # no billing, no tokens consumed. Settling it UNAVAILABLE
+                    # would charge the full worst-case reservation, and two
+                    # such charges exhaust a composed stage ceiling so the
+                    # rotation ladder dies at rung 2 on a BudgetRefusal.
+                    # Release the reservation instead: nothing was billed,
+                    # and saying so is the point of cancel().
+                    #
+                    # #1146 (Codex P2): that premise fails when the 429's
+                    # usage carries a billed retry_cost -- the transport
+                    # folds the spend of dropped transient attempts into
+                    # the terminal body, so real attempts WERE metered
+                    # before the refusal. Cancelling then would zero the
+                    # counters and reopen the stage ceiling the walk is
+                    # spending against. The terminal body carries no
+                    # token counts for those attempts (only their folded
+                    # cost), so the billed portion settles under the
+                    # budget's own unreadable-usage rule: the reservation
+                    # is charged. A pure door refusal (retry_cost absent
+                    # or zero) still cancels in full.
+                    _retry_cost = 0.0
+                    if isinstance(usage, dict):
+                        try:
+                            _retry_cost = max(
+                                0.0, float(usage.get("retry_cost") or 0.0))
+                        except (TypeError, ValueError):
+                            _retry_cost = 0.0
+                    if _retry_cost > 0.0:
+                        req.token_budget.settle(
+                            token_allowance, source=USAGE_UNAVAILABLE)
+                    else:
+                        req.token_budget.cancel(token_allowance)
                 else:
                     req.token_budget.settle(token_allowance,
                                             source=USAGE_UNAVAILABLE)
@@ -596,6 +629,11 @@ class ApplyEngineMixin:
                 state.failed_models.add(attempt_model)
                 self._note_model_health(attempt_model, ok=False)
                 state.rotations += 1
+                if str(status) == "429":
+                    # #1144: a door refusal is capacity-walking, not quality
+                    # churn; it is reported in rotations but does not spend
+                    # the max_rot break budget (see the loop tail).
+                    state.rate_limited_rotations += 1
                 eprint(f"[apply] {attempt_model} FAILED: {err} -- rotating.")
                 _events.emit("rotation", task_id=req.task_id, model=attempt_model,
                              reason="http_error", http_status=status, error=err,
@@ -711,7 +749,12 @@ class ApplyEngineMixin:
                             outcome.content = content
                             outcome.ready = ready
                             break
-            if state.rotations > req.max_rot:
+            if (state.rotations - state.rate_limited_rotations
+                    > req.max_rot):
+                # #1144: only rotations that consumed something (a generated
+                # response, a billed call) spend the rotation budget; a walk
+                # across 429'd rungs continues until the ladder is exhausted
+                # or a real budget bound ends the run.
                 break
             attempt_model = self._next_candidate(state)
         outcome.model = attempt_model

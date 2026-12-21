@@ -77,6 +77,11 @@ class RunState:
     # a failed attempt) so a narrower candidate can still complete the task.
     excluded_models: set = field(default_factory=set)
     rotations: int = 0
+    # #1144: rotations caused by an HTTP 429 door refusal. They are counted
+    # in ``rotations`` for reporting but do not spend the max_rot break
+    # budget: a 429 walk is capacity-walking the admitted ladder, not
+    # quality churn, and capping it truncates the ladder mid-walk.
+    rate_limited_rotations: int = 0
     backup: object = None
     consent_attempts: list = field(default_factory=list)
     # Auto-escalation / de-escalation state
