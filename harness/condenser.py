@@ -21,12 +21,18 @@ class MicroBrief:
     same sha256 pins), so the condensed view and the evidence record can
     never drift apart. The pack is built by ``brief``'s own owner functions
     -- this module adds no second schema.
+
+    ``condensed`` is False on a brief that carries no condensation --
+    the marker the hourglass intake returns when its context sat below
+    the F8 floor (``CONDENSE_MIN_TOKENS``) and the MicroBrief stage was
+    skipped entirely (#1136).
     """
     summary: str
     file_signatures: Tuple[Tuple[str, str], ...] = ()
     condensed_errors: str = ""
     estimated_tokens: int = 0
     pack: Optional[Dict] = None
+    condensed: bool = True
 
     def to_brief_pack(self) -> Optional[Dict]:
         """The schema-v2 evidence pack for these condensed sources."""
@@ -163,6 +169,14 @@ def condense_error_log(error_log: str, max_chars: int = 1200) -> str:
     if len(condensed) > max_chars:
         condensed = condensed[-max_chars:]
     return condensed
+
+
+#: F8 (#1136): below this many estimated tokens of gathered context,
+#: the MicroBrief stage is skipped at the hourglass intake call site --
+#: the brief cannot be smaller than its input, so the stage can only
+#: cost, never save. Briefs themselves always carry signatures, never
+#: raw bodies, at any size (the decompose-seat invariant).
+CONDENSE_MIN_TOKENS = 512
 
 
 def distill_context(

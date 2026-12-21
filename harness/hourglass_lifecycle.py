@@ -35,7 +35,7 @@ from .chat import (
     extract_content_and_cost,
     looks_truncated,
 )
-from .condenser import distill_context
+from .condenser import CONDENSE_MIN_TOKENS, MicroBrief, distill_context
 from .config import (
     effective_lane_policy,
     resolve_api_key,
@@ -89,6 +89,7 @@ from .simple_request import (
     is_workspace_inspection_request,
 )
 from .token_budget import resolve_lane_max_tokens as _resolve_lane_max_tokens
+from .tokens import estimate_prompt_tokens
 from .web import extract_site_target, resolve_fetch_allowlist, source_label
 from .workspace import resolve_workspace_path
 
@@ -245,18 +246,45 @@ class HourglassLifecycleMixin:
                 "review sample: ground findings in the selected evidence and "
                 "name important areas that were not inspected instead of "
                 "claiming exhaustive coverage.")
-        brief = distill_context(
-            files=files, summary=summary, max_tokens=context_tokens)
-        # HV-2 evidence: the condensation is a ledger event, not a private
-        # step -- site=hourglass, schema-v2 pack attached to the MicroBrief.
+        gathered_tokens = estimate_prompt_tokens(
+            summary + "".join(files[path] for path in sorted(files)))
+        if gathered_tokens < CONDENSE_MIN_TOKENS:
+            # F8 (#1136): below the floor there is nothing to condense --
+            # the brief cannot be smaller than its input, so the
+            # MicroBrief stage can only cost, never save (in the owner's
+            # trace it ran over a ~110-token context). Skip the distill
+            # call: the answer seat reads the gathered material plainly,
+            # and the marker brief carries no file content (briefs never
+            # carry raw bodies at any size). The brief_built ledger
+            # event below still records the intake -- with
+            # condensed=False -- because the event is the request's
+            # context linkage (HV-2), not a claim that condensation ran.
+            lines = []
+            if summary:
+                lines.append(f"CONTEXT SUMMARY:\n{summary.strip()}\n")
+            for path in sorted(files):
+                lines.append(f"--- File: {path} ---")
+                lines.append(files[path].strip())
+            context = "\n".join(lines).strip()[:context_limit]
+            brief = MicroBrief(
+                summary=summary, condensed=False,
+                estimated_tokens=estimate_prompt_tokens(context))
+        else:
+            brief = distill_context(
+                files=files, summary=summary, max_tokens=context_tokens)
+            context = brief.to_prompt_context()[:context_limit]
+        # HV-2 evidence: the intake brief is a ledger event, not a
+        # private step -- site=hourglass, schema-v2 pack attached to the
+        # MicroBrief when one was distilled; below the F8 floor the
+        # event records condensed=False for the plain intake.
         request_ledger = ledger_for(self.settings, caller="agent")
         if request_ledger is not None:
             event = {"site": "hourglass", "schema": 2,
+                     "condensed": brief.condensed,
                      **brief.ledger_fields()}
             if session_id is not None:
                 event["task_id"] = session_id
             request_ledger.append("brief_built", **event)
-        context = brief.to_prompt_context()[:context_limit]
         web_sources = []
         detour_note = None
         if web:
@@ -394,6 +422,7 @@ class HourglassLifecycleMixin:
             web_sources.append({"kind": "detour", "ok": False,
                                 "note": detour_note})
         emit("context_condensed", estimated_tokens=brief.estimated_tokens,
+             condensed=brief.condensed,
              files=list(files), web_sources=len(web_sources),
              scope=("repository-review" if broad_review else
                     "targeted-workspace" if workspace else "none"))
