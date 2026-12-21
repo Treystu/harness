@@ -13,6 +13,7 @@ from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT, DEFAULT_RUN_WALL_SECONDS, TRUNCATION_NOTICE,
     evidence_state_statement,
     find_retrieval_denial,
+    is_product_local_request,
     is_research_question,
     _SCRIPT_CAPABILITY_NOTE,
     _DEFAULT_HOURGLASS_CONFIDENCE,
@@ -108,6 +109,50 @@ def _defer_reason_is_evidence(reason: str) -> bool:
     """True when a deferral's stated reason is missing evidence (D4)."""
     lowered = str(reason or "").lower()
     return any(word in lowered for word in _EVIDENCE_DEFER_WORDS)
+
+
+def _envelope_observed(envelope) -> Optional[float]:
+    value = ((envelope or {}).get("confidence") or {}).get("observed")
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _unreachable_evidence_gap(prompt: str, answer: str, envelope,
+                              history) -> bool:
+    """True when another answer round cannot raise sufficiency (T3, #1136).
+
+    The reviewer's named gap must be evidence-shaped (its reasons name
+    missing evidence or verification), and the evidence must be
+    unobtainable by this lane, in one of two deterministic shapes:
+
+    * the request's target is the product's own local layout (F7) --
+      host state no web or workspace evidence can settle; or
+    * sufficiency did not move across the last two rounds while the
+      reasons stayed evidence-shaped: the evidence set is fixed at
+      intake, so a further round only re-answers against the same set.
+
+    A retrieval denial in the current answer is never this exit -- the
+    in-loop correction (P2, #1118) owns that shape, and a second round
+    genuinely can fix it.
+    """
+    if find_retrieval_denial(answer):
+        return False
+    reasons = [str(r) for r in (envelope.get("reasons") or [])]
+    if not any(_defer_reason_is_evidence(r) for r in reasons):
+        return False
+    if is_product_local_request(prompt):
+        return True
+    if len(history) >= 2:
+        current = _envelope_observed(history[-1].get("jev"))
+        previous = _envelope_observed(history[-2].get("jev"))
+        previous_reasons = [
+            str(r) for r in
+            ((history[-2].get("jev") or {}).get("reasons") or [])]
+        if (current is not None and previous is not None
+                and current <= previous
+                and any(_defer_reason_is_evidence(r)
+                        for r in previous_reasons)):
+            return True
+    return False
 
 
 def _request_identity(prompt: str) -> str:
@@ -1141,6 +1186,13 @@ class HourglassLifecycleMixin:
         elif (route_preflight.get("source") == "simple_strategy"
               and route_preflight.get("choice") == "web_research"):
             web = True
+        if is_product_local_request(prompt):
+            # F7 (#1136): the target is the product's own local layout --
+            # host state web results cannot settle, however the route was
+            # proposed. The lane answers from product knowledge; when
+            # sufficiency cannot be met the T3 exit labels the answer
+            # unverified instead of searching or escalating.
+            web = False
         if (route_preflight.get("choice") in {
                 "workspace-inspection", "workspace_inspection"}
                 and self.root_dir is None):
@@ -1396,6 +1448,7 @@ class HourglassLifecycleMixin:
             default=None)
         stop_reason = route_unknown_reason
         status = "needs_iteration"
+        unreachable_evidence = False
         attempt = ({"answer": answer, "model": model,
                     "cost": float(checkpoint.get("answer_cost") or 0.0),
                     "truncated": bool(checkpoint.get("truncated"))}
@@ -1662,6 +1715,22 @@ class HourglassLifecycleMixin:
                 stop_reason = (
                     "Jev review did not authorize another bounded answer attempt")
                 break
+            if _unreachable_evidence_gap(prompt, answer, envelope, history):
+                # T3 (#1136, F4): the reviewer's gap is evidence this lane
+                # cannot obtain -- another round re-answers against the
+                # same fixed evidence set and cannot raise sufficiency.
+                # Terminate here with the run's answer, labeled
+                # unverified (the composition below), instead of burning
+                # the remaining rounds and escalating into a second full
+                # pipeline. A bare marker defer is not an answer worth
+                # labeling, though: it keeps the D4/escalation semantics.
+                _marker = CAPABILITY_MARKER in answer
+                _head = answer.partition(CAPABILITY_MARKER)[0].strip()
+                if not _marker or len(_head.split()) >= 40:
+                    status = "needs_iteration"
+                    stop_reason = "unreachable_evidence"
+                    unreachable_evidence = True
+                    break
             prior = {
                 "answer": answer,
                 "feedback": "Jev says another answer attempt is needed: "
@@ -1818,6 +1887,40 @@ class HourglassLifecycleMixin:
             stop_reason = ("evidence_empty_deferral" if evidence_defer
                            else "capability_denial_caught")
             result["stop_reason"] = stop_reason
+        if unreachable_evidence and not evidence_defer and not denial:
+            # T3 (#1136, F4): the honest terminal for an unobtainable-
+            # evidence gap -- the run's answer, delivered with the
+            # evidence state (when retrieval ran) and labeled unverified,
+            # per the product's own standing rule for this shape. No
+            # further rounds were burned and the escalation below is
+            # suppressed: the plan lane would re-run the same loop
+            # against the same evidence.
+            emit("unreachable_evidence_exit", site="hourglass",
+                 round=len(history))
+            best_answer = answer
+            if CAPABILITY_MARKER in best_answer:
+                best_answer = (best_answer.partition(CAPABILITY_MARKER)[0]
+                               .strip() or best_answer)
+            labeled = best_answer
+            if web:
+                labeled += "\n\n" + evidence_state_statement(web_sources)
+            labeled += (
+                "\n\nUnverified: this answer is given from the model's "
+                "own knowledge. The review asked for evidence this lane "
+                "cannot obtain, so no further round could raise its "
+                "sufficiency; it is delivered labeled, not verified.")
+            result["response"] = labeled
+            result["evidence_state"] = {
+                "retrieval_ran": retrieval_ran,
+                "admitted": sum(1 for s in web_sources if s.get("ok")),
+                "sources": len(web_sources),
+            }
+            result["verification"] = {
+                **result["verification"],
+                "status": "unverified",
+                "reason": "unreachable_evidence",
+            }
+            result["stop_reason"] = "unreachable_evidence"
         # #705: the plan lane may have already refused and re-entered this
         # lane; past the handoff budget, escalating again is the recursion,
         # not a new attempt.
@@ -1830,6 +1933,7 @@ class HourglassLifecycleMixin:
             defer_reason if marker_defer
             else "execution request routed to plan & execute lane")
         escalate = (not evidence_defer and not denial
+                    and not unreachable_evidence
                     and self._escalation_authorized(prompt, marker_defer, status)
                     and not self._handoff_suppressed(
                         "plan_lane",

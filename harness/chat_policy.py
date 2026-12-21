@@ -314,3 +314,66 @@ def is_research_question(prompt: str) -> bool:
     if cleaned.endswith("?"):
         return True
     return cleaned.startswith(_QUESTION_OPENERS)
+
+
+_PRODUCT_LOCAL_HOSTS = (
+    "freebuff", "codebuff", "harness", "this app", "this program",
+    "the app", "the program", "local program", "locally installed",
+    "installed app", "installed program",
+)
+
+_PRODUCT_LOCAL_LAYOUTS = (
+    "log file", "log files", "logs", "folder", "directory", "install",
+    "config file", "configuration file", "settings file", "data folder",
+    "appdata", "on my computer", "on my machine", "for windows",
+    "on windows", "windows", "macos", "on my mac",
+)
+
+
+_EXTERNAL_RESEARCH_PHRASES = (
+    "search the web", "search online", "on the web", "on the internet",
+    "web search", "look up", "lookup", "google", "release notes",
+)
+
+_CURRENCY_TERMS = ("latest", "current", "recent", "newest", "today")
+
+
+def _explicit_external_research(cleaned: str) -> bool:
+    """True when the request explicitly asks for external/current
+    material: a web-directed phrase, or a research verb paired with a
+    currency term. Explicit user intent to research outranks the
+    locality heuristic -- a product name plus a platform word is not
+    enough when the request asks for current/external material
+    (#1136 Codex disposition: "Find current Codebuff release notes
+    for macOS" is a research request, not a local-layout question).
+    A currency term alone does not defeat locality ("the latest
+    harness logs on my machine" names no research verb and stays
+    local), and neither does a bare research verb (Q1's "find the
+    folder that contains the logs" names no currency term)."""
+    if any(phrase in cleaned for phrase in _EXTERNAL_RESEARCH_PHRASES):
+        return True
+    return (any(verb in cleaned for verb in _RESEARCH_VERBS)
+            and any(term in cleaned for term in _CURRENCY_TERMS))
+
+
+def is_product_local_request(prompt: str) -> bool:
+    """True when the request's target is the product's own local layout.
+
+    The question is about a locally installed program's host state --
+    where its log files live, its install or config folder -- which no
+    web search can settle: the answer is the product's own install
+    layout, given from product knowledge and labeled unverified
+    (F7, #1136). Deliberately conservative, in the is_artifact_request
+    shape: BOTH a host signal (the product, or a local program) AND a
+    layout signal (logs, a folder, an install, an OS name) are
+    required, so a question merely mentioning the product, or merely
+    mentioning Windows, is not enough. An explicit external-research
+    instruction defeats the classification outright.
+    """
+    cleaned = (prompt or "").strip().lower()
+    if not cleaned:
+        return False
+    if _explicit_external_research(cleaned):
+        return False
+    return (any(term in cleaned for term in _PRODUCT_LOCAL_HOSTS)
+            and any(term in cleaned for term in _PRODUCT_LOCAL_LAYOUTS))
