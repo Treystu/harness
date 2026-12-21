@@ -34,7 +34,8 @@ from unittest.mock import MagicMock, patch
 
 from harness.agent import AutonomousAgent
 from harness.config import load_settings
-from harness.errors import ToolCancelled
+from harness.errors import ProviderUsageUnknown, ToolCancelled
+from harness.hourglass_lifecycle import _answerless_statement
 from harness.lifecycle_guards import RateCircuit
 
 _GEMMA31 = "google/gemma-4-31b-it:free"
@@ -283,3 +284,146 @@ class FallbackCompletenessTests(unittest.TestCase):
             "No answer could be delivered for this request"))
         self.assertTrue(result.get("usage_unknown"))
         self.assertIn("unknown_cost_reserve", result)
+
+
+class FallbackBranchCompletenessTests(unittest.TestCase):
+    """D12 cure round (#1143 rail, audit build 34298): the fallback
+    branches the first tranche's tests did not reach -- the caller-
+    cancel re-raise, the generic-failure bookkeeping, the long-detail
+    truncation in the composed statement, and the web-enabled
+    labeling of a fallback answer."""
+
+    def test_a_cancelled_fallback_reraises_when_the_caller_cancels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._rate_circuit = RateCircuit(cooldown_s=0.2)
+            agent._rate_circuit.note_rate_limited(_SURVIVOR)
+            dispatched = {"survivor": False}
+
+            def routed(transport, api_key, model, **kwargs):
+                if model in (_GEMMA31, _GEMMA26):
+                    return 429, {"error": {"message": "rate limited"}}
+                if model == _NEMOTRON:
+                    time.sleep(0.5)
+                    return _empty()
+                if model == _SURVIVOR:
+                    # The caller cancels while the fallback call is in
+                    # flight: the cancellation is the caller's own, so
+                    # it propagates instead of degrading to the
+                    # composed statement.
+                    dispatched["survivor"] = True
+                    raise ToolCancelled("cancelled by user",
+                                        usage_unknown=True)
+                raise AssertionError(f"unexpected model {model}")
+
+            with self.assertRaises(ToolCancelled):
+                _run(agent, routed,
+                     cancel_check=lambda: dispatched["survivor"])
+
+    def test_a_fallback_that_fails_on_its_rung_still_delivers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._rate_circuit = RateCircuit(cooldown_s=0.2)
+            agent._rate_circuit.note_rate_limited(_SURVIVOR)
+
+            calls = []
+
+            def routed(transport, api_key, model, **kwargs):
+                calls.append(model)
+                if model in (_GEMMA31, _GEMMA26):
+                    return 429, {"error": {"message": "rate limited"}}
+                if model == _NEMOTRON:
+                    time.sleep(0.5)
+                    return _empty()
+                if model == _SURVIVOR:
+                    # The fallback's only rung refuses with an
+                    # unknown-completion error: neither a cancellation
+                    # nor a usable answer.
+                    raise ProviderUsageUnknown(
+                        "usage response lost", reserved_cost=0.001)
+                raise AssertionError(f"unexpected model {model}")
+
+            result = _run(agent, routed)
+        # The fallback WAS attempted (the survivor was dispatched
+        # exactly once, after the primary exhausted), the generic
+        # fallback-failure handler ran its bookkeeping, and the run
+        # still terminates with the composed statement.
+        self.assertEqual(calls, [_GEMMA31, _GEMMA26, _NEMOTRON, _SURVIVOR])
+        self.assertFalse(result["answer_fallback"])
+        self.assertTrue(result["response"].startswith(
+            "No answer could be delivered for this request"))
+
+    def test_the_fallback_answer_is_labeled_with_the_evidence_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = _agent(Path(tmp))
+            agent._rate_circuit = RateCircuit(cooldown_s=0.2)
+            agent._rate_circuit.note_rate_limited(_SURVIVOR)
+            sources = [{"kind": "web", "ok": True,
+                        "title": "FreeBuff log locations",
+                        "url": "https://example.test/freebuff-logs"}]
+            context = ("context", {},
+                       SimpleNamespace(estimated_tokens=10), sources)
+
+            def routed(transport, api_key, model, **kwargs):
+                if model in (_GEMMA31, _GEMMA26):
+                    return 429, {"error": {"message": "rate limited"}}
+                if model == _NEMOTRON:
+                    time.sleep(0.5)
+                    return _empty()
+                if model == _SURVIVOR:
+                    return _ok(_SURVIVOR_ANSWER)
+                raise AssertionError(f"unexpected model {model}")
+
+            policy = MagicMock()
+            policy.evaluate_answer.return_value = (
+                MagicMock(), {"cost": 0.0, "iteration_required": True})
+            with patch("harness.hourglass_lifecycle.chat_routed",
+                       side_effect=routed), \
+                    patch("harness.hourglass_lifecycle.policy_for",
+                          return_value=policy), \
+                    patch("harness.hourglass_lifecycle.ledger_for",
+                          return_value=MagicMock()), \
+                    patch("harness.hourglass_lifecycle.governor_for",
+                          return_value=(None, MagicMock())), \
+                    patch.object(agent, "_research_plan_decision",
+                                 return_value=(None, object(),
+                                               {"cost": 0.0})), \
+                    patch.object(agent, "_hourglass_request_context",
+                                 return_value=context):
+                result = agent.run_hourglass_request(
+                    "what is the capital of France?",
+                    session_id="t5-web-sid", web=True,
+                    max_rounds=3,
+                    request_preflight={"source": "test", "choice": "direct",
+                                       "native": False, "cost": 0.0})
+        # The fallback answer is delivered labeled, and the label
+        # carries the run's evidence state ahead of the unverified
+        # notice -- the web-enabled form of the T5 delivery.
+        self.assertTrue(result["answer_fallback"])
+        self.assertIn(_SURVIVOR_ANSWER, result["response"])
+        self.assertIn(
+            "Web search was enabled and ran for this request; "
+            "1 source(s) were admitted as evidence:",
+            result["response"])
+        self.assertIn("FreeBuff log locations", result["response"])
+        self.assertIn("Unverified:", result["response"])
+        self.assertLess(
+            result["response"].index("Web search was enabled"),
+            result["response"].index("Unverified:"))
+
+
+class AnswerlessStatementTests(unittest.TestCase):
+    """The composed statement truncates an over-long failure detail
+    at 600 characters instead of echoing the pool's raw output."""
+
+    def test_a_long_failure_detail_is_truncated_at_600_chars(self):
+        statement = _answerless_statement(False, [], "x" * 700)
+        self.assertTrue(statement.startswith(
+            "No answer could be delivered for this request"))
+        self.assertIn("x" * 600 + "...", statement)
+        self.assertNotIn("x" * 601, statement)
+
+    def test_a_short_failure_detail_is_carried_verbatim(self):
+        statement = _answerless_statement(False, [], "pool said no")
+        self.assertIn("pool said no", statement)
+        self.assertNotIn("...", statement)
