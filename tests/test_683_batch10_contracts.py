@@ -132,7 +132,7 @@ class _FakeGov:
 
 def _chat_billed(cost):
     def fake_chat(transport, api_key, model, messages, max_tokens, effort,
-                  budget, governor):
+                  budget, governor, **_kwargs):
         return 200, {
             "choices": [{"message": {"content": "content"},
                          "finish_reason": "stop"}],
