@@ -471,7 +471,13 @@ def assert_stealth_gate(model, settings=None):
 # (qwen/qwen3.8-max-free, z-ai/glm-5.3-free) are delisted (model pages
 # 404), so TokenRouter free lanes are promo lanes: admission here rests
 # on the catalog price at refresh time, and a delisting removes the
-# offer, never re-prices it on a guess.
+# offer, never re-prices it on a guess. EXPANSION 2026-12-15:
+# TokenRouter's free-tier announcement to the account holder added
+# deepseek/deepseek-v4.1-flash-1214-free and z-ai/glm-5.3-flash-free,
+# both -free catalog ids billing at $0 for every account ($0/M in,
+# $0/M out, same endpoint, same API key); both are admitted on that
+# announcement in the 1017 -free shape, and the same promo-lane rule
+# governs them: a delisting removes the offer, never re-prices it.
 # Provider free-tier refresh 2026-12-04 (provider docs/pricing, not
 # catalogs): NVIDIA NIM (build.nvidia.com) free endpoints admitted as
 # Tier 2d -- the $0 is a property of the endpoint (NVIDIA FAQ: no
@@ -550,7 +556,9 @@ FREE_TIER2_OPENROUTER_POOL = [
 #: committed catalog pricing, so the bare id is NOT admitted here. Only
 #: the -free catalog id, priced $0.0000/$0.0000 on its own page, is.
 FREE_TIER2_TOKENROUTER_POOL = [
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "tokenrouter/z-ai/glm-5.3-flash-free",
     "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 ]
 
@@ -759,12 +767,26 @@ FREE_LADDER_RATIONALE = {
         "tier2-heavy", 1048576, "1M-context general rung"),
     "baidu/ernie-5.5-flash-preview:free": (
         "tier2-general", 1024000, "1M-context flash rung, preview"),
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free": (
+        "tier2-apply", 1000000,
+        "TokenRouter catalog-$0 DeepSeek V4.1 Flash, 1214 checkpoint "
+        "(the -free id, $0 for every account per TokenRouter's "
+        "2026-12-15 free-tier announcement, $0/M in and out); the "
+        "better V4.1 Flash checkpoint, head of the keyed tiers, "
+        "key-gated (TOKENROUTER_API_KEY)"),
     "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free": (
         "tier2-apply", 1000000,
         "TokenRouter catalog-$0 DeepSeek V4.1 Flash (the -free id, "
         "verified $0.0000/$0.0000 on its TokenRouter model page "
         "2026-12-04); strongest free general/code rung, head of the "
         "keyed tiers, key-gated (TOKENROUTER_API_KEY)"),
+    "tokenrouter/z-ai/glm-5.3-flash-free": (
+        "tier2-general", 128000,
+        "TokenRouter catalog-$0 GLM 5.3 Flash (the -free id, $0 for "
+        "every account per TokenRouter's 2026-12-15 free-tier "
+        "announcement); the same model as the NIM rung on a second "
+        "gateway route -- free bandwidth insurance, key-gated "
+        "(TOKENROUTER_API_KEY)"),
     "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": (
         "tier2-general", 256000,
         "TokenRouter catalog-$0 Nemotron nano omni reasoning rung; a "
@@ -1414,11 +1436,13 @@ DEFAULT_CEREBRAS_POOL = [
 DEFAULT_KILO_POOL = [
     "kilo/stealth/glyph-cluster",
 ]
-# TokenRouter's committed lane is its catalog-$0 pair (see
+# TokenRouter's committed lane is its catalog-$0 set (see
 # harness/direct_compat.py TOKENROUTER_OFFERS and the Tier 2c note
 # above); the pool assembles only when a key is configured.
 DEFAULT_TOKENROUTER_POOL = [
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
+    "tokenrouter/z-ai/glm-5.3-flash-free",
     "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
 ]
 # NIM's committed lane is its build.nvidia.com free-endpoint set (see

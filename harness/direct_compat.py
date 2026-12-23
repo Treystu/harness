@@ -143,10 +143,26 @@ KILO_OFFERS = {
 #: glm-5.3-free ids were delisted between Aug and Dec 2026), so these
 #: offers stand only while the catalog pages price them at $0; a
 #: delisting removes the offer at the next census refresh.
+#: 2026-12-15 expansion: TokenRouter's free-tier announcement to the
+#: account holder (email, 2026-12-15) added two more -free catalog ids
+#: billing at $0 for every account ($0/M in, $0/M out, same endpoint,
+#: same API key): deepseek/deepseek-v4.1-flash-1214-free (the newer
+#: V4.1 Flash checkpoint, alongside the 1017 id) and
+#: z-ai/glm-5.3-flash-free. Both are committed below on that
+#: announcement, in the same -free-id shape as the 1017 precedent; like
+#: every promo lane they stand only while the provider prices them $0.
 TOKENROUTER_OFFERS = {
+    "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free": _offer(
+        "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+        "deepseek/deepseek-v4.1-flash-1214-free",
+        TOKENROUTER_PROVIDER, 0.0, 0.0),
     "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free": _offer(
         "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free",
         "deepseek/deepseek-v4.1-flash-1017-free",
+        TOKENROUTER_PROVIDER, 0.0, 0.0),
+    "tokenrouter/z-ai/glm-5.3-flash-free": _offer(
+        "tokenrouter/z-ai/glm-5.3-flash-free",
+        "z-ai/glm-5.3-flash-free",
         TOKENROUTER_PROVIDER, 0.0, 0.0),
     "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": _offer(
         "tokenrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
