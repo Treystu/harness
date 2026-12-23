@@ -154,7 +154,7 @@ into a wave.
 | [#557](https://github.com/Treystu/harness/issues/557) [docs] cited ledger entries D-2026-11-13-019 and -016 are not readable from the repo | CLOSED | PR `#564` (`125ef82c`, Slice 3G); closed 2026-11-17T04:42Z |
 | [#561](https://github.com/Treystu/harness/issues/561) [docs] closure comments cite commits that do not exist or are not on main (5 issues splice a SHA) | CLOSED | verified SHA comments on `#549`, `#550`, `#552`, `#555`, `#556`, `#325` + mirror PR #562 |
 | [#565](https://github.com/Treystu/harness/issues/565) [docs] canon mirror still prints #329 OPEN against API closed, so the register count (58) is off by one | CLOSED | PR `#564` (`125ef82c`, Slice 3G; `#329` fixed there); closed 2026-11-17T04:42Z |
-| [#566](https://github.com/Treystu/harness/issues/566) [desktop] loopback port has three homes: 8765 for the harness UI and the media service, an undocumented 8766 for the desktop entry | CLOSED | none |
+| [#566](https://github.com/Treystu/harness/issues/566) [desktop] loopback port has three homes: 8765 for the harness UI and the media service (media moved to 8769, #655), an undocumented 8766 for the desktop entry | CLOSED | none |
 | [#567](https://github.com/Treystu/harness/issues/567) [audit] session-log audit 2026-11-16 -- orders-of-magnitude session | CLOSED | audit lock closed 2026-11-20 (`7051047426`): items 3-6 complete on the record; the untimed window is named unrecoverable, not waived |
 | [#570](https://github.com/Treystu/harness/issues/570) [observability] Persisted chat turns carry no timestamp or role, so a rebuilt session cannot be ordered | CLOSED | none |
 

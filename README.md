@@ -541,7 +541,7 @@ Exit codes: `0` ok, `1` fatal, `2` verify/lint failure (or unconfirmed run),
 ## Web & desktop UI (Phase 2)
 
 ```bash
-harness serve --open     # token-protected loopback UI (default 127.0.0.1:8767)
+harness serve --open     # token-protected loopback UI (default 127.0.0.1:8765)
 harness serve --auth-token <secret> --open  # use an explicit UI token
 harness-desktop          # pywebview native window over the same UI (browser fallback)
 ```
@@ -559,11 +559,11 @@ DNS-rebinding guard), token-protected API routes (`/api/status` and all other
 `/api/*` routes return `401` unauthenticated and `200` with `X-Harness-Auth` /
 Bearer auth), and secrets shown as presence-only in the settings view.
 `harness serve` and `harness-desktop` / `harness desktop` share one loopback
-default, `127.0.0.1:8767`, owned by `harness.config.ui_port()` (`HARNESS_UI_PORT`
+default, `127.0.0.1:8765`, owned by `harness.config.ui_port()` (`HARNESS_UI_PORT`
 sets it once for both, `--port` overrides per command); the desktop shell reuses
 the persisted owner token via the URL fragment. The media service
-(`media serve`) keeps `127.0.0.1:8765`; the UI moved off that port in `#566` so
-the UI, the desktop window and the media service can run together
+(`media serve`) keeps `127.0.0.1:8769`, set by `MEDIA_BASE_URL`, so the UI,
+the desktop window and the media service can run together
 (see [docs/ui-acceptance.md](https://github.com/Sovereign-Communication/harness/blob/main/docs/ui-acceptance.md)
 for the port map). See
 [docs/security.md](https://github.com/Sovereign-Communication/harness/blob/main/docs/security.md),
