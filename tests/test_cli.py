@@ -1093,13 +1093,14 @@ class CliParserSurfaceTests(unittest.TestCase):
         sub_action = next(a for a in build_parser()._actions
                           if isinstance(a, argparse._SubParsersAction))
         registered = set(sub_action.choices)
-        # `queue` and `driver-watch` join the early-intercept faces: they own
-        # local state and must run before settings load, so they are
-        # dispatched beside serve/desktop/media/driver rather than through the
-        # keyed table.
+        # `queue`, `driver-watch`, and `ui-status` join the early-intercept
+        # faces: they own local state (or a local server read) and must run
+        # before settings load, so they are dispatched beside
+        # serve/desktop/media/driver rather than through the keyed table.
         self.assertEqual(registered,
                          set(_DISPATCH) | {"serve", "desktop", "media",
-                                           "driver", "queue", "driver-watch"})
+                                           "driver", "queue", "driver-watch",
+                                           "ui-status"})
 
     def test_handler_seams_stay_importable_from_cli(self):
         import harness.cli as cli

@@ -157,6 +157,28 @@ test("01 launch, load, and one-time browser pairing", async ({ page }) => {
   expect(runtime.webview).toBe(false);
 });
 
+test("01b shortcut hash recovers an already-open bare tab", async ({ page }) => {
+  await page.goto(baseUrl);
+  await startCoverage(page);
+  await expect(page.locator("#auth-modal")).toBeVisible();
+
+  // Same-document navigation: only the fragment changes, so the page must
+  // adopt the launch credential on hashchange instead of waiting for a reload.
+  await page.goto(baseUrl + "#" + ownerToken);
+  await expect(page.locator("#auth-text")).toHaveText("Connected", { timeout: 5000 });
+  await expect(page.locator("#auth-modal")).toBeHidden();
+  expect(new URL(page.url()).hash).toBe("");
+  const status = await page.evaluate(async () => {
+    const token = localStorage.getItem("harness_ui_auth_token");
+    const response = await fetch("/api/status", {
+      headers: { "X-Harness-Auth": token || "" },
+    });
+    return response.status;
+  });
+  expect(status).toBe(200);
+  expect(await page.locator("body").innerText()).not.toContain(ownerToken);
+});
+
 test("02 primary chat request uses the served UI and real CLI route", async ({ page }) => {
   await signInOwner(page);
   const request = page.waitForResponse((response) => {

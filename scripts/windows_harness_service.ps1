@@ -1,0 +1,806 @@
+param(
+    [string]$ConfigDir = '',
+    [string]$SupervisorDir = '',
+    [string]$Repo = '',
+    [int]$Port = 8765,
+    [int]$ProbeTimeoutMs = 1500,
+    [string]$OpenUrl = '',
+    [string]$StartScript = '',
+    [string]$StopScript = '',
+    [string]$ServerExe = '',
+    [string]$ServerArgumentsTemplate = 'serve --host 127.0.0.1 --port {port} --log-file "{log}"',
+    [int]$RunForSeconds = 0,
+    [switch]$SnapshotJson,
+    [switch]$OpenTargetPath,
+    [switch]$StopAction
+)
+
+$ErrorActionPreference = 'Continue'
+
+# Harness Windows service: the one product that supervises the local GUI server
+# and owns the status tray in the same process. One scheduled task starts this
+# script; the tray is its control surface, not a second service.
+if (-not $ConfigDir) { $ConfigDir = Join-Path $env:USERPROFILE '.config\harness' }
+if (-not $SupervisorDir) { $SupervisorDir = Join-Path $env:USERPROFILE '.harness\supervisor' }
+if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
+if (-not $OpenUrl) { $OpenUrl = Join-Path $ConfigDir 'gui-open.url' }
+if (-not $StartScript) { $StartScript = Join-Path $SupervisorDir 'start-supervisor.ps1' }
+if (-not $StopScript) { $StopScript = Join-Path $SupervisorDir 'stop-supervisor.ps1' }
+if (-not $ServerExe) { $ServerExe = Join-Path $Repo '.venv\Scripts\harness.exe' }
+
+$State = Join-Path $SupervisorDir 'state.json'
+$ServiceLog = Join-Path $SupervisorDir 'supervisor.log'
+$TrayLog = Join-Path $SupervisorDir 'tray.log'
+$ServeLog = Join-Path (Split-Path -Parent $SupervisorDir) 'logs\serve-8765.log'
+$Probe = Join-Path $SupervisorDir 'mcp-probe.py'
+$PyExe = Join-Path $Repo '.venv\Scripts\python.exe'
+$HarnessExe = Join-Path $Repo '.venv\Scripts\harness.exe'
+$StateMaxAgeSeconds = 120
+$TaskName = 'Harness-Gui-Supervisor'
+$CycleSeconds = 30
+$McpProbeSeconds = 300
+
+New-Item -ItemType Directory -Force -Path $SupervisorDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ServeLog) | Out-Null
+$env:PYTHONPATH = $Repo
+$env:HARNESS_UI_PORT = "$Port"
+
+function Write-ServiceLog([string]$msg) {
+    $line = ('{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $msg)
+    try {
+        if ((Test-Path -LiteralPath $ServiceLog) -and ((Get-Item -LiteralPath $ServiceLog).Length -gt 5MB)) {
+            Move-Item -Force -LiteralPath $ServiceLog -Destination ($ServiceLog + '.1')
+        }
+        Add-Content -LiteralPath $ServiceLog -Value $line -Encoding utf8
+    } catch { }
+}
+
+function Write-TrayLog([string]$msg) {
+    $line = ('{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $msg)
+    try {
+        if ((Test-Path -LiteralPath $TrayLog) -and ((Get-Item -LiteralPath $TrayLog).Length -gt 1MB)) {
+            Move-Item -Force -LiteralPath $TrayLog -Destination ($TrayLog + '.1')
+        }
+        Add-Content -LiteralPath $TrayLog -Value $line -Encoding utf8
+    } catch { }
+}
+
+function Get-FreeMb {
+    $os = Get-CimInstance Win32_OperatingSystem
+    return [pscustomobject]@{
+        Free  = [int][math]::Round($os.FreePhysicalMemory / 1024)
+        Total = [int][math]::Round($os.TotalVisibleMemorySize / 1024)
+    }
+}
+
+function Get-BoundMb {
+    # Bound: 35 percent of live free physical memory, never below 512 MB and never
+    # above a quarter of total RAM. Recomputed every cycle.
+    $m = Get-FreeMb
+    $bound = [int][math]::Round($m.Free * 0.35)
+    if ($bound -lt 512) { $bound = 512 }
+    $ceiling = [int][math]::Round($m.Total * 0.25)
+    if ($bound -gt $ceiling) { $bound = $ceiling }
+    return [pscustomobject]@{ Bound = $bound; Free = $m.Free; Total = $m.Total }
+}
+
+function Test-GuiPort {
+    param([int]$TimeoutMs = 0)
+    if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    $client = $null
+    try {
+        $client = New-Object Net.Sockets.TcpClient
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        if (-not $task.Wait($TimeoutMs)) { return $false }
+        return [bool]$client.Connected
+    } catch {
+        return $false
+    } finally {
+        if ($client) {
+            try { $client.Close() } catch { }
+        }
+    }
+}
+
+function Get-GuiPid {
+    $conn = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($conn) { return [int]$conn.OwningProcess }
+    return 0
+}
+
+function Get-ServedCommit {
+    # The live server names the commit it loaded in the X-Harness-Commit header.
+    # Read over a raw loopback socket: Invoke-WebRequest depends on the session's
+    # proxy settings and returns nothing inside a hidden task session.
+    try {
+        $c = New-Object Net.Sockets.TcpClient
+        $c.ReceiveTimeout = 1000
+        $c.SendTimeout = 1000
+        if (-not $c.ConnectAsync('127.0.0.1', $Port).Wait(1000)) { $c.Close(); return '' }
+        $s = $c.GetStream()
+        $s.ReadTimeout = 1000
+        $s.WriteTimeout = 1000
+        $req = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n`r`n")
+        $s.Write($req, 0, $req.Length)
+        $s.Flush()
+        $buf = New-Object byte[] 4096
+        $read = $s.Read($buf, 0, $buf.Length)
+        $c.Close()
+        $text = [Text.Encoding]::ASCII.GetString($buf, 0, [math]::Max($read, 0))
+        foreach ($line in ($text -split "`r`n")) {
+            if ($line -match '^X-Harness-Commit:\s*(\S+)') { return $Matches[1].Trim() }
+        }
+    } catch { return '' }
+    return ''
+}
+
+function Read-State {
+    # Supervisor writes state.json every few seconds. Retry a partial read
+    # instead of flipping the MCP dot red on a transient parse.
+    for ($i = 0; $i -lt 3; $i++) {
+        try {
+            if (Test-Path -LiteralPath $State) {
+                $raw = Get-Content -LiteralPath $State -Raw -ErrorAction Stop
+                if ($raw) { return ($raw | ConvertFrom-Json) }
+            }
+        } catch { }
+        Start-Sleep -Milliseconds 40
+    }
+    return $null
+}
+
+function Get-OpenTarget {
+    # Return the .url shortcut PATH, never its file text (the old implementation
+    # passed the INI text to Start-Process, which silently failed).
+    if (-not (Test-Path -LiteralPath $OpenUrl -PathType Leaf)) {
+        throw "recovery shortcut not found: $OpenUrl"
+    }
+    $item = Get-Item -LiteralPath $OpenUrl -ErrorAction Stop
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "refusing symlinked recovery shortcut: $OpenUrl"
+    }
+    $url = $null
+    foreach ($line in (Get-Content -LiteralPath $OpenUrl -ErrorAction Stop)) {
+        if ($line -match '^\s*URL\s*=\s*(.+?)\s*$') {
+            $url = $Matches[1]
+            break
+        }
+    }
+    if (-not $url) { throw "recovery shortcut has no URL line: $OpenUrl" }
+    if ($url -notmatch '^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(?:/|$)') {
+        throw "recovery shortcut URL is not loopback http: $OpenUrl"
+    }
+    return $OpenUrl
+}
+
+function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $result = [pscustomobject]@{
+        ok = $false
+        exit_code = -1
+        elapsed_ms = 0
+        timed_out = $false
+        error = ''
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+            $result.error = "script not found: $scriptPath"
+            return $result
+        }
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'powershell.exe'
+        $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $scriptPath)
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $psi
+        if (-not $process.Start()) {
+            $result.error = 'process did not start'
+            return $result
+        }
+        if (-not $process.WaitForExit($timeoutMs)) {
+            $result.timed_out = $true
+            $result.error = "timed out after ${timeoutMs}ms"
+            try { $process.Kill() } catch { }
+        } else {
+            $result.exit_code = $process.ExitCode
+            $result.ok = ($process.ExitCode -eq 0)
+        }
+    } catch {
+        $result.error = $_.Exception.Message
+    } finally {
+        $watch.Stop()
+        $result.elapsed_ms = [int]$watch.ElapsedMilliseconds
+    }
+    return $result
+}
+
+function Get-Snapshot {
+    param([int]$TimeoutMs = 0)
+    if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    $state = Read-State
+    $gui = Test-GuiPort -TimeoutMs $TimeoutMs
+    $stateFresh = $false
+    if ($state -and $state.updated_at) {
+        try {
+            $stamp = [DateTime]::Parse(
+                [string]$state.updated_at,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind
+            ).ToUniversalTime()
+            $age = ((Get-Date).ToUniversalTime() - $stamp).TotalSeconds
+            if ($age -ge -30 -and $age -le $StateMaxAgeSeconds) { $stateFresh = $true }
+        } catch { }
+    }
+    # A stopped (or stale) service must not show last cycle's green MCP dot.
+    $mcp = [bool]($gui -and $stateFresh -and $state -and ($state.mcp_ok -eq $true))
+    $tools = 0
+    if ($mcp -and $null -ne $state.mcp_tools) { $tools = [int]$state.mcp_tools }
+    $cli = Test-Path -LiteralPath $HarnessExe -PathType Leaf
+    $taskState = 'absent'
+    try {
+        $taskState = [string](Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop).State
+    } catch { }
+    $commit = ''
+    if ($gui -and $state -and $state.served_commit) { $commit = [string]$state.served_commit }
+    return [pscustomobject]@{
+        running = [bool]$gui
+        gui = [bool]$gui
+        mcp = $mcp
+        tools = $tools
+        cli = [bool]$cli
+        task = $taskState
+        commit = $commit
+        state_fresh = $stateFresh
+    }
+}
+
+if ($SnapshotJson) {
+    (Get-Snapshot | ConvertTo-Json -Compress)
+    exit 0
+}
+
+if ($OpenTargetPath) {
+    try {
+        $target = Get-OpenTarget
+        Write-Output $target
+        exit 0
+    } catch {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+}
+
+if ($StopAction) {
+    $result = Invoke-HiddenScript -scriptPath $StopScript -timeoutMs 20000
+    ($result | ConvertTo-Json -Compress)
+    if ($result.ok) { exit 0 } else { exit 1 }
+}
+
+# --- Unified supervisor and tray runtime ---------------------------------
+
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, ('Local\HarnessGuiSupervisor_{0}' -f $Port), [ref]$created)
+if (-not $created) { exit 0 }
+
+$script:desiredRunning = $true
+$script:serverProcess = $null
+$script:pendingStartAt = $null
+$script:pendingStartReason = ''
+$script:launchPid = 0
+$script:lastAutoStartAttempt = [DateTime]::MinValue
+$script:cycle = 0
+$script:lastSupervisorCycle = [DateTime]::MinValue
+$script:lastStateSave = [DateTime]::MinValue
+$script:starts = 0
+$script:boundBreaches = 0
+$script:lastCommit = ''
+$script:codeFirstSeen = ''
+$script:codeChangedAt = ''
+$script:mcpOk = $null
+$script:mcpTools = $null
+$script:mcpAt = ''
+$script:lastMcpProbeAt = [DateTime]::MinValue
+$script:mcpProc = $null
+$script:mcpProcStartedAt = $null
+
+if (Test-Path -LiteralPath $State) {
+    try {
+        $prev = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json
+        if ($prev.starts_total) { $script:starts = [int]$prev.starts_total }
+        if ($prev.bound_breaches_total) { $script:boundBreaches = [int]$prev.bound_breaches_total }
+        if ($prev.served_commit) { $script:lastCommit = [string]$prev.served_commit }
+        if ($prev.code_first_seen) { $script:codeFirstSeen = [string]$prev.code_first_seen }
+        if ($prev.code_changed_at) { $script:codeChangedAt = [string]$prev.code_changed_at }
+    } catch { }
+}
+
+function Save-UnifiedState {
+    $portUp = Test-GuiPort -TimeoutMs 400
+    $pidNow = 0
+    if ($portUp) { $pidNow = Get-GuiPid }
+    $wsNow = 0
+    if ($pidNow -gt 0) {
+        try { $wsNow = [int][math]::Round((Get-Process -Id $pidNow -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+    }
+    $b = Get-BoundMb
+    $mcpOut = $false
+    $toolsOut = 0
+    if ($portUp -and ($script:mcpOk -eq $true)) {
+        $mcpOut = $true
+        if ($null -ne $script:mcpTools) { $toolsOut = [int]$script:mcpTools }
+    }
+    $obj = [pscustomobject]@{
+        supervisor_pid = $PID
+        service_pid = $PID
+        unified = $true
+        desired_running = [bool]$script:desiredRunning
+        updated_at = (Get-Date).ToUniversalTime().ToString('o')
+        cycle = $script:cycle
+        gui_pid = $pidNow
+        gui_ws_mb = $wsNow
+        bound_mb = $b.Bound
+        free_mb = $b.Free
+        total_mb = $b.Total
+        starts_total = $script:starts
+        restarts_total = [math]::Max(0, $script:starts - 1)
+        bound_breaches_total = $script:boundBreaches
+        served_commit = $script:lastCommit
+        code_first_seen = $script:codeFirstSeen
+        code_changed_at = $script:codeChangedAt
+        mcp_ok = $mcpOut
+        mcp_tools = $toolsOut
+        mcp_checked_at = $script:mcpAt
+        port = $Port
+        canonical_path = $Repo
+        task = $TaskName
+    }
+    try {
+        $obj | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $State -Encoding utf8
+    } catch { }
+}
+
+function Start-HarnessServer([string]$reason) {
+    if ($script:pendingStartAt) { return $false }
+    try {
+        # Start-Process -WindowStyle Hidden is not enough on Adam: with Windows
+        # Terminal as the default terminal, a hidden console app still gets a
+        # Terminal pane. CreateNoWindow asks Windows for a console with no
+        # window, so no pane exists and no window close can stop the service.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $ServerExe
+        $psi.Arguments = $ServerArgumentsTemplate.Replace('{port}', [string]$Port).Replace('{log}', $ServeLog).Replace('{repo}', $Repo)
+        $psi.WorkingDirectory = $Repo
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        if (-not $p.Start()) { throw 'process did not start' }
+        $script:serverProcess = $p
+        $script:launchPid = $p.Id
+        $script:pendingStartAt = Get-Date
+        $script:pendingStartReason = $reason
+        $script:lastAutoStartAttempt = Get-Date
+        Write-ServiceLog ('LAUNCH gui pid={0} reason={1} port={2}' -f $p.Id, $reason, $Port)
+        return $true
+    } catch {
+        Write-ServiceLog ('FAIL start pid=none reason={0} error={1}' -f $reason, $_.Exception.Message)
+        $script:serverProcess = $null
+        $script:pendingStartAt = $null
+        $script:pendingStartReason = ''
+        $script:lastAutoStartAttempt = Get-Date
+        return $false
+    }
+}
+
+function Stop-HarnessServer([string]$reason) {
+    $guiPid = Get-GuiPid
+    try {
+        if ($guiPid -gt 0) {
+            Stop-Process -Id $guiPid -Force -ErrorAction Stop
+        }
+    } catch {
+        Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error={2}' -f $guiPid, $reason, $_.Exception.Message)
+    }
+    if ($script:serverProcess) {
+        try {
+            if (-not $script:serverProcess.HasExited) {
+                Stop-Process -Id $script:serverProcess.Id -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 250
+        if (-not (Test-GuiPort -TimeoutMs 300)) { break }
+    }
+    $portUp = Test-GuiPort -TimeoutMs 300
+    Write-ServiceLog ('STOP gui pid={0} reason={1} port_up={2}' -f $guiPid, $reason, $portUp)
+    $script:serverProcess = $null
+    $script:pendingStartAt = $null
+    $script:pendingStartReason = ''
+    $script:launchPid = 0
+    $script:mcpOk = $false
+    $script:mcpTools = 0
+}
+
+function Start-McpProbeIfDue {
+    if ($script:mcpProc) { return }
+    $now = Get-Date
+    if (($now - $script:lastMcpProbeAt).TotalSeconds -lt $McpProbeSeconds) { return }
+    $script:lastMcpProbeAt = $now
+    if (-not (Test-Path -LiteralPath $Probe -PathType Leaf)) {
+        Write-ServiceLog 'MCP probe missing'
+        return
+    }
+    if (-not (Test-Path -LiteralPath $PyExe -PathType Leaf)) {
+        Write-ServiceLog ('MCP probe python missing: {0}' -f $PyExe)
+        return
+    }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $PyExe
+        $psi.Arguments = ('"{0}"' -f $Probe)
+        $psi.WorkingDirectory = $Repo
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        if (-not $p.Start()) {
+            Write-ServiceLog 'MCP probe error=process did not start'
+            return
+        }
+        $script:mcpProc = $p
+        $script:mcpProcStartedAt = $now
+    } catch {
+        Write-ServiceLog ('MCP probe error={0}' -f $_.Exception.Message)
+    }
+}
+
+function Complete-McpProbeIfDone {
+    if (-not $script:mcpProc) { return }
+    $p = $script:mcpProc
+    if (-not $p.HasExited) {
+        if ($script:mcpProcStartedAt -and (((Get-Date) - $script:mcpProcStartedAt).TotalSeconds -gt 60)) {
+            try { $p.Kill() } catch { }
+            try { $p.Dispose() } catch { }
+            $script:mcpProc = $null
+            $script:mcpOk = $false
+            $script:mcpTools = 0
+            $script:mcpAt = (Get-Date).ToUniversalTime().ToString('o')
+            Write-ServiceLog 'MCP probe FAIL timeout=60s'
+        }
+        return
+    }
+    try {
+        $raw = $p.StandardOutput.ReadToEnd()
+        $err = $p.StandardError.ReadToEnd()
+        $line = ($raw -split "`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1)
+        if (-not $line) {
+            $script:mcpOk = $false
+            $script:mcpTools = 0
+            Write-ServiceLog ('MCP probe no-json output={0}' -f (($raw + ' ' + $err).Trim()))
+        } else {
+            $res = $line | ConvertFrom-Json
+            if ($res -and $res.ok) {
+                $script:mcpOk = $true
+                $script:mcpTools = [int]$res.tools
+                Write-ServiceLog ('MCP probe ok version={0} tools={1} ms={2}' -f $res.version, $res.tools, $res.ms)
+            } else {
+                $script:mcpOk = $false
+                $script:mcpTools = 0
+                Write-ServiceLog 'MCP probe FAIL (client spawns its own server; no daemon to restart)'
+            }
+        }
+    } catch {
+        Write-ServiceLog ('MCP probe error={0}' -f $_.Exception.Message)
+        $script:mcpOk = $false
+        $script:mcpTools = 0
+    } finally {
+        $script:mcpAt = (Get-Date).ToUniversalTime().ToString('o')
+        try { $p.Dispose() } catch { }
+        $script:mcpProc = $null
+    }
+}
+
+function Invoke-SupervisorCycle {
+    $now = Get-Date
+    $portUp = Test-GuiPort -TimeoutMs 400
+
+    if ($script:pendingStartAt) {
+        if ($portUp) {
+            $script:starts++
+            $listenPid = Get-GuiPid
+            $wsMb = 0
+            if ($listenPid -gt 0) {
+                try { $wsMb = [int][math]::Round((Get-Process -Id $listenPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+            }
+            Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
+            $script:pendingStartAt = $null
+            $script:pendingStartReason = ''
+            $script:lastMcpProbeAt = [DateTime]::MinValue
+            $script:lastSupervisorCycle = [DateTime]::MinValue
+            Save-UnifiedState
+            $script:lastStateSave = Get-Date
+        } else {
+            $elapsed = ($now - $script:pendingStartAt).TotalSeconds
+            $exited = $false
+            if ($script:serverProcess) {
+                try { $exited = $script:serverProcess.HasExited } catch { $exited = $true }
+            }
+            if ($exited -and $elapsed -gt 1.0) {
+                $code = 'unknown'
+                try { $code = $script:serverProcess.ExitCode } catch { }
+                Write-ServiceLog ('FAIL start pid={0} exited={1} reason={2} log={3}' -f $script:launchPid, $code, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
+                $script:serverProcess = $null
+                $script:pendingStartAt = $null
+                $script:pendingStartReason = ''
+                $script:lastAutoStartAttempt = Get-Date
+            } elseif ($elapsed -gt 30) {
+                Write-ServiceLog ('FAIL start pid={0} port={1} not up after 30s reason={2}' -f $script:launchPid, $Port, $script:pendingStartReason)
+                try { if ($script:serverProcess -and -not $script:serverProcess.HasExited) { Stop-Process -Id $script:serverProcess.Id -Force -ErrorAction SilentlyContinue } } catch { }
+                $script:serverProcess = $null
+                $script:pendingStartAt = $null
+                $script:pendingStartReason = ''
+                $script:lastAutoStartAttempt = Get-Date
+            }
+        }
+    } elseif (-not $portUp) {
+        if ($script:desiredRunning -and (($now - $script:lastAutoStartAttempt).TotalSeconds -ge 5)) {
+            Start-HarnessServer 'gui_down' | Out-Null
+        }
+    }
+
+    if (($now - $script:lastSupervisorCycle).TotalSeconds -ge $CycleSeconds) {
+        $script:lastSupervisorCycle = $now
+        $script:cycle++
+        $guiPid = 0
+        if ($portUp) { $guiPid = Get-GuiPid }
+        if ($guiPid -gt 0 -and $portUp) {
+            $wsMb = 0
+            try { $wsMb = [int][math]::Round((Get-Process -Id $guiPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+            $b = Get-BoundMb
+            if ($wsMb -gt $b.Bound) {
+                $script:boundBreaches++
+                Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
+                Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
+                if ($script:desiredRunning) {
+                    Start-HarnessServer 'memory_bound' | Out-Null
+                }
+            }
+        }
+        if ($portUp) {
+            $commit = Get-ServedCommit
+            if ($commit) {
+                if (-not $script:lastCommit) {
+                    $script:lastCommit = $commit
+                    $script:codeFirstSeen = (Get-Date).ToUniversalTime().ToString('o')
+                    Write-ServiceLog ('CODE served={0} first_observation' -f $commit)
+                } elseif ($commit -ne $script:lastCommit) {
+                    Write-ServiceLog ('CODE served={0} previous={1} changed=true note=restart-after-checkout-change' -f $commit, $script:lastCommit)
+                    $script:codeChangedAt = (Get-Date).ToUniversalTime().ToString('o')
+                    $script:lastCommit = $commit
+                    $script:codeFirstSeen = $script:codeChangedAt
+                }
+            }
+        }
+        if ($portUp -and $script:desiredRunning) { Start-McpProbeIfDue }
+    }
+
+    Complete-McpProbeIfDone
+
+    $lastSave = $script:lastStateSave
+    if (($now - $lastSave).TotalSeconds -ge 5) {
+        Save-UnifiedState
+        $script:lastStateSave = Get-Date
+    }
+}
+
+Write-ServiceLog ('SUPERVISOR up pid={0} repo={1} port={2} unified=true' -f $PID, $Repo, $Port)
+
+if ($RunForSeconds -gt 0) {
+    # Headless supervisor exercise for tests: start the server, run cycles, stop
+    # it cleanly. The real service adds the tray message loop below.
+    Start-HarnessServer 'startup' | Out-Null
+    $deadline = (Get-Date).AddSeconds($RunForSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Invoke-SupervisorCycle
+        Start-Sleep -Milliseconds 200
+    }
+    $script:desiredRunning = $false
+    Stop-HarnessServer 'test_end'
+    Save-UnifiedState
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=test_end' -f $PID)
+    exit 0
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+function New-Icon([bool]$gui, [bool]$mcp, [bool]$cli) {
+    $bitmap = New-Object System.Drawing.Bitmap 32, 32
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $graphics.Clear([System.Drawing.Color]::Transparent)
+    $green = [System.Drawing.Color]::FromArgb(46, 160, 67)
+    $red = [System.Drawing.Color]::FromArgb(200, 40, 40)
+    $brushGreen = New-Object System.Drawing.SolidBrush $green
+    $brushRed = New-Object System.Drawing.SolidBrush $red
+    $pairs = @(@(2, $gui), @(12, $mcp), @(22, $cli))
+    foreach ($pair in $pairs) {
+        $brush = if ($pair[1]) { $brushGreen } else { $brushRed }
+        $graphics.FillEllipse($brush, [int]$pair[0], 6, 9, 20)
+    }
+    $graphics.Dispose()
+    $handle = $bitmap.GetHicon()
+    $icon = [System.Drawing.Icon]::FromHandle($handle)
+    $bitmap.Dispose()
+    return $icon
+}
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$itemState = $menu.Items.Add('Harness: unknown')
+$itemAddr = $menu.Items.Add("Address: 127.0.0.1:$Port")
+$itemGui = $menu.Items.Add('GUI: unknown')
+$itemMcp = $menu.Items.Add('MCP: unknown')
+$itemCli = $menu.Items.Add('CLI: unknown')
+foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli)) {
+    $item.Enabled = $false
+}
+$menu.Items.Add('-') | Out-Null
+$itemOpen = $menu.Items.Add('Open Harness GUI')
+$itemStart = $menu.Items.Add('Start Harness')
+$itemStop = $menu.Items.Add('Stop Harness')
+$itemRestart = $menu.Items.Add('Restart Harness')
+$menu.Items.Add('-') | Out-Null
+$itemExit = $menu.Items.Add('Exit Harness')
+
+$tray = New-Object System.Windows.Forms.NotifyIcon
+$tray.ContextMenuStrip = $menu
+$tray.Icon = New-Icon $false $false $false
+
+$script:busy = $false
+$script:lastKey = ''
+$script:paint = {
+    $snapshot = Get-Snapshot -TimeoutMs 400
+    $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $snapshot.gui, $snapshot.mcp, $snapshot.cli,
+        $snapshot.task, $snapshot.commit, $snapshot.state_fresh, $script:busy
+    if ($key -eq $script:lastKey) { return }
+    $script:lastKey = $key
+    $stateText = if ($snapshot.running) { 'running' } else { 'stopped' }
+    $plain = { param($ok) if ($ok) { 'on (green)' } else { 'off (red)' } }
+    $itemState.Text = 'Harness: ' + $stateText
+    $itemGui.Text = 'GUI: ' + (& $plain $snapshot.gui)
+    $itemMcp.Text = 'MCP: ' + (& $plain $snapshot.mcp) + ' - ' + $snapshot.tools + ' tools'
+    $itemCli.Text = 'CLI: ' + (& $plain $snapshot.cli)
+    $itemStart.Enabled = (-not $script:busy) -and (-not $snapshot.running)
+    $itemStop.Enabled = (-not $script:busy) -and [bool]$snapshot.running
+    $itemRestart.Enabled = (-not $script:busy) -and [bool]$snapshot.running
+    $itemOpen.Enabled = -not $script:busy
+    $itemExit.Enabled = -not $script:busy
+    $tray.Text = ('Harness {0} | 127.0.0.1:{1} | GUI {2} MCP {3} CLI {4}' -f `
+        $stateText,
+        $Port,
+        (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.gui),
+        (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.mcp),
+        (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.cli))
+    $tray.Icon = New-Icon $snapshot.gui $snapshot.mcp $snapshot.cli
+    Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} task={5} commit={6} fresh={7}' -f `
+        $snapshot.running, $snapshot.gui, $snapshot.mcp, $snapshot.cli,
+        $snapshot.tools, $snapshot.task, $snapshot.commit, $snapshot.state_fresh)
+}
+
+$openAction = {
+    try {
+        $target = Get-OpenTarget
+        Start-Process -FilePath $target
+        Write-TrayLog ('OPEN gui shortcut=' + (Split-Path $target -Leaf))
+    } catch {
+        Write-TrayLog ('OPEN failed: ' + $_.Exception.Message)
+    }
+}
+$itemOpen.add_Click($openAction)
+$tray.add_DoubleClick($openAction)
+
+$itemStart.add_Click({
+    if ($script:busy) { return }
+    $script:busy = $true
+    try {
+        $itemStart.Text = 'Starting Harness...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:desiredRunning = $true
+        $script:lastAutoStartAttempt = [DateTime]::MinValue
+        if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
+            Start-HarnessServer 'menu_start' | Out-Null
+        }
+        Save-UnifiedState
+        Write-TrayLog 'START action ok=true requested=menu_start'
+    } finally {
+        $itemStart.Text = 'Start Harness'
+        $script:busy = $false
+        $script:lastKey = ''
+        try { & $script:paint } catch { }
+    }
+})
+
+$itemStop.add_Click({
+    if ($script:busy) { return }
+    $script:busy = $true
+    try {
+        $itemStop.Text = 'Stopping Harness...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:desiredRunning = $false
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Stop-HarnessServer 'menu_stop'
+        Save-UnifiedState
+        $watch.Stop()
+        Write-TrayLog ('STOP action ok=true ms={0} reason=menu_stop' -f [int]$watch.ElapsedMilliseconds)
+    } finally {
+        $itemStop.Text = 'Stop Harness'
+        $script:busy = $false
+        $script:lastKey = ''
+        try { & $script:paint } catch { }
+    }
+})
+
+$itemRestart.add_Click({
+    if ($script:busy) { return }
+    $script:busy = $true
+    try {
+        $itemRestart.Text = 'Restarting Harness...'
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:desiredRunning = $true
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Stop-HarnessServer 'menu_restart'
+        $script:lastAutoStartAttempt = [DateTime]::MinValue
+        Start-HarnessServer 'menu_restart' | Out-Null
+        Save-UnifiedState
+        $watch.Stop()
+        Write-TrayLog ('RESTART action ok=true ms={0} reason=menu_restart' -f [int]$watch.ElapsedMilliseconds)
+    } finally {
+        $itemRestart.Text = 'Restart Harness'
+        $script:busy = $false
+        $script:lastKey = ''
+        try { & $script:paint } catch { }
+    }
+})
+
+$itemExit.add_Click({
+    $script:desiredRunning = $false
+    try { Stop-HarnessServer 'menu_exit' } catch { }
+    try { Save-UnifiedState } catch { }
+    $tray.Visible = $false
+    $tray.Dispose()
+    Write-TrayLog 'EXIT by menu'
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=menu_exit' -f $PID)
+    [System.Windows.Forms.Application]::Exit()
+})
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 1000
+$script:lastPaintAt = [DateTime]::MinValue
+$timer.add_Tick({
+    try {
+        Invoke-SupervisorCycle
+        $now = Get-Date
+        if (($now - $script:lastPaintAt).TotalSeconds -ge 2) {
+            $script:lastPaintAt = $now
+            & $script:paint
+        }
+    } catch {
+        Write-TrayLog ('tick error: ' + $_.Exception.Message)
+    }
+})
+$timer.Start()
+
+Start-HarnessServer 'startup' | Out-Null
+Invoke-SupervisorCycle
+Save-UnifiedState
+$script:lastStateSave = Get-Date
+Write-TrayLog ('TRAY up pid={0} port={1} repo={2} unified=true' -f $PID, $Port, $Repo)
+$tray.Text = 'Harness: starting'
+$tray.Visible = $true
+& $script:paint
+[System.Windows.Forms.Application]::Run()
