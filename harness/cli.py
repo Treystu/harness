@@ -56,6 +56,7 @@ from .config import (
     resolve_fireworks_key,
     resolve_hourglass,
 )
+from .catalog_refresh import refresh_catalogs
 from .endpoint_pricing import load_fireworks_endpoints
 from .completion_spec import BAR_CLASSES, run_spec_file
 from .epoch_workspace import run_epoch_workspace
@@ -1280,6 +1281,17 @@ def _cmd_economics(opts, settings):
             "endpoints": len(endpoints),
             "comparisons": comparisons,
         }, opts.out, force_json=getattr(opts, "json", False))
+        return
+
+    if getattr(opts, "refresh_catalogs", False):
+        # The direct-backend catalog refresh writer (catalog_refresh):
+        # one /models GET per keyed backend, $0.00, no chat calls. Per-
+        # backend failures are reported, never fatal -- each failed
+        # backend keeps its previous cache entry and the committed
+        # catalogs stand.
+        report = refresh_catalogs(force=True)
+        _emit({"ok": True, "backends": report}, opts.out,
+              force_json=getattr(opts, "json", False))
         return
 
     if getattr(opts, "refresh_snapshot", False):

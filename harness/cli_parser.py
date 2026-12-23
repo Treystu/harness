@@ -758,6 +758,12 @@ def build_parser():
                      help="rewrite packs/tiers.snapshot.json from the live catalog "
                           "($0.00 /models read): catalog-validated, and a refusal "
                           "writes nothing (needs an OpenRouter key)")
+    pec.add_argument("--refresh-catalogs", action="store_true",
+                     help="refresh the direct-backend catalog cache from each "
+                          "provider's own /models feed ($0.00 catalog reads, no "
+                          "chat calls): models the feed prices at $0/$0 join the "
+                          "free ladder automatically; a failed backend keeps its "
+                          "previous cache entry (needs each backend's key)")
     pec.add_argument("--provider", choices=["openrouter", "fireworks"], default="openrouter",
                      help="pricing source for economics view (default: openrouter; "
                           "with --provider fireworks and --confirm-single-paid-call, "
