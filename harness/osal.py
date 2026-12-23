@@ -95,6 +95,11 @@ class CommandResult:
     returncode: int
     stdout: str = ""
     stderr: str = ""
+    #: Whether the child was reaped. ``False`` only on a timeout or cancel whose
+    #: bounded wait after the kill also expired: a descendant may still hold the
+    #: tree. Defaults to ``True`` so every existing construction site and reader
+    #: keeps its exact meaning.
+    reaped: bool = True
 
     @property
     def combined(self):
@@ -403,7 +408,14 @@ def run_tree(argv, cwd=None, timeout=None, env=None, cancel_check=None):
     except OSError as exc:
         return CommandResult(126, f"cannot run {argv[0]}: {exc}")
     def drain_after_kill():
-        """Collect what the killed tree already wrote, bounded in time."""
+        """Collect what the killed tree already wrote, bounded in time.
+
+        Returns whether the child was reaped. The trailing ``wait`` used to
+        swallow ``TimeoutExpired`` outright (:415), so a tree that outlived its
+        kill was reported as an ordinary ``124`` with nothing distinguishing it
+        from a clean stop.
+        """
+        reaped = True
         try:
             process.communicate(timeout=_DRAIN_SECONDS)
         except subprocess.TimeoutExpired:
@@ -425,7 +437,8 @@ def run_tree(argv, cwd=None, timeout=None, env=None, cancel_check=None):
         try:
             process.wait(timeout=_DRAIN_SECONDS)
         except subprocess.TimeoutExpired:
-            pass
+            reaped = False
+        return reaped
 
     cancelled = False
     timed_out = False
@@ -454,13 +467,16 @@ def run_tree(argv, cwd=None, timeout=None, env=None, cancel_check=None):
                 continue
     if cancelled:
         _kill_tree(process)
-        drain_after_kill()
-        return CommandResult(125, f"command cancelled: {' '.join(argv)}")
+        return CommandResult(125, f"command cancelled: {' '.join(argv)}",
+                             reaped=drain_after_kill())
     if timed_out:
         _kill_tree(process)
-        drain_after_kill()
+        # The message stays byte-identical: consumers match on it. What changes
+        # is that a tree which outlived its kill is no longer indistinguishable
+        # from one that stopped.
         return CommandResult(
-            124, f"command timed out after {timeout}s: {' '.join(argv)}")
+            124, f"command timed out after {timeout}s: {' '.join(argv)}",
+            reaped=drain_after_kill())
     final_out = out if out is not None else b""
     final_err = err if err is not None else b""
     if isinstance(final_out, str):
