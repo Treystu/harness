@@ -256,6 +256,36 @@ class _FakeAdapter:
 _REFUSED = {"ok": False, "stopped_at": "capture", "reason": "no_capture",
             "cost_usd": 0.0}
 _OK = {"ok": True, "stopped_at": "execute", "reason": None, "cost_usd": 0.001}
+# Captured, then stalled downstream: the dogfood run's first step, which
+# stopped at the unkeyed decision tier after a unanimous capture tally.
+_STALLED_DOWNSTREAM = {"ok": False, "stopped_at": "decision",
+                       "reason": "decision_not_usable", "cost_usd": 0.0}
+
+
+class _ClassBoundAdapter:
+    """A driver serving one wire schema only, as a CLI-only driver does.
+
+    The wire schema name is the target's class binding (driver_core's
+    WIRE_TARGETS resolves the name to a class and a schema together, and
+    select_capture filters sources by that class), so a step addressed to
+    any other schema is refused at capture exactly as the real chain
+    refuses a class no configured source serves.
+    """
+
+    def __init__(self, served_schema, envelopes, audit=None):
+        self._served_schema = served_schema
+        self._envelopes = list(envelopes)
+        self._audit = audit
+        self.calls = []
+
+    def step(self, target, **kw):
+        self.calls.append((target, kw))
+        if kw.get("schema") != self._served_schema:
+            return dict(_REFUSED)
+        return self._envelopes.pop(0)
+
+    def verify(self):
+        return self._audit
 
 
 class RunDriverTaskSummaryTest(unittest.TestCase):
@@ -391,6 +421,56 @@ class RunDriverTaskSummaryTest(unittest.TestCase):
         self._run(adapter, {"max_steps": 4})
         self.assertEqual([c[1]["schema"] for c in adapter.calls],
                          ["cli", "mcp", "dom", "screen"])
+
+    def test_downstream_stall_retries_the_same_tier(self):
+        # The tier advances only when the tier itself stopped. A step
+        # that captured and stalled at the decision tier leaves the next
+        # step on the schema that captured: rotating would re-declare
+        # the target's class, and a driver serving only that class could
+        # never capture again.
+        adapter = _FakeAdapter([_STALLED_DOWNSTREAM, _OK], audit={"ok": True})
+        res = self._run(adapter)
+        self.assertEqual([c[1]["schema"] for c in adapter.calls],
+                         ["cli", "cli"])
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["ok_steps"], 1)
+
+    def test_single_class_driver_captures_on_step_two(self):
+        # The dogfood defect end to end: a CLI-only driver whose first
+        # step captured and stalled downstream must still capture on
+        # step 2. Before the cure the rotation addressed step 2 to "mcp",
+        # a class no configured source served, and every later step
+        # refused at capture.
+        adapter = _ClassBoundAdapter(
+            "cli", [_STALLED_DOWNSTREAM, _OK], audit={"ok": True})
+        res = self._run(adapter)
+        self.assertEqual([c[1]["schema"] for c in adapter.calls],
+                         ["cli", "cli"])
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["ok_steps"], 1)
+
+    def test_capture_stop_advances_one_tier_then_holds(self):
+        # Tier progression is preserved where it belongs: a capture stop
+        # advances exactly one tier, and a downstream stall on the new
+        # tier holds there rather than advancing again.
+        adapter = _FakeAdapter([_REFUSED, _STALLED_DOWNSTREAM, _OK],
+                               audit={"ok": True})
+        res = self._run(adapter, {"max_steps": 3})
+        self.assertEqual([c[1]["schema"] for c in adapter.calls],
+                         ["cli", "mcp", "mcp"])
+        self.assertEqual(res["status"], "done")
+
+    def test_failed_verify_retries_the_same_tier(self):
+        # An ok step whose verify failed continues on the tier that
+        # captured it, and completes when the verify passes.
+        adapter = _FakeAdapter([_OK, _OK], audit={"ok": True})
+        with patch("harness.gate_runner.run_gate",
+                   side_effect=[(1, "red"), (0, "green")]):
+            res = self._run(adapter, {"verify": "x"})
+        self.assertEqual([c[1]["schema"] for c in adapter.calls],
+                         ["cli", "cli"])
+        self.assertEqual(res["status"], "done")
+        self.assertIn("Driver goal met", res["summary"])
 
     def test_auto_approve_false_sends_no_consent(self):
         adapter = _FakeAdapter([_REFUSED])
