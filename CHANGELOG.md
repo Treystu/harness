@@ -11,6 +11,114 @@ break APIs between minor versions).
 
 Nothing yet.
 
+## [0.6.0] — 2026-12-28
+
+700 commits and 119 pull requests since the `v0.5.1` tag. The headline work:
+the conversation and apply pipelines were rebuilt around one deadline, one
+evidence-carrying escalation path and rotating candidate walks (the #1136
+series); spend governance now meters the chat paths and refuses stale or
+uncatalogued pricing at serve time; the model catalog refreshes itself for
+the direct backends; and the web GUI reached parity with the status tray,
+including service controls. Jev's place in the pipeline is a configuration
+choice in this release, with a local fallback when it is not keyed in.
+
+### Added
+
+- **Automatic model-catalog refresh for the direct backends (PR #1156).**
+  The catalog now refreshes itself instead of relying on a hand-updated
+  snapshot; the refresh path carries a hermetic server-start gate and a
+  keyless-fetch translation for the Kilo route.
+- **Kilo direct backend, with stealth and free zero-spend presets
+  (PR #892)**, and a free-pool admission baseline scored per model and
+  activity tier.
+- **Web GUI service controls at parity with the status tray (PR #1193,
+  closing #1192).** The web face gains the tray's service controls, backed
+  by an always-on supervisor control endpoint with desktop teardown and
+  supervisor-directory propagation.
+- **Web GUI Open Harness GUI and Exit Harness parity with the tray
+  (PR #1195).** The web GUI can open the desktop GUI and exit Harness like
+  the tray; the restart relaunch callback stays alive until its helper
+  spawns, and the remaining host-review defects for E24/E25 parity are
+  cured.
+- **Driver Manager dispatch and merge-guard machinery.** Store-native
+  dispatch intake, a general-GUI dispatch kind (`gui_task`, #994), a
+  merge-path check and a merge guard with stop and PR-state legs (#995),
+  and a laptop driver watch operator control across CLI, API and GUI
+  (#701).
+- **Plan-gated research on every face (#342).** A shared, request-bound
+  ResearchPlan with native review; retrieval in the chat lane, the CLI and
+  MCP is gated on an accepted plan, and a recorded plan acceptance is
+  reused on resume (#344).
+- **Identity unification and core-state completion (PRs #1000, #1001)** —
+  the two December landing-chain foundations the later cures build on.
+
+### Changed
+
+- **Jev is configurable, and the pipeline runs without it.** Settings carry
+  `jev_primary_mode` and `jev_disabled` switches; each Jev evaluator family
+  now lives in its own owner module (#309); the diff verifier walks a judge
+  ladder instead of one pinned model (#1145); and a decision call that
+  cannot reach Jev falls back to a local heuristic evaluation that keeps
+  the real cost and identity of any billed call. The OpenRouter catalog
+  snapshot was refreshed in the #892 fold-in.
+- **The Windows supervisor and tray are one service (PR #1155).** The
+  status icon's open, stale-state and stop-wait defects are repaired,
+  browser auth recovers from the shortcut hash, and a `ui-status` CLI
+  reports the local UI's state.
+
+### Fixed
+
+- **One wall-clock deadline per request tree (#1136 T1, PR #1137).** The
+  conversation pipeline could stack multiple full pipelines for one request
+  and never answer; the request tree now shares one deadline across lane
+  handoffs, the published tree deadline is request-scoped, and a review
+  call in flight aborts at the deadline.
+- **Escalations carry their evidence (#1136 T2, PR #1138).** A lane
+  escalation now carries the run's web sources, prior answer and
+  sufficiency feedback, so the receiving lane reuses admitted evidence
+  instead of re-searching; identical repeat escalations are suppressed by
+  signature.
+- **Unreachable evidence terminates honestly (#1136 T3, PR #1139).**
+  Questions whose missing evidence the lane cannot obtain now terminate
+  with the best answer labeled unverified instead of burning review rounds
+  and escalating; explicit external research defeats the product-local
+  classifier.
+- **Condenser minimum-size floor (#1136 T4, PR #1140).** Context
+  condensation is skipped below a minimum-size floor at the hourglass
+  intake instead of spending a model call on contexts too small to shrink,
+  and the below-floor intake still records its `brief_built` event.
+- **Answer fallback completed (#1136 T5/T6, PR #1143).** The muse preset is
+  excluded from direct admission and the answer fallback path is complete.
+- **A billed 429 settles (#1136 T7, PR #1146).** A 429 response carrying a
+  billed `retry_cost` settles against the reservation instead of cancelling
+  the run.
+- **The verifier walk stops and never self-judges (#1136 T8, PR #1147).**
+  Cancellation stops the verifier walk, and the author of a candidate never
+  judges its own candidate.
+- **The apply walk rotates (#1148, PR #1150; #1151, PR #1152).** An
+  exhausted informed ladder rotates to the next candidate instead of
+  ending the walk, a bare filename never becomes the next round's goal,
+  and a structural Jev refusal rotates the apply candidate walk with its
+  terminal accounting refreshed.
+- **Spend governance meters the chat paths (PR #1098).** SpendGovernor
+  metering now covers the `chat`/`chat_routed` path composed with the GD-1
+  rule (#1086, #1110): uncatalogued models refuse, and the preflight prices
+  the requested variant's identity.
+- **Pricing freshness binds at serve time (PR #1128).** A warm cache hit
+  refuses once the Fireworks pack has expired, not only on a cold fill;
+  the pack was re-captured on 2026-12-28 and the pinned corpus manifest
+  refreshed to match.
+- **Consent probe keeps genuine declines (#1133, PR #1134).** A
+  word-internal apostrophe is not a quotation delimiter in
+  manufactured-contradiction parsing, so a decline that uses a contraction
+  before a quotation is no longer discarded.
+- **Driver and test hermeticity (PRs #1097, #1099, #1120).** Fail-closed
+  pinned-script imports, driver-root refusal without a HEAD, the
+  routing-cycle cure, and PinRefreshTests isolated from the shared claim
+  store (#1090).
+- **The UI and serve listener/log close on exit (PR #1193).** The R13
+  ResourceWarning leak on shutdown is closed.
+
 ## [0.5.1] — 2026-10-25
 
 ### Fixed
