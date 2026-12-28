@@ -1,18 +1,18 @@
 # Fireworks serverless price snapshot
 
-**Captured:** 2026-12-11, from public pages only. No API calls were made and the Fireworks key was not used for the capture. This is a re-capture: the previous capture was 2026-10-08 (rates), with the path column extended 2026-11-11 from one authenticated catalog read.
+**Captured:** 2026-12-28, from the live Fireworks surface. This is a re-capture: the previous capture was 2026-12-11, with the path column extended 2026-11-11 from one authenticated catalog read. At this re-capture the rates were re-read from the public pages and the paths were re-read from the authenticated catalog; no completion call was made.
 
-**Sources (2026-12-11 re-capture):**
-- https://app.fireworks.ai/models?capability=serverless (live serverless view, read in full 2026-12-11: 19 results). The source for live-confirmed Standard rates and model names. It shows no `accounts/...` paths and no Priority prices.
-- https://docs.fireworks.ai/serverless/pricing (page updated 2026-12-10, read 2026-12-11). Carries Standard and Priority triples for the headline models; the page states its table is the source of truth for Priority availability. At this re-capture every kept row's Standard triple on the docs page matches the app view where both carry the row.
-- Authenticated model catalog, read 2026-11-11 (`GET https://api.fireworks.ai/inference/v1/models`, 31 entries): confirms the `accounts/fireworks/models/` paths for DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3. Read-only catalog GET, made for path confirmation under dispatch FW-ROUTING-1; no completion call was made for these rows. (Carried over from the 2026-10-08 capture record; paths were not re-read at the 2026-12-11 re-capture.)
+**Sources (2026-12-28 re-capture):**
+- https://app.fireworks.ai/models?capability=serverless (live serverless view, read in full 2026-12-28: 26 results). The source for live-confirmed Standard rates and model names. It shows no `accounts/...` paths and no Priority prices.
+- https://docs.fireworks.ai/serverless/pricing (page updated 2026-12-26, read 2026-12-28). Carries Standard and Priority triples for the headline models; the page states its table is the source of truth for Priority availability. At this re-capture every kept row's Standard triple on the docs page matches the app view where both carry the row, and every kept row's Standard triple is unchanged from the 2026-12-11 capture.
+- Authenticated model catalog, read 2026-12-28 (`GET https://api.fireworks.ai/inference/v1/models`, 72 entries): re-confirms the `accounts/fireworks/models/` paths for Nemotron Lightning 3.5 30B A3B, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3, and carries the Qwen3 Reranker 8B and Qwen3 Embedding 8B rows as embedding models. Read-only catalog GET, made for path confirmation; no completion call was made. The catalog also carries paths for rows whose path column below is unconfirmed (Ember-1, GLM 5.3 Flash, Qwen 3.8 Max, MiniMax M3, NVIDIA Nemotron 3 Ultra NVFP4); those columns are NOT promoted at this re-capture — promoting a path makes a model routable, which is a separate decision from refreshing rates.
 
-**Removed at the 2026-12-11 re-capture:** GLM 5.2, OpenAI gpt-oss-120b, and the original Inkling were live-confirmed at the 2026-10-08 capture but appear on neither the full 19-result serverless view nor the docs pricing table today, so their rows are removed rather than carried stale. New arrivals visible today (Kimi K3.1 Pro, Inkling 2 Mini/Small, Qwen4 Max, Muse Spark Open, and others) are NOT added: a row enters only with a confirmed dispatch path, and adding routes is a separate decision from refreshing rates.
+**Removed at the 2026-12-28 re-capture:** none. Every live-confirmed row from the 2026-12-11 capture is on the live serverless view or the docs pricing table today at an unchanged Standard triple, so no row is carried stale and none is removed. New arrivals visible today (MiniMax M4, Kimi K3.1 Pro, DeepSeek V4.1 Flash 1214, GLM 5.4, Qwen4 Max, Muse Spark Open, and others) are NOT added: a row enters only with a confirmed dispatch path, and adding routes is a separate decision from refreshing rates. The US and Fast variants remain `unverified`: the docs pricing table carries them at unchanged triples, but they do not appear as rows on the live serverless view.
 
 **Units:** USD per 1M tokens, written as input / cached input / output. Reranker and embedding rates are per 1M input tokens.
 
 **Status:**
-- `live-confirmed`: on the public serverless page or the docs pricing table at the 2026-12-11 re-capture. Standard rate only.
+- `live-confirmed`: on the public serverless page or the docs pricing table at the 2026-12-28 re-capture. Standard rate only.
 - `unverified`: a US or Fast variant not confirmed at this re-capture. Shown for reference. Not current.
 
 **Priority figures are unverified on every row.** They come from the docs page; the docs page says its pricing table is the source of truth for Priority availability.
