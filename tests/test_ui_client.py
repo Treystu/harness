@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import harness
 from harness import cli, ui_client
 from harness.errors import HarnessError
 from harness.server import make_server
@@ -112,7 +113,7 @@ class AuthenticatedStatusTests(unittest.TestCase):
         status = ui_client.fetch_status(port=self.port, config_dir=self.cfg)
         self.assertEqual(status.get("status"), "ok")
         self.assertTrue(status.get("auth_required"))
-        self.assertEqual(status.get("version"), "0.5.1")
+        self.assertEqual(status.get("version"), harness.__version__)
         self.assertIn("commit", status)
 
     def test_missing_owner_credential_explains_supported_recovery(self):
@@ -141,7 +142,7 @@ class AuthenticatedStatusTests(unittest.TestCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["status"], "ok")
         self.assertEqual(payload["url"], f"http://127.0.0.1:{self.port}/")
-        self.assertEqual(payload["version"], "0.5.1")
+        self.assertEqual(payload["version"], harness.__version__)
         self.assertNotIn(OWNER_TOKEN, out.getvalue())
 
     def test_host_and_port_validation(self):
