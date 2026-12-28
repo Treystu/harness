@@ -32,7 +32,8 @@ from .repo_scope import (
 )
 from .results import SUCCESS_STATUSES, model_envelope
 from .session import (
-    apply_session, attest_model_for, ensure_offered_task_id, governor_for,
+    apply_session, attest_ladder_for, attest_model_for,
+    ensure_offered_task_id, governor_for,
     jev_for, maybe_ledger_for as ledger_for,
 )
 from .token_budget import BudgetRefusal, budget_from_settings
@@ -1168,7 +1169,8 @@ class AutoEditLifecycleMixin:
                 route_kwargs_fn=lambda route: node_apply_kwargs(
                     route,
                     allow_escalation=self.settings.allow_escalation,
-                    attest_model=attest_model_for(self.settings)),
+                    attest_model=attest_model_for(self.settings),
+                    attest_ladder=attest_ladder_for(self.settings)),
                 repo=str(root_dir), run_ceiling=gov.max_cost,
                 apply=apply_node,
                 # HG-final-gate: default ON when a verify command was
