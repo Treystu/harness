@@ -251,3 +251,28 @@ class MetaPresetExclusionTests(_IsolatedHome):
                      settings.apply_pool, settings.escalation_pool,
                      settings.specialist_pool):
             self.assertEqual(_direct_members(list(pool)), [])
+
+
+class BlendedCostCompletenessTests(unittest.TestCase):
+    """D12 cure round (#1143 rail, audit build 34298): the admission
+    helpers' two unreached branches -- an unpriceable model has no
+    blended cost to order on, and a direct id already in the pool is
+    skipped instead of duplicated."""
+
+    def test_an_unpriceable_model_has_no_blended_cost(self):
+        # No committed price exists for this id in any committed
+        # source, so admission must not order on a guess.
+        self.assertIsNone(
+            config._blended_committed_cost("groq/not-a-real-model-1143"))
+
+    def test_a_priced_model_blends_its_committed_price(self):
+        in_tok, out_tok = config.DIRECT_POOL_WORKLOAD
+        self.assertEqual(
+            config._blended_committed_cost(_GROQ_20B),
+            in_tok * 7.5e-08 + out_tok * 3e-07)
+
+    def test_admission_skips_a_direct_id_already_in_the_pool(self):
+        pool = [_GROQ_120B, _GROQ_20B]
+        merged = config.admit_direct_backends(pool, [_GROQ_20B])
+        self.assertEqual(merged, pool)
+        self.assertEqual(merged.count(_GROQ_20B), 1)
