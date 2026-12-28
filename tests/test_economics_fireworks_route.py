@@ -201,6 +201,19 @@ class KeyTests(_IsolatedHome):
 
 
 class ChatTests(unittest.TestCase):
+    def setUp(self):
+        # GD-1 (#1110): the governor prices from the tiers snapshot, so
+        # the suite's stand-in OpenRouter id carries a fixture price in
+        # the table of record while these tests run (the tests._fake
+        # registration pattern); unpriced, the governed path refuses it
+        # by name before the routing behavior under test is reached.
+        from harness.routing_table import SNAPSHOT_PRICE_TABLE
+        patcher = mock.patch.dict(SNAPSHOT_PRICE_TABLE, {
+            OR_MODEL: {"prompt_per_token": 1e-8,
+                       "completion_per_token": 2e-8, "tier": "T1"}})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _governor(self, transport, budget=1.0):
         return SpendGovernor(transport, "or-key", max_cost=1.0,
                              fireworks_budget_usd=budget)
