@@ -71,6 +71,18 @@ folder and the supervisor runs the same handler its tray menu runs; with no
 supervisor (plain `harness serve` / `harness desktop`), Stop shuts the server
 down and Restart relaunches it detached on the same loopback host and port.
 
+While the supervisor runs, it also starts a loopback control daemon
+(`python -m harness.service_control --serve-control`, port `UI port + 1` by
+default) that serves the same `GET /api/service/status` and
+`POST /api/service/start|stop|restart` routes with the owner credential and
+loopback-origin CORS. That endpoint survives a stopped managed server, so the
+web GUI keeps status and Start reachable after Stop (parity with the tray icon
+that stays after Harness stops). The supervisor exports its selected folder as
+`HARNESS_SUPERVISOR_DIR` so the server and the daemon read the same `state.json`
+and `control.json`. In desktop mode a service-control stop or restart closes
+the native window and closes the listener and request log so the instance guard
+and port are released before the replacement server starts.
+
 ## First-Use Acceptance Flow (No Stranded User)
 
 Every check below must pass before declaring GUI onboarding healthy:

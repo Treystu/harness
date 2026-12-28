@@ -17,12 +17,16 @@ no such surface. These tests pin the cure:
 import http.client
 import json
 import os
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
+from harness import osal
 from harness import service_control as sc
 from harness.server import make_server
 
@@ -191,6 +195,19 @@ class SnapshotTests(unittest.TestCase):
 
     def test_cli_row_is_reported_from_the_seam(self):
         self.assertFalse(self._snap(probe=False, cli=False)["cli"])
+
+    def test_fresh_state_carries_the_supervisor_control_endpoint(self):
+        _write_json(self.state, _fresh_state(control_port=19999))
+        snap = self._snap(probe=True)
+        self.assertEqual(snap["control_port"], 19999)
+        self.assertEqual(snap["control_url"], "http://127.0.0.1:19999")
+
+    def test_stale_state_never_advertises_a_control_endpoint(self):
+        _write_json(self.state, _fresh_state(
+            updated_at=_iso(-300), control_port=19999))
+        snap = self._snap()
+        self.assertIsNone(snap["control_port"])
+        self.assertEqual(snap["control_url"], "")
 
 
 class ControlRequestFileTests(unittest.TestCase):
@@ -407,6 +424,221 @@ class LiveServiceControlTests(unittest.TestCase):
         self.assertEqual(request["source"], "web")
 
 
+class ControlEndpointTests(unittest.TestCase):
+    """The supervisor's always-on endpoint survives a stopped managed server."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.control = os.path.join(self.temp.name, "control.json")
+        self.status = {
+            "running": True, "gui": True, "mcp": False, "tools": 0,
+            "cli": True, "supervisor": True, "desired_running": True,
+            "state_fresh": True, "commit": "abc123", "port": 8767,
+            "address": "127.0.0.1:8767", "control_port": None,
+            "control_url": "",
+            "controls": ["status", "start", "stop", "restart"],
+        }
+        self.httpd = sc.make_control_server(
+            "127.0.0.1", 0, owner_token=TOKEN,
+            snapshot_fn=lambda: dict(self.status),
+            control_file=self.control, managed_port=8767)
+        self.port = self.httpd.control_port
+        self.thread = threading.Thread(target=self.httpd.serve_forever,
+                                       daemon=True)
+        self.thread.start()
+        self.addCleanup(self._close)
+
+    def _close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def call(self, method, path, body=None, token=TOKEN, headers=None):
+        payload = json.dumps(body).encode() if body is not None else None
+        hdrs = {"Host": f"127.0.0.1:{self.port}"}
+        if payload is not None:
+            hdrs["Content-Type"] = "application/json"
+        if token:
+            hdrs["X-Harness-Auth"] = token
+        hdrs.update(headers or {})
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(method, path, body=payload, headers=hdrs)
+            resp = conn.getresponse()
+            raw = resp.read()
+            code = resp.status
+            resp_headers = dict(resp.getheaders())
+        finally:
+            conn.close()
+        try:
+            parsed = json.loads(raw or b"{}")
+        except ValueError:
+            parsed = {"raw": raw.decode("utf-8", "replace")}
+        return code, parsed, resp_headers
+
+    def test_status_requires_the_owner_credential(self):
+        code, payload, _ = self.call("GET", "/api/service/status", token=None)
+        self.assertEqual(code, 401, payload)
+
+    def test_status_reports_control_url_and_rows(self):
+        self.status["running"] = False
+        code, payload, headers = self.call(
+            "GET", "/api/service/status",
+            headers={"Origin": "http://127.0.0.1:8767"})
+        self.assertEqual(code, 200, payload)
+        self.assertFalse(payload["running"])
+        self.assertEqual(payload["control_url"],
+                         f"http://127.0.0.1:{self.port}")
+        self.assertEqual(payload["control_port"], self.port)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"),
+                         "http://127.0.0.1:8767")
+
+    def test_actions_write_the_supervisor_control_request(self):
+        for index, action in enumerate(("stop", "start", "restart"), start=1):
+            with self.subTest(action=action):
+                code, payload, _ = self.call(
+                    "POST", f"/api/service/{action}", body={},
+                    headers={"Origin": "http://127.0.0.1:8767"})
+                self.assertEqual(code, 200, payload)
+                self.assertEqual(payload["action"], action)
+                self.assertEqual(payload["via"], "supervisor")
+                self.assertEqual(payload["request"]["seq"], index)
+                with open(self.control, encoding="utf-8") as handle:
+                    stored = json.load(handle)
+                self.assertEqual(stored["action"], action)
+                self.assertEqual(stored["source"], "web")
+
+    def test_actions_require_the_owner_credential(self):
+        for action in ("start", "stop", "restart"):
+            code, payload, _ = self.call(
+                "POST", f"/api/service/{action}", body={}, token=None)
+            self.assertEqual(code, 401, payload)
+        self.assertFalse(os.path.exists(self.control))
+
+    def test_preflight_allows_only_loopback_origins(self):
+        code, _, headers = self.call(
+            "OPTIONS", "/api/service/status", token=None,
+            headers={"Origin": "http://127.0.0.1:8767",
+                     "Access-Control-Request-Method": "POST",
+                     "Access-Control-Request-Headers": "x-harness-auth, content-type"})
+        self.assertEqual(code, 204)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"),
+                         "http://127.0.0.1:8767")
+        self.assertIn("X-Harness-Auth",
+                      headers.get("Access-Control-Allow-Headers", ""))
+        code, _, headers = self.call(
+            "OPTIONS", "/api/service/status", token=None,
+            headers={"Origin": "http://evil.example.com"})
+        self.assertEqual(code, 403)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+    def test_evil_host_and_unknown_paths_are_refused(self):
+        code, _, _ = self.call("GET", "/api/service/status",
+                               headers={"Host": "evil.example.com"})
+        self.assertEqual(code, 403)
+        code, _, _ = self.call("POST", "/api/service/exit", body={})
+        self.assertEqual(code, 404)
+        code, _, _ = self.call("POST", "/api/service/status", body={})
+        self.assertEqual(code, 404)
+
+    def test_endpoint_refuses_without_a_configured_owner_token(self):
+        httpd = sc.make_control_server(
+            "127.0.0.1", 0, owner_token="",
+            snapshot_fn=lambda: {"running": False},
+            control_file=self.control)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.control_port,
+                                          timeout=10)
+        try:
+            conn.request("GET", "/api/service/status",
+                         headers={"Host": "127.0.0.1"})
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual(resp.status, 503)
+        finally:
+            conn.close()
+
+
+class DesktopLifecycleTests(unittest.TestCase):
+    """#1192 P1: desktop stop/restart releases the window, port and lock."""
+
+    def test_relaunch_helper_waits_for_the_instance_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = os.path.join(tmp, "gui-server.lock")
+            with mock.patch.dict(os.environ,
+                                 {"HARNESS_GUI_INSTANCE_LOCK": lock_path}):
+                fd = osal.acquire_file_lock(lock_path)
+                released = {"done": False}
+
+                def _release():
+                    time.sleep(0.3)
+                    osal.release_file_lock(fd)
+                    released["done"] = True
+
+                thread = threading.Thread(target=_release)
+                thread.start()
+                try:
+                    started = time.time()
+                    self.assertTrue(sc._wait_instance_lock_free(timeout=5))
+                    self.assertGreaterEqual(time.time() - started, 0.2)
+                finally:
+                    thread.join(timeout=2)
+                    if not released["done"]:
+                        osal.release_file_lock(fd)
+
+    def test_desktop_control_teardown_closes_listener_window_and_log(self):
+        import harness.ui as ui_mod
+
+        events = []
+        httpd = mock.Mock()
+        httpd.shutdown.side_effect = lambda: events.append("shutdown")
+        httpd.server_close.side_effect = lambda: events.append("server_close")
+        httpd.ui.uninstall_event_sink.side_effect = lambda: events.append("sink")
+        httpd.serve_log = mock.Mock()
+        httpd.serve_log.close.side_effect = lambda: events.append("log")
+        ui_mod._desktop_close.clear()
+        self.addCleanup(ui_mod._desktop_close.clear)
+        ui_mod._make_control_teardown(httpd)()
+        self.assertTrue(ui_mod._desktop_close.is_set())
+        self.assertEqual(events, ["sink", "shutdown", "server_close", "log"])
+
+    def test_desktop_close_event_destroys_the_native_window(self):
+        import harness.ui as ui_mod
+
+        class _Window:
+            def __init__(self):
+                self.destroyed = False
+
+            def destroy(self):
+                self.destroyed = True
+
+        class _Webview:
+            def __init__(self):
+                self.windows = []
+                self.thread = None
+
+            def create_window(self, *args, **kwargs):
+                self.windows.append(_Window())
+
+            def start(self, func=None):
+                self.thread = threading.Thread(target=func, daemon=True)
+                self.thread.start()
+
+        fake = _Webview()
+        ui_mod._desktop_close.clear()
+        self.addCleanup(ui_mod._desktop_close.clear)
+        with mock.patch.dict(sys.modules, {"webview": fake}):
+            mode = ui_mod._open_window("http://127.0.0.1:1/", "tok")
+            self.assertEqual(mode, "webview")
+            self.assertEqual(len(fake.windows), 1)
+            ui_mod._desktop_close.set()
+            fake.thread.join(timeout=3)
+        self.assertTrue(fake.windows[0].destroyed)
+
+
 class WebSurfaceTests(unittest.TestCase):
     def test_header_has_service_control_and_status_rows(self):
         html = (ROOT / "harness" / "ui" / "index.html").read_text(
@@ -428,6 +660,10 @@ class WebSurfaceTests(unittest.TestCase):
         self.assertIn('act("start")', js)
         self.assertIn('act("stop")', js)
         self.assertIn('act("restart")', js)
+        # The always-on supervisor control endpoint keeps Start reachable
+        # after a web Stop (#1192 P1 fix).
+        self.assertIn("controlFetch", js)
+        self.assertIn("control_url", js)
 
 
 class SupervisorControlChannelTests(unittest.TestCase):
@@ -436,7 +672,9 @@ class SupervisorControlChannelTests(unittest.TestCase):
             encoding="utf-8")
         for marker in ("control.json", "Invoke-ControlRequest",
                        "CONTROL action=", "'web_start'", "'web_stop'",
-                       "'web_restart'", "control_seq"):
+                       "'web_restart'", "control_seq", "control_port",
+                       "Start-ControlEndpoint", "Stop-ControlEndpoint",
+                       "--serve-control", "HARNESS_SUPERVISOR_DIR"):
             self.assertIn(marker, script, marker)
 
 

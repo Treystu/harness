@@ -19,12 +19,15 @@ supervisor + tray). This module is the web GUI's side of the same contract:
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import socket
 import threading
 import time
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 
 from . import osal
 
@@ -133,6 +136,13 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
     mcp = bool(gui and fresh and state.get("mcp_ok") is True)
     tools = int(state.get("mcp_tools") or 0) if mcp else 0
     desired = state.get("desired_running") if fresh else None
+    control_port = state.get("control_port") if (fresh and state) else None
+    control_url = ""
+    if control_port:
+        try:
+            control_url = f"http://{host}:{int(control_port)}"
+        except (TypeError, ValueError):
+            control_url = ""
     return {
         "running": gui,
         "gui": gui,
@@ -145,6 +155,8 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
         "commit": str(state.get("served_commit") or "") if (gui and state) else "",
         "port": port,
         "address": f"{host}:{port}",
+        "control_port": int(control_port) if control_url else None,
+        "control_url": control_url,
         "controls": list(CONTROLS),
     }
 
@@ -203,27 +215,297 @@ def spawn_relaunch(host, port, log_path=None):
     return osal.spawn_detached(argv, cwd=_repo_root())
 
 
-def relaunch(argv=None):
-    """Helper entry point: wait for the old port to close, then start `harness serve`."""
+def _wait_instance_lock_free(timeout=RELAUNCH_WAIT_SECONDS):
+    """Wait until the single-instance GUI lock can be acquired (then release it).
+
+    A desktop window can keep the lock for a moment after its listener closes;
+    the replacement server must not start against a lock the old process still
+    holds. Acquiring and releasing the same OS lock proves it is free.
+    """
+    from .server import gui_instance_lock_path
+
+    path = str(gui_instance_lock_path())
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        fd = None
+        try:
+            fd = osal.acquire_file_lock(path)
+            return True
+        except osal.OsalError:
+            time.sleep(0.2)
+        finally:
+            if fd is not None:
+                try:
+                    osal.release_file_lock(fd)
+                except OSError:
+                    pass
+    return False
+
+
+def _do_relaunch(host, port, log_file=None):
+    if not _wait_port_down(host, port):
+        return 1
+    _wait_instance_lock_free()
+    time.sleep(0.1)
+    command = [osal.python_exe(), "-m", "harness", "serve",
+               "--host", host, "--port", str(int(port))]
+    if log_file:
+        command.extend(["--log-file", log_file])
+    osal.spawn_detached(command, cwd=_repo_root())
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Always-on supervisor control endpoint (#1192)
+# ---------------------------------------------------------------------------
+
+_CORS_HEADERS = ("X-Harness-Auth", "Content-Type")
+
+
+def _is_loopback_origin(origin):
+    if not origin:
+        return False
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return (parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1")
+            and parsed.path in ("", "/") and not parsed.params
+            and not parsed.query and not parsed.fragment)
+
+
+class ControlHandler(BaseHTTPRequestHandler):
+    """The web GUI's control surface while the managed server is down.
+
+    Hosted by the supervisor's control daemon, not by the managed server, so a
+    web Stop keeps a reachable endpoint for status and a later Start (parity
+    with the tray icon, which stays after Harness stops).
+    """
+
+    server_version = "harness-service-control/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # no request log with credentials
+        return
+
+    def _loopback_host(self):
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+
+    def _cors_origin(self):
+        origin = self.headers.get("Origin")
+        return origin if _is_loopback_origin(origin) else None
+
+    def _write_cors(self):
+        origin = self._cors_origin()
+        if not origin:
+            return False
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Headers", ", ".join(_CORS_HEADERS))
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Max-Age", "600")
+        return True
+
+    def _send(self, code, payload=None):
+        body = b"" if payload is None else json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        if code != 204:
+            self.send_header("Content-Length", str(len(body)))
+        self._write_cors()
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _error(self, code, message):
+        self._send(code, {"error": message})
+
+    def _authorized(self):
+        token = self.server.owner_token
+        if not token:
+            return False
+        candidates = [self.headers.get("X-Harness-Auth", "")]
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            candidates.append(auth[7:].strip())
+        return any(
+            hmac.compare_digest(candidate.encode("utf-8", "replace"),
+                                token.encode("utf-8"))
+            for candidate in candidates)
+
+    def _drain(self):
+        try:
+            remaining = min(max(0, int(self.headers.get("Content-Length") or 0)),
+                            65536)
+        except ValueError:
+            return
+        if remaining > 0:
+            try:
+                self.rfile.read(remaining)
+            except OSError:
+                self.close_connection = True
+
+    def _guard(self):
+        # Drain first: a refusal written before the request body is read can be
+        # destroyed by a socket reset when the unread body is closed.
+        if not self._loopback_host():
+            self._drain()
+            self.close_connection = True
+            self._error(403, "forbidden host (loopback only)")
+            return False
+        if not self.server.owner_token:
+            self._drain()
+            self._error(503, "owner credential is not configured for service control")
+            return False
+        if not self._authorized():
+            self._drain()
+            self.close_connection = True
+            self._error(401, "This browser is not connected to Harness")
+            return False
+        return True
+
+    def _status_payload(self):
+        status = dict(self.server.snapshot_fn() or {})
+        status["control_port"] = self.server.control_port
+        status["control_url"] = f"http://127.0.0.1:{self.server.control_port}"
+        status["controls"] = list(CONTROLS)
+        return status
+
+    def do_OPTIONS(self):
+        self._drain()
+        if not self._loopback_host() or not self._cors_origin():
+            return self._error(403, "preflight requires a loopback origin")
+        return self._send(204)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path != "/api/service/status":
+            self._drain()
+            return self._error(404, f"no such endpoint: {path}")
+        if not self._guard():
+            return
+        return self._send(200, self._status_payload())
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        action = None
+        for name in ACTIONS:
+            if path == f"/api/service/{name}":
+                action = name
+        if action is None:
+            self._drain()
+            return self._error(404, f"no such endpoint: {path}")
+        if not self._guard():
+            return
+        self._drain()
+        try:
+            request = write_control_request(action, source="web",
+                                            control_file=self.server.control_file)
+        except (OSError, ValueError) as exc:
+            return self._error(503, f"could not write the service control request: {exc}")
+        return self._send(200, {"ok": True, "action": action,
+                                "via": "supervisor", "request": request,
+                                "status": self._status_payload()})
+
+    def _unsupported(self):
+        self._drain()
+        return self._error(405, f"method not allowed: {self.command}")
+
+    do_PUT = _unsupported
+    do_DELETE = _unsupported
+    do_PATCH = _unsupported
+
+
+class ControlServer(ThreadingHTTPServer):
+    """Loopback-only control endpoint; one owner token from the config dir."""
+
+    allow_reuse_address = not osal.IS_WINDOWS
+    daemon_threads = True
+
+    def __init__(self, address, handler, *, owner_token=None, snapshot_fn=None,
+                 control_file=None, managed_port=0):
+        self.owner_token = owner_token or ""
+        self.snapshot_fn = snapshot_fn or (lambda: {})
+        self.control_file = control_file or default_control_path()
+        self.managed_port = int(managed_port or 0)
+        super().__init__(address, handler)
+        self.control_port = int(self.server_address[1])
+
+
+def make_control_server(host="127.0.0.1", port=0, *, owner_token=None,
+                        snapshot_fn=None, control_file=None, managed_port=0):
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise ServiceControlError("the service control endpoint binds loopback only")
+    return ControlServer((host, int(port)), ControlHandler,
+                         owner_token=owner_token, snapshot_fn=snapshot_fn,
+                         control_file=control_file, managed_port=managed_port)
+
+
+def _load_owner_token(config_dir=None):
+    from .ui_auth import read_ui_token
+
+    if config_dir is None:
+        from .config import CONFIG_DIR
+        config_dir = CONFIG_DIR
+    return read_ui_token(os.path.join(config_dir, "desktop_token"))
+
+
+def serve_control(opts):
+    """Run the always-on control endpoint until interrupted."""
+    token = _load_owner_token(opts.config_dir)
+
+    def snapshot_fn():
+        state = read_supervisor_state(default_state_path()) or {}
+        managed = opts.managed_port or int(state.get("port") or 0)
+        if not managed:
+            from .config import ui_port
+            managed = ui_port()
+        return snapshot(opts.host, managed, state_file=default_state_path(),
+                        probe=probe_port, cli=cli_present())
+
+    server = make_control_server(opts.host, opts.port, owner_token=token,
+                                 snapshot_fn=snapshot_fn,
+                                 control_file=default_control_path(),
+                                 managed_port=opts.managed_port)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def main(argv=None):
     import argparse
 
     ap = argparse.ArgumentParser(prog="harness.service_control")
     ap.add_argument("--relaunch", action="store_true")
+    ap.add_argument("--serve-control", action="store_true")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--managed-port", type=int, default=0)
+    ap.add_argument("--supervisor-dir", default=None)
+    ap.add_argument("--config-dir", default=None)
     ap.add_argument("--log-file", default=None)
     opts = ap.parse_args(argv)
-    if not opts.relaunch:
-        return 2
-    if not _wait_port_down(opts.host, opts.port):
-        return 1
-    time.sleep(0.2)
-    command = [osal.python_exe(), "-m", "harness", "serve",
-               "--host", opts.host, "--port", str(opts.port)]
-    if opts.log_file:
-        command.extend(["--log-file", opts.log_file])
-    osal.spawn_detached(command, cwd=_repo_root())
-    return 0
+    if opts.supervisor_dir:
+        os.environ[SUPERVISOR_DIR_ENV] = opts.supervisor_dir
+    if opts.relaunch:
+        if not opts.port:
+            return 2
+        return _do_relaunch(opts.host, opts.port, opts.log_file)
+    if opts.serve_control:
+        if not opts.port:
+            return 2
+        return serve_control(opts)
+    return 2
 
 
 def _run_soon(callback, delay=SHUTDOWN_DELAY_SECONDS):
@@ -320,4 +602,4 @@ class ServiceControl:
 
 
 if __name__ == "__main__":
-    raise SystemExit(relaunch())
+    raise SystemExit(main())

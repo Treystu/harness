@@ -621,6 +621,32 @@ function setupServiceControls() {
   let busy = false;
   let latest = null;
   let pollTimer = null;
+  // Base URL of the supervisor's always-on control endpoint when the status
+  // payload names one (#1192). It survives a stopped managed server, so the
+  // web GUI can still show status and Start after Stop.
+  let supervisorBase = "";
+
+  async function controlFetch(path, opts = {}) {
+    const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+    const token = getAuthToken();
+    if (token) headers["X-Harness-Auth"] = token;
+    const res = await fetch(supervisorBase + path, Object.assign({}, opts, { headers }));
+    let body = null;
+    try { body = await res.json(); } catch (_e) {}
+    if (!res.ok) {
+      const err = new Error((body && body.error) || `${res.status} ${res.statusText}`);
+      err.status = res.status;
+      throw err;
+    }
+    return body;
+  }
+
+  function adoptStatus(data) {
+    if (!data || typeof data !== "object") return;
+    latest = data;
+    if (data.control_url) supervisorBase = String(data.control_url).replace(/\/+$/, "");
+    render();
+  }
 
   const onOff = (ok) => (ok ? "on" : "off");
   const row = (id, text) => {
@@ -661,9 +687,17 @@ function setupServiceControls() {
   }
 
   async function refresh() {
+    if (supervisorBase) {
+      try {
+        adoptStatus(await controlFetch("/api/service/status"));
+        return;
+      } catch (_e) {
+        // The supervisor endpoint is gone; fall through to this server's route.
+        supervisorBase = "";
+      }
+    }
     try {
-      latest = await api("/api/service/status");
-      render();
+      adoptStatus(await api("/api/service/status"));
     } catch (_e) {
       // Disconnected while the service stops or restarts; keep the last rows
       // and retry on the next poll.
@@ -683,10 +717,31 @@ function setupServiceControls() {
     render();
     message("");
     try {
-      const result = await api(url, { method: "POST", body: "{}" });
-      if (result && result.status) latest = result.status;
+      let result = null;
+      if (supervisorBase) {
+        try {
+          result = await controlFetch(url, { method: "POST", body: "{}" });
+        } catch (err) {
+          if (err && err.status === 401) {
+            setAuthToken(null);
+            if (await promptForAuthToken(err.message)) {
+              result = await controlFetch(url, { method: "POST", body: "{}" });
+            } else {
+              throw err;
+            }
+          } else {
+            supervisorBase = "";
+            result = await api(url, { method: "POST", body: "{}" });
+          }
+        }
+      } else {
+        result = await api(url, { method: "POST", body: "{}" });
+      }
+      if (result && result.status) adoptStatus(result.status);
       if (action === "stop") {
-        message("Harness is stopping. Reload this page after it starts again.", false);
+        message(supervisorBase
+          ? "Harness is stopping. This control stays connected through the supervisor: press Start Harness when you are ready."
+          : "Harness is stopping. Reload this page after Harness starts again.", false);
       } else if (action === "restart") {
         message("Harness is restarting. This page reconnects when the server is back.", false);
       } else {
@@ -694,6 +749,7 @@ function setupServiceControls() {
           ? "Harness is already running."
           : "Harness start requested.", false);
       }
+      if (action !== "stop") refresh();
     } catch (err) {
       message((err && err.message) || `Could not ${action} Harness.`);
     } finally {

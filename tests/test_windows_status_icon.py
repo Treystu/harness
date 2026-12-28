@@ -210,8 +210,40 @@ class WindowsStatusIconTests(unittest.TestCase):
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", port), timeout=0.5)
 
-    def test_headless_supervisor_consumes_web_control_requests(self):
+    def _control_request(self, control_port, method, path, token="owner-token"):
+        import urllib.error
+        import urllib.request
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{control_port}{path}", method=method,
+            data=b"{}" if method == "POST" else None,
+            headers={"Content-Type": "application/json",
+                     "X-Harness-Auth": token,
+                     "Origin": "http://127.0.0.1:8767"})
+        try:
+            with urllib.request.urlopen(request, timeout=3) as resp:
+                return resp.status, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"{}")
+
+    def _wait_control(self, control_port, predicate, timeout=12):
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            try:
+                code, payload = self._control_request(
+                    control_port, "GET", "/api/service/status")
+                last = (code, payload)
+                if code == 200 and predicate(payload):
+                    return payload
+            except OSError:
+                pass
+            time.sleep(0.2)
+        return last
+
+    def test_web_control_endpoint_survives_stop_and_can_start_again(self):
         port = _free_port()
+        control_port = _free_port()
         fake = self.base / "fake_server.py"
         # Accept and close each probe connection: a listening backlog that is
         # never drained makes later TCP probes time out and looks like a stop.
@@ -230,6 +262,7 @@ class WindowsStatusIconTests(unittest.TestCase):
             "        time.sleep(0.05)\n",
             encoding="utf-8",
         )
+        (self.config / "desktop_token").write_text("owner-token", encoding="utf-8")
         proc = subprocess.Popen(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT),
@@ -237,29 +270,40 @@ class WindowsStatusIconTests(unittest.TestCase):
              "-ConfigDir", str(self.config), "-Port", str(port),
              "-ServerExe", sys.executable,
              "-ServerArgumentsTemplate", f'"{fake}" {{port}}',
-             "-RunForSeconds", "14"],
+             "-ControlExe", sys.executable, "-ControlRepo", str(ROOT),
+             "-ControlPort", str(control_port),
+             "-RunForSeconds", "24"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         self.addCleanup(self._cleanup_process, proc, port)
-        self.assertTrue(self._wait_port(port, True, timeout=12),
-                        "supervisor did not start the server")
-        control = self.supervisor / "control.json"
-        control.write_text(json.dumps({
-            "seq": 1, "action": "stop", "source": "web",
-            "requested_at": datetime.now(timezone.utc).isoformat(),
-        }), encoding="utf-8")
+        self.addCleanup(self._cleanup_process, proc, control_port)
+        first = self._wait_control(
+            control_port,
+            lambda p: p.get("running") is True and p.get("supervisor") is True)
+        self.assertIsInstance(first, dict)
+        self.assertTrue(first.get("running"), first)
+        self.assertEqual(first.get("control_url"),
+                         f"http://127.0.0.1:{control_port}")
+        self.assertTrue(first.get("supervisor"), first)
+        code, payload = self._control_request(
+            control_port, "POST", "/api/service/stop")
+        self.assertEqual(code, 200, payload)
         self.assertTrue(self._wait_port(port, False, timeout=12),
-                        "web stop request was not consumed")
-        control.write_text(json.dumps({
-            "seq": 2, "action": "start", "source": "web",
-            "requested_at": datetime.now(timezone.utc).isoformat(),
-        }), encoding="utf-8")
+                        "web stop through the endpoint was not consumed")
+        stopped = self._wait_control(control_port,
+                                     lambda p: p.get("running") is False)
+        self.assertTrue(stopped.get("running") is False, stopped)
+        code, payload = self._control_request(
+            control_port, "POST", "/api/service/start")
+        self.assertEqual(code, 200, payload)
         self.assertTrue(self._wait_port(port, True, timeout=12),
-                        "web start request was not consumed")
-        control.write_text(json.dumps({
-            "seq": 3, "action": "restart", "source": "web",
-            "requested_at": datetime.now(timezone.utc).isoformat(),
-        }), encoding="utf-8")
+                        "web start through the endpoint was not consumed")
+        restarted = self._wait_control(control_port,
+                                       lambda p: p.get("running") is True)
+        self.assertTrue(restarted.get("running") is True, restarted)
+        code, payload = self._control_request(
+            control_port, "POST", "/api/service/restart")
+        self.assertEqual(code, 200, payload)
         state = None
         deadline = time.time() + 12
         state_path = self.supervisor / "state.json"
@@ -276,10 +320,11 @@ class WindowsStatusIconTests(unittest.TestCase):
                 break
             time.sleep(0.2)
         self.assertIsNotNone(state, "web restart request was not consumed")
+        self.assertEqual(state.get("control_port"), control_port)
         self.assertTrue(state.get("desired_running"))
         self.assertTrue(self._wait_port(port, True, timeout=12),
                         "server did not come back after web restart")
-        _out, err = proc.communicate(timeout=25)
+        _out, err = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 0, err)
 
     @staticmethod
