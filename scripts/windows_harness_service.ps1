@@ -316,6 +316,20 @@ if (Test-Path -LiteralPath $State) {
     } catch { }
 }
 
+# Web GUI control channel (#1192): the local server writes control.json with
+# action start|stop|restart; the supervisor consumes each seq once and runs the
+# same handlers the tray menu runs. Seed the seq from the existing file so a
+# request from a previous supervisor lifetime is never replayed on startup.
+$ControlFile = Join-Path $SupervisorDir 'control.json'
+$script:lastControlSeq = 0
+$script:controlBusy = $false
+if (Test-Path -LiteralPath $ControlFile) {
+    try {
+        $existingCtl = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($existingCtl -and $existingCtl.seq) { $script:lastControlSeq = [int]$existingCtl.seq }
+    } catch { }
+}
+
 function Save-UnifiedState {
     $portUp = Test-GuiPort -TimeoutMs 400
     $pidNow = 0
@@ -352,6 +366,7 @@ function Save-UnifiedState {
         mcp_ok = $mcpOut
         mcp_tools = $toolsOut
         mcp_checked_at = $script:mcpAt
+        control_seq = $script:lastControlSeq
         port = $Port
         canonical_path = $Repo
         task = $TaskName
@@ -422,6 +437,57 @@ function Stop-HarnessServer([string]$reason) {
     $script:launchPid = 0
     $script:mcpOk = $false
     $script:mcpTools = 0
+}
+
+function Invoke-ControlRequest {
+    # Web GUI parity (#1192): consume one control.json request written by the
+    # local server (POST /api/service/start|stop|restart) and run the same
+    # action as the tray menu item. Requests are consumed once by seq.
+    if ($script:controlBusy -or $script:busy) { return }
+    if (-not (Test-Path -LiteralPath $ControlFile -PathType Leaf)) { return }
+    try {
+        $req = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
+    } catch { return }
+    if (-not $req -or $null -eq $req.seq) { return }
+    $seq = 0
+    try { $seq = [int]$req.seq } catch { return }
+    if ($seq -le $script:lastControlSeq) { return }
+    $action = [string]$req.action
+    $source = [string]$req.source
+    $script:controlBusy = $true
+    try {
+        $script:lastControlSeq = $seq
+        Write-ServiceLog ('CONTROL action={0} seq={1} source={2}' -f $action, $seq, $source)
+        switch ($action) {
+            'start' {
+                $script:desiredRunning = $true
+                $script:lastAutoStartAttempt = [DateTime]::MinValue
+                if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
+                    Start-HarnessServer 'web_start' | Out-Null
+                }
+                Write-ServiceLog 'CONTROL start handled'
+            }
+            'stop' {
+                $script:desiredRunning = $false
+                Stop-HarnessServer 'web_stop'
+                Write-TrayLog 'STOP action ok=true reason=web_stop'
+            }
+            'restart' {
+                $script:desiredRunning = $true
+                Stop-HarnessServer 'web_restart'
+                $script:lastAutoStartAttempt = [DateTime]::MinValue
+                Start-HarnessServer 'web_restart' | Out-Null
+                Write-TrayLog 'RESTART action ok=true reason=web_restart'
+            }
+            default {
+                Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
+            }
+        }
+        Save-UnifiedState
+    } finally {
+        $script:controlBusy = $false
+        $script:lastKey = ''
+    }
 }
 
 function Start-McpProbeIfDue {
@@ -606,6 +672,7 @@ if ($RunForSeconds -gt 0) {
     Start-HarnessServer 'startup' | Out-Null
     $deadline = (Get-Date).AddSeconds($RunForSeconds)
     while ((Get-Date) -lt $deadline) {
+        Invoke-ControlRequest
         Invoke-SupervisorCycle
         Start-Sleep -Milliseconds 200
     }
@@ -783,6 +850,7 @@ $timer.Interval = 1000
 $script:lastPaintAt = [DateTime]::MinValue
 $timer.add_Tick({
     try {
+        Invoke-ControlRequest
         Invoke-SupervisorCycle
         $now = Get-Date
         if (($now - $script:lastPaintAt).TotalSeconds -ge 2) {

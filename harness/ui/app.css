@@ -359,6 +359,24 @@ header {
   font-size: 11px;
 }
 
+/* Service control popover (#1192): parity with the status tray. */
+.service-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.service-actions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.service-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .spend-badge .dot {
   width: 7px;
   height: 7px;

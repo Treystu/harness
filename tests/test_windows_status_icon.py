@@ -210,6 +210,94 @@ class WindowsStatusIconTests(unittest.TestCase):
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", port), timeout=0.5)
 
+    def test_headless_supervisor_consumes_web_control_requests(self):
+        port = _free_port()
+        fake = self.base / "fake_server.py"
+        # Accept and close each probe connection: a listening backlog that is
+        # never drained makes later TCP probes time out and looks like a stop.
+        fake.write_text(
+            "import socket, sys, time\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "s.bind(('127.0.0.1', int(sys.argv[1])))\n"
+            "s.listen(64)\n"
+            "s.settimeout(0.5)\n"
+            "while True:\n"
+            "    try:\n"
+            "        c, _ = s.accept()\n"
+            "        c.close()\n"
+            "    except socket.timeout:\n"
+            "        time.sleep(0.05)\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT),
+             "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
+             "-ConfigDir", str(self.config), "-Port", str(port),
+             "-ServerExe", sys.executable,
+             "-ServerArgumentsTemplate", f'"{fake}" {{port}}',
+             "-RunForSeconds", "14"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(self._cleanup_process, proc, port)
+        self.assertTrue(self._wait_port(port, True, timeout=12),
+                        "supervisor did not start the server")
+        control = self.supervisor / "control.json"
+        control.write_text(json.dumps({
+            "seq": 1, "action": "stop", "source": "web",
+            "requested_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
+        self.assertTrue(self._wait_port(port, False, timeout=12),
+                        "web stop request was not consumed")
+        control.write_text(json.dumps({
+            "seq": 2, "action": "start", "source": "web",
+            "requested_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
+        self.assertTrue(self._wait_port(port, True, timeout=12),
+                        "web start request was not consumed")
+        control.write_text(json.dumps({
+            "seq": 3, "action": "restart", "source": "web",
+            "requested_at": datetime.now(timezone.utc).isoformat(),
+        }), encoding="utf-8")
+        state = None
+        deadline = time.time() + 12
+        state_path = self.supervisor / "state.json"
+        while time.time() < deadline:
+            if state_path.exists():
+                try:
+                    candidate = json.loads(state_path.read_text(encoding="utf-8-sig"))
+                    if candidate.get("control_seq") == 3:
+                        state = candidate
+                        break
+                except (OSError, ValueError):
+                    pass
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        self.assertIsNotNone(state, "web restart request was not consumed")
+        self.assertTrue(state.get("desired_running"))
+        self.assertTrue(self._wait_port(port, True, timeout=12),
+                        "server did not come back after web restart")
+        _out, err = proc.communicate(timeout=25)
+        self.assertEqual(proc.returncode, 0, err)
+
+    @staticmethod
+    def _port_open(port):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return True
+        except OSError:
+            return False
+
+    def _wait_port(self, port, expected, timeout=12):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self._port_open(port) == expected:
+                return True
+            time.sleep(0.2)
+        return False
+
     def _cleanup_process(self, proc, port):
         if proc.poll() is None:
             proc.kill()

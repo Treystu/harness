@@ -608,6 +608,133 @@ function setupHeaderControls() {
       else promptForAuthToken("Connect this browser with a one-time pairing code.");
     });
   }
+
+  setupServiceControls();
+}
+
+// Service controls (#1192): the web GUI must offer the same start/stop/restart
+// and status surface as the Windows status tray. All routes require auth.
+function setupServiceControls() {
+  const btn = $("#btn-service-toggle");
+  const pop = $("#service-popover");
+  if (!btn || !pop) return;
+  let busy = false;
+  let latest = null;
+  let pollTimer = null;
+
+  const onOff = (ok) => (ok ? "on" : "off");
+  const row = (id, text) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  };
+  const message = (text, isError = true) => {
+    const el = $("#service-error");
+    if (!el) return;
+    el.textContent = text || "";
+    el.hidden = !text;
+    el.style.color = isError ? "var(--red)" : "var(--green)";
+  };
+
+  function render() {
+    const s = latest;
+    const startBtn = $("#service-start");
+    const stopBtn = $("#service-stop");
+    const restartBtn = $("#service-restart");
+    const text = $("#service-text");
+    if (!s) {
+      if (text) text.textContent = "Service";
+      return;
+    }
+    const stateText = s.running ? "running" : "stopped";
+    if (text) text.textContent = `Service: ${stateText}`;
+    btn.title = `Harness service ${stateText} at ${s.address || "127.0.0.1"}: start, stop, restart and status`;
+    row("#service-state", stateText);
+    row("#service-address", s.address || "");
+    row("#service-gui", onOff(!!s.gui));
+    row("#service-mcp", `${onOff(!!s.mcp)} - ${Number(s.tools || 0)} tools`);
+    row("#service-cli", onOff(!!s.cli));
+    row("#service-supervisor", onOff(!!s.supervisor));
+    row("#service-commit", s.commit || "-");
+    if (startBtn) startBtn.disabled = busy || !!s.running;
+    if (stopBtn) stopBtn.disabled = busy || !s.running;
+    if (restartBtn) restartBtn.disabled = busy || !s.running;
+  }
+
+  async function refresh() {
+    try {
+      latest = await api("/api/service/status");
+      render();
+    } catch (_e) {
+      // Disconnected while the service stops or restarts; keep the last rows
+      // and retry on the next poll.
+    }
+  }
+
+  async function act(action) {
+    if (busy) return;
+    const routes = {
+      start: "/api/service/start",
+      stop: "/api/service/stop",
+      restart: "/api/service/restart",
+    };
+    const url = routes[action];
+    if (!url) return;
+    busy = true;
+    render();
+    message("");
+    try {
+      const result = await api(url, { method: "POST", body: "{}" });
+      if (result && result.status) latest = result.status;
+      if (action === "stop") {
+        message("Harness is stopping. Reload this page after it starts again.", false);
+      } else if (action === "restart") {
+        message("Harness is restarting. This page reconnects when the server is back.", false);
+      } else {
+        message(result && result.already_running
+          ? "Harness is already running."
+          : "Harness start requested.", false);
+      }
+    } catch (err) {
+      message((err && err.message) || `Could not ${action} Harness.`);
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) {
+      refresh();
+      stopPolling();
+      pollTimer = setInterval(refresh, 5000);
+    } else {
+      stopPolling();
+    }
+  });
+  document.addEventListener("click", (ev) => {
+    if (!pop.hidden && !pop.contains(ev.target) && !btn.contains(ev.target)) {
+      pop.hidden = true;
+      stopPolling();
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !pop.hidden) {
+      pop.hidden = true;
+      stopPolling();
+    }
+  });
+  const startBtn = $("#service-start");
+  const stopBtn = $("#service-stop");
+  const restartBtn = $("#service-restart");
+  if (startBtn) startBtn.addEventListener("click", () => act("start"));
+  if (stopBtn) stopBtn.addEventListener("click", () => act("stop"));
+  if (restartBtn) restartBtn.addEventListener("click", () => act("restart"));
 }
 
 let backendSettings = null;

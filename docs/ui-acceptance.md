@@ -61,6 +61,16 @@ and tray icon, starts and stops `harness serve`, opens `gui-open.url` itself
 do not remain, and waits for the supported stop script before refreshing. One
 scheduled task (`Harness-Gui-Supervisor`) runs that single service.
 
+The web GUI exposes the same service controls as the tray (#1192). The header
+Service button opens status rows (Harness, Address, GUI, MCP, CLI, Supervisor,
+Commit) and Start, Stop and Restart actions on the authenticated routes
+`GET /api/service/status`, `POST /api/service/start`, `POST /api/service/stop`
+and `POST /api/service/restart` (all `401` without the owner credential). When
+the supervisor is alive, an action writes `control.json` in the supervisor
+folder and the supervisor runs the same handler its tray menu runs; with no
+supervisor (plain `harness serve` / `harness desktop`), Stop shuts the server
+down and Restart relaunches it detached on the same loopback host and port.
+
 ## First-Use Acceptance Flow (No Stranded User)
 
 Every check below must pass before declaring GUI onboarding healthy:
