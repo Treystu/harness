@@ -441,9 +441,20 @@ def run_convergence_specialist(transport, api_key, governor, panel_results, mode
 
     def _bill_event(m_, ok, ev_status, cost):
         if ledger and task_id:
-            ledger.append("model_result", task_id=task_id, event_note="convergence",
+            # #1108: the attempt's row carries its receipt fields (the
+            # governor's multiplier + approver for the model) and the
+            # ledger stamps the receipt id. Best-effort: a governor
+            # that cannot answer never fails the attempt it records.
+            try:
+                receipt = governor.receipt_fields(m_, "convergence")
+            except Exception:
+                receipt = {}
+            if not isinstance(receipt, dict):
+                receipt = {}
+            ledger.append("model_result", task_id=task_id,
+                          event_note="convergence", stamp_receipt=True,
                           model=m_, task_type="structured", json_expected=True,
-                          json_ok=ok, status=ev_status, cost=cost)
+                          json_ok=ok, status=ev_status, cost=cost, **receipt)
 
     attempts = []
     total_cost = 0.0

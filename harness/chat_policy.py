@@ -1,5 +1,7 @@
 """Shared bounded-chat policy constants."""
 
+import re as _re
+
 _NO_WEB_DISCLOSURE = (
     "[Capability note] This run has NO web tools: no search and no fetch are "
     "attached, and you have NO internet access. If the user asks you to search "
@@ -14,6 +16,26 @@ _EVIDENCE_LEGEND = (
     'engine\'s excerpt, not the page; "rendered page" is text extracted from '
     "the page itself. A claim found only in a snippet must not be stated as "
     "page content."
+)
+
+# D3 (#1118): the rider that follows the capability note when web tools
+# ran but no evidence was admitted into the prompt. The capability note
+# alone asserts results follow below; over an empty evidence set that
+# told the model evidence existed, and its instructed response to finding
+# none was a deferral the system then reported as a routing fact. The
+# rider states the true evidence outcome in the same prompt. The
+# capability note itself stays in both cases -- the tools WERE attached,
+# and dropping it revived the older denial incident the note exists to
+# prevent (pinned by TestWebCapabilityDisclosure in test_agent.py).
+_NO_EVIDENCE_NOTE = (
+    "[Evidence note] No web evidence is attached to this prompt: the "
+    "search ran, but nothing it gathered was admitted as evidence (the "
+    "result block below, when present, states the exact outcome). Do "
+    "not claim or imply that you have web evidence. If you can answer "
+    "from your own knowledge, do so and label it as your own knowledge, "
+    "not as researched findings; if the request cannot honestly be "
+    "answered without the evidence, say plainly what the search "
+    "returned and that none of it was admitted."
 )
 
 _WEB_CAPABILITY_NOTE = (
@@ -108,6 +130,87 @@ DEFAULT_CHAT_SYSTEM_PROMPT = (
     "markup -- web evidence is pre-gathered into this prompt by the runtime; if you "
     "need a tool you do not have, defer."
 )
+
+# P2 (#1118, capability-denial extension): a claim that retrieval is
+# impossible, made while the retrieval tool was enabled and ran, is a
+# falsehood class -- the model converted missing context into a false
+# capability claim ("I have no way to look up or retrieve that
+# information in this session", the owner's megatheorems trace). The
+# lanes catch it and answer from the true retrieval state instead.
+_RETRIEVAL_DENIAL_RE = _re.compile(
+    r"\b(?:i (?:have|'ve) no (?:way|means) to (?:look up|retrieve|search|"
+    r"access|check|find)"
+    r"|i (?:can(?:'t|not)|cannot|am unable to) (?:look up|retrieve|search|"
+    r"browse|access (?:the )?(?:internet|web))"
+    r"|unable to (?:look up|retrieve|search|browse)"
+    r"|no (?:way to (?:look up|retrieve|search)|access to (?:the )?"
+    r"(?:internet|web|search))"
+    r"|i (?:do not|don't) have (?:access to |any )?(?:the )?(?:internet|web|"
+    r"a browser|search access)"
+    r"|i have no (?:internet|web|search) access)\b",
+    _re.IGNORECASE)
+
+
+def find_retrieval_denial(text):
+    """The retrieval-capability denial sentence in ``text``, or ``None``."""
+    for sentence in _re.split(r"(?<=[.!?])\s+", str(text or "")):
+        if _RETRIEVAL_DENIAL_RE.search(sentence):
+            return " ".join(sentence.split())[:200]
+    return None
+
+
+def evidence_state_statement(web_sources, *, limit=6):
+    """The honest retrieval state of a web-enabled turn, in plain words.
+
+    Composed from the turn's own source records (D1's marker included), so
+    a lane can answer from the record instead of handing the user a model
+    claim the record contradicts (D4/P3, #1118).
+    """
+    sources = list(web_sources or [])
+    admitted = [s for s in sources if s.get("ok")]
+    lines = []
+    if admitted:
+        lines.append(
+            "Web search was enabled and ran for this request; "
+            f"{len(admitted)} source(s) were admitted as evidence:")
+        shown = admitted
+    else:
+        marker = next((s for s in sources if s.get("kind") == "reviewer"),
+                      None)
+        detour = next((s for s in sources if s.get("kind") == "detour"),
+                      None)
+        if marker is not None and marker.get("review") == "all_excluded":
+            lines.append(
+                "Web search was enabled and ran for this request; it "
+                f"gathered {int(marker.get('gathered') or 0)} result(s), "
+                "but the evidence reviewer admitted 0 of them, so no web "
+                "evidence is available. The results it found were:")
+            shown = list(marker.get("found") or [])
+        elif marker is not None:
+            lines.append(
+                "Web search was enabled and ran for this request, but "
+                "its results were withheld: "
+                + str(marker.get("note") or "the evidence reviewer was "
+                      "unavailable"))
+            shown = []
+        elif detour is not None:
+            lines.append(
+                "Web retrieval was enabled for this request but did not "
+                "run: " + str(detour.get("note") or "blocked"))
+            shown = []
+        else:
+            lines.append(
+                "Web search was enabled and ran for this request but "
+                "returned no usable results.")
+            shown = [s for s in sources if s.get("url")]
+    for source in shown[:limit]:
+        title = str(source.get("title") or "").strip()
+        url = str(source.get("url") or "").strip()
+        entry = " - ".join(part for part in (title, url) if part)
+        if entry:
+            lines.append("- " + entry)
+    return "\n".join(lines)
+
 
 DEFAULT_RUN_WALL_SECONDS = 120.0
 
@@ -211,3 +314,66 @@ def is_research_question(prompt: str) -> bool:
     if cleaned.endswith("?"):
         return True
     return cleaned.startswith(_QUESTION_OPENERS)
+
+
+_PRODUCT_LOCAL_HOSTS = (
+    "freebuff", "codebuff", "harness", "this app", "this program",
+    "the app", "the program", "local program", "locally installed",
+    "installed app", "installed program",
+)
+
+_PRODUCT_LOCAL_LAYOUTS = (
+    "log file", "log files", "logs", "folder", "directory", "install",
+    "config file", "configuration file", "settings file", "data folder",
+    "appdata", "on my computer", "on my machine", "for windows",
+    "on windows", "windows", "macos", "on my mac",
+)
+
+
+_EXTERNAL_RESEARCH_PHRASES = (
+    "search the web", "search online", "on the web", "on the internet",
+    "web search", "look up", "lookup", "google", "release notes",
+)
+
+_CURRENCY_TERMS = ("latest", "current", "recent", "newest", "today")
+
+
+def _explicit_external_research(cleaned: str) -> bool:
+    """True when the request explicitly asks for external/current
+    material: a web-directed phrase, or a research verb paired with a
+    currency term. Explicit user intent to research outranks the
+    locality heuristic -- a product name plus a platform word is not
+    enough when the request asks for current/external material
+    (#1136 Codex disposition: "Find current Codebuff release notes
+    for macOS" is a research request, not a local-layout question).
+    A currency term alone does not defeat locality ("the latest
+    harness logs on my machine" names no research verb and stays
+    local), and neither does a bare research verb (Q1's "find the
+    folder that contains the logs" names no currency term)."""
+    if any(phrase in cleaned for phrase in _EXTERNAL_RESEARCH_PHRASES):
+        return True
+    return (any(verb in cleaned for verb in _RESEARCH_VERBS)
+            and any(term in cleaned for term in _CURRENCY_TERMS))
+
+
+def is_product_local_request(prompt: str) -> bool:
+    """True when the request's target is the product's own local layout.
+
+    The question is about a locally installed program's host state --
+    where its log files live, its install or config folder -- which no
+    web search can settle: the answer is the product's own install
+    layout, given from product knowledge and labeled unverified
+    (F7, #1136). Deliberately conservative, in the is_artifact_request
+    shape: BOTH a host signal (the product, or a local program) AND a
+    layout signal (logs, a folder, an install, an OS name) are
+    required, so a question merely mentioning the product, or merely
+    mentioning Windows, is not enough. An explicit external-research
+    instruction defeats the classification outright.
+    """
+    cleaned = (prompt or "").strip().lower()
+    if not cleaned:
+        return False
+    if _explicit_external_research(cleaned):
+        return False
+    return (any(term in cleaned for term in _PRODUCT_LOCAL_HOSTS)
+            and any(term in cleaned for term in _PRODUCT_LOCAL_LAYOUTS))

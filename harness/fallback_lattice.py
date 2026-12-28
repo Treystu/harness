@@ -827,17 +827,41 @@ class FallbackLatticeMixin:
             return routed
         emit("lattice_fallthrough", lane="declined-request",
              target=bool(named_url(prompt)))
+        # D5 (#1118): both hourglass entries below are handler handoffs and
+        # carry the suppression check -- at the pristine pin a declined
+        # request could re-enter the hourglass from here with no budget,
+        # the second unguarded leg of the webloop. When suppressed, the
+        # conversation lane is the terminal answer, never a dead end.
         if (is_workspace_inspection_request(prompt)
                 and getattr(self, "root_dir", None) is not None):
-            return self.run_hourglass_request(
-                prompt, session_id=session_id, cancel_check=cancel_check,
-                web=False, max_tokens=max_tokens,
-                reasoning_effort=reasoning_effort, token_budget=token_budget)
+            if not self._handoff_suppressed(
+                    "hourglass",
+                    signature=self._handoff_signature(
+                        "hourglass", prompt,
+                        reason or "workspace_inspection")):
+                with self._handler_handoff():
+                    return self.run_hourglass_request(
+                        prompt, session_id=session_id,
+                        cancel_check=cancel_check,
+                        web=False, max_tokens=max_tokens,
+                        reasoning_effort=reasoning_effort,
+                        token_budget=token_budget)
+            return self._run_fallback_conversation(
+                prompt, session_id, cancel_check=cancel_check, web=False,
+                max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                token_budget=token_budget)
         if self._live_jev_available():
-            return self.run_hourglass_request(
-                prompt, session_id=session_id, cancel_check=cancel_check,
-                web=web, max_tokens=max_tokens,
-                reasoning_effort=reasoning_effort, token_budget=token_budget)
+            if not self._handoff_suppressed(
+                    "hourglass",
+                    signature=self._handoff_signature(
+                        "hourglass", prompt, reason or "declined_request")):
+                with self._handler_handoff():
+                    return self.run_hourglass_request(
+                        prompt, session_id=session_id,
+                        cancel_check=cancel_check,
+                        web=web, max_tokens=max_tokens,
+                        reasoning_effort=reasoning_effort,
+                        token_budget=token_budget)
         return self._run_fallback_conversation(
             prompt, session_id, cancel_check=cancel_check, web=web,
             max_tokens=max_tokens, reasoning_effort=reasoning_effort,

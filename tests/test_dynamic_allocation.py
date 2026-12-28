@@ -10,16 +10,16 @@ from harness.dynamic_allocation import (
     compute_dynamic_confidence_threshold,
     compute_dynamic_evidence_budget,
     compute_dynamic_terminal_reserve,
-    compute_dynamic_tier_ceiling,
+    compute_dynamic_rung_ceiling,
     dynamic_run_token_budget,
     rank_models_dynamically,
     resolve_model_spec,
 )
 from harness.sliding_scale import (
-    TIER_0_SCOUT,
-    TIER_1_DISTILLER,
-    TIER_2_FRONTIER,
-    tier_cost_ceiling,
+    RUNG_0_SCOUT,
+    RUNG_1_DISTILLER,
+    RUNG_2_FRONTIER,
+    rung_cost_ceiling,
 )
 from harness.token_budget import TokenBudget
 
@@ -83,10 +83,10 @@ class DynamicAllocationTests(unittest.TestCase):
         self.assertEqual(compute_dynamic_terminal_reserve(""), 0.0)
         self.assertEqual(compute_dynamic_terminal_reserve(None), 0.0)
 
-    def test_compute_dynamic_tier_ceiling(self):
-        c0 = compute_dynamic_tier_ceiling(0, model_id="deepseek/deepseek-v4.1-flash")
-        c1 = compute_dynamic_tier_ceiling(1, model_id="deepseek/deepseek-v4.1-flash")
-        c2 = compute_dynamic_tier_ceiling(2, model_id="qwen/qwen3.8-max-0902")
+    def test_compute_dynamic_rung_ceiling(self):
+        c0 = compute_dynamic_rung_ceiling(0, model_id="deepseek/deepseek-v4.1-flash")
+        c1 = compute_dynamic_rung_ceiling(1, model_id="deepseek/deepseek-v4.1-flash")
+        c2 = compute_dynamic_rung_ceiling(2, model_id="qwen/qwen3.8-max-0902")
 
         self.assertLessEqual(c0, c1)
         self.assertLessEqual(c1, c2)
@@ -155,10 +155,10 @@ class DynamicAllocationTests(unittest.TestCase):
         self.assertEqual(tb.used_reasoning(), 50)
         self.assertEqual(tb.used_cached(), 100)
 
-    def test_sliding_scale_tier_ceiling_dynamic(self):
-        c0 = tier_cost_ceiling(TIER_0_SCOUT, use_free=False)
-        c1 = tier_cost_ceiling(TIER_1_DISTILLER, use_free=False)
-        c2 = tier_cost_ceiling(TIER_2_FRONTIER, use_free=False, model_id="qwen/qwen3.8-max-0902")
+    def test_sliding_scale_rung_ceiling_dynamic(self):
+        c0 = rung_cost_ceiling(RUNG_0_SCOUT, use_free=False)
+        c1 = rung_cost_ceiling(RUNG_1_DISTILLER, use_free=False)
+        c2 = rung_cost_ceiling(RUNG_2_FRONTIER, use_free=False, model_id="qwen/qwen3.8-max-0902")
         self.assertGreater(c0, 0.0)
         self.assertGreater(c1, c0)
         self.assertGreater(c2, c1)

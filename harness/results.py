@@ -11,6 +11,7 @@ package's internal-vocabulary underscore (like prompts._parse_ready): the
 consumers are all in-package.
 """
 import difflib
+import os
 
 from .continuation import gate_id
 from .prompts import MAX_FILE_LINES
@@ -106,7 +107,8 @@ def _defer_result(*, task_id, file_path, category, reason, remaining_scope,
     continuation = {
         "schema_version": 1,
         "file_path": file_path,
-        "target_hash": file_content_hash(file_path),
+        "target_hash": (file_content_hash(file_path)
+                        if os.path.isfile(file_path) else None),
         "task_id": task_id,
         "backend": backend,
         "verify_only": verify_only,
@@ -153,6 +155,17 @@ def _http_error(status, resp):
     when there is one, else the raw body -- ALWAYS prefixed with the HTTP
     status, which the body text alone may not carry ("Rate limit exceeded"
     says nothing about 429; terminal saturation detection reads this prefix)."""
-    body = (resp.get("error", {}).get("message", str(resp))
-            if isinstance(resp, dict) else str(resp))
+    if isinstance(resp, dict):
+        err = resp.get("error")
+        if isinstance(err, dict):
+            body = err.get("message", str(resp))
+        elif err:
+            # Providers also return the error as a plain string
+            # (e.g. {"error": "invalid_token"}); formatting that shape
+            # must not throw and mask the real HTTP error.
+            body = str(err)
+        else:
+            body = str(resp)
+    else:
+        body = str(resp)
     return f"HTTP {status}: {body}"

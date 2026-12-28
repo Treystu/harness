@@ -28,6 +28,21 @@ from harness.spend import (
 from tests._fake import FakeTransport, m, _gov, P1
 
 
+def _p1_rates(prompt, completion):
+    """Scope P1's price to one call at the rates a test states via m().
+
+    GD-1 (#1110): the governor prices from the tiers snapshot, not the
+    fake catalog, and this suite states different P1 rates per test
+    (and twice within one test), so each preflight runs under a
+    patch.dict carrying exactly the rates its m() call declares.
+    """
+    from unittest import mock
+    return mock.patch.dict(
+        "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+        {P1: {"prompt_per_token": prompt, "completion_per_token": completion,
+              "tier": "T1"}})
+
+
 def _spec(mid="m-hul-b-1", root="missions", max_cost=0.50, reserve=0.05):
     return mr.build_mission_spec(
         mission_id=mid,
@@ -103,7 +118,8 @@ class GovernorAttemptPreflightTests(unittest.TestCase):
         self.assertAlmostEqual(gov.working_remaining(), 0.05)
         self.assertAlmostEqual(gov.remaining(), 0.05)
         # Large max_tokens → worst-case clearly over working remaining.
-        with self.assertRaises(HarnessError) as cm:
+        with self.assertRaises(HarnessError) as cm, \
+                _p1_rates(1e-6, 2e-6):
             gov.preflight("word " * 200, [(P1, P1, 80000, 0)])
         msg = str(cm.exception)
         self.assertTrue(
@@ -114,7 +130,8 @@ class GovernorAttemptPreflightTests(unittest.TestCase):
     def test_attempt_preflight_allows_within_working_remaining(self):
         fake = FakeTransport(models=[m(P1, prompt="0", completion="0")])
         gov = _gov(fake, max_cost=0.10, terminal_reserve=0.05)
-        total, breakdown = gov.preflight("hi", [(P1, P1, 10, 0)])
+        with _p1_rates(0.0, 0.0):
+            total, breakdown = gov.preflight("hi", [(P1, P1, 10, 0)])
         self.assertEqual(total, 0.0)
         self.assertEqual(len(breakdown), 1)
 
@@ -180,15 +197,17 @@ class GovernorTerminalReserveTests(unittest.TestCase):
         paid = FakeTransport(models=[m(P1, prompt="0.000001", completion="0.000002")])
         gov_paid = _gov(paid, max_cost=0.10, terminal_reserve=0.05)
         gov_paid.record_actual(0.05, "apply")
-        with self.assertRaises(HarnessError):
+        with self.assertRaises(HarnessError), _p1_rates(1e-6, 2e-6):
             gov_paid.preflight("word " * 200, [(P1, P1, 80000, 0)])
         gov.set_phase(PHASE_TERMINAL)
         # Terminal remaining includes unused reserve — a $0 call fits.
-        total, _ = gov.preflight("hi", [(P1, P1, 10, 0)])
+        with _p1_rates(0.0, 0.0):
+            total, _ = gov.preflight("hi", [(P1, P1, 10, 0)])
         self.assertEqual(total, 0.0)
         # Terminal paid preflight can also use the unlocked reserve headroom.
         gov_paid.set_phase(PHASE_TERMINAL)
-        small, _ = gov_paid.preflight("hi", [(P1, P1, 10, 0)])
+        with _p1_rates(1e-6, 2e-6):
+            small, _ = gov_paid.preflight("hi", [(P1, P1, 10, 0)])
         self.assertGreaterEqual(small, 0.0)
         self.assertLessEqual(small, gov_paid.remaining())
 
@@ -338,7 +357,8 @@ class UnkeyedZeroPathTests(unittest.TestCase):
         fake = FakeTransport(models=[m(P1, prompt="0", completion="0")])
         gov = SpendGovernor(fake, "sk-test", max_cost=0.08,
                             terminal_reserve=0.03)
-        total, _ = gov.preflight("free path", [(P1, P1, 50, 0)])
+        with _p1_rates(0.0, 0.0):
+            total, _ = gov.preflight("free path", [(P1, P1, 50, 0)])
         self.assertEqual(total, 0.0)
         gov.record_actual(0.0, "free-model")
         self.assertEqual(gov.spent, 0.0)

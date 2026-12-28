@@ -28,19 +28,19 @@ class RouterTests(unittest.TestCase):
         r = Router(["a"], "judge", "coder", allow_escalation=True)
         self.assertIsNone(r.escalation())
 
-    def test_route_tier_and_classify_and_route(self):
+    def test_route_rung_and_classify_and_route(self):
         r = Router(["a"], "judge", "coder", frontier_model="gpt-6", use_free=False)
-        tier0_spec = r.route_tier(0)
-        self.assertEqual(tier0_spec["tier"], 0)
-        self.assertGreaterEqual(len(tier0_spec["pool"]), 1)
+        rung0_spec = r.route_rung(0)
+        self.assertEqual(rung0_spec["rung"], 0)
+        self.assertGreaterEqual(len(rung0_spec["pool"]), 1)
 
-        tier2_spec = r.route_tier(2)
-        self.assertEqual(tier2_spec["tier"], 2)
-        self.assertEqual(tier2_spec["primary_model"], "openai/gpt-6")
+        rung2_spec = r.route_rung(2)
+        self.assertEqual(rung2_spec["rung"], 2)
+        self.assertEqual(rung2_spec["primary_model"], "openai/gpt-6")
 
         routed = r.classify_and_route("Refactor architecture and solve deadlock")
-        self.assertEqual(routed["tier"], 2)
-        self.assertEqual(routed["classification"].tier, 2)
+        self.assertEqual(routed["rung"], 2)
+        self.assertEqual(routed["classification"].rung, 2)
 
 
 if __name__ == "__main__":

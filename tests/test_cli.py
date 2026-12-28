@@ -927,8 +927,16 @@ class ApplyBatchKeepGoingCliTests(unittest.TestCase):
         argv = ["apply", "--file", a, "--file", b, "--instruction", "change",
                 "--verify", "check", "--max-rounds", "1",
                 "--out", out_path] + extra
+        # GD-1 (#1110): pricing reads the tiers snapshot; state the fixture
+        # models' fake-catalog rates (tests._fake.m defaults) there.
+        fixture_prices = {
+            mid: {"prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+                  "tier": "T1"}
+            for mid in ("deepseek/deepseek-chat", "inclusionai/ling-2.6-flash")}
         with mock.patch.object(cli, "_session", return_value=engine), \
              mock.patch.object(session, "governor_for", return_value=("k", gov)), \
+             mock.patch.dict("harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                             fixture_prices), \
              contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as ctx:
                 cli.main(argv)
@@ -1019,6 +1027,11 @@ class CliResumeE2eTests(unittest.TestCase):
         with mock.patch.object(cli, "_session", return_value=engine), \
              mock.patch.object(session, "governor_for", return_value=("k", gov)), \
              mock.patch.object(ApplyEngine, "_prepare", spying_prepare), \
+             mock.patch.dict(
+                 "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                 {"deepseek/deepseek-chat": {
+                     "prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+                     "tier": "T1"}}), \
              contextlib.redirect_stderr(io.StringIO()):
             cli.main(argv)
         with open(out_path, encoding="utf-8") as f:
@@ -1080,13 +1093,14 @@ class CliParserSurfaceTests(unittest.TestCase):
         sub_action = next(a for a in build_parser()._actions
                           if isinstance(a, argparse._SubParsersAction))
         registered = set(sub_action.choices)
-        # `queue` and `driver-watch` join the early-intercept faces: they own
-        # local state and must run before settings load, so they are
-        # dispatched beside serve/desktop/media/driver rather than through the
-        # keyed table.
+        # `queue`, `driver-watch`, and `ui-status` join the early-intercept
+        # faces: they own local state (or a local server read) and must run
+        # before settings load, so they are dispatched beside
+        # serve/desktop/media/driver rather than through the keyed table.
         self.assertEqual(registered,
                          set(_DISPATCH) | {"serve", "desktop", "media",
-                                           "driver", "queue", "driver-watch"})
+                                           "driver", "queue", "driver-watch",
+                                           "ui-status"})
 
     def test_handler_seams_stay_importable_from_cli(self):
         import harness.cli as cli

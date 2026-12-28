@@ -55,6 +55,16 @@ class TestChatCostFnsCover(unittest.TestCase):
 
 
 class TestChatAccountingCover(unittest.TestCase):
+    def setUp(self):
+        # GD-1 (#1110): pricing reads the tiers snapshot, not a live
+        # catalog; state the fixture model's fake-catalog rates there.
+        patcher = mock.patch.dict(
+            "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+            {"paid/x": {"prompt_per_token": 1e-6,
+                        "completion_per_token": 2e-6, "tier": "T1"}})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _msgs(self):
         return [{"role": "user", "content": "hi"}]
 

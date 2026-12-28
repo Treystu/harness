@@ -30,8 +30,6 @@ context-aware negotiation:
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .jev import JEV_INPUT_PRICE_PER_MILLION
-
 # Baseline reference boundaries
 DEFAULT_MIN_WINDOW_LINES = 50
 DEFAULT_MAX_WINDOW_LINES = 1000
@@ -40,41 +38,70 @@ ESTIMATED_TOKENS_PER_LINE = 7.5
 
 @dataclass(frozen=True)
 class ModelContextSpec:
+    """Context-window spec ONLY (GD-1, #1110).
+
+    This table is not a price home: the prices it used to carry disagreed
+    with packs/tiers.snapshot.json on 9 of 10 shared models. Any price a
+    consumer needs derives from the snapshot via
+    :func:`snapshot_price_per_million`.
+    """
+
     context_window: int
     max_output_tokens: int
-    input_cost_per_million: float
-    output_cost_per_million: float
 
 
-# Catalog of recognized provider model context windows and pricing
-# (rates in USD per 1M tokens)
+# Catalog of recognized provider model context windows (no prices -- GD-1)
 KNOWN_MODEL_SPECS: Dict[str, ModelContextSpec] = {
     # Free rungs
-    "inclusionai/ling-3.0-flash-fin:free": ModelContextSpec(131_072, 8_192, 0.0, 0.0),
-    "google/gemma-4-31b-it:free": ModelContextSpec(131_072, 8_192, 0.0, 0.0),
-    "deepseek/deepseek-chat:free": ModelContextSpec(65_536, 4_096, 0.0, 0.0),
+    "inclusionai/ling-3.0-flash-fin:free": ModelContextSpec(131_072, 8_192),
+    "google/gemma-4-31b-it:free": ModelContextSpec(131_072, 8_192),
+    "deepseek/deepseek-chat:free": ModelContextSpec(65_536, 4_096),
     # Cheap paid rungs
-    "inclusionai/ling-3.0-flash": ModelContextSpec(131_072, 8_192, 0.07, 0.07),
-    "deepseek/deepseek-v4.1-flash": ModelContextSpec(131_072, 8_192, 0.14, 0.28),
-    "deepseek/deepseek-v4-flash": ModelContextSpec(131_072, 8_192, 0.14, 0.28),
-    "google/gemini-3.8-flash": ModelContextSpec(1_048_576, 65_536, 0.15, 0.60),
-    "openai/gpt-4o-mini": ModelContextSpec(128_000, 16_384, 0.15, 0.60),
-    "z-ai/glm-5.3-flash": ModelContextSpec(131_072, 8_192, 0.20, 0.40),
+    "inclusionai/ling-3.0-flash": ModelContextSpec(131_072, 8_192),
+    "deepseek/deepseek-v4.1-flash": ModelContextSpec(131_072, 8_192),
+    "deepseek/deepseek-v4-flash": ModelContextSpec(131_072, 8_192),
+    "google/gemini-3.8-flash": ModelContextSpec(1_048_576, 65_536),
+    "openai/gpt-4o-mini": ModelContextSpec(128_000, 16_384),
+    "z-ai/glm-5.3-flash": ModelContextSpec(131_072, 8_192),
+    # Shipped-id coverage (S8, #1110): context windows / max outputs read
+    # from the live OpenRouter catalog 2026-12-11. A shipped id with no
+    # spec here is refused by resolve_model_spec, never silently planned
+    # against DEFAULT_MODEL_SPEC.
+    "openai/gpt-5-mini": ModelContextSpec(400_000, 128_000),
+    "google/gemma-4-26b-a4b-it:free": ModelContextSpec(262_144, 32_768),
+    "nvidia/nemotron-3.5-lightning:free": ModelContextSpec(1_000_000, 65_536),
+    # Landing interaction (#1115 x #892, 2026-12-10): ultra ships in the
+    # free pools and was unspecced -- S8's refusal fired on it. Context
+    # 1M is config.py's own verified ladder figure ("verified $0/$0, 1M
+    # context"); the output cap follows this table's 1M-rung convention
+    # (nemotron-3.5-lightning, gemini-3.8-flash) as a planning value.
+    "nvidia/nemotron-3-ultra-550b-a55b:free": ModelContextSpec(1_000_000, 65_536),
+    # Same landing interaction: flint-v1.1 (v1.0's successor, already in
+    # the apply pools) was likewise unspecced. Context 262,144 is
+    # config.py's ladder-table figure for the id; the output cap follows
+    # this table's 262,144-context convention (gemma-4-26b) as a
+    # planning value.
+    "recursive/flint-v1.1:free": ModelContextSpec(262_144, 32_768),
+    # Router alias, not a model: 200k is the alias's published window;
+    # the output cap is a conservative planning value -- the routed
+    # model governs at call time.
+    "openrouter/free": ModelContextSpec(200_000, 16_384),
     # Frontier rungs
-    "deepseek/deepseek-v4-pro": ModelContextSpec(131_072, 8_192, 0.55, 2.19),
-    "qwen/qwen3.8-max-0902": ModelContextSpec(131_072, 8_192, 1.60, 6.40),
-    "openai/gpt-4.1": ModelContextSpec(128_000, 16_384, 2.50, 10.00),
-    "openai/gpt-5.6-sol": ModelContextSpec(128_000, 16_384, 5.00, 20.00),
-    # TypeSafe System One Jev
-    "jev-latest": ModelContextSpec(65_536, 4_096, JEV_INPUT_PRICE_PER_MILLION, 0.0),
-    "jev-1.13.0": ModelContextSpec(65_536, 4_096, JEV_INPUT_PRICE_PER_MILLION, 0.0),
+    "deepseek/deepseek-v4-pro": ModelContextSpec(131_072, 8_192),
+    "qwen/qwen3.8-max-0902": ModelContextSpec(131_072, 8_192),
+    "openai/gpt-4.1": ModelContextSpec(128_000, 16_384),
+    "openai/gpt-5.6-sol": ModelContextSpec(128_000, 16_384),
+    "openai/gpt-5.6-luna": ModelContextSpec(1_050_000, 128_000),
+    # TypeSafe System One Jev (its price home is harness/jev.py, not here)
+    "jev-latest": ModelContextSpec(65_536, 4_096),
+    "jev-1.13.0": ModelContextSpec(65_536, 4_096),
 }
 
-DEFAULT_MODEL_SPEC = ModelContextSpec(128_000, 8_192, 0.20, 0.80)
+DEFAULT_MODEL_SPEC = ModelContextSpec(128_000, 8_192)
 
 
 def resolve_model_spec(model_id: Optional[str]) -> ModelContextSpec:
-    """Resolve context and pricing specification for a model identifier."""
+    """Resolve the context-window specification for a model identifier."""
     if not model_id:
         return DEFAULT_MODEL_SPEC
     clean_id = model_id.strip().lower()
@@ -84,13 +111,41 @@ def resolve_model_spec(model_id: Optional[str]) -> ModelContextSpec:
     for known_id, spec in KNOWN_MODEL_SPECS.items():
         if known_id.split(":")[0] in clean_id or clean_id.split(":")[0] in known_id:
             return spec
+    # S8 (#1110): a SHIPPED model with no spec is a configuration defect,
+    # not a planning input. Refuse it by name instead of silently
+    # returning DEFAULT_MODEL_SPEC; non-shipped unknowns keep the
+    # family-heuristic / default behavior below.
+    from .config import shipped_model_ids
+
+    if model_id.strip().lower() in shipped_model_ids():
+        raise ValueError(
+            f"shipped model {model_id!r} has no context spec in "
+            "KNOWN_MODEL_SPECS (harness/dynamic_allocation.py); refusing "
+            "to plan against DEFAULT_MODEL_SPEC silently (S8, #1110). "
+            "Add its catalog spec or remove it from the shipped pools.")
+
     if "gemini" in clean_id:
-        return ModelContextSpec(1_048_576, 65_536, 0.15, 0.60)
+        return ModelContextSpec(1_048_576, 65_536)
     if "deepseek" in clean_id or "qwen" in clean_id:
-        return ModelContextSpec(131_072, 8_192, 0.20, 0.60)
+        return ModelContextSpec(131_072, 8_192)
     if "gpt-4" in clean_id or "gpt-5" in clean_id:
-        return ModelContextSpec(128_000, 16_384, 2.00, 8.00)
+        return ModelContextSpec(128_000, 16_384)
     return DEFAULT_MODEL_SPEC
+
+
+def snapshot_price_per_million(model_id: Optional[str]) -> Optional[Tuple[float, float]]:
+    """(input, output) USD per 1M tokens from the tiers snapshot (GD-1).
+
+    The snapshot is the only price home this module reads. Returns ``None``
+    when the table of record carries no price for the id; a ``:free`` id
+    prices at zero by definition.
+    """
+    from .routing_table import snapshot_price_per_token
+
+    rates = snapshot_price_per_token(model_id)
+    if rates is None:
+        return None
+    return (rates[0] * 1e6, rates[1] * 1e6)
 
 
 # ---------------------------------------------------------------------------
@@ -165,31 +220,37 @@ def compute_dynamic_terminal_reserve(verify_cmd: Optional[str] = None,
         return 0.0
 
     if judge_model:
-        spec = resolve_model_spec(judge_model)
+        prices = snapshot_price_per_million(judge_model)
+        if prices is None:
+            # The table of record carries no price for this judge; fall back
+            # to the caller's reserve rather than inventing a rate (GD-1).
+            return fallback_reserve
         # 1 judge call: ~3000 input tokens, ~1000 output tokens
-        est_cost = (3000 * spec.input_cost_per_million / 1e6) +                    (1000 * spec.output_cost_per_million / 1e6)
+        est_cost = (3000 * prices[0] / 1e6) +                    (1000 * prices[1] / 1e6)
         return max(0.0001, round(est_cost, 6))
 
     return fallback_reserve
 
 
-def compute_dynamic_tier_ceiling(tier: int,
+def compute_dynamic_rung_ceiling(rung: int,
                                  model_id: Optional[str] = None,
                                  est_tokens: int = 4000,
                                  hard_cap: float = 1.00) -> float:
-    """Determine dynamic spend ceiling for a tier evaluated from model specs."""
-    spec = resolve_model_spec(model_id)
-    # Tier 0 (Scout): light triage (~2k tokens)
-    # Tier 1 (Distiller): medium transform (~4k tokens)
-    # Tier 2 (Frontier): extensive synthesis (~8k tokens)
-    tier_token_multiplier = {0: 0.5, 1: 1.0, 2: 2.0}.get(tier, 1.0)
+    """Determine dynamic spend ceiling for a sliding-scale rung from model specs."""
+    # Prices derive from the tiers snapshot (GD-1); an id the table does
+    # not price contributes no cost term, so the tier floors govern.
+    prices = snapshot_price_per_million(model_id) or (0.0, 0.0)
+    # Rung 0 (Scout): light triage (~2k tokens)
+    # Rung 1 (Distiller): medium transform (~4k tokens)
+    # Rung 2 (Frontier): extensive synthesis (~8k tokens)
+    tier_token_multiplier = {0: 0.5, 1: 1.0, 2: 2.0}.get(rung, 1.0)
     tokens = int(est_tokens * tier_token_multiplier)
 
-    cost = (tokens * spec.input_cost_per_million / 1e6) +            (min(2048, tokens // 2) * spec.output_cost_per_million / 1e6)
+    cost = (tokens * prices[0] / 1e6) +            (min(2048, tokens // 2) * prices[1] / 1e6)
 
-    # Floor at reasonable tier safety increments
+    # Floor at reasonable rung safety increments
     floor_map = {0: 0.005, 1: 0.02, 2: 0.05}
-    computed = max(floor_map.get(tier, 0.01), round(cost * 1.5, 4))
+    computed = max(floor_map.get(rung, 0.01), round(cost * 1.5, 4))
     return min(computed, hard_cap)
 
 
@@ -262,7 +323,6 @@ def rank_models_dynamically(models: Sequence[str],
     health = health_status or {}
 
     for m in unique_models:
-        spec = resolve_model_spec(m)
         score = 100.0
 
         # Health penalty if model reported errors/rate-limits
@@ -273,13 +333,16 @@ def rank_models_dynamically(models: Sequence[str],
             score -= error_count * 20.0
             score -= min(30.0, latency_ms / 100.0)
 
-        # Free vs paid preferences
-        is_free = ":free" in m or spec.input_cost_per_million == 0.0
+        # Free vs paid preferences (prices from the snapshot, GD-1; an id
+        # the table does not price carries no cost signal either way)
+        prices = snapshot_price_per_million(m)
+        input_price = prices[0] if prices is not None else 0.0
+        is_free = ":free" in m or (prices is not None and prices[0] == 0.0)
         if prefer_paid and is_free:
             score -= 15.0
         elif not prefer_paid and not is_free:
             # Penalize cost slightly when free is preferred
-            score -= min(25.0, spec.input_cost_per_million * 10.0)
+            score -= min(25.0, input_price * 10.0)
 
         scores[m] = score
 

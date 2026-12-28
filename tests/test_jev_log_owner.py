@@ -17,7 +17,8 @@ from unittest.mock import patch
 from harness import jev_log
 from harness.config import load_settings
 from harness.errors import ProviderUsageUnknown, ToolCancelled
-from harness.jev_policy import JevPolicy, policy_for
+from harness.jev_policy import (
+    JEV_MAX_INPUT_TOKENS, JevPolicy, policy_for)
 from harness.ledger import AutonomyLedger
 from harness.provider_errors import ProviderSpendLimitError
 from tests.test_jev_log_judgment import sample_log_pack
@@ -86,7 +87,8 @@ class FamilyOwnershipTests(unittest.TestCase):
         self.assertIs(args[0], policy)
         self.assertEqual(args[1], {"item": "swarm dial"})
         self.assertIs(args[2], pack)
-        self.assertEqual(kwargs["max_input_tokens"], 4096)
+        self.assertEqual(kwargs["max_input_tokens"],
+                         JEV_MAX_INPUT_TOKENS)
 
     def test_owner_helpers_are_plain_functions(self):
         # A ``@staticmethod`` left on a module-level def is a no-op callable

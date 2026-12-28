@@ -61,6 +61,19 @@ class SimpleAnswerLifecycleMixin:
         sid = session_id or "default"
         started = time.monotonic()
         deadline = started + max(0.0, float(max_wall_seconds))
+        # T1 (#1136): inside a request tree (this lane is invoked from
+        # _handle_edit inside a live handoff) the fresh per-lane budget
+        # is bounded by the tree's REMAINING budget -- a 60s lane budget
+        # must never exceed what the tree has left. The lane's cancel
+        # closures consult `deadline`, so bounding the value bounds the
+        # lane.
+        tree_deadline = self._request_tree_deadline()
+        if tree_deadline is not None:
+            deadline = min(deadline, tree_deadline)
+        # T1 (#1136): publish this lane's deadline so a handoff tree opened
+        # from here (the hourglass dispatch below) inherits this run's
+        # remaining budget instead of a fresh default at the tree open.
+        self._publish_run_deadline(deadline)
         ledger = ledger_for(self.settings, caller="agent")
         ensure_offered_task_id(
             ledger, sid, model="(agent)", required=False,
@@ -277,16 +290,35 @@ class SimpleAnswerLifecycleMixin:
                              note="request ends in an artifact; build path")
                         needs_web = False
                     if self._live_jev_available():
-                        return self.run_hourglass_request(
-                            prompt, session_id=sid, cancel_check=cancel_check,
+                        # D5 (#1118): this dispatch is a handler handoff
+                        # and carries the suppression check -- at the
+                        # pristine pin it re-entered the hourglass with no
+                        # budget at all, one leg of the webloop. When the
+                        # tree's budget or the repeat signature suppresses
+                        # it, the conversation branch below is the answer.
+                        if not self._handoff_suppressed(
+                                "hourglass",
+                                signature=self._handoff_signature(
+                                    "hourglass", prompt, strategy)):
+                            with self._handler_handoff():
+                                return self.run_hourglass_request(
+                                    prompt, session_id=sid,
+                                    cancel_check=cancel_check,
+                                    web=needs_web,
+                                    request_preflight={
+                                        "source": "simple_strategy",
+                                        "choice": strategy,
+                                        "native": bool(pre.get("native")),
+                                        "cost": pre_cost,
+                                    },
+                                    max_tokens=max_tokens,
+                                    reasoning_effort=reasoning_effort,
+                                    token_budget=token_budget)
+                        return self._handle_conversation(
+                            prompt, sid, cancel_check,
                             web=needs_web,
-                            request_preflight={
-                                "source": "simple_strategy",
-                                "choice": strategy,
-                                "native": bool(pre.get("native")),
-                                "cost": pre_cost,
-                            },
-                            max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                            max_tokens=max_tokens,
+                            reasoning_effort=reasoning_effort,
                             token_budget=token_budget)
                     return self._handle_conversation(
                         prompt, sid, cancel_check,

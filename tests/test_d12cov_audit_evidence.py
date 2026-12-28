@@ -664,9 +664,14 @@ class SourceAuditRepoRunTests(unittest.TestCase):
         self.assertEqual(coverage["resume_cursor"]["path"],
                          "docs/readme.md")
         self.assertEqual(len(policy.calls), 2)
+        # The report field is rounded to 6 decimals; compare at that
+        # precision. (At the old 4096-token budget the unrounded value
+        # happened to sit within the 7-place default tolerance of its
+        # rounding; at 4352 it does not -- the spend itself is exactly
+        # one full Jev reservation either way.)
         self.assertAlmostEqual(
             report["spend"]["pending_possible_spend_usd"],
-            jev_cost(JEV_MAX_INPUT_TOKENS))
+            round(jev_cost(JEV_MAX_INPUT_TOKENS), 6))
 
     def test_chunk_with_an_unknown_stored_status_is_listed_pending(self):
         manifest = source_audit.build_manifest(

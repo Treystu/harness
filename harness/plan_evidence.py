@@ -26,6 +26,7 @@ from .brief import (
 )
 from .dag import TaskDAG
 from .errors import HarnessError
+from .osal import read_text
 from .plan_contracts import MAX_EVIDENCE_QUESTIONS
 from .plan_context import _WINDOW_SEARCH_FLOOR
 
@@ -50,8 +51,24 @@ def _curated_brief(goal, files, *, reader, allowance_tokens):
     ``None`` means no honest brief exists at any window -- the round defers
     rather than shipping a brief it cannot pay for.
     """
+    # A candidate the run cannot read is excluded, not fatal -- the same
+    # rule plan_context states for its brief: a plan lane may name a file
+    # that does not exist yet (an ordinary create target), and build_brief
+    # must never be handed a path whose read raises out of the round.
+    probe = reader or read_text
+    usable: List[str] = []
+    excluded: List[str] = []
+    for path in list(files or []):
+        try:
+            probe(path)
+        except OSError:
+            excluded.append(path)
+        else:
+            usable.append(path)
+
     def build(window):
-        pack = build_brief(goal, files, reader=reader, max_total_chars=window)
+        pack = build_brief(goal, usable, reader=reader,
+                           max_total_chars=window, scope=excluded)
         return pack, estimate_brief_tokens(pack)
 
     smallest, smallest_tokens = build(0)

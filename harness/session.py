@@ -50,6 +50,34 @@ def _budget(settings, name):
     return float(value)
 
 
+def _fence_kwargs(settings):
+    """#1108: the tier-fence wiring every session governor carries -- the
+    committed price record (GD-1: packs/tiers.snapshot.json via the
+    routing table's loader), the run ledger's chain-verified spend
+    approvals, and the session's owner-tier flag. A governor built
+    anywhere else has no record and does not fence; every session built
+    here does."""
+    from .routing_table import load_tier_snapshot
+    from .spend_approval import load_spend_approvals
+    try:
+        ledger = maybe_ledger_for(settings, caller="session")
+        approvals = load_spend_approvals(ledger)
+    except Exception:
+        # Approvals are an admission input: an unreadable ledger (a stub
+        # settings object, a ledger-free facade) means NO verified
+        # approvals -- the fence then refuses above-1x, which is the
+        # fail-closed direction. Session construction itself must behave
+        # exactly as it did before the fence existed; a broken real
+        # ledger still surfaces at the session's first ledger write,
+        # which goes through ledger_for as before.
+        approvals = ()
+    return {
+        "price_record": load_tier_snapshot(),
+        "spend_approvals": approvals,
+        "owner_tier": _flag(settings, "owner_tier"),
+    }
+
+
 def governor_for(settings, max_cost_override=None):
     """Resolve the API key and verify it against OpenRouter, returning
     ``(api_key, governor)``. The key is threaded to every engine-routed
@@ -78,7 +106,8 @@ def governor_for(settings, max_cost_override=None):
                             fireworks_budget_usd=_budget(
                                 settings, "fireworks_budget_usd"),
                             meta_budget_usd=_budget(
-                                settings, "meta_budget_usd"))
+                                settings, "meta_budget_usd"),
+                            **_fence_kwargs(settings))
         gov.key_info = {"label": "meta", "limit": max_cost, "remaining": max_cost}
         return meta_key, gov
     if getattr(settings, "use_fireworks", False):
@@ -98,7 +127,8 @@ def governor_for(settings, max_cost_override=None):
                             fireworks_budget_usd=_budget(
                                 settings, "fireworks_budget_usd"),
                             meta_budget_usd=_budget(
-                                settings, "meta_budget_usd"))
+                                settings, "meta_budget_usd"),
+                            **_fence_kwargs(settings))
         gov.key_info = {"label": "fireworks", "limit": max_cost, "remaining": max_cost}
         return fw_key, gov
     api_key = resolve_api_key()
@@ -132,7 +162,8 @@ def governor_for(settings, max_cost_override=None):
                         max_cost,
                         fireworks_budget_usd=fw_budget,
                         meta_budget_usd=_budget(
-                            settings, "meta_budget_usd"))
+                            settings, "meta_budget_usd"),
+                        **_fence_kwargs(settings))
     gov.verify_key()
     return api_key, gov
 
@@ -234,6 +265,23 @@ def attest_model_for(settings):
         else settings.judge
 
 
+def attest_ladder_for(settings):
+    """The verifier ladder a run walks (#1145): the judge seat first, then
+    the panel pool, then the escalation pool -- configured order,
+    deduped. ONE owner, beside :func:`attest_model_for`: the verifier's
+    identity stays the one pinned judge, but a provider failure on that
+    judge (a 429 above all) must not refuse every write in the run, so
+    the ladder names the fallbacks the verifier rotates through --
+    within one verification only -- before it may refuse fail-closed."""
+    ladder = [attest_model_for(settings)]
+    for pool in (getattr(settings, "panel_pool", None),
+                 getattr(settings, "escalation_pool", None)):
+        for candidate in pool or ():
+            if candidate and candidate not in ladder:
+                ladder.append(candidate)
+    return ladder
+
+
 def router_for(settings, *, jev_policy=None, ledger=None):
     """The lane router from the settings' curated pools.
 
@@ -289,7 +337,8 @@ def engine_for(settings, api_key, gov, ledger, router, transport=None,
         use_free=settings.use_free,
         allowed_roots=(settings.mcp_allowed_roots if allowed_roots is None
                        else allowed_roots),
-        min_confidence=settings.min_confidence)
+        min_confidence=settings.min_confidence,
+        default_attest_ladder=attest_ladder_for(settings))
 
 
 def apply_session(settings, max_cost=None, transport=None, allowed_roots=None):

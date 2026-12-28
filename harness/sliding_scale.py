@@ -1,13 +1,17 @@
 """Dynamic sliding-scale task complexity classification and model routing ladder.
 
 Inherits the "free lanes first, always" and "cheapest capable model" discipline:
-  - Tier 0 (Scout / AST / Fast): Syntax checking, docstrings, formatting, single-file
+  - Rung 0 (Scout / AST / Fast): Syntax checking, docstrings, formatting, single-file
     scaffolding, and candidate symbol discovery. Free / sub-cent models.
-  - Tier 1 (Distiller / Standard): Structured business logic, test implementation,
+  - Rung 1 (Distiller / Standard): Structured business logic, test implementation,
     context-condensed micro-brief reasoning, and multi-round bug fixing.
-  - Tier 2 (Frontier / Specialist): Architectural refactoring, concurrency,
+  - Rung 2 (Frontier / Specialist): Architectural refactoring, concurrency,
     cryptographic/security invariants, cross-module protocols, and consensus mechanisms.
-    Reserved for frontier-class models (top deep-thinker tier on OpenRouter / Jev).
+    Reserved for frontier-class models (the top deep-thinker rung on OpenRouter / Jev).
+
+Vocabulary (GD-2, #1110): this module's three capability levels are RUNGS.
+The word "tier" belongs to harness/routing_table's cost tiers (T0..T3);
+the two measure different things and neither maps onto the other.
 
 Provides upfront task classification before spend occurs, ensuring expensive
 models are dispatched only when warranted and paired with dense micro-briefs.
@@ -29,10 +33,10 @@ from .config import (
     HARD_MAX_COST,
 )
 
-# Canonical tier constants
-TIER_0_SCOUT = 0
-TIER_1_DISTILLER = 1
-TIER_2_FRONTIER = 2
+# Sliding-scale rung constants (capability rungs -- not routing tiers)
+RUNG_0_SCOUT = 0
+RUNG_1_DISTILLER = 1
+RUNG_2_FRONTIER = 2
 
 # Curated frontier aliases for operator and user convenience
 FRONTIER_ALIASES: Dict[str, str] = {
@@ -48,13 +52,13 @@ FRONTIER_ALIASES: Dict[str, str] = {
 }
 
 # Linguistic keyword markers for complexity heuristics
-_TIER_0_MARKERS = (
+_RUNG_0_MARKERS = (
     "comment", "docstring", "lint", "format", "typo", "rename",
     "type hint", "annotation", "whitespace", "style", "signature",
     "ast extract", "view", "find", "search", "probe",
 )
 
-_TIER_2_MARKERS = (
+_RUNG_2_MARKERS = (
     "architect", "concurrency", "deadlock", "race condition", "mutex",
     "lock", "thread", "parallel", "cryptograph", "security", "exploit",
     "vulnerability", "consensus", "protocol", "invariant", "migration",
@@ -62,7 +66,7 @@ _TIER_2_MARKERS = (
     "memory leak", "tamper", "hash chain", "byok",
 )
 
-_TIER_1_MARKERS = (
+_RUNG_1_MARKERS = (
     "implement", "refactor", "update", "fix", "add test", "handler",
     "endpoint", "dispatch", "parse", "validate", "convert", "transform",
     "serialize", "deserialize", "cache", "retry", "decompose", "subtask",
@@ -74,11 +78,11 @@ _TIER_1_MARKERS = (
 class TaskClassification:
     """Immutable classification result for a task or DAG node."""
 
-    tier: int
+    rung: int
     score: float
     reasons: Tuple[str, ...]
     recommended_model: str
-    estimated_cost_tier: str
+    estimated_cost_rung: str
 
 
 @dataclass(frozen=True)
@@ -94,7 +98,7 @@ def resolve_frontier_model(custom_frontier: Optional[str] = None, use_free: bool
     """Resolve a user or config frontier model, mapping aliases when present.
 
     The paid default is the price-efficient frontier: qwen3.8-max lists the
-    same intelligence tier as the flagship frontier options (53/100
+    same intelligence class as the flagship frontier options (53/100
     vs gpt-6-astra) at $2/$6 in/out vs their $10/$50 -- frontier
     work defaults there unless the operator pins something else.
     """
@@ -110,7 +114,7 @@ def resolve_frontier_model(custom_frontier: Optional[str] = None, use_free: bool
     return DEFAULT_FRONTIER_PAID
 
 
-def classify_task_tier(
+def classify_task_rung(
     instruction: str,
     target_files: Optional[Sequence[str]] = None,
     diff_size: Optional[int] = None,
@@ -121,7 +125,7 @@ def classify_task_tier(
     custom_frontier: Optional[str] = None,
     jev_route: Optional[str] = None,
 ) -> TaskClassification:
-    """Classify a task into Tier 0 (Scout), Tier 1 (Distiller), or Tier 2 (Frontier).
+    """Classify a task into Rung 0 (Scout), Rung 1 (Distiller), or Rung 2 (Frontier).
 
     Pure, deterministic evaluation based on instruction semantics, target scope,
     dependency depth, and retry history. Optional ``jev_route`` is the typed
@@ -135,9 +139,9 @@ def classify_task_tier(
     instr_lower = instruction.lower()
 
     # 1. Semantic keyword matching
-    t0_matches = [m for m in _TIER_0_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
-    t2_matches = [m for m in _TIER_2_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
-    t1_matches = [m for m in _TIER_1_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
+    t0_matches = [m for m in _RUNG_0_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
+    t2_matches = [m for m in _RUNG_2_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
+    t1_matches = [m for m in _RUNG_1_MARKERS if re.search(r"\b" + re.escape(m), instr_lower)]
 
     if t2_matches:
         boost = min(0.50, 0.25 * len(t2_matches))
@@ -193,64 +197,64 @@ def classify_task_tier(
     # Clamp score to [0.0, 1.0]
     final_score = max(0.0, min(1.0, score))
 
-    # Tier mapping thresholds
+    # Rung mapping thresholds
     if previous_failures >= 2 or final_score >= 0.65:
-        tier = TIER_2_FRONTIER
-        cost_tier = "free" if use_free else "frontier"
+        rung = RUNG_2_FRONTIER
+        cost_rung = "free" if use_free else "frontier"
     elif final_score >= 0.35:
-        tier = TIER_1_DISTILLER
-        cost_tier = "free" if use_free else "budget"
+        rung = RUNG_1_DISTILLER
+        cost_rung = "free" if use_free else "budget"
     else:
-        tier = TIER_0_SCOUT
-        cost_tier = "free" if use_free else "budget"
+        rung = RUNG_0_SCOUT
+        cost_rung = "free" if use_free else "budget"
 
     # Optional keyed route floor (JEV-P3-route): never cheaper than the typed
     # judgment; never brand-resolved here.
     if jev_route:
-        from .jev_packs import route_tier_hint
-        hint = route_tier_hint(jev_route)
+        from .jev_packs import route_rung_hint
+        hint = route_rung_hint(jev_route)
         if hint is not None:
-            if hint > tier:
+            if hint > rung:
                 reasons.append(
-                    f"jev route '{jev_route}' raised tier floor to {hint}")
-                tier = hint
+                    f"jev route '{jev_route}' raised rung floor to {hint}")
+                rung = hint
             else:
                 reasons.append(
-                    f"jev route '{jev_route}' noted (tier stays {tier})")
-            if tier == TIER_2_FRONTIER:
-                cost_tier = "free" if use_free else "frontier"
+                    f"jev route '{jev_route}' noted (rung stays {rung})")
+            if rung == RUNG_2_FRONTIER:
+                cost_rung = "free" if use_free else "frontier"
             else:
-                cost_tier = "free" if use_free else "budget"
+                cost_rung = "free" if use_free else "budget"
 
-    # Select recommended model for the tier
-    rec_model = resolve_tier_recommended_model(tier, use_free=use_free, custom_frontier=custom_frontier)
+    # Select recommended model for the rung
+    rec_model = resolve_rung_recommended_model(rung, use_free=use_free, custom_frontier=custom_frontier)
 
     return TaskClassification(
-        tier=tier,
+        rung=rung,
         score=round(final_score, 3),
         reasons=tuple(reasons),
         recommended_model=rec_model,
-        estimated_cost_tier=cost_tier,
+        estimated_cost_rung=cost_rung,
     )
 
 
-def resolve_tier_recommended_model(tier: int, use_free: bool = True, custom_frontier: Optional[str] = None) -> str:
-    """Return the primary recommended model for a given tier."""
+def resolve_rung_recommended_model(rung: int, use_free: bool = True, custom_frontier: Optional[str] = None) -> str:
+    """Return the primary recommended model for a given rung."""
     if use_free:
-        if tier == TIER_0_SCOUT:
+        if rung == RUNG_0_SCOUT:
             return FREE_PANEL_POOL[0]
-        if tier == TIER_1_DISTILLER:
+        if rung == RUNG_1_DISTILLER:
             return FREE_APPLY_POOL[0]
         return FREE_JUDGE
     else:
-        if tier == TIER_0_SCOUT:
+        if rung == RUNG_0_SCOUT:
             return DEFAULT_PANEL_PAID[0]
-        if tier == TIER_1_DISTILLER:
+        if rung == RUNG_1_DISTILLER:
             return DEFAULT_APPLY_POOL_PAID[0]
         return resolve_frontier_model(custom_frontier, use_free=False)
 
 
-def preset_model_ladder(tier: int, *, settings=None) -> Optional[List[str]]:
+def preset_model_ladder(rung: int, *, settings=None) -> Optional[List[str]]:
     """The committed Muse ladder when the Meta preset is active, else ``None``.
 
     ONE owner of the preset -> ladder mapping, so the decomposition and
@@ -258,19 +262,26 @@ def preset_model_ladder(tier: int, *, settings=None) -> Optional[List[str]]:
     returned here resolves to the Meta backend through
     ``routing_table.route_for_model``; a preset run therefore cannot pick an
     OpenRouter id by accident. ``None`` means "no preset, use the ordinary
-    ladder" -- an active preset that has no committed rung for this tier
+    ladder" -- an active preset that has no committed rung for this rung
     still returns committed ids only, never a cross-provider fallback.
     """
     from .config import (DEFAULT_META_APPLY_POOL, DEFAULT_META_ESCALATION_POOL,
                          DEFAULT_META_JUDGE_MODEL, DEFAULT_META_PANEL_POOL)
+    from .config import stealth_preset_active, stealth_qualifying_pool
+    if stealth_preset_active(settings):
+        # The stealth preset is a committed ladder too: every tier draws
+        # from the qualifying set, so a stealth run can never pick a
+        # free-pool id the preset's own admission gate will refuse.
+        pool = stealth_qualifying_pool()
+        return list(pool) if pool else None
     active = bool(settings is not None and (
         getattr(settings, "meta_enabled", False)
         or getattr(settings, "use_meta", False)))
     if not active:
         return None
-    if tier == TIER_0_SCOUT:
+    if rung == RUNG_0_SCOUT:
         return list(DEFAULT_META_PANEL_POOL)
-    if tier == TIER_1_DISTILLER:
+    if rung == RUNG_1_DISTILLER:
         return list(DEFAULT_META_APPLY_POOL)
     ladder = [DEFAULT_META_JUDGE_MODEL]
     for model_id in DEFAULT_META_ESCALATION_POOL:
@@ -279,14 +290,14 @@ def preset_model_ladder(tier: int, *, settings=None) -> Optional[List[str]]:
     return ladder
 
 
-def tier_model_ladder(tier: int, use_free: bool = True, custom_frontier: Optional[str] = None, allow_escalation: bool = False, settings=None) -> List[str]:
-    """Return an ordered candidate ladder for the given tier, cheapest first."""
-    preset = preset_model_ladder(tier, settings=settings)
+def rung_model_ladder(rung: int, use_free: bool = True, custom_frontier: Optional[str] = None, allow_escalation: bool = False, settings=None) -> List[str]:
+    """Return an ordered candidate ladder for the given rung, cheapest first."""
+    preset = preset_model_ladder(rung, settings=settings)
     if preset is not None:
         return preset
     out: List[str] = []
     if use_free:
-        if tier == TIER_0_SCOUT:
+        if rung == RUNG_0_SCOUT:
             for m in [FREE_PANEL_POOL[0], FREE_PANEL_POOL[1], "openrouter/free"]:
                 if m not in out:
                     out.append(m)
@@ -294,7 +305,7 @@ def tier_model_ladder(tier: int, use_free: bool = True, custom_frontier: Optiona
                 for m in [DEFAULT_PANEL_PAID[0], DEFAULT_PANEL_PAID[1]]:
                     if m not in out:
                         out.append(m)
-        elif tier == TIER_1_DISTILLER:
+        elif rung == RUNG_1_DISTILLER:
             for m in FREE_APPLY_POOL:
                 if m not in out:
                     out.append(m)
@@ -302,7 +313,7 @@ def tier_model_ladder(tier: int, use_free: bool = True, custom_frontier: Optiona
                 for m in DEFAULT_APPLY_POOL_PAID:
                     if m not in out:
                         out.append(m)
-        else:  # TIER_2_FRONTIER
+        else:  # RUNG_2_FRONTIER
             for m in [FREE_JUDGE] + ESCALATION_POOL_FREE:
                 if m not in out:
                     out.append(m)
@@ -314,17 +325,17 @@ def tier_model_ladder(tier: int, use_free: bool = True, custom_frontier: Optiona
                     if m not in out:
                         out.append(m)
     else:
-        if tier == TIER_0_SCOUT:
+        if rung == RUNG_0_SCOUT:
             candidates = [DEFAULT_PANEL_PAID[0], DEFAULT_PANEL_PAID[1], DEFAULT_PANEL_PAID[2]]
             for m in candidates:
                 if m not in out:
                     out.append(m)
-        elif tier == TIER_1_DISTILLER:
+        elif rung == RUNG_1_DISTILLER:
             candidates = list(DEFAULT_APPLY_POOL_PAID) + [DEFAULT_JUDGE_PAID]
             for m in candidates:
                 if m not in out:
                     out.append(m)
-        else:  # TIER_2_FRONTIER
+        else:  # RUNG_2_FRONTIER
             frontier = resolve_frontier_model(custom_frontier, use_free=False)
             out.append(frontier)
             for m in ESCALATION_POOL_PAID:
@@ -352,18 +363,18 @@ def model_family(model_id) -> str:
     return mid.split("/", 1)[0] if "/" in mid else mid
 
 
-def tier_cost_ceiling(tier: int, use_free: bool = True, model_id: Optional[str] = None) -> float:
-    """Return the preflight spend ceiling for a given tier in USD (dynamically computed when model_id given)."""
+def rung_cost_ceiling(rung: int, use_free: bool = True, model_id: Optional[str] = None) -> float:
+    """Return the preflight spend ceiling for a given rung in USD (dynamically computed when model_id given)."""
     if use_free:
         return 0.0
     if model_id:
-        from .dynamic_allocation import compute_dynamic_tier_ceiling
-        return compute_dynamic_tier_ceiling(tier, model_id=model_id, hard_cap=HARD_MAX_COST)
-    if tier == TIER_0_SCOUT:
+        from .dynamic_allocation import compute_dynamic_rung_ceiling
+        return compute_dynamic_rung_ceiling(rung, model_id=model_id, hard_cap=HARD_MAX_COST)
+    if rung == RUNG_0_SCOUT:
         return 0.01
-    if tier == TIER_1_DISTILLER:
+    if rung == RUNG_1_DISTILLER:
         return 0.04
-    # Tier 2 frontier hard cap
+    # Rung 2 frontier hard cap
     return min(1.00, HARD_MAX_COST)
 
 
@@ -380,7 +391,7 @@ def resolve_sliding_scale_route(
     jev_route: Optional[str] = None,
 ) -> SlidingScaleRoute:
     """Classify and resolve full routing ladder and budget ceiling in one call."""
-    classification = classify_task_tier(
+    classification = classify_task_rung(
         instruction=instruction,
         target_files=target_files,
         diff_size=diff_size,
@@ -391,14 +402,14 @@ def resolve_sliding_scale_route(
         custom_frontier=custom_frontier,
         jev_route=jev_route,
     )
-    ladder = tier_model_ladder(
-        tier=classification.tier,
+    ladder = rung_model_ladder(
+        rung=classification.rung,
         use_free=use_free,
         custom_frontier=custom_frontier,
         allow_escalation=allow_escalation,
     )
-    ceiling = tier_cost_ceiling(
-        tier=classification.tier,
+    ceiling = rung_cost_ceiling(
+        rung=classification.rung,
         use_free=use_free,
     )
     return SlidingScaleRoute(
@@ -410,7 +421,7 @@ def resolve_sliding_scale_route(
 
 def should_abstain(confidence: float, min_confidence: float = 0.70) -> bool:
     """Calibrated abstention check: if confidence is below threshold,
-    abstain from execution and escalate directly to higher tier."""
+    abstain from execution and escalate directly to higher rung."""
     return confidence < min_confidence
 
 
@@ -418,17 +429,17 @@ def decide_probe_verify_escalate(
     instruction: str,
     confidence: Optional[float] = None,
     structural_valid: bool = True,
-    current_tier: int = TIER_1_DISTILLER,
+    current_rung: int = RUNG_1_DISTILLER,
     min_confidence: float = 0.70,
 ) -> int:
     """The Decide -> Probe -> Verify -> Escalate decision pipeline.
 
     Given a task's structural validation status and calibrated confidence score,
-    determines whether to accept the result at the current tier or escalate to
-    the next capability tier.
+    determines whether to accept the result at the current rung or escalate to
+    the next capability rung.
     """
     if not structural_valid:
-        return min(TIER_2_FRONTIER, current_tier + 1)
+        return min(RUNG_2_FRONTIER, current_rung + 1)
     if confidence is not None and should_abstain(confidence, min_confidence):
-        return min(TIER_2_FRONTIER, current_tier + 1)
-    return current_tier
+        return min(RUNG_2_FRONTIER, current_rung + 1)
+    return current_rung

@@ -8,10 +8,10 @@ from harness.jev_packs import (
     heuristic_route,
     normalize_route,
     route_question_pack,
-    route_tier_hint,
+    route_rung_hint,
 )
 from harness.jev_policy import policy_for
-from harness.sliding_scale import classify_task_tier, resolve_sliding_scale_route
+from harness.sliding_scale import classify_task_rung, resolve_sliding_scale_route
 from harness.spend import SpendGovernor
 from tests._fake import FakeTransport, m
 
@@ -84,8 +84,8 @@ class RoutePackVocabularyTests(unittest.TestCase):
         self.assertEqual(normalize_route("free-distill"), "free-distill")
         self.assertEqual(normalize_route("DIFF"), "diff")
         self.assertIsNone(normalize_route("deepseek/deepseek-v4.1-flash"))
-        self.assertEqual(route_tier_hint("frontier"), 2)
-        self.assertIsNone(route_tier_hint(None))
+        self.assertEqual(route_rung_hint("frontier"), 2)
+        self.assertIsNone(route_rung_hint(None))
 
 
 class EvaluateRouteTests(unittest.TestCase):
@@ -147,29 +147,29 @@ class EvaluateRouteTests(unittest.TestCase):
 
 class RouteFeedSlidingScaleTests(unittest.TestCase):
     def test_keyed_route_can_raise_tier_floor(self):
-        base = classify_task_tier("fix the typo", target_files=["a.py"])
-        self.assertLessEqual(base.tier, 1)
-        raised = classify_task_tier(
+        base = classify_task_rung("fix the typo", target_files=["a.py"])
+        self.assertLessEqual(base.rung, 1)
+        raised = classify_task_rung(
             "fix the typo", target_files=["a.py"], jev_route="frontier")
-        self.assertEqual(raised.tier, 2)
+        self.assertEqual(raised.rung, 2)
         self.assertTrue(any("jev route" in r for r in raised.reasons))
 
     def test_unkeyed_none_keeps_existing_heuristic(self):
-        base = classify_task_tier("implement a handler", target_files=["a.py"])
-        with_none = classify_task_tier(
+        base = classify_task_rung("implement a handler", target_files=["a.py"])
+        with_none = classify_task_rung(
             "implement a handler", target_files=["a.py"], jev_route=None)
-        self.assertEqual(base.tier, with_none.tier)
+        self.assertEqual(base.rung, with_none.rung)
 
     def test_route_floor_never_cheaper_than_heuristic_when_route_is_frontier(self):
-        cheap = classify_task_tier(
+        cheap = classify_task_rung(
             "format the docstring", target_files=["a.py"], jev_route="frontier")
-        self.assertEqual(cheap.tier, 2)
+        self.assertEqual(cheap.rung, 2)
 
     def test_resolve_sliding_scale_route_accepts_jev_route(self):
         route = resolve_sliding_scale_route(
             "fix the typo", target_files=["a.py"], use_free=True,
             jev_route="frontier")
-        self.assertEqual(route.classification.tier, 2)
+        self.assertEqual(route.classification.rung, 2)
         self.assertTrue(route.ladder)
 
     def test_fallback_evaluator_route_still_heuristic(self):

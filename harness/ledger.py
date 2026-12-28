@@ -10,6 +10,7 @@ acceptance is a warning, not a success).
 import hashlib
 import json
 import os
+from pathlib import PurePath
 import re
 import threading
 import time
@@ -23,6 +24,13 @@ from .output import eprint
 
 def _canon(entry):
     return json.dumps(entry, sort_keys=True, separators=(",", ":"))
+
+
+# Fields the ledger assigns about the row itself. ``hash`` is the chain
+# hash; ``receipt_id`` (#1108) is the receipt stamp -- by definition the
+# row's own chain hash, so like ``hash`` it is assigned after the hash is
+# computed and excluded from it at every recompute site.
+_SELF_REFERENCE_FIELDS = ("hash", "receipt_id")
 
 
 def require_intact_chain(ledger, surface):
@@ -74,7 +82,24 @@ class AutonomyLedger(LedgerAnalytics):
     record; ledger_analytics reads it.
     """
     def __init__(self, path, caller=None):
-        self.path = path
+        # A ledger path is a filesystem path, never a file descriptor or a
+        # stand-in object. Measured 2026-12-11 (PR #1113's EBADF bisect):
+        # a stub settings object whose ledger_path was a MagicMock reached
+        # _load, whose open() interpreted the stand-in as fd 1
+        # (int(MagicMock) == 1) and whose with-block then CLOSED the
+        # process's stdout -- every later test in a single-process suite
+        # run died with OSError [Errno 9] on print. Refuse non-path objects
+        # at the boundary so a caller's stub fails here, by name, instead
+        # of corrupting the process's standard streams.
+        # isinstance against os.PathLike is NOT a sufficient check here:
+        # a MagicMock's dynamic subclass grows a __fspath__ and passes it,
+        # which is exactly the stand-in this guard exists to refuse. The
+        # stdlib path types are str, bytes and pathlib.PurePath.
+        if not isinstance(path, (str, bytes, PurePath)):
+            raise TypeError(
+                "ledger path must be a filesystem path (str, bytes or "
+                f"pathlib path), got {type(path).__name__}")
+        self.path = os.fspath(path)
         # Session authorship for the evidence loop (e.g. "cli",
         # "mcp:peer/1.0"): stamped onto every appended event unless the
         # call site names one explicitly. Unset (None) leaves history
@@ -366,7 +391,8 @@ class AutonomyLedger(LedgerAnalytics):
                             raise ValueError("entry missing seq/hash")
                         if not isinstance(entry["seq"], int) or entry["seq"] < 0:
                             raise ValueError("seq must be a non-negative int")
-                        body = {k: v for k, v in entry.items() if k != "hash"}
+                        body = {k: v for k, v in entry.items()
+                                if k not in _SELF_REFERENCE_FIELDS}
                         recomputed = hashlib.sha256(
                             _canon(body).encode("utf-8")).hexdigest()
                         if recomputed != entry["hash"]:
@@ -575,7 +601,11 @@ class AutonomyLedger(LedgerAnalytics):
         """Refuse work whose evidence this ledger can no longer prove."""
         require_intact_chain(self, surface)
 
-    def append(self, event, task_id=None, **fields):
+    def append(self, event, task_id=None, *, stamp_receipt=False, **fields):
+        # receipt_id is ledger-assigned (see _SELF_REFERENCE_FIELDS): a
+        # caller-supplied value is dropped, never carried, so the only
+        # receipt id a row can hold is its own chain hash.
+        fields.pop("receipt_id", None)
         entry = {
             "seq": self._seq + 1,
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -609,6 +639,12 @@ class AutonomyLedger(LedgerAnalytics):
                 body["seq"] = self._seq + 1
                 body["prev_hash"] = self._prev_hash
                 body["hash"] = hashlib.sha256(_canon(body).encode("utf-8")).hexdigest()
+                if stamp_receipt:
+                    # #1108: the receipt id IS this row's own chain hash.
+                    # Assigned after the hash exists and excluded from it
+                    # (see _SELF_REFERENCE_FIELDS), so verification of the
+                    # row still recomputes exactly the stamped value.
+                    body["receipt_id"] = body["hash"]
                 self._tail.append(body)
                 if event == "offer" and isinstance(task_id, str):
                     self._offered_task_ids.add(task_id)
@@ -640,7 +676,8 @@ class AutonomyLedger(LedgerAnalytics):
         runs = self._gap_runs()
         prev = None
         for i, e in enumerate(self._tail):
-            body = {k: v for k, v in e.items() if k != "hash"}
+            body = {k: v for k, v in e.items()
+                    if k not in _SELF_REFERENCE_FIELDS}
             # If old segments were pruned, the first retained entry has an
             # unverifiable predecessor. Accept that one external anchor, but
             # validate every link and hash after it. An unsegmented ledger still

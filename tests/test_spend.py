@@ -10,6 +10,20 @@ from harness.tokens import estimate_prompt_tokens
 from tests._fake import FakeTransport, m, comp, _gov, P1, P2, JUDGE
 
 
+def _fixture_prices(*model_ids):
+    """Price fixture ids in the table of record at the fake catalog's rates.
+
+    GD-1 (#1110): fetch_pricing reads packs/tiers.snapshot.json, never a
+    live catalog, so the hermetic fixtures state their rates in the
+    snapshot table for the duration of a test (restored on exit). The
+    rates match tests._fake.m's defaults (1e-8 / 2e-8 per token).
+    """
+    entries = {mid: {"prompt_per_token": 1e-8, "completion_per_token": 2e-8,
+                     "tier": "T1"} for mid in model_ids}
+    return mock.patch.dict(
+        "harness.routing_table.SNAPSHOT_PRICE_TABLE", entries)
+
+
 class CostMathTests(unittest.TestCase):
     def test_key_verification_preserves_cancellation(self):
         class CancelledTransport:
@@ -65,7 +79,8 @@ class CostMathTests(unittest.TestCase):
         gov = _gov(fake)
         prompt = " ".join(["word"] * 200)  # ~350 estimated tokens
         calls = [(P1, P1, 300, 0), (P2, P2, 300, 0), ("judge", JUDGE, 350, 700)]
-        total, breakdown = gov.preflight(prompt, calls)
+        with _fixture_prices(P1, P2, JUDGE):
+            total, breakdown = gov.preflight(prompt, calls)
         pt = estimate_prompt_tokens(prompt)
         expected = (pt * 1e-8 + 300 * 2e-8) * 2 + (pt + 700) * 1e-8 + 350 * 2e-8
         self.assertAlmostEqual(total, expected, places=12)
@@ -76,8 +91,15 @@ class CostMathTests(unittest.TestCase):
     def test_preflight_refuses_when_over_ceiling(self):
         fake = FakeTransport(models=[m(P1, "0.0001", "0.0002")])
         gov = _gov(fake, max_cost=0.01)
-        with self.assertRaises(HarnessError):
-            gov.preflight(" ".join(["word"] * 5000), [(P1, P1, 300, 0)])
+        # GD-1 (#1110): state this test's high fixture rates (1e-4/2e-4)
+        # in the table of record so the refusal is the ceiling's, as
+        # intended -- not the unpriced-model refusal.
+        with mock.patch.dict(
+                "harness.routing_table.SNAPSHOT_PRICE_TABLE",
+                {P1: {"prompt_per_token": 1e-4, "completion_per_token": 2e-4,
+                      "tier": "T1"}}):
+            with self.assertRaises(HarnessError):
+                gov.preflight(" ".join(["word"] * 5000), [(P1, P1, 300, 0)])
 
     def test_unknown_model_refused(self):
         fake = FakeTransport(models=[m(P1)])
@@ -157,8 +179,9 @@ class GuardTests(unittest.TestCase):
         fake = FakeTransport(models=[m(P1), m(P2), m(JUDGE)],
                              posts=[comp("a"), comp("b"), comp("verdict")])
         gov = _gov(fake)
-        panel_judge(transport=fake, api_key="k", governor=gov, prompt="Q?",
-                    panel=[P1, P2], judge=JUDGE)
+        with _fixture_prices(P1, P2, JUDGE):
+            panel_judge(transport=fake, api_key="k", governor=gov, prompt="Q?",
+                        panel=[P1, P2], judge=JUDGE)
         for payload in fake.payloads():
             self.assertNotIn("tools", payload)
 
@@ -180,7 +203,7 @@ class GuardTests(unittest.TestCase):
         fake = FakeTransport(models=[m(P1), m(P2), m(JUDGE)],
                              posts=[comp("a", cost=0.0015), comp("b", cost=0.0015)])
         gov = _gov(fake, max_cost=0.002)
-        with self.assertRaises(HarnessError):
+        with _fixture_prices(P1, P2, JUDGE), self.assertRaises(HarnessError):
             panel_judge(transport=fake, api_key="k", governor=gov, prompt="Q?",
                         panel=[P1, P2], judge=JUDGE)
         # judge must never have been called
@@ -194,6 +217,9 @@ class ReservationTests(unittest.TestCase):
     def setUp(self):
         self.fake = FakeTransport(models=[m("cheap/x")])
         self.gov = _gov(self.fake, max_cost=0.01)
+        prices = _fixture_prices("cheap/x")
+        prices.start()
+        self.addCleanup(prices.stop)
 
     def test_reserve_and_reconcile(self):
         token = self.gov.reserve(0.004, "task_1")

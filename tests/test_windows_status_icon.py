@@ -1,0 +1,250 @@
+"""Windows status-icon regressions: open target, stopped state, stop wait.
+
+Runs only on Windows where Windows PowerShell and WinForms are the status-icon
+runtime. The non-UI modes exercise the same helper functions the tray uses.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "windows_harness_service.ps1"
+POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell")
+
+
+def _free_port():
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+def _run_script(*args):
+    completed = subprocess.run(
+        [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+         "-File", str(SCRIPT), *map(str, args)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=60,
+    )
+    return completed
+
+
+@unittest.skipUnless(os.name == "nt" and POWERSHELL, "Windows PowerShell required")
+class WindowsStatusIconTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.config = self.base / "config"
+        self.supervisor = self.base / "supervisor"
+        self.repo = self.base / "repo"
+        self.config.mkdir()
+        self.supervisor.mkdir()
+        self.repo.mkdir()
+        exe = self.repo / ".venv" / "Scripts" / "harness.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("stub", encoding="utf-8")
+
+    def _write_state(self, *, port, mcp_ok=True, updated_at=None):
+        stamp = updated_at or datetime.now(timezone.utc).isoformat()
+        (self.supervisor / "state.json").write_text(json.dumps({
+            "supervisor_pid": 1234,
+            "updated_at": stamp,
+            "cycle": 1,
+            "gui_pid": 5678,
+            "gui_ws_mb": 10,
+            "bound_mb": 512,
+            "free_mb": 2048,
+            "total_mb": 8192,
+            "starts_total": 1,
+            "restarts_total": 0,
+            "bound_breaches_total": 0,
+            "served_commit": "abc123",
+            "mcp_ok": mcp_ok,
+            "mcp_tools": 33 if mcp_ok else 0,
+            "port": port,
+            "canonical_path": str(self.repo),
+        }), encoding="utf-8")
+
+    def test_open_target_is_the_shortcut_file_not_its_ini_text(self):
+        shortcut = self.config / "gui-open.url"
+        shortcut.write_text(
+            "[InternetShortcut]\r\nURL=http://127.0.0.1:8765/#dummy-token\r\n",
+            encoding="utf-8",
+        )
+        result = _run_script(
+            "-OpenTargetPath", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", self.repo,
+            "-Port", 8765,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = result.stdout.strip()
+        self.assertEqual(
+            os.path.normcase(str(Path(output).resolve())),
+            os.path.normcase(str(shortcut.resolve())),
+        )
+        self.assertNotIn("[InternetShortcut]", output)
+        self.assertNotIn("dummy-token", output)
+
+    def test_stopped_port_cannot_report_stale_green_mcp(self):
+        port = _free_port()
+        self._write_state(port=port, mcp_ok=True)
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", self.repo,
+            "-Port", port,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertFalse(snapshot["running"])
+        self.assertFalse(snapshot["gui"])
+        self.assertFalse(snapshot["mcp"])
+        self.assertEqual(snapshot["tools"], 0)
+
+    def test_running_port_with_fresh_state_reports_green_surfaces(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        self.addCleanup(listener.close)
+        self._write_state(port=port, mcp_ok=True)
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", self.repo,
+            "-Port", port,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertTrue(snapshot["running"])
+        self.assertTrue(snapshot["gui"])
+        self.assertTrue(snapshot["mcp"])
+        self.assertEqual(snapshot["tools"], 33)
+
+    def test_old_state_does_not_report_green_mcp(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        self.addCleanup(listener.close)
+        self._write_state(
+            port=port, mcp_ok=True,
+            updated_at=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        )
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", self.repo,
+            "-Port", port,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertFalse(snapshot["state_fresh"])
+        self.assertFalse(snapshot["mcp"])
+
+    def test_one_entrypoint_owns_supervisor_and_tray(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("NotifyIcon", text)
+        self.assertIn("Invoke-SupervisorCycle", text)
+        self.assertIn("Start-HarnessServer", text)
+        self.assertNotIn("Harness-Status-Tray", text)
+        no_json = text[text.index("if (-not $line) {"):text.index("MCP probe no-json")]
+        self.assertIn("$script:mcpOk = $false", no_json)
+        self.assertIn("$script:mcpTools = 0", no_json)
+
+    def test_headless_service_starts_and_stops_the_server_in_one_process(self):
+        port = _free_port()
+        fake = self.base / "fake_server.py"
+        fake.write_text(
+            "import socket, sys, time\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "s.bind(('127.0.0.1', int(sys.argv[1])))\n"
+            "s.listen(5)\n"
+            "while True:\n"
+            "    time.sleep(1)\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT),
+             "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
+             "-ConfigDir", str(self.config), "-Port", str(port),
+             "-ServerExe", sys.executable,
+             "-ServerArgumentsTemplate", f'"{fake}" {{port}}',
+             "-RunForSeconds", "4"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(self._cleanup_process, proc, port)
+        state = None
+        deadline = time.time() + 12
+        state_path = self.supervisor / "state.json"
+        while time.time() < deadline:
+            if state_path.exists():
+                try:
+                    candidate = json.loads(state_path.read_text(encoding="utf-8-sig"))
+                    if candidate.get("gui_pid", 0) > 0:
+                        state = candidate
+                        break
+                except (OSError, ValueError):
+                    pass
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        self.assertIsNotNone(state, "unified supervisor did not publish a running state")
+        self.assertTrue(state.get("unified"))
+        self.assertEqual(state.get("supervisor_pid"), proc.pid)
+        self.assertEqual(state.get("port"), port)
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+        _out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=0.5)
+
+    def _cleanup_process(self, proc, port):
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        subprocess.run(
+            [POWERSHELL, "-NoProfile", "-Command",
+             "$c = Get-NetTCPConnection -State Listen -LocalPort "
+             f"{port} -ErrorAction SilentlyContinue | Select-Object -First 1; "
+             "if ($c) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }"],
+            capture_output=True, text=True, timeout=15,
+        )
+
+    def test_stop_action_waits_for_the_stop_script_to_finish(self):
+        marker = self.base / "stopped.marker"
+        stop_script = self.base / "fake-stop.ps1"
+        stop_script.write_text(
+            "Start-Sleep -Milliseconds 350\n"
+            f"Set-Content -LiteralPath '{marker}' -Value 'stopped'\n",
+            encoding="utf-8",
+        )
+        result = _run_script(
+            "-StopAction", "-StopScript", stop_script,
+            "-ConfigDir", self.config, "-SupervisorDir", self.supervisor,
+            "-Repo", self.repo, "-Port", _free_port(),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["exit_code"], 0)
+        self.assertGreaterEqual(payload["elapsed_ms"], 300)
+        self.assertTrue(marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

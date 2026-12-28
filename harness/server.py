@@ -339,6 +339,7 @@ def validate_dispatch(kind, args):
     elif kind == "chat":
         _opt_str(args, "prompt", required=True)
         args["auto_apply"] = _opt_bool(args, "auto_apply") if "auto_apply" in args else False
+        args["verify_only"] = _opt_bool(args, "verify_only") if "verify_only" in args else False
         _opt_str(args, "session_id")
         # #544: the workspace is optional at intake. Task start no longer
         # hard-errors when no scoped file operation is planned; the run stops
@@ -591,6 +592,7 @@ def run_chat_task(task_id, args, cancel_check):
     return agent.run_prompt(
         prompt=prompt,
         auto_apply=args.get("auto_apply", False),
+        verify_only=args.get("verify_only", False),
         web=bool(args.get("web", False)),
         session_id=args.get("session_id"),
         cancel_check=cancel_check,
@@ -2619,6 +2621,18 @@ class UiRequestHandler(BaseHTTPRequestHandler):
         ledger = ledger_for(settings)
         entries = ledger.entries()
         freshness = check_tier_snapshot_freshness()
+        if not freshness.get("fresh"):
+            # GD-1 (#1110): the snapshot is the price table of record and a
+            # stale one fails closed -- the economics surface refuses rather
+            # than serving stale prices beside a warning.
+            return self._send_json({
+                "status": "refused",
+                "error": (
+                    "tiers snapshot is stale; GUI economics fails closed "
+                    "rather than serving a stale price table (GD-1, #1110): "
+                    + str(freshness.get("warning"))),
+                "freshness": freshness,
+            })
         seat_share = seat_share_report(entries)
         cost_rep = ledger.cost_report(
             by_tier=True, by_model=True, by_lane=True, savings=True,

@@ -159,7 +159,8 @@ class SpendGovernor:
     def __init__(self, transport, api_key, expect_key_label=None,
                  max_cost=DEFAULT_MAX_COST, byok_prefixes_path=BYOK_PREFIXES_PATH,
                  terminal_reserve=0.0, fireworks_budget_usd=0.0,
-                 meta_budget_usd=0.0, trace=None):
+                 meta_budget_usd=0.0, trace=None,
+                 price_record=None, spend_approvals=(), owner_tier=False):
         self.transport = transport
         self.api_key = api_key
         self.expect_key_label = expect_key_label
@@ -179,6 +180,21 @@ class SpendGovernor:
         # (library use, direct construction) no row is written and the refusal
         # raises exactly as before.
         self.trace = trace
+        # #1108 tier fence: the committed price record this governor judges
+        # multipliers against, the chain-verified approval records it
+        # honors, and whether the session is the owner's tier. All three
+        # are supplied by session construction (session.governor_for); a
+        # governor built without a price record has nothing to judge
+        # against and the fence does not engage -- its callers own that
+        # wiring exactly as they own the ceiling.
+        self._price_record = price_record
+        self._spend_approvals = list(spend_approvals or ())
+        self._owner_tier = bool(owner_tier)
+        # #1108 receipt integrity (patrol P2, PR #1113): the fence
+        # decision captured at admission (preflight), per model. Receipt
+        # fields read this first -- an approval expiring mid-request
+        # must not rewrite who admitted the dispatch.
+        self._fence_admissions = {}
         self._phase = PHASE_ATTEMPT
         # Nested per-task scopes; each carries its own spent/outstanding/
         # unknown ledger, and the stack narrows enforcement min-over-stack.
@@ -660,26 +676,33 @@ class SpendGovernor:
                     offer = _direct_offer(mid)
                     self._pricing_cache[mid] = (offer.prompt, offer.completion)
             if or_missing:
-                models = self.fetch_models(refresh=True)
-                by_id = {m_["id"]: m_ for m_ in (models or [])}
+                # GD-1 (#1110): packs/tiers.snapshot.json is the single price
+                # table of record for OpenRouter ids. The live catalog read
+                # is demoted to the snapshot's refresh writer (`harness
+                # economics --refresh-snapshot`) and cross-check; it is never
+                # a runtime price source. A stale snapshot fails closed here
+                # with a named refusal, and an id the snapshot does not price
+                # is refused by name rather than priced live.
+                from .routing_table import (StaleSnapshotError,
+                                            require_fresh_snapshot,
+                                            snapshot_price_per_token)
+                try:
+                    require_fresh_snapshot()
+                except StaleSnapshotError as exc:
+                    raise HarnessError(str(exc)) from exc
                 for mid in or_missing:
-                    if mid in FREE_ROUTER_MODEL_IDS:
+                    if mid in FREE_ROUTER_MODEL_IDS or mid.endswith(":free"):
                         self._pricing_cache[mid] = (0.0, 0.0)
                         continue
-                    if mid not in by_id:
-                        raise HarnessError(f"model '{mid}' not found in live OpenRouter model list.")
-                    p = by_id[mid].get("pricing", {})
-                    try:
-                        # OpenRouter pricing fields are already PER-TOKEN dollar prices
-                        # (e.g. "0.00000001" = $0.01/M). Do NOT divide by 1e6 again —
-                        # an earlier version did and undercounted cost ~1,000,000x.
-                        prompt_price = finite_number(p.get("prompt", "0"),
-                                                       f"pricing.prompt for '{mid}'", 0.0)
-                        completion_price = finite_number(p.get("completion", "0"),
-                                                          f"pricing.completion for '{mid}'", 0.0)
-                        self._pricing_cache[mid] = (prompt_price, completion_price)
-                    except (TypeError, ValueError):
-                        raise HarnessError(f"could not parse pricing for '{mid}': {p}") from None
+                    rates = snapshot_price_per_token(mid)
+                    if rates is None:
+                        raise HarnessError(
+                            f"model '{mid}' is not priced in "
+                            f"packs/tiers.snapshot.json, the price table of "
+                            f"record; refusing to price it from a live "
+                            f"catalog read (GD-1, #1110). Refresh or extend "
+                            f"the snapshot to price it.")
+                    self._pricing_cache[mid] = rates
             self._pricing_fetched_at = time.time()
         return {m_: self._pricing_cache[m_] for m_ in model_ids}
 
@@ -737,6 +760,17 @@ class SpendGovernor:
         """
         from .jev import jev_cost
         worst = jev_cost(input_tokens)
+        from .config import free_preset_active, stealth_preset_active
+        if stealth_preset_active() or free_preset_active():
+            # Zero-spend preset: the ceiling is the MODEL-spend ceiling,
+            # hard-zeroed by the preset itself. Jev is verifier spend on
+            # its own account, recorded in the ledger at the call site --
+            # not model spend. Testing it against $0 makes a keyed Jev
+            # unusable alongside every zero-cost model, the exact
+            # composition (free stealth models, Jev as verifier) the
+            # preset exists to serve. Other configurations keep the
+            # ceiling test below.
+            return worst
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             if self.spent + self._outstanding + worst > ceiling:
@@ -752,6 +786,96 @@ class SpendGovernor:
                 f"Jev worst-case for {label}")
         return worst
 
+    def _fence_decision(self, model_id):
+        """The #1108 tier-fence decision for one candidate model.
+
+        Returns ``(multiplier, approver, refusal)``: the model's
+        multiplier against the committed price record (None when no
+        record governs it), the approver that admits it (None when no
+        cover was needed), and the named refusal reason (None when the
+        dispatch may proceed). One source for both the preflight fence
+        and the receipt fields stamped on the dispatch's ledger row, so
+        the two can never disagree about why a model ran.
+        """
+        if self._price_record is None:
+            return None, None, None
+        from .spend_approval import (FENCE_LINE, OWNER_LINE,
+                                     canonical_model_id,
+                                     find_covering_approval,
+                                     multiplier_status, record_freshness)
+        table = self._price_record.get("price_table") or {}
+        status, mult = multiplier_status(model_id, table)
+        if status == "free":
+            return 0.0, None, None
+        if status == "not_governed":
+            return None, None, None
+        canonical = canonical_model_id(model_id)
+        fresh = record_freshness(self._price_record)
+        if not fresh["ok"]:
+            return mult, None, (
+                f"tier fence: the committed price record is stale "
+                f"(captured {fresh['captured_at'] or 'unknown'}, "
+                f"{fresh['warning']}); refusing '{model_id}' fail-closed "
+                f"until the snapshot is refreshed")
+        if status == "unpriced":
+            return None, None, (
+                f"tier fence: model '{canonical}' is not priced in the "
+                f"committed price record; failing closed")
+        if mult <= FENCE_LINE:
+            return mult, None, None
+        cover = find_covering_approval(
+            self._spend_approvals, canonical, mult)
+        if cover is not None and mult <= OWNER_LINE:
+            return mult, cover["approver"], None
+        if self._owner_tier:
+            return mult, "owner_tier", None
+        if mult > OWNER_LINE:
+            return mult, None, (
+                f"tier fence: model '{canonical}' multiplier {mult:.2f}x "
+                f"vs the price record exceeds the {OWNER_LINE:g}x owner "
+                f"line; only an owner-tier session (owner_tier) admits "
+                f"it; refusing pre-spend")
+        return mult, None, (
+            f"tier fence: model '{canonical}' multiplier {mult:.2f}x vs "
+            f"the price record exceeds {FENCE_LINE:g}x with no verified "
+            f"approval covering it; refusing pre-spend")
+
+    def price_multiplier(self, model_id):
+        """The model's multiplier vs the price record, or None when no
+        record governs it (no record wired, or a route with its own
+        committed record). 0.0 for $0 models."""
+        if self._price_record is None:
+            return None
+        from .spend_approval import multiplier_status
+        _status, mult = multiplier_status(
+            model_id, self._price_record.get("price_table") or {})
+        return mult
+
+    def receipt_fields(self, model_id, lane):
+        """The #1108 receipt fields for one automatic dispatch's ledger
+        row: the model's multiplier vs the price record and who approved
+        the dispatch -- the covering approval's approver, ``owner_tier``
+        when the owner's session flag admitted it, or the honest
+        ``automatic:<lane>`` when no human approved anything. The row's
+        receipt id is stamped by the ledger itself (its own chain hash).
+
+        The decision is the one captured at admission (preflight) when
+        this governor admitted the model: the fence's inputs are
+        time-sensitive (an approval can expire while the provider
+        request runs), and re-deciding at receipt time would record the
+        re-decision's outcome -- a refusal, discarded here -- instead of
+        the admission that actually let the call through (patrol P2,
+        PR #1113). A governor that never preflighted the model computes
+        the decision on the spot, as before.
+        """
+        admitted = self._fence_admissions.get(model_id)
+        if admitted is not None:
+            mult, approver = admitted
+        else:
+            mult, approver, _refusal = self._fence_decision(model_id)
+        return {"multiplier": mult,
+                "approver": approver or f"automatic:{lane}"}
+
     def preflight(self, prompt_text, calls):
         """calls = [(label, model, max_tokens, extra_input)] -> (total, breakdown).
 
@@ -766,7 +890,39 @@ class SpendGovernor:
         if not calls:
             # Pre-guard kept for clarity: an empty call list costs nothing.
             return 0.0, []
+        if self._price_record is not None:
+            # #1108 tier fence: every candidate is judged against the
+            # committed price record BEFORE any pricing or dispatch --
+            # above the fence line with no verified approval covering it,
+            # a stale record, or a model the record does not price all
+            # refuse pre-spend with the named reason.
+            seen = set()
+            for _label, _model, _max_tokens, _extra in calls:
+                if _model in seen:
+                    continue
+                seen.add(_model)
+                _mult, _approver, refusal = self._fence_decision(_model)
+                if refusal is not None:
+                    self._record_refusal(site="tier_fence", reason=refusal,
+                                         label=_label)
+                    raise HarnessError(refusal)
+                self._fence_admissions[_model] = (_mult, _approver)
         models = [m_ for _, m_, _, _ in calls]
+        # Stealth preset gates (config.assert_stealth_gate): under
+        # HARNESS_MODEL_PRESET=stealth every preflighted model must be a
+        # qualifying stealth/alpha $0 model, and the priced worst case
+        # below must come out at exactly $0 -- any nonzero estimate is
+        # refused here, before dispatch, whatever the budget ceiling is.
+        from .config import (assert_free_gate, assert_stealth_gate,
+                             free_preset_active, stealth_preset_active)
+        _stealth = stealth_preset_active()
+        _free_opt = free_preset_active()
+        if _stealth:
+            for m_ in models:
+                assert_stealth_gate(m_)
+        if _free_opt:
+            for m_ in models:
+                assert_free_gate(m_)
         pricing = self.fetch_pricing(models)
         prompt_tokens = estimate_prompt_tokens(prompt_text)
         total = 0.0
@@ -776,6 +932,25 @@ class SpendGovernor:
             cost = (prompt_tokens + extra) * pp + max_tokens * cp
             breakdown.append((label, model, cost))
             total += cost
+        if (_stealth or _free_opt) and total > 0.0:
+            reason = (
+                f"zero-spend preset refuses preflight: worst-case "
+                f"estimate ${total:.6f} is not $0")
+            # Recorded under the spend lock, like every other refusal
+            # in this class: the trace row is governor state.
+            with self._spend_lock:
+                self._record_refusal(site="preflight", reason=reason,
+                                     requested=total)
+            raise HarnessError(reason)
+        if _stealth or _free_opt:
+            # The $0 test above is the preset's fence for model calls:
+            # total is exactly $0 here. The ceiling test below compares
+            # against a ceiling the preset hard-zeroed, with `spent`
+            # carrying Jev verifier spend -- so it would refuse every
+            # $0 model call after the first Jev evaluation. Verifier
+            # spend is not model spend; skip the ceiling test under a
+            # zero-spend preset.
+            return total, breakdown
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             if self.spent + self._outstanding + total > ceiling:
@@ -829,9 +1004,11 @@ class SpendGovernor:
         hand (no snapshot) via :meth:`_token_targets`.
         """
         amount = finite_number(amount or 0.0, "reservation", 0.0)
+        from .config import free_preset_active, stealth_preset_active
+        _preset_zero = stealth_preset_active() or free_preset_active()
         with self._spend_lock:
             ceiling = self._phase_ceiling()
-            if self.spent + self._outstanding + amount > ceiling:
+            if not _preset_zero and self.spent + self._outstanding + amount > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     reason = (
@@ -957,9 +1134,12 @@ class SpendGovernor:
             raise HarnessError(f"invalid reported cost {actual!r} (after '{label}').") from None
         with self._spend_lock:
             ceiling = self._phase_ceiling()
+            from .config import free_preset_active, stealth_preset_active
+            _preset_zero = (stealth_preset_active()
+                            or free_preset_active())
             # A zero settlement can never breach a ceiling (even one already
             # exceeded by a booked overrun), so it is never refused.
-            if actual_f > 0.0 and self.spent + actual_f > ceiling:
+            if not _preset_zero and actual_f > 0.0 and self.spent + actual_f > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     raise HarnessError(
@@ -969,7 +1149,7 @@ class SpendGovernor:
                 raise HarnessError(
                     f"actual running cost ${self.spent + actual_f:.6f} would exceed ceiling "
                     f"${ceiling:.6f} (after '{label}'; phase={self._phase}). Aborting.")
-            if actual_f > 0.0:
+            if actual_f > 0.0 and not _preset_zero:
                 self._refuse_over_scope(targets, actual_f,
                                         f"actual running cost (after '{label}')",
                                         count_outstanding=False,
@@ -1109,7 +1289,10 @@ class SpendGovernor:
                         f"Meta spend ${projected:.6f} would exceed the local "
                         f"budget ${self.meta_budget_usd:.6f} after '{label}'. "
                         "Aborting.")
-            if actual > 0.0 and self.spent + self._outstanding + actual > ceiling:
+            from .config import free_preset_active, stealth_preset_active
+            _preset_zero = (stealth_preset_active()
+                            or free_preset_active())
+            if not _preset_zero and actual > 0.0 and self.spent + self._outstanding + actual > ceiling:
                 if (self._phase == PHASE_ATTEMPT
                         and self.terminal_reserve > 0.0):
                     reason = (
@@ -1130,7 +1313,7 @@ class SpendGovernor:
                 raise HarnessError(reason)
             bound = self._resolve_scope(scope)
             targets = self._scope_targets(bound)
-            if actual > 0.0:
+            if actual > 0.0 and not _preset_zero:
                 self._refuse_over_scope(targets, actual,
                                         f"actual running cost (after '{label}')",
                                         ending="Aborting.", dispatched=True)

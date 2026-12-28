@@ -49,6 +49,7 @@ class RequestRoutingMixin:
         self,
         prompt: str,
         auto_apply: bool = False,
+        verify_only: bool = False,
         session_id: Optional[str] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
         force_conversation: bool = False,
@@ -321,6 +322,7 @@ class RequestRoutingMixin:
                     auto_apply,
                     cancel_check,
                     use_jev_completion=self._live_jev_available(),
+                    verify_only=verify_only,
                 )
             simple_preflight = None
             if is_simple_answer_request(prompt, intent=intent):
@@ -464,4 +466,5 @@ class RequestRoutingMixin:
                 auto_apply,
                 cancel_check,
                 use_jev_completion=(auto_apply and self._live_jev_available()),
+                verify_only=verify_only,
             )

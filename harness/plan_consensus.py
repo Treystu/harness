@@ -159,7 +159,7 @@ def plan_task(
             create_files=node.create_files,
             dependencies=node.dependencies,
             local_gate=gate,
-            complexity_tier=route.classification.tier,
+            complexity_tier=route.classification.rung,
             backend=node.backend,
         )
         node_details.append({
@@ -169,15 +169,15 @@ def plan_task(
             "create_files": list(node.create_files),
             "dependencies": list(node.dependencies),
             "local_gate": gate,
-            "complexity_tier": route.classification.tier,
+            "complexity_tier": route.classification.rung,
             "recommended_model": route.classification.recommended_model,
             "cost_ceiling": route.cost_ceiling,
             "backend": node.backend,
             "classification": {
-                "tier": route.classification.tier,
+                "rung": route.classification.rung,
                 "score": route.classification.score,
                 "reasons": list(route.classification.reasons),
-                "estimated_cost_tier": route.classification.estimated_cost_tier,
+                "estimated_cost_rung": route.classification.estimated_cost_rung,
             },
             "route": {
                 "ladder": list(route.ladder),

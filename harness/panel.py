@@ -31,6 +31,17 @@ from .provider_errors import ProviderSpendLimitError
 from .tokens import estimate_prompt_tokens
 
 
+def _append_model_result(ledger, governor, task_id, lane, **fields):
+    """The one funnel for this module's model_result rows (#1108): every
+    row carries the dispatch's receipt fields (multiplier vs the price
+    record + approver, from the governor that judged the dispatch) and
+    the ledger stamps the row's receipt id (its own chain hash)."""
+    if governor is not None:
+        fields.update(governor.receipt_fields(fields.get("model"), lane))
+    ledger.append("model_result", task_id=task_id, stamp_receipt=True,
+                  **fields)
+
+
 def _judge_fallback_candidates(pool, judge, governor, *, exclude=()):
     """Judge-rotation candidates from the panel pool, in pool order.
 
@@ -115,7 +126,7 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
         _events.emit("rotation", task_id=task_id, model=model,
                      reason="judge_provider_unavailable", note=str(exc))
         if ledger and task_id:
-            ledger.append("model_result", task_id=task_id, event_note="judge",
+            _append_model_result(ledger, governor, task_id, "judge", event_note="judge",
                           model=model, task_type=task_type, json_expected=True,
                           json_ok=False, status="error", error=str(exc))
         return "provider_unavailable", None, 0.0
@@ -148,7 +159,7 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
                       synthesis_status=note)
         if retry:
             fields["retry"] = True
-        ledger.append("model_result", task_id=task_id, **fields)
+        _append_model_result(ledger, governor, task_id, "judge", **fields)
     eprint(f"[judge] {model}: {note}" + (f" ({err})" if status != 200 else ""))
     _events.emit("judge_result", task_id=task_id, model=model,
                  status=note, cost=cost,
@@ -368,7 +379,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
 
                 record_error(model, exc, kind="spend_exhausted")
                 if ledger and task_id:
-                    ledger.append("model_result", task_id=task_id,
+                    _append_model_result(ledger, governor, task_id, "panel",
                                   event_note="panel", model=model,
                                   task_type=("structured" if run_convergence
                                              else "panel"),
@@ -396,7 +407,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                 governor.record_actual(response_cost, f"{model} (429 retry)")
             response_cost_recorded = True
             if ledger and task_id:
-                ledger.append("model_result", task_id=task_id, event_note="panel",
+                _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model, task_type="structured" if run_convergence else "panel",
                               json_expected=run_convergence,
                               json_ok=False if run_convergence else None,
@@ -417,7 +428,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                                    "status": status, "cost": cost,
                                     "retries": retry_count})
             if ledger and task_id:
-                ledger.append("model_result", task_id=task_id, event_note="panel",
+                _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model,
                               task_type="structured" if run_convergence else "panel",
                               json_expected=run_convergence,
@@ -435,7 +446,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
             panel_failures.append({"model": model, "reason": "paid BYOK route", "status": "byok",
                                    "cost": 0.0, "reported_cost": cost})
             if ledger and task_id:
-                ledger.append("model_result", task_id=task_id, event_note="panel",
+                _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model, task_type="structured" if run_convergence else "panel",
                               json_expected=run_convergence, json_ok=False if run_convergence else None,
                               status="error", cost=0.0, reported_cost=cost)
@@ -455,7 +466,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                                     "status": "invalid_output", "cost": cost,
                                     "retries": retry_count})
             if ledger and task_id:
-                ledger.append("model_result", task_id=task_id, event_note="panel",
+                _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model,
                               task_type="structured" if run_convergence else "panel",
                               json_expected=run_convergence,
@@ -477,7 +488,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                                     "status": "invalid_output", "cost": cost,
                                     "retries": retry_count})
             if ledger and task_id:
-                ledger.append("model_result", task_id=task_id, event_note="panel",
+                _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model, task_type="structured", json_expected=True,
                               json_ok=False, status="error", cost=cost)
             eprint(f"[panel] {model} returned malformed/missing claim JSON -- rotating.")
@@ -526,8 +537,8 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                 if _slot["ok"]:
                     panel_results.append(_slot["result"])
                     if ledger and task_id:
-                        ledger.append(
-                            "model_result", task_id=task_id, event_note="panel",
+                        _append_model_result(
+                            ledger, governor, task_id, "panel", event_note="panel",
                             model=_slot["result"]["model"],
                             task_type="structured" if run_convergence else "panel",
                             json_expected=run_convergence,
@@ -837,8 +848,8 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
         if ledger and task_id:
             for cid, entry in (convergence_tally.get("claims") or {}).items():
                 for model in (entry.get("minority_models") or []):
-                    ledger.append(
-                        "model_result", task_id=task_id, model=model,
+                    _append_model_result(
+                        ledger, governor, task_id, "panel", model=model,
                         task_type="structured", json_expected=True,
                         json_ok=True, status="ok",
                         event_note="panel_minority_dissent",

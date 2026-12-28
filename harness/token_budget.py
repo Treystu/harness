@@ -47,6 +47,16 @@ DEFAULT_RUN_INPUT_TOKENS = 200000
 DEFAULT_RUN_OUTPUT_TOKENS = 64000
 
 
+class BudgetRefusal(HarnessError):
+    """A call refused BEFORE dispatch because a budget lacks headroom.
+
+    Kept distinct from a generic :class:`HarnessError` so a lane can tell a
+    pre-dispatch refusal (nothing was dispatched, nothing was billed) from a
+    failure after work started: the two settle differently against the
+    lifecycle's side-effect receipts (#1129 budget receipt).
+    """
+
+
 def resolve_lane_max_tokens(
     gov: Optional[Any],
     model: str,
@@ -264,19 +274,19 @@ class TokenBudget:
         want_out = (self._max_output if max_output_tokens is None
                     else _tokens(max_output_tokens, "max_output_tokens"))
         if want_out > self._max_output:
-            raise HarnessError(
+            raise BudgetRefusal(
                 f"call output maximum {want_out} exceeds the {self._label} "
                 f"per-call output maximum {self._max_output}; refusing.")
         chain = self._chain()
         with self._lock:
             for budget in chain:
                 if want_in > budget.remaining_input():
-                    raise HarnessError(
+                    raise BudgetRefusal(
                         f"call input {want_in} token(s) exceeds the "
                         f"{budget._label} remaining input allowance "
                         f"{budget.remaining_input()}; refusing.")
                 if want_out > budget.remaining_output():
-                    raise HarnessError(
+                    raise BudgetRefusal(
                         f"call output {want_out} token(s) exceeds the "
                         f"{budget._label} remaining output allowance "
                         f"{budget.remaining_output()}; refusing.")

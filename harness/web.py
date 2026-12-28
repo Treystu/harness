@@ -794,6 +794,13 @@ def apply_result_review(prompt: str, sources: List[Dict[str, Any]], policy, *,
     A page the request itself named is admitted by naming: it already passed
     the deterministic URL and subject gates at gather time, so its recorded
     verdict says exactly that instead of pretending a review happened.
+
+    When review excludes EVERY gathered result, the returned list carries
+    an all-excluded marker (kind ``reviewer``, review ``all_excluded``)
+    naming how many were gathered and what was found, so downstream can
+    distinguish "search found N, admission kept 0" from "search found
+    nothing" -- the two states the webloop defect (issue #1118, D1)
+    collapsed into one silent empty list.
     """
     ordered = list(sources)
     candidates = [s for s in ordered
@@ -868,6 +875,32 @@ def apply_result_review(prompt: str, sources: List[Dict[str, Any]], policy, *,
                     "note": ("result reviewer unavailable (" + reason + "): "
                              "{} result(s) withheld, not admitted "
                              "unreviewed".format(len(reviewable)))})
+    elif reviewable and not kept:
+        # D1 (#1118): admission kept none of what the search gathered. The
+        # empty list alone cannot say that -- it reads identically to a
+        # search that found nothing -- so the all-excluded state travels
+        # in-band as a marker carrying the found set's titles/URLs.
+        admitted = [s for s in out
+                    if s.get("ok")
+                    and str(s.get("kind") or "") in _REVIEWED_KINDS]
+        if not admitted:
+            names: Dict[str, int] = {}
+            for s in reviewable:
+                name = str((s.get("review") or {}).get("verdict")
+                           or "uncertain")
+                names[name] = names.get(name, 0) + 1
+            verdict_summary = ", ".join(
+                f"{name} x{count}" for name, count in sorted(names.items()))
+            out.append({
+                "kind": "reviewer", "ok": False, "review": "all_excluded",
+                "gathered": len(reviewable), "excluded": len(reviewable),
+                "found": [{"title": str(s.get("title") or ""),
+                           "url": str(s.get("url") or "")}
+                          for s in reviewable],
+                "note": ("web search gathered {} result(s); the evidence "
+                         "reviewer admitted 0 ({}) -- the results were "
+                         "found but not admitted as evidence".format(
+                             len(reviewable), verdict_summary))})
     return ReviewedSources(out, cost=review_cost)
 
 

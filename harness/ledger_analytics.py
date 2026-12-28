@@ -56,6 +56,25 @@ class LedgerAnalytics:
         if entries is not None:
             self._tail = list(entries)
 
+    @staticmethod
+    def _is_band_denial(e):
+        """A soft denial whose reason is the trust band itself.
+
+        The refuse-band skip below already holds that a band denial is
+        the lockout speaking, not new misbehavior evidence. The same is
+        true one band earlier: a preview-band denial is caused by the
+        score (no history yet), not by anything the model did in the
+        denied request, and counting it feeds the gate its own strikes
+        -- each denied attempt lowers the score it was denied for, from
+        preview-only down to refuse, while the denied work can earn
+        nothing back. Hostile denials are attempts and stay evidence.
+        """
+        if e.get("severity") == "hostile":
+            return False
+        reason = str(e.get("reason") or "")
+        return (reason.startswith("preview-only trust band")
+                or reason.startswith("score at or below the refuse threshold"))
+
     def participation_report(self):
         # #336: results aggregation counts task evidence only; canary probes
         # (and any row carrying their flag) never reach this tally.
@@ -119,6 +138,8 @@ class LedgerAnalytics:
                         and isinstance(combined_at_deny, (int, float))
                         and combined_at_deny <= REFUSE_AT_OR_BELOW):
                     continue
+                if self._is_band_denial(e):
+                    continue
                 trust_gates += 1
                 if e.get("severity") == "hostile":
                     trust_hostile += 1
@@ -178,6 +199,8 @@ class LedgerAnalytics:
                     e.get("severity") != "hostile"
                     and isinstance(_combined, (int, float))
                     and _combined <= REFUSE_AT_OR_BELOW)
+                if self._is_band_denial(e):
+                    _refuse_band_soft = True
                 if not _refuse_band_soft:
                     m_ = ms(e.get("model"))
                     m_["trust_denials"] = m_.get("trust_denials", 0) + 1

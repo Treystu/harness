@@ -508,6 +508,24 @@ class LifecycleCoordinator:
         self.save(state)
 
     @_serialized_transition
+    def record_attempt(self, state: LifecycleState, effect_id: str,
+                       record: Dict[str, Any]) -> LifecycleState:
+        """Persist one dispatched attempt's receipt against its effect id.
+
+        An attempt's own token usage and the run-budget charge it caused are
+        only knowable when the attempt returns or raises. Keeping the receipt
+        on the request state -- not only in the node result that a failed
+        attempt never returns -- lets a later round or a resumed run serialize
+        the whole attempt path, including the failed round whose spend is
+        still charged at run level. Keyed by effect id (which carries the
+        attempt number), so a re-run overwrites at most its own receipt.
+        """
+        attempts = state["execution"].setdefault("attempts", {})
+        attempts[effect_id] = dict(record)
+        self.save(state)
+        return state
+
+    @_serialized_transition
     def fail_effect(self, state: LifecycleState, effect_id: str, result: Any = None):
         effect = state["execution"]["effects"].get(effect_id)
         if effect is None or effect.get("status") != "started":
@@ -524,6 +542,30 @@ class LifecycleCoordinator:
         effect["status"] = "unknown"
         if effect_id not in state["execution"]["requires_reconciliation"]:
             state["execution"]["requires_reconciliation"].append(effect_id)
+        self.save(state)
+
+    @_serialized_transition
+    def reconcile_effect(self, state: LifecycleState, effect_id: str,
+                         *, applied: bool, result: Any = None):
+        """Settle an unknown-completion effect from observed truth.
+
+        The caller has re-read the effect's target and decided which of
+        the two provable outcomes holds: the effect landed (``applied``)
+        or it provably did not. An effect that cannot be proven either
+        way is never passed here -- it stays unknown and blocked. The
+        settlement is recorded on the effect so the reconciliation is
+        auditable, and the effect leaves ``requires_reconciliation``.
+        """
+        effect = state["execution"]["effects"].get(effect_id)
+        if effect is None or effect["status"] != "unknown":
+            raise HarnessError(
+                "effect reconciliation has no matching unknown effect")
+        effect["status"] = "completed" if applied else "failed"
+        effect["result"] = result
+        effect["reconciled"] = True
+        pending = state["execution"]["requires_reconciliation"]
+        if effect_id in pending:
+            pending.remove(effect_id)
         self.save(state)
 
     @_serialized_transition

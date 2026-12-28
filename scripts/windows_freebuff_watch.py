@@ -1166,6 +1166,25 @@ def _record_pin_refused(sha):
         pass
 
 
+def _record_driver_root_no_head(root):
+    """Leave an unreadable HEAD leg's refusal on the pin-refresh surface.
+
+    Measured 2026-12-10 (#1064 c.7579271168): the live control record bound an
+    empty non-repository, and this resolver returned None before reading any
+    home with nothing written anywhere - the same silence the pin-refresh
+    surface exists to prevent. The record names the path and the leg.
+    """
+    line = (f"{datetime.now(timezone.utc).isoformat()} pid={os.getpid()} "
+            f"refused driver_root_no_head {root}: the checkout supplies no "
+            "readable HEAD, so no pin and no home are read" + chr(10))
+    try:
+        log = runtime_root().parent.parent / "pin-refresh.log"
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(line)
+    except OSError:
+        pass
+
+
 def resolve_pinned_home(driver_root, current=None):
     """The installed, verified home for the checkout's HEAD, or None.
 
@@ -1175,6 +1194,9 @@ def resolve_pinned_home(driver_root, current=None):
     """
     sha = _checkout_head(driver_root)
     if not sha:
+        # A root with no readable HEAD is a bind defect; it is recorded by
+        # name rather than refused in silence.
+        _record_driver_root_no_head(driver_root)
         return None
     if current is not None and Path(current).name == sha[:12]:
         return None

@@ -23,10 +23,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .errors import HarnessError
+from .plan_contracts import STAGE_ORDER, STAGE_VERIFICATION
 
 # --- JEV-P3 utilization vocabulary / limits ---
 ROUTE_VOCABULARY = ("free-distill", "diff", "frontier")
-ROUTE_TIER_HINT = {
+ROUTE_RUNG_HINT = {
     "free-distill": 0,
     "diff": 1,
     "frontier": 2,
@@ -946,10 +947,14 @@ HOURGLASS_STAGE_PACK_ID = "harness-hourglass-stage-v1"
 HOURGLASS_STAGE_PACK_VERSION = "hourglass-stage-v1"
 HOURGLASS_STAGE_SITE = "hourglass_stage"
 
-# The ONLY stages a restart may target.  Declared once, reused by the pack
-# validator, the question pack, and the code-owned transition guard, so the
-# three can never drift into disagreeing about the vocabulary.
-HOURGLASS_STAGES = ("context", "planning", "execution")
+# The ONLY stages a restart may target.  Derived from
+# plan_contracts.STAGE_ORDER -- the stage vocabulary's one home (#308) --
+# as every stage except the terminal verification stage: a restart redoes
+# work, it never targets the assessment itself.  Reused by the pack
+# validator, the question pack, and the code-owned transition guard, so
+# the three can never drift into disagreeing about the vocabulary.
+HOURGLASS_STAGES = tuple(
+    stage for stage in STAGE_ORDER if stage != STAGE_VERIFICATION)
 
 # Order matters: a restart is a walk back down this list, never forward.
 HOURGLASS_STAGE_ORDER = {name: index for index, name in enumerate(
@@ -1255,9 +1260,9 @@ def normalize_route(value: Any) -> Optional[str]:
     return None
 
 
-def route_tier_hint(route: Optional[str]) -> Optional[int]:
-    """Map a typed route to a sliding-scale tier hint, or None if unusable."""
-    return ROUTE_TIER_HINT.get(normalize_route(route) or "")
+def route_rung_hint(route: Optional[str]) -> Optional[int]:
+    """Map a typed route to a sliding-scale rung hint, or None if unusable."""
+    return ROUTE_RUNG_HINT.get(normalize_route(route) or "")
 
 
 def heuristic_route(prompt: str, target_files: Optional[Sequence[str]] = None) -> str:
