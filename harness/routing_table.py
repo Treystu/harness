@@ -386,7 +386,16 @@ def refresh_tier_snapshot(
                 "a retirement needs both a model id and a reason "
                 "(--retire-model ID=REASON)")
         retire_in[model_id] = text
-    still_live = sorted(m for m in retire_in if m in prices)
+    # Membership is the catalog's id list, independent of whether a row
+    # carries usable rates: a live id with an incomplete pricing block is
+    # still live and must refuse, never read as a delisting (Codex review,
+    # PR #1202).
+    catalog_ids = {
+        entry["id"] for entry in (catalog or ())
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        and entry.get("id")
+    }
+    still_live = sorted(m for m in retire_in if m in catalog_ids)
     if still_live:
         raise SnapshotRefreshError(
             "cannot retire ids the live catalog still offers: "
@@ -439,15 +448,17 @@ def refresh_tier_snapshot(
             if model_id in prices:
                 kept.append(model_id)
                 listed_in.setdefault(model_id, tier)
-            elif model_id in retire_in or model_id in retired_out:
+            elif ((model_id in retire_in or model_id in retired_out)
+                  and model_id not in catalog_ids):
                 _record_retired(model_id, tier, current_pt.get(model_id))
             else:
                 missing.append(model_id)
         tiers_out[tier] = kept
     if missing:
         raise SnapshotRefreshError(
-            "these tier ids are absent from the live catalog (no silent drop; "
-            "name an explicit retirement with --retire-model ID=REASON): "
+            "these tier ids are absent from the live catalog or publish no "
+            "usable per-token rate (no silent drop; name an explicit "
+            "retirement with --retire-model ID=REASON): "
             + ", ".join(sorted(missing)))
 
     price_table: Dict[str, Dict[str, Any]] = {}
@@ -456,7 +467,8 @@ def refresh_tier_snapshot(
     for model_id in sorted(current_pt):
         rates = prices.get(model_id)
         if rates is None:
-            if model_id in retire_in or model_id in retired_out:
+            if ((model_id in retire_in or model_id in retired_out)
+                    and model_id not in catalog_ids):
                 _record_retired(model_id, listed_in.get(model_id) or "",
                                 current_pt.get(model_id))
                 continue

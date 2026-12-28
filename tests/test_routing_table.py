@@ -355,6 +355,26 @@ class TierSnapshotRefreshTests(unittest.TestCase):
             with open(path, encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["tiers"]["T2"], [])
 
+    def test_refresh_refuses_retiring_a_live_id_with_incomplete_pricing(self):
+        """Codex review PR #1202: a catalog row missing a rate is still live;
+        naming it for retirement must refuse, never record a delisting."""
+        from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
+
+        catalog = [dict(row) for row in self.CATALOG]
+        for row in catalog:
+            if row["id"] == "acme/mid-a":
+                row["pricing"] = {"prompt": "1.6e-06"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp)
+            before = self._read_bytes(path)
+            with self.assertRaises(SnapshotRefreshError) as ctx:
+                refresh_tier_snapshot(
+                    catalog, path=path, now=self.PINNED_NOW,
+                    retire={"acme/mid-a": "not really delisted"})
+            self.assertIn("still offers", str(ctx.exception))
+            self.assertIn("acme/mid-a", str(ctx.exception))
+            self.assertEqual(self._read_bytes(path), before)
+
     def test_refresh_refuses_retiring_a_live_id_or_a_typo(self):
         from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
 
