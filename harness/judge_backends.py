@@ -159,7 +159,7 @@ def _call_chat_judge(*, transport, url: str, api_key: str, model: str,
     except Exception:
         return _failure("transport_failure", model)
     if status != 200:
-        return _failure("http_%s" % status, model)
+        return _failure(f"http_{status}", model)
     try:
         content = ((resp or {}).get("choices") or [{}])[0].get(
             "message", {}).get("content") or ""
@@ -226,8 +226,7 @@ def evaluate_candidate(*, jev_policy, original: str, candidate: str,
     def deterministic(base, structural, why):
         reasons = [str(reason) for reason in (base.reasons or [])]
         reasons.append(
-            "named deterministic structural rule; judge backend unavailable (%s)"
-            % why)
+            f"named deterministic structural rule; judge backend unavailable ({why})")
         result = JevEvaluationResult(
             base.verdict, base.confidence, base.supported,
             dict(base.answers or {}, judge_backend=DETERMINISTIC_MODEL),
@@ -281,7 +280,7 @@ def evaluate_candidate(*, jev_policy, original: str, candidate: str,
             return result, structural, requested
         return deterministic(
             base, structural,
-            "%s backend failed: %s" % (requested, result.fallback_reason))
+            f"{requested} backend failed: {result.fallback_reason}")
 
     # auto: live Jev first, then a configured API judge, then the named rule.
     base = None
@@ -304,7 +303,7 @@ def evaluate_candidate(*, jev_policy, original: str, candidate: str,
                 base, structural = structural_call()
             structural = dict(structural, judge_backend=kind, model=result.model)
             return result, structural, kind
-        last_reason = "%s: %s" % (kind, result.fallback_reason)
+        last_reason = f"{kind}: {result.fallback_reason}"
     if base is None:
         base, structural = structural_call()
     return deterministic(base, structural, last_reason)
