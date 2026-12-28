@@ -13,8 +13,8 @@ Nothing yet.
 
 ## [0.6.0] — 2026-12-28
 
-702 commits and 120 pull requests since the `v0.5.1` tag (counted firsthand
-at main `bbd21158`: `git rev-list --count v0.5.1..main` = 702, of which 120
+714 commits and 120 pull requests since the `v0.5.1` tag (counted firsthand
+at main `bbd21158`: `git rev-list --count v0.5.1..main` = 714, of which 120
 are `Merge pull request` merge commits). The headline work:
 the conversation and apply pipelines were rebuilt around one deadline, one
 evidence-carrying escalation path and rotating candidate walks (the #1136
