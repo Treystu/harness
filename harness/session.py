@@ -265,6 +265,23 @@ def attest_model_for(settings):
         else settings.judge
 
 
+def attest_ladder_for(settings):
+    """The verifier ladder a run walks (#1145): the judge seat first, then
+    the panel pool, then the escalation pool -- configured order,
+    deduped. ONE owner, beside :func:`attest_model_for`: the verifier's
+    identity stays the one pinned judge, but a provider failure on that
+    judge (a 429 above all) must not refuse every write in the run, so
+    the ladder names the fallbacks the verifier rotates through --
+    within one verification only -- before it may refuse fail-closed."""
+    ladder = [attest_model_for(settings)]
+    for pool in (getattr(settings, "panel_pool", None),
+                 getattr(settings, "escalation_pool", None)):
+        for candidate in pool or ():
+            if candidate and candidate not in ladder:
+                ladder.append(candidate)
+    return ladder
+
+
 def router_for(settings, *, jev_policy=None, ledger=None):
     """The lane router from the settings' curated pools.
 
@@ -320,7 +337,8 @@ def engine_for(settings, api_key, gov, ledger, router, transport=None,
         use_free=settings.use_free,
         allowed_roots=(settings.mcp_allowed_roots if allowed_roots is None
                        else allowed_roots),
-        min_confidence=settings.min_confidence)
+        min_confidence=settings.min_confidence,
+        default_attest_ladder=attest_ladder_for(settings))
 
 
 def apply_session(settings, max_cost=None, transport=None, allowed_roots=None):
