@@ -150,7 +150,8 @@ class GatePolicy:
         return bound_gate(req.continuation_gate, req.verify_cmd,
                           req.task_runner)
 
-    def write_candidate(self, req, state, content, marker=None):
+    def write_candidate(self, req, state, content, marker=None,
+                        author_model=None):
         """Back up and atomically write a changed candidate."""
         # Write-time trust gate: unknown trust with no verification gate
         # never lands unreviewed bytes on disk (consent/readiness/deferral
@@ -176,7 +177,9 @@ class GatePolicy:
                 task_id=req.task_id, model=req.attest_model,
                 file_path=req.file_path, instruction=req.instruction,
                 current_content=state.current_content, new_content=content,
-                round_no=state.round_no, max_tokens=req.max_tokens)
+                round_no=state.round_no, max_tokens=req.max_tokens,
+                models=getattr(req, "attest_models", None),
+                author_model=author_model)
         if state.backup is None and not getattr(req, "create", False):
             # #456: a create has no original to preserve -- the file did not
             # exist before this write, so there is nothing a restore could
@@ -229,18 +232,55 @@ class GatePolicy:
                     verifier=jev_result.model or LOCAL_HEURISTIC_MODEL,
                     diff=_content_diff(state.current_content, new_content))
             if not jev_result.is_passing(threshold):
+                # #1151: a structural refusal judges THIS candidate's
+                # content, not the task. Record it per candidate (model,
+                # verdict, the evaluator's own reasons) so the dispatch
+                # can treat it as an unusable attempt and rotate -- the
+                # verifier seat's discipline (#1145) -- instead of ending
+                # the run on one candidate's verdict. The terminal built
+                # here remains the exhaustion shape: it names every
+                # refusal recorded so far, and the caller returns it
+                # unchanged when the ladder has no candidate left.
+                reasons = [str(r) for r in (jev_result.reasons or [])]
+                detail = "; ".join(reasons) or "structural Jev refusal"
+                closing = ("Return the corrected unified diff against the current content."
+                           if req.backend == "diff" else
+                           "Return the corrected COMPLETE file content.")
+                feedback = (
+                    "Your previous attempt was refused by the structural "
+                    "reviewer and was not written.\n"
+                    f"Refusal: {detail}\n\n" + closing)
+                refusal = {
+                    "model": outcome.model_used,
+                    "reason": "structural Jev refusal",
+                    "verdict": jev_result.verdict,
+                    "supported": jev_result.supported,
+                    "confidence": jev_result.confidence,
+                    "reasons": reasons,
+                    "feedback": feedback,
+                }
+                state.jev_refusals.append(refusal)
                 self.ledger.append("jev_refusal", task_id=req.task_id,
-                                   site="apply", reason="structural Jev refusal")
+                                   site="apply", **refusal)
+                state.rounds.append(_round_entry(
+                    state.round_no, outcome.model_used, "jev_refused",
+                    changed=True, verify_passed=False, cost=outcome.cost,
+                    verify_output=feedback))
+                state.history.append({"round": state.round_no,
+                                      "model": outcome.model_used,
+                                      "status": "jev_refused"})
                 return _terminal_result(
                     "jev_failed", task_id=req.task_id, rounds=state.rounds,
                     cost=self.governor.spent, rotations=state.rotations,
                     backend=req.backend, structural=structural,
                     file=req.file_path,
+                    jev_refusals=list(state.jev_refusals),
                     diff=_content_diff(state.current_content, new_content))
         if req.verify_only:
             return self.preview(req, state, outcome, new_content, changed)
         if changed:
-            self.write_candidate(req, state, new_content)
+            self.write_candidate(req, state, new_content,
+                                 author_model=outcome.model_used)
         return self.write_and_verify(req, state, outcome, changed)
 
     def preview(self, req, state, outcome, new_content, changed):
@@ -339,7 +379,8 @@ class GatePolicy:
                      phase="gate")
         changed = bool(content_available) and new_content != state.current_content
         if changed:
-            self.write_candidate(req, state, new_content, marker="esc")
+            self.write_candidate(req, state, new_content, marker="esc",
+                                 author_model=model)
         if content_available:
             rc, out = self.run_gate(req)
         else:
