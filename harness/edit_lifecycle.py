@@ -32,7 +32,8 @@ from .repo_scope import (
 )
 from .results import SUCCESS_STATUSES, model_envelope
 from .session import (
-    apply_session, attest_model_for, ensure_offered_task_id, governor_for,
+    apply_session, attest_ladder_for, attest_model_for,
+    ensure_offered_task_id, governor_for,
     jev_for, maybe_ledger_for as ledger_for,
 )
 from .token_budget import BudgetRefusal, budget_from_settings
@@ -183,6 +184,7 @@ class AutoEditLifecycleMixin:
         use_jev_completion: bool = False,
         lifecycle_state=None,
         verify_only: bool = False,
+        escalation_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         # Handle code edit/refactor requests: the orchestrator drives the
         # hourglass -- relevance triage over the whole repo, DAG decomposition
@@ -205,6 +207,16 @@ class AutoEditLifecycleMixin:
         state = lifecycle_state or adapter.begin(
             session_id, prompt, data={"auto_apply": bool(auto_apply),
                                       "verify_only": bool(verify_only)})
+        if escalation_context is not None:
+            # T2 (#1136, F2): what the escalating lane already learned
+            # rides into this lane -- recorded on the run state, and
+            # carried in the request tree so a chat-lane re-entry inside
+            # this handling (the no-workspace fallback below, a declined
+            # route back to the hourglass) reuses the admitted evidence
+            # instead of re-searching from zero.
+            state["data"]["escalation_context"] = escalation_context
+            self._carry_escalation_context(
+                session_id, prompt, escalation_context)
         # A resumed run keeps the mode it was offered under; the trust
         # gate's own remedy (preview runs that earn trust) is only
         # reachable if this flag survives into the engine call.
@@ -1157,7 +1169,8 @@ class AutoEditLifecycleMixin:
                 route_kwargs_fn=lambda route: node_apply_kwargs(
                     route,
                     allow_escalation=self.settings.allow_escalation,
-                    attest_model=attest_model_for(self.settings)),
+                    attest_model=attest_model_for(self.settings),
+                    attest_ladder=attest_ladder_for(self.settings)),
                 repo=str(root_dir), run_ceiling=gov.max_cost,
                 apply=apply_node,
                 # HG-final-gate: default ON when a verify command was
