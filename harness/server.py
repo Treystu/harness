@@ -3141,6 +3141,11 @@ def main(argv=None):
     finally:
         if sweeper is not None:
             sweeper.stop()
+        # #1192: make_server wires ServiceControl (which closes over httpd's
+        # shutdown); close the listener and request log before returning so
+        # the socket is not left for finalization.
+        httpd.service_control = None
+        httpd.server_close()
         if _gui_instance_fd is not None:
             release_gui_instance_lock(_gui_instance_fd)
 

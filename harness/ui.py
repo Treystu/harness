@@ -175,6 +175,12 @@ def main(argv=None, *, prog="harness-desktop"):
             t.join()
         except KeyboardInterrupt:
             print("\n[interrupted] UI server stopped", file=sys.stderr)
+    # Release the listener, request log and control wiring on every exit path
+    # (#1192): the service-control teardown closes over httpd, so relying on
+    # refcount finalization would leak the socket and the request log
+    # (R13 runs the suite with ResourceWarning as an error).
+    httpd.service_control = None
+    httpd.server_close()
     if _gui_instance_fd is not None:
         release_gui_instance_lock(_gui_instance_fd)
 
