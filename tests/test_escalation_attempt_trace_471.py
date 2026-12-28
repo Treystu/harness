@@ -43,7 +43,7 @@ class FakeGov:
 
 def _chat(content_for, byok=()):
     def fake_chat(transport, api_key, model, messages, max_tokens, effort,
-                  budget, governor):
+                  budget, governor, **_kwargs):
         status, content = content_for(model)
         if status != 200:
             return status, {"error": {"message": f"HTTP {status}", "cost": 0.0}}
