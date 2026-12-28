@@ -111,6 +111,28 @@
       <button type="button" id="btn-auth-toggle" class="mode-badge auth-badge" title="Connect this browser or pair another one">
         <span id="auth-icon">🔒</span> <span id="auth-text">Auth</span>
       </button>
+      <button type="button" id="btn-service-toggle" class="mode-badge service-badge" title="Start, stop, or restart the Harness service (same controls as the status tray)">
+        <span id="service-text">Service</span>
+      </button>
+      <div class="cap-popover" id="service-popover" hidden>
+        <div class="cap-title">Harness service</div>
+        <div id="service-status">
+          <div class="service-row"><span>Harness:</span> <span id="service-state">unknown</span></div>
+          <div class="service-row"><span>Address:</span> <span id="service-address">-</span></div>
+          <div class="service-row"><span>GUI:</span> <span id="service-gui">unknown</span></div>
+          <div class="service-row"><span>MCP:</span> <span id="service-mcp">unknown</span></div>
+          <div class="service-row"><span>CLI:</span> <span id="service-cli">unknown</span></div>
+          <div class="service-row"><span>Supervisor:</span> <span id="service-supervisor">unknown</span></div>
+          <div class="service-row"><span>Commit:</span> <span id="service-commit">-</span></div>
+        </div>
+        <div class="cap-row service-actions">
+          <button type="button" id="service-start" class="cap-save">Start Harness</button>
+          <button type="button" id="service-stop" class="cap-save">Stop Harness</button>
+          <button type="button" id="service-restart" class="cap-save">Restart Harness</button>
+        </div>
+        <div class="cap-error" id="service-error" hidden></div>
+        <div class="cap-hint">Controls the same local service as the status tray: Start, Stop, Restart and the status rows above.</div>
+      </div>
       <span id="server-identity" class="server-identity" title="Serving version/commit">…</span>
     </div>
   </header>

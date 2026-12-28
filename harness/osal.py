@@ -277,6 +277,40 @@ def spawn_piped_process(argv, *, cwd=None, env=None):
     return subprocess.Popen(argv, **kwargs)
 
 
+def spawn_detached(argv, *, cwd=None, env=None):
+    """Start a shell-free child that outlives this process (no console, no pipes).
+
+    Used by service control (#1192) to relaunch ``harness serve`` after the
+    current server exits. On Windows the child is detached with no console
+    window (so default-terminal panes cannot appear); on POSIX it starts its
+    own session with DEVNULL stdio.
+    """
+    if isinstance(argv, str):
+        raise OsalError("osal.spawn_detached takes an argv list")
+    argv = [str(arg) for arg in argv]
+    if not argv:
+        raise OsalError("osal.spawn_detached: empty argv")
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "shell": False,
+        "close_fds": True,
+    }
+    if cwd is not None:
+        kwargs["cwd"] = cwd
+    if env is not None:
+        kwargs["env"] = env
+    if IS_WINDOWS:
+        kwargs["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(argv, **kwargs)
+
+
 def terminate_and_reap(process, graceful_timeout=0.25, kill_timeout=2.0):
     """Terminate a child and wait until it is reaped, escalating to kill."""
     if process.poll() is not None:

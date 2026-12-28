@@ -1973,6 +1973,33 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    # -- service control (#1192) -------------------------------------------
+    def _service_control(self):
+        control = getattr(self.server, "service_control", None)
+        if control is None:
+            from .service_control import ServiceControl
+            host, port = self.server.server_address[:2]
+            control = ServiceControl(host=host, port=port,
+                                     shutdown=self.server.shutdown)
+            self.server.service_control = control
+        return control
+
+    def _api_service_status(self):
+        from .service_control import ServiceControlError
+        try:
+            payload = self._service_control().status()
+        except ServiceControlError as exc:
+            return self._error(503, str(exc))
+        return self._send_json(payload)
+
+    def _api_service_action(self, action):
+        from .service_control import ServiceControlError
+        try:
+            payload = getattr(self._service_control(), action)()
+        except ServiceControlError as exc:
+            return self._error(503, str(exc))
+        return self._send_json(payload)
+
     # -- GET ---------------------------------------------------------------
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -2002,6 +2029,8 @@ class UiRequestHandler(BaseHTTPRequestHandler):
                 return self._api_diagnostics()
             if path == "/api/trust":
                 return self._api_trust(q)
+            if path == "/api/service/status":
+                return self._api_service_status()
             if path == "/api/runs":
                 return self._api_runs()
             if path == "/api/events":
@@ -2168,6 +2197,13 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/route":
                 # SITE local mode: same policy owner as `harness route`.
                 return self._api_site_route(body)
+            # #1192: web GUI service controls at parity with the status tray.
+            if parsed.path == "/api/service/start":
+                return self._api_service_action("start")
+            if parsed.path == "/api/service/stop":
+                return self._api_service_action("stop")
+            if parsed.path == "/api/service/restart":
+                return self._api_service_action("restart")
             m = RUN_SUB_RE.match(parsed.path)
             if m and m.group(2) == "cancel":
                 return self._api_cancel(m.group(1))
@@ -2905,6 +2941,15 @@ def make_server(host="127.0.0.1", port=None,
     httpd.ui = ui
     # #587: the identity of the code being served, read once at start.
     httpd.identity = serve_identity()
+    # #1192: web GUI service controls (start/stop/restart/status) at parity
+    # with the Windows status tray and supervisor.
+    from .service_control import ServiceControl
+
+    serve_log = getattr(httpd, "serve_log", None)
+    httpd.service_control = ServiceControl(
+        host=host, port=httpd.server_address[1], shutdown=httpd.shutdown,
+        log_path=(str(serve_log.path) if serve_log is not None
+                  else (str(log_path) if log_path else None)))
     if log_path:
         from .serve_log import open_serve_log
 
@@ -3103,6 +3148,11 @@ def main(argv=None):
     finally:
         if sweeper is not None:
             sweeper.stop()
+        # #1192: make_server wires ServiceControl (which closes over httpd's
+        # shutdown); close the listener and request log before returning so
+        # the socket is not left for finalization.
+        httpd.service_control = None
+        httpd.server_close()
         if _gui_instance_fd is not None:
             release_gui_instance_lock(_gui_instance_fd)
 

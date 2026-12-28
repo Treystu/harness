@@ -24,6 +24,11 @@ from .server import (acquire_gui_instance_lock, make_server,
 from .ui_auth import load_or_create_ui_token, write_ui_handoff
 
 
+#: Set by a service-control stop/restart so the desktop window closes and the
+#: listener plus instance guard are released before the replacement starts.
+_desktop_close = threading.Event()
+
+
 def _open_window(url, token):
     """Try pywebview; fall back to the system browser. Returns the mode."""
     try:
@@ -34,8 +39,50 @@ def _open_window(url, token):
     # A desktop window is an unshared context; the token rides the URL
     # fragment so it is visible to the page but never sent to the network.
     webview.create_window("Harness", url + "#" + token, width=1280, height=860)
-    webview.start()
+
+    def _closer():
+        # Runs on pywebview's own thread: destroy every window once service
+        # control asks the desktop lifecycle to stop or restart (#1192).
+        _desktop_close.wait()
+        try:
+            for window in list(getattr(webview, "windows", []) or []):
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    webview.start(_closer)
     return "webview"
+
+
+def _make_control_teardown(httpd):
+    """Service-control stop/restart teardown for a desktop server (#1192).
+
+    Closes the native window (through ``_desktop_close``), stops the listener,
+    closes the request log, and lets the desktop entrypoint release the
+    single-instance guard before the replacement server starts.
+    """
+    def _teardown():
+        _desktop_close.set()
+        try:
+            httpd.ui.uninstall_event_sink()
+        except Exception:
+            pass
+        for step in (httpd.shutdown, httpd.server_close):
+            try:
+                step()
+            except Exception:
+                pass
+        serve_log = getattr(httpd, "serve_log", None)
+        if serve_log is not None:
+            try:
+                serve_log.close()
+            except Exception:
+                pass
+
+    return _teardown
 
 
 def main(argv=None, *, prog="harness-desktop"):
@@ -78,11 +125,23 @@ def main(argv=None, *, prog="harness-desktop"):
     token = opts.auth_token or os.environ.get("HARNESS_UI_AUTH_TOKEN") or owner_token
     from .serve_log import default_log_path
 
+    log_path = opts.log_file or default_log_path()
     httpd = make_server(opts.host, opts.port, auth_token=token,
-                        owner_token=owner_token,
-                        log_path=opts.log_file or default_log_path())
+                        owner_token=owner_token, log_path=log_path)
     host, port = httpd.server_address[:2]
     url = f"http://{host}:{port}/"
+    _desktop_close.clear()
+
+    # #1192: service-control stop/restart owns the full desktop lifecycle --
+    # close the native window, stop the listener, close the request log -- so
+    # the instance guard and port are released before a relaunch starts.
+    from .service_control import ServiceControl
+
+    serve_log = getattr(httpd, "serve_log", None)
+    httpd.service_control = ServiceControl(
+        host=host, port=port, shutdown=_make_control_teardown(httpd),
+        log_path=(str(getattr(serve_log, "path", log_path))
+                  if serve_log is not None else str(log_path)))
     try:
         shortcut = write_ui_handoff(url=url, token=owner_token, identity=httpd.watch_identity)
     except OSError as exc:
@@ -116,6 +175,12 @@ def main(argv=None, *, prog="harness-desktop"):
             t.join()
         except KeyboardInterrupt:
             print("\n[interrupted] UI server stopped", file=sys.stderr)
+    # Release the listener, request log and control wiring on every exit path
+    # (#1192): the service-control teardown closes over httpd, so relying on
+    # refcount finalization would leak the socket and the request log
+    # (R13 runs the suite with ResourceWarning as an error).
+    httpd.service_control = None
+    httpd.server_close()
     if _gui_instance_fd is not None:
         release_gui_instance_lock(_gui_instance_fd)
 

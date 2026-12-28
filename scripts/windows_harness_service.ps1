@@ -9,6 +9,9 @@ param(
     [string]$StopScript = '',
     [string]$ServerExe = '',
     [string]$ServerArgumentsTemplate = 'serve --host 127.0.0.1 --port {port} --log-file "{log}"',
+    [string]$ControlExe = '',
+    [string]$ControlRepo = '',
+    [int]$ControlPort = 0,
     [int]$RunForSeconds = 0,
     [switch]$SnapshotJson,
     [switch]$OpenTargetPath,
@@ -27,6 +30,8 @@ if (-not $OpenUrl) { $OpenUrl = Join-Path $ConfigDir 'gui-open.url' }
 if (-not $StartScript) { $StartScript = Join-Path $SupervisorDir 'start-supervisor.ps1' }
 if (-not $StopScript) { $StopScript = Join-Path $SupervisorDir 'stop-supervisor.ps1' }
 if (-not $ServerExe) { $ServerExe = Join-Path $Repo '.venv\Scripts\harness.exe' }
+if (-not $ControlRepo) { $ControlRepo = $Repo }
+if ($ControlPort -le 0) { $ControlPort = $Port + 1 }
 
 $State = Join-Path $SupervisorDir 'state.json'
 $ServiceLog = Join-Path $SupervisorDir 'supervisor.log'
@@ -44,6 +49,9 @@ New-Item -ItemType Directory -Force -Path $SupervisorDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ServeLog) | Out-Null
 $env:PYTHONPATH = $Repo
 $env:HARNESS_UI_PORT = "$Port"
+# The managed server and the control daemon must resolve the same supervisor
+# folder this script was given (#1192 P2), not the operator default.
+$env:HARNESS_SUPERVISOR_DIR = $SupervisorDir
 
 function Write-ServiceLog([string]$msg) {
     $line = ('{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $msg)
@@ -316,6 +324,20 @@ if (Test-Path -LiteralPath $State) {
     } catch { }
 }
 
+# Web GUI control channel (#1192): the local server writes control.json with
+# action start|stop|restart; the supervisor consumes each seq once and runs the
+# same handlers the tray menu runs. Seed the seq from the existing file so a
+# request from a previous supervisor lifetime is never replayed on startup.
+$ControlFile = Join-Path $SupervisorDir 'control.json'
+$script:lastControlSeq = 0
+$script:controlBusy = $false
+if (Test-Path -LiteralPath $ControlFile) {
+    try {
+        $existingCtl = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($existingCtl -and $existingCtl.seq) { $script:lastControlSeq = [int]$existingCtl.seq }
+    } catch { }
+}
+
 function Save-UnifiedState {
     $portUp = Test-GuiPort -TimeoutMs 400
     $pidNow = 0
@@ -352,6 +374,8 @@ function Save-UnifiedState {
         mcp_ok = $mcpOut
         mcp_tools = $toolsOut
         mcp_checked_at = $script:mcpAt
+        control_seq = $script:lastControlSeq
+        control_port = $ControlPort
         port = $Port
         canonical_path = $Repo
         task = $TaskName
@@ -422,6 +446,99 @@ function Stop-HarnessServer([string]$reason) {
     $script:launchPid = 0
     $script:mcpOk = $false
     $script:mcpTools = 0
+}
+
+function Invoke-ControlRequest {
+    # Web GUI parity (#1192): consume one control.json request written by the
+    # local server (POST /api/service/start|stop|restart) and run the same
+    # action as the tray menu item. Requests are consumed once by seq.
+    if ($script:controlBusy -or $script:busy) { return }
+    if (-not (Test-Path -LiteralPath $ControlFile -PathType Leaf)) { return }
+    try {
+        $req = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
+    } catch { return }
+    if (-not $req -or $null -eq $req.seq) { return }
+    $seq = 0
+    try { $seq = [int]$req.seq } catch { return }
+    if ($seq -le $script:lastControlSeq) { return }
+    $action = [string]$req.action
+    $source = [string]$req.source
+    $script:controlBusy = $true
+    try {
+        $script:lastControlSeq = $seq
+        Write-ServiceLog ('CONTROL action={0} seq={1} source={2}' -f $action, $seq, $source)
+        switch ($action) {
+            'start' {
+                $script:desiredRunning = $true
+                $script:lastAutoStartAttempt = [DateTime]::MinValue
+                if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
+                    Start-HarnessServer 'web_start' | Out-Null
+                }
+                Write-ServiceLog 'CONTROL start handled'
+            }
+            'stop' {
+                $script:desiredRunning = $false
+                Stop-HarnessServer 'web_stop'
+                Write-TrayLog 'STOP action ok=true reason=web_stop'
+            }
+            'restart' {
+                $script:desiredRunning = $true
+                Stop-HarnessServer 'web_restart'
+                $script:lastAutoStartAttempt = [DateTime]::MinValue
+                Start-HarnessServer 'web_restart' | Out-Null
+                Write-TrayLog 'RESTART action ok=true reason=web_restart'
+            }
+            default {
+                Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
+            }
+        }
+        Save-UnifiedState
+    } finally {
+        $script:controlBusy = $false
+        $script:lastKey = ''
+    }
+}
+
+function Start-ControlEndpoint {
+    # Always-on control endpoint (#1192): a separate loopback process that
+    # serves /api/service/* for the web GUI while the managed server is stopped,
+    # so a web Stop keeps a reachable Start (parity with the tray icon).
+    $exe = $ControlExe
+    if (-not $exe) { $exe = $PyExe }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        Write-ServiceLog ('CONTROL endpoint missing exe: {0}' -f $exe)
+        return
+    }
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
+        $psi.WorkingDirectory = $ControlRepo
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
+        $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
+        $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        if (-not $p.Start()) { throw 'process did not start' }
+        $script:controlProc = $p
+        Write-ServiceLog ('CONTROL endpoint up pid={0} port={1}' -f $p.Id, $ControlPort)
+    } catch {
+        Write-ServiceLog ('CONTROL endpoint start failed: {0}' -f $_.Exception.Message)
+    }
+}
+
+function Stop-ControlEndpoint {
+    if ($script:controlProc) {
+        try {
+            if (-not $script:controlProc.HasExited) {
+                Stop-Process -Id $script:controlProc.Id -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+        try { $script:controlProc.Dispose() } catch { }
+        $script:controlProc = $null
+    }
 }
 
 function Start-McpProbeIfDue {
@@ -603,13 +720,16 @@ Write-ServiceLog ('SUPERVISOR up pid={0} repo={1} port={2} unified=true' -f $PID
 if ($RunForSeconds -gt 0) {
     # Headless supervisor exercise for tests: start the server, run cycles, stop
     # it cleanly. The real service adds the tray message loop below.
+    Start-ControlEndpoint
     Start-HarnessServer 'startup' | Out-Null
     $deadline = (Get-Date).AddSeconds($RunForSeconds)
     while ((Get-Date) -lt $deadline) {
+        Invoke-ControlRequest
         Invoke-SupervisorCycle
         Start-Sleep -Milliseconds 200
     }
     $script:desiredRunning = $false
+    Stop-ControlEndpoint
     Stop-HarnessServer 'test_end'
     Save-UnifiedState
     Write-ServiceLog ('SUPERVISOR exit pid={0} reason=test_end' -f $PID)
@@ -769,6 +889,7 @@ $itemRestart.add_Click({
 
 $itemExit.add_Click({
     $script:desiredRunning = $false
+    try { Stop-ControlEndpoint } catch { }
     try { Stop-HarnessServer 'menu_exit' } catch { }
     try { Save-UnifiedState } catch { }
     $tray.Visible = $false
@@ -783,6 +904,7 @@ $timer.Interval = 1000
 $script:lastPaintAt = [DateTime]::MinValue
 $timer.add_Tick({
     try {
+        Invoke-ControlRequest
         Invoke-SupervisorCycle
         $now = Get-Date
         if (($now - $script:lastPaintAt).TotalSeconds -ge 2) {
@@ -795,6 +917,7 @@ $timer.add_Tick({
 })
 $timer.Start()
 
+Start-ControlEndpoint
 Start-HarnessServer 'startup' | Out-Null
 Invoke-SupervisorCycle
 Save-UnifiedState
@@ -804,3 +927,4 @@ $tray.Text = 'Harness: starting'
 $tray.Visible = $true
 & $script:paint
 [System.Windows.Forms.Application]::Run()
+Stop-ControlEndpoint
