@@ -409,6 +409,7 @@ cheap; losing either is not.
 | `harness/ui.py` | the pywebview desktop shell around the harness web UI |
 | `harness/ui_auth.py` | local UI bearer-token persistence shared by the desktop and HTTP server, with symlink refusal and atomic writes |
 | `harness/ui_client.py` | authenticated local UI status read (`harness ui-status`) plus loopback shortcut parsing; sends the saved owner credential as `X-Harness-Auth` and never prints it |
+| `harness/service_control.py` | #1192 web GUI service control at parity with the Windows status tray: status snapshot with the tray's freshness rule, atomic `control.json` requests, no-supervisor shutdown/relaunch, and the supervisor's always-on loopback control endpoint (`--serve-control`) |
 | `harness/workspace.py` | explicit workspace selection and canonical path access; rejects traversal, symlink escapes, and sensitive credential paths |
 | `harness/workspace_audit.py` | read-only workspace audit lane (#448): enumerated scope/exclusions/truncation, input-cost estimate and cap preflight, and routing that never dispatches a paid request on a guess |
 | `harness/jev_conformance.py` | conformance corpus for the Jev gate (#489 residue item 1): deterministic conformance cases and calibration agreement checks |
