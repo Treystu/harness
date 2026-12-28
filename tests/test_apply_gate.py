@@ -10,6 +10,7 @@ import dataclasses
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from harness.apply_gate import GatePolicy
 from harness.apply_state import ApplyRequest, AttemptOutcome, RunState
@@ -367,7 +368,10 @@ class FallbackVerdictFenceTests(unittest.TestCase):
             req, state, AttemptOutcome(model_used="m", cost=0.0), self.CHANGED)
         return out, ledger, path
 
-    def test_a_heuristic_pass_is_refused_as_unverified_and_nothing_is_written(self):
+    def test_auto_degrades_to_the_named_deterministic_rule(self):
+        """Owner scope change #1136 c.8136753922: a Jev-unreachable path
+        degrades to a named deterministic rule and names it, instead of
+        refusing solely because Jev was unreachable."""
         with tempfile.TemporaryDirectory() as tmp:
             fallback = JevEvaluationResult(
                 "pass", 0.0, 1.0, {"mechanical_checks": "passed"},
@@ -375,6 +379,24 @@ class FallbackVerdictFenceTests(unittest.TestCase):
                 is_fallback=True, model=LOCAL_HEURISTIC_MODEL,
                 fallback_reason="missing_key")
             out, ledger, path = self._run(tmp, fallback)
+            self.assertEqual(out["status"], "ok")
+            self.assertEqual(out["judge_backend"], "deterministic-structural")
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), self.CHANGED)
+            refusals = [e for e in ledger.events if e[0] == "jev_refusal"]
+            self.assertEqual(refusals, [])
+
+    def test_explicit_jev_backend_still_refuses_a_heuristic_pass(self):
+        """With Jev explicitly configured, the #826 fence stands: a local
+        heuristic may not clear the gate under Jev's name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fallback = JevEvaluationResult(
+                "pass", 0.0, 1.0, {"mechanical_checks": "passed"},
+                ["All local code-owned structural checks passed."],
+                is_fallback=True, model=LOCAL_HEURISTIC_MODEL,
+                fallback_reason="missing_key")
+            with mock.patch.dict(os.environ, {"HARNESS_JUDGE_BACKEND": "jev"}):
+                out, ledger, path = self._run(tmp, fallback)
             self.assertEqual(out["status"], "jev_unverified")
             self.assertEqual(out["verifier"], LOCAL_HEURISTIC_MODEL)
             self.assertEqual(out["fallback_reason"], "missing_key")
@@ -385,6 +407,7 @@ class FallbackVerdictFenceTests(unittest.TestCase):
             self.assertEqual(refusals[0][1]["reason_code"], "fallback_unverified")
             self.assertTrue(refusals[0][1]["is_fallback"])
             self.assertEqual(refusals[0][1]["fallback_reason"], "missing_key")
+            self.assertEqual(refusals[0][1]["judge_backend"], "jev")
 
     def test_a_live_pass_still_clears_the_gate(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -11,6 +11,7 @@ from typing import Optional, Sequence, Dict, Any, List
 
 from . import events as _events
 from . import attest as attest_policy
+from . import judge_backends
 from . import trust as trust_policy
 from .continuation import bound_gate, gate_id
 from .errors import HarnessError, ToolCancelled
@@ -202,10 +203,15 @@ class GatePolicy:
         """Evaluate a candidate before writing, then run its gate."""
         changed = new_content != state.current_content
         if changed and self.jev_policy is not None:
-            jev_result, structural = self.jev_policy.evaluate_candidate(
-                state.current_content, new_content, req.instruction,
-                req.file_path, task_id=req.task_id)
+            jev_result, structural, judge_backend = judge_backends.evaluate_candidate(
+                jev_policy=self.jev_policy,
+                original=state.current_content, candidate=new_content,
+                instruction=req.instruction, file_path=req.file_path,
+                task_id=req.task_id, transport=self.transport,
+                api_key=self.api_key, governor=self.governor,
+                ledger=self.ledger)
             state.structural = structural
+            state.judge_backend = judge_backend
             threshold = getattr(self.jev_policy.settings, "min_confidence", 0.70)
             if jev_result.is_fallback and jev_result.is_passing(threshold):
                 # #826: when live Jev never answered, the local structural
@@ -222,7 +228,8 @@ class GatePolicy:
                     model=jev_result.model or LOCAL_HEURISTIC_MODEL,
                     fallback_reason=jev_result.fallback_reason,
                     confidence=jev_result.confidence,
-                    supported=jev_result.supported)
+                    supported=jev_result.supported,
+                    judge_backend=judge_backend)
                 return _terminal_result(
                     "jev_unverified", task_id=req.task_id, rounds=state.rounds,
                     cost=self.governor.spent, rotations=state.rotations,
@@ -230,6 +237,7 @@ class GatePolicy:
                     file=req.file_path,
                     fallback_reason=jev_result.fallback_reason,
                     verifier=jev_result.model or LOCAL_HEURISTIC_MODEL,
+                    judge_backend=judge_backend,
                     diff=_content_diff(state.current_content, new_content))
             if not jev_result.is_passing(threshold):
                 # #1151: a structural refusal judges THIS candidate's
@@ -274,6 +282,7 @@ class GatePolicy:
                     cost=self.governor.spent, rotations=state.rotations,
                     backend=req.backend, structural=structural,
                     file=req.file_path,
+                    judge_backend=judge_backend,
                     jev_refusals=list(state.jev_refusals),
                     diff=_content_diff(state.current_content, new_content))
         if req.verify_only:
@@ -297,6 +306,7 @@ class GatePolicy:
             cost=self.governor.spent, rotations=state.rotations,
             backend=req.backend, verify_only=True, changed=changed,
             proposed_content=new_content, backup=None,
+            judge_backend=getattr(state, "judge_backend", None),
             file=req.file_path, diff=_content_diff(state.current_content,
                                                    new_content))
 
@@ -360,6 +370,7 @@ class GatePolicy:
                 cost=self.governor.spent, rotations=state.rotations,
                 backend=req.backend, changed=True, backup=state.backup,
                 verify={"command": req.verify_cmd, "passed": True},
+                judge_backend=getattr(state, "judge_backend", None),
                 file=req.file_path, diff=_content_diff(req.original,
                                                        state.current_content))
             _events.emit("terminal", task_id=req.task_id, status="ok",
@@ -396,6 +407,7 @@ class GatePolicy:
                 cost=self.governor.spent, rotations=state.rotations,
                 backend=req.backend, changed=True, backup=state.backup,
                 verify={"command": req.verify_cmd, "passed": True},
+                judge_backend=getattr(state, "judge_backend", None),
                 escalated=True,
                 file=req.file_path, diff=_content_diff(req.original,
                                                        new_content))
@@ -462,6 +474,7 @@ class GatePolicy:
             terminal_status, task_id=req.task_id, rounds=state.rounds,
             cost=self.governor.spent, rotations=state.rotations,
             backend=req.backend, verify_only=req.verify_only,
+            judge_backend=getattr(state, "judge_backend", None),
             backup=state.backup, verify_cmd=req.verify_cmd,
             verify=verify_block, gate_ran=gate_ran,
             continuation=continuation)
