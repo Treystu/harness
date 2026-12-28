@@ -549,7 +549,10 @@ def main(argv=None):
 
 def _run_soon(callback, delay=SHUTDOWN_DELAY_SECONDS):
     timer = threading.Timer(delay, callback)
-    timer.daemon = True
+    # Non-daemon: the interpreter must wait for a scheduled stop/restart
+    # callback to finish, including spawning the detached relaunch helper,
+    # before the old process exits (Codex P1 on #1195).
+    timer.daemon = False
     timer.start()
     return timer
 

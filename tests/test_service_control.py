@@ -908,6 +908,13 @@ class ServiceControlSeamTests(unittest.TestCase):
         self.assertIsNone(snap["control_port"])
         self.assertEqual(snap["control_url"], "")
 
+    def test_run_soon_keeps_the_process_alive_until_the_callback_finishes(self):
+        fired = threading.Event()
+        timer = sc._run_soon(fired.set, delay=0.01)
+        self.assertFalse(timer.daemon)
+        self.assertTrue(fired.wait(2))
+        timer.join(2)
+
     def test_wait_port_down_returns_when_the_port_closes_or_times_out(self):
         replies = iter([True, False])
         sleeps = []
