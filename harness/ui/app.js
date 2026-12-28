@@ -666,6 +666,8 @@ function setupServiceControls() {
     const startBtn = $("#service-start");
     const stopBtn = $("#service-stop");
     const restartBtn = $("#service-restart");
+    const openBtn = $("#service-open");
+    const exitBtn = $("#service-exit");
     const text = $("#service-text");
     if (!s) {
       if (text) text.textContent = "Service";
@@ -673,7 +675,7 @@ function setupServiceControls() {
     }
     const stateText = s.running ? "running" : "stopped";
     if (text) text.textContent = `Service: ${stateText}`;
-    btn.title = `Harness service ${stateText} at ${s.address || "127.0.0.1"}: start, stop, restart and status`;
+    btn.title = `Harness service ${stateText} at ${s.address || "127.0.0.1"}: start, stop, restart, open and exit`;
     row("#service-state", stateText);
     row("#service-address", s.address || "");
     row("#service-gui", onOff(!!s.gui));
@@ -684,6 +686,10 @@ function setupServiceControls() {
     if (startBtn) startBtn.disabled = busy || !!s.running;
     if (stopBtn) stopBtn.disabled = busy || !s.running;
     if (restartBtn) restartBtn.disabled = busy || !s.running;
+    // Same enable rule as the tray menu: Open and Exit stay available while
+    // the service runs or is stopped; they are disabled only while busy.
+    if (openBtn) openBtn.disabled = busy;
+    if (exitBtn) exitBtn.disabled = busy;
   }
 
   async function refresh() {
@@ -710,6 +716,8 @@ function setupServiceControls() {
       start: "/api/service/start",
       stop: "/api/service/stop",
       restart: "/api/service/restart",
+      open: "/api/service/open",
+      exit: "/api/service/exit",
     };
     const url = routes[action];
     if (!url) return;
@@ -738,7 +746,11 @@ function setupServiceControls() {
         result = await api(url, { method: "POST", body: "{}" });
       }
       if (result && result.status) adoptStatus(result.status);
-      if (action === "stop") {
+      if (action === "open") {
+        message("Open Harness GUI requested.", false);
+      } else if (action === "exit") {
+        message("Harness is exiting. This page will disconnect.", false);
+      } else if (action === "stop") {
         message(supervisorBase
           ? "Harness is stopping. This control stays connected through the supervisor: press Start Harness when you are ready."
           : "Harness is stopping. Reload this page after Harness starts again.", false);
@@ -749,7 +761,7 @@ function setupServiceControls() {
           ? "Harness is already running."
           : "Harness start requested.", false);
       }
-      if (action !== "stop") refresh();
+      if (action !== "stop" && action !== "exit") refresh();
     } catch (err) {
       message((err && err.message) || `Could not ${action} Harness.`);
     } finally {
@@ -788,9 +800,13 @@ function setupServiceControls() {
   const startBtn = $("#service-start");
   const stopBtn = $("#service-stop");
   const restartBtn = $("#service-restart");
+  const openBtn = $("#service-open");
+  const exitBtn = $("#service-exit");
   if (startBtn) startBtn.addEventListener("click", () => act("start"));
   if (stopBtn) stopBtn.addEventListener("click", () => act("stop"));
   if (restartBtn) restartBtn.addEventListener("click", () => act("restart"));
+  if (openBtn) openBtn.addEventListener("click", () => act("open"));
+  if (exitBtn) exitBtn.addEventListener("click", () => act("exit"));
 }
 
 let backendSettings = null;

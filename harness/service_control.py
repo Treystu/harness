@@ -36,9 +36,10 @@ STATE_FILENAME = "state.json"
 CONTROL_FILENAME = "control.json"
 STATE_MAX_AGE_SECONDS = 120
 STATE_FUTURE_TOLERANCE_SECONDS = 30
-ACTIONS = ("start", "stop", "restart")
+ACTIONS = ("start", "stop", "restart", "open", "exit")
 CONTROLS = ("status",) + ACTIONS
 SHUTDOWN_DELAY_SECONDS = 0.25
+GUI_SHORTCUT_FILENAME = "gui-open.url"
 RELAUNCH_WAIT_SECONDS = 30.0
 
 
@@ -60,6 +61,44 @@ def default_state_path():
 
 def default_control_path():
     return os.path.join(supervisor_dir(), CONTROL_FILENAME)
+
+
+def _config_dir(config_dir=None):
+    """The operator config folder (overridable for tests and the supervisor)."""
+    if config_dir is not None:
+        return os.path.expanduser(config_dir)
+    from .config import CONFIG_DIR
+    return CONFIG_DIR
+
+
+def read_open_url(config_dir=None):
+    """The loopback GUI URL from the recovery shortcut, like the tray's Open.
+
+    The shortcut carries the token in its fragment; it is only handed to the
+    local browser opener, never printed or returned in an API payload.
+    """
+    path = os.path.join(_config_dir(config_dir), GUI_SHORTCUT_FILENAME)
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            lines = handle.read().splitlines()
+    except OSError as exc:
+        raise ServiceControlError(f"recovery shortcut not found: {path}") from exc
+    url = ""
+    for line in lines:
+        if "=" in line:
+            key, value = line.split("=", 1)
+            if key.strip().lower() == "url":
+                url = value.strip()
+                break
+    if not url:
+        raise ServiceControlError(f"recovery shortcut has no URL line: {path}")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if (parsed.scheme not in ("http", "https")
+            or host not in ("127.0.0.1", "localhost", "::1")):
+        raise ServiceControlError(
+            f"recovery shortcut URL is not loopback http: {path}")
+    return url
 
 
 def probe_port(port, host="127.0.0.1", timeout=0.4):
@@ -526,7 +565,7 @@ class ServiceControl:
     def __init__(self, *, host="127.0.0.1", port=None, shutdown=None,
                  relaunch=None, state_file=None, control_file=None,
                  probe=None, now=None, schedule=None, log_path=None,
-                 cli=None, source="web"):
+                 cli=None, source="web", config_dir=None, open_url=None):
         self.host = host
         self.port = port
         self._shutdown = shutdown
@@ -539,6 +578,8 @@ class ServiceControl:
         self._log_path = log_path
         self._cli = cli
         self._source = source
+        self._config_dir = config_dir
+        self._open_url = open_url
 
     def _now_value(self):
         return self._now() if callable(self._now) else self._now
@@ -599,6 +640,32 @@ class ServiceControl:
 
         self._schedule(_relaunch_after_stop)
         return {"ok": True, "action": "restart", "via": "self", "status": st}
+
+    def open(self):
+        """Open Harness GUI: the tray's Open item, reachable from the web GUI."""
+        st = self.status()
+        if self._supervisor_active():
+            self._write("open")
+            return {"ok": True, "action": "open", "via": "supervisor",
+                    "status": st}
+        url = read_open_url(self._config_dir)
+        opener = self._open_url or osal.open_url
+        if not opener(url):
+            raise ServiceControlError("no browser accepted the Harness GUI URL")
+        return {"ok": True, "action": "open", "via": "self",
+                "opened": True, "status": st}
+
+    def exit(self):
+        """Exit Harness: stop the supervisor/tray, or this server with no supervisor."""
+        st = self.status()
+        if self._supervisor_active():
+            self._write("exit")
+            return {"ok": True, "action": "exit", "via": "supervisor",
+                    "status": st}
+        if self._shutdown is None:
+            raise ServiceControlError("this server has no shutdown control")
+        self._schedule(self._shutdown)
+        return {"ok": True, "action": "exit", "via": "self", "status": st}
 
 
 if __name__ == "__main__":

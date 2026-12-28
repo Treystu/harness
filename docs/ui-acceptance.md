@@ -63,13 +63,20 @@ scheduled task (`Harness-Gui-Supervisor`) runs that single service.
 
 The web GUI exposes the same service controls as the tray (#1192). The header
 Service button opens status rows (Harness, Address, GUI, MCP, CLI, Supervisor,
-Commit) and Start, Stop and Restart actions on the authenticated routes
-`GET /api/service/status`, `POST /api/service/start`, `POST /api/service/stop`
-and `POST /api/service/restart` (all `401` without the owner credential). When
-the supervisor is alive, an action writes `control.json` in the supervisor
-folder and the supervisor runs the same handler its tray menu runs; with no
+Commit) and Start, Stop, Restart, Open Harness GUI and Exit Harness actions on
+the authenticated routes `GET /api/service/status`, `POST /api/service/start`,
+`POST /api/service/stop`, `POST /api/service/restart`, `POST /api/service/open`
+and `POST /api/service/exit` (all `401` without the owner credential). When the
+supervisor is alive, an action writes `control.json` in the supervisor folder
+and the supervisor runs the same handler its tray menu runs; with no
 supervisor (plain `harness serve` / `harness desktop`), Stop shuts the server
-down and Restart relaunches it detached on the same loopback host and port.
+down, Restart relaunches it detached on the same loopback host and port, Open
+opens the local recovery shortcut (`gui-open.url`) for the default browser
+(the URL keeps its token fragment and is never returned by the API), and Exit
+stops the server. With a supervisor, Exit stops the control endpoint and the
+managed server, disposes the tray icon and ends the supervisor, matching the
+tray's Exit Harness item; Open opens the same recovery shortcut through the
+supervisor, matching the tray's Open Harness GUI item.
 
 While the supervisor runs, it also starts a loopback control daemon
 (`python -m harness.service_control --serve-control`, port `UI port + 1` by

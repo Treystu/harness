@@ -481,7 +481,7 @@ function serviceStatus(overrides = {}) {
     supervisor: true, desired_running: true, state_fresh: true,
     commit: "abc1234", port: 8767, address: "127.0.0.1:8767",
     control_port: null, control_url: "",
-    controls: ["status", "start", "stop", "restart"],
+    controls: ["status", "start", "stop", "restart", "open", "exit"],
     ...overrides,
   };
 }
@@ -708,4 +708,53 @@ test("12c service control 401 prompts for pairing and retries the action once", 
   await page.locator("#btn-cancel-token").click();
   await expect(page.locator("#service-error"))
     .toContainText("This browser is not connected to Harness");
+});
+
+test("12d web service console opens the GUI and exits Harness", async ({ page }) => {
+  let releaseOpen;
+  const openGate = new Promise((resolve) => { releaseOpen = resolve; });
+  const actions = [];
+  let running = true;
+  const controls = ["status", "start", "stop", "restart", "open", "exit"];
+  const status = () => serviceStatus({ running, controls });
+  await page.route("**/api/service/**", async (route) => {
+    const url = new URL(route.request().url());
+    const reply = (code, body) => route.fulfill({
+      status: code, contentType: "application/json", body: JSON.stringify(body),
+    });
+    if (url.pathname === "/api/service/status") return reply(200, status());
+    const action = url.pathname.split("/").pop();
+    actions.push(action);
+    if (action === "open") {
+      await openGate;
+      return reply(200, {
+        ok: true, action, via: "supervisor", opened: true, status: status(),
+      });
+    }
+    if (action === "exit") {
+      running = false;
+      return reply(200, { ok: true, action, via: "supervisor", status: status() });
+    }
+    return reply(200, { ok: true, action, via: "self", status: status() });
+  });
+  await signInOwner(page);
+  const toggle = page.locator("#btn-service-toggle");
+  const pop = page.locator("#service-popover");
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  await expect(page.locator("#service-open")).toBeEnabled();
+  await expect(page.locator("#service-exit")).toBeEnabled();
+  await page.locator("#service-open").click();
+  await expect(page.locator("#service-open")).toBeDisabled();
+  await expect(page.locator("#service-exit")).toBeDisabled();
+  releaseOpen();
+  await expect(page.locator("#service-error"))
+    .toContainText("Open Harness GUI requested.");
+  await expect(page.locator("#service-open")).toBeEnabled();
+  await expect(page.locator("#service-exit")).toBeEnabled();
+  await page.locator("#service-exit").click();
+  await expect(page.locator("#service-error"))
+    .toContainText("Harness is exiting. This page will disconnect.");
+  expect(actions).toEqual(["open", "exit"]);
 });

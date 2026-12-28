@@ -5,6 +5,7 @@ param(
     [int]$Port = 8765,
     [int]$ProbeTimeoutMs = 1500,
     [string]$OpenUrl = '',
+    [string]$OpenScript = '',
     [string]$StartScript = '',
     [string]$StopScript = '',
     [string]$ServerExe = '',
@@ -182,7 +183,7 @@ function Get-OpenTarget {
     return $OpenUrl
 }
 
-function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
+function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000, [string]$ExtraArgs = '') {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $result = [pscustomobject]@{
         ok = $false
@@ -198,7 +199,7 @@ function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
         }
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = 'powershell.exe'
-        $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $scriptPath)
+        $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" {1}' -f $scriptPath, $ExtraArgs)
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $process = New-Object System.Diagnostics.Process
@@ -222,6 +223,21 @@ function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
         $result.elapsed_ms = [int]$watch.ElapsedMilliseconds
     }
     return $result
+}
+
+function Invoke-OpenGui {
+    # Open Harness GUI: one handler for the tray item and the web control
+    # request. It opens the recovery .url shortcut itself, never its INI text.
+    param([string]$Reason = 'menu')
+    $target = Get-OpenTarget
+    if ($OpenScript) {
+        $argLine = '"{0}"' -f $target
+        $result = Invoke-HiddenScript -scriptPath $OpenScript -timeoutMs 10000 -ExtraArgs $argLine
+        if (-not $result.ok) { throw ('open helper failed: ' + $result.error) }
+    } else {
+        Start-Process -FilePath $target
+    }
+    Write-TrayLog ('OPEN gui shortcut=' + (Split-Path $target -Leaf) + ' reason=' + $Reason)
 }
 
 function Get-Snapshot {
@@ -331,6 +347,9 @@ if (Test-Path -LiteralPath $State) {
 $ControlFile = Join-Path $SupervisorDir 'control.json'
 $script:lastControlSeq = 0
 $script:controlBusy = $false
+$script:exitRequested = $false
+$script:exitReason = ''
+$script:tray = $null
 if (Test-Path -LiteralPath $ControlFile) {
     try {
         $existingCtl = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -488,6 +507,19 @@ function Invoke-ControlRequest {
                 Start-HarnessServer 'web_restart' | Out-Null
                 Write-TrayLog 'RESTART action ok=true reason=web_restart'
             }
+            'open' {
+                try {
+                    Invoke-OpenGui 'web_open'
+                    Write-ServiceLog 'CONTROL open handled'
+                } catch {
+                    Write-TrayLog ('OPEN failed: ' + $_.Exception.Message)
+                    Write-ServiceLog ('CONTROL open failed: ' + $_.Exception.Message)
+                }
+            }
+            'exit' {
+                Invoke-ExitHarness 'web_exit'
+                Write-ServiceLog 'CONTROL exit handled'
+            }
             default {
                 Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
             }
@@ -538,6 +570,26 @@ function Stop-ControlEndpoint {
         } catch { }
         try { $script:controlProc.Dispose() } catch { }
         $script:controlProc = $null
+    }
+}
+
+function Invoke-ExitHarness {
+    # Exit Harness: one handler for the tray item and the web control request.
+    # It stops the managed server, disposes the tray and ends the supervisor.
+    param([string]$Reason = 'menu_exit')
+    $script:desiredRunning = $false
+    $script:exitReason = $Reason
+    $script:exitRequested = $true
+    try { Stop-HarnessServer $Reason } catch { }
+    try { Save-UnifiedState } catch { }
+    if ($script:tray) {
+        try { $script:tray.Visible = $false } catch { }
+        try { $script:tray.Dispose() } catch { }
+    }
+    Write-TrayLog ('EXIT by ' + $Reason)
+    $appType = 'System.Windows.Forms.Application' -as [type]
+    if ($appType) {
+        try { [System.Windows.Forms.Application]::Exit() } catch { }
     }
 }
 
@@ -723,16 +775,22 @@ if ($RunForSeconds -gt 0) {
     Start-ControlEndpoint
     Start-HarnessServer 'startup' | Out-Null
     $deadline = (Get-Date).AddSeconds($RunForSeconds)
-    while ((Get-Date) -lt $deadline) {
+    while (((Get-Date) -lt $deadline) -and (-not $script:exitRequested)) {
         Invoke-ControlRequest
+        if ($script:exitRequested) { break }
         Invoke-SupervisorCycle
         Start-Sleep -Milliseconds 200
     }
+    $exitReason = 'test_end'
+    if ($script:exitReason) { $exitReason = $script:exitReason }
     $script:desiredRunning = $false
+    if ($script:exitRequested) { Start-Sleep -Milliseconds 200 }
     Stop-ControlEndpoint
-    Stop-HarnessServer 'test_end'
-    Save-UnifiedState
-    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=test_end' -f $PID)
+    if (-not $script:exitRequested) {
+        Stop-HarnessServer $exitReason
+        Save-UnifiedState
+    }
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $exitReason)
     exit 0
 }
 
@@ -778,6 +836,7 @@ $menu.Items.Add('-') | Out-Null
 $itemExit = $menu.Items.Add('Exit Harness')
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
+$script:tray = $tray
 $tray.ContextMenuStrip = $menu
 $tray.Icon = New-Icon $false $false $false
 
@@ -814,9 +873,7 @@ $script:paint = {
 
 $openAction = {
     try {
-        $target = Get-OpenTarget
-        Start-Process -FilePath $target
-        Write-TrayLog ('OPEN gui shortcut=' + (Split-Path $target -Leaf))
+        Invoke-OpenGui 'menu'
     } catch {
         Write-TrayLog ('OPEN failed: ' + $_.Exception.Message)
     }
@@ -888,15 +945,7 @@ $itemRestart.add_Click({
 })
 
 $itemExit.add_Click({
-    $script:desiredRunning = $false
-    try { Stop-ControlEndpoint } catch { }
-    try { Stop-HarnessServer 'menu_exit' } catch { }
-    try { Save-UnifiedState } catch { }
-    $tray.Visible = $false
-    $tray.Dispose()
-    Write-TrayLog 'EXIT by menu'
-    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=menu_exit' -f $PID)
-    [System.Windows.Forms.Application]::Exit()
+    Invoke-ExitHarness 'menu_exit'
 })
 
 $timer = New-Object System.Windows.Forms.Timer
@@ -905,6 +954,7 @@ $script:lastPaintAt = [DateTime]::MinValue
 $timer.add_Tick({
     try {
         Invoke-ControlRequest
+        if ($script:exitRequested) { return }
         Invoke-SupervisorCycle
         $now = Get-Date
         if (($now - $script:lastPaintAt).TotalSeconds -ge 2) {
@@ -927,4 +977,10 @@ $tray.Text = 'Harness: starting'
 $tray.Visible = $true
 & $script:paint
 [System.Windows.Forms.Application]::Run()
+if ($script:exitRequested) { Start-Sleep -Milliseconds 200 }
 Stop-ControlEndpoint
+if ($script:exitRequested) {
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $script:exitReason)
+    try { Stop-HarnessServer $script:exitReason } catch { }
+    try { Save-UnifiedState } catch { }
+}
