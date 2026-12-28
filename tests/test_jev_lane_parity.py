@@ -200,8 +200,11 @@ class LaneParityTests(unittest.TestCase):
         # child is the parity surface and carries the same stable block.
         self.assertIn("structural", result)
         self.assertTrue(result["structural"]["is_fallback"])
-        # Exactly one chat POST for the single apply edit; gate is scripted.
-        self.assertEqual(len(transport.chat_posts()), 1)
+        # Two chat POSTs: the single apply edit plus the auto judge backend's
+        # candidate verdict (owner scope #1136 c.8136753922: the apply gate
+        # judges through its configured backend; the scripted gate runs in
+        # process, not over this transport).
+        self.assertEqual(len(transport.chat_posts()), 2)
 
     def test_surplus_posts_do_not_break_envelope(self):
         """Transport that has spare canned replies still yields the envelope.
