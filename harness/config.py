@@ -1572,6 +1572,53 @@ def laptop_local_pool(*, groq_key=None, cerebras_key=None,
         google_key=google_key)
         + list(free_pool if free_pool is not None else FREE_APPLY_POOL))
 
+
+def _blended_committed_cost(model):
+    """Blended workload cost of a model from its committed price.
+
+    The cross-backend ordering number for seat-pool admission (#1142):
+    the DIRECT_POOL_WORKLOAD token weights over the committed
+    (prompt, completion) price -- _free_committed_price covers the
+    direct offers, the Meta/Fireworks offers, and the OpenRouter
+    catalog snapshot / :free markings, so every backend's ids price
+    from the same committed sources the gates use. None when no
+    committed price exists: callers never order on a guess.
+    """
+    price = _free_committed_price(model)
+    if price is None:
+        return None
+    in_tok, out_tok = DIRECT_POOL_WORKLOAD
+    return in_tok * price[0] + out_tok * price[1]
+
+
+def admit_direct_backends(pool, direct_ids):
+    """Merge key-gated direct-backend ids into a seat pool (#1142).
+
+    Cheapest-capable ACROSS backends: each direct id is inserted
+    before the first existing member whose committed blended cost
+    exceeds its own, and after every member that is cheaper, equal,
+    or unpriceable. Existing members keep their relative order
+    exactly -- their order is a shipped capability judgment, and an
+    unpriceable member is never demoted on a guess. ``direct_ids``
+    arrives cheapest-first (direct_backend_pool's order) and is
+    inserted in that order, so the merged pool's direct subsequence
+    is cheapest-first too.
+    """
+    merged = list(pool or [])
+    for mid in direct_ids or []:
+        if mid in merged:
+            continue
+        cost = _blended_committed_cost(mid)
+        at = len(merged)
+        if cost is not None:
+            for i, member in enumerate(merged):
+                member_cost = _blended_committed_cost(member)
+                if member_cost is not None and member_cost > cost:
+                    at = i
+                    break
+        merged.insert(at, mid)
+    return merged
+
 _ENV_NAMES = {
     "use_free": "HARNESS_USE_FREE",
     "use_fireworks": "HARNESS_USE_FIREWORKS",
@@ -1607,6 +1654,8 @@ _ENV_NAMES = {
     "expect_key_label": "HARNESS_EXPECT_KEY_LABEL",
     "default_require_consent": "HARNESS_DEFAULT_REQUIRE_CONSENT",
     "allow_escalation": "HARNESS_ALLOW_ESCALATION",
+    "paid_failover": "HARNESS_PAID_FAILOVER",
+    "owner_tier": "HARNESS_OWNER_TIER",
     "jev_primary_mode": "HARNESS_JEV_PRIMARY_MODE",
     "mcp_allow_write": "HARNESS_MCP_ALLOW_WRITE",
     "mcp_allow_verify": "HARNESS_MCP_ALLOW_VERIFY",
@@ -2076,7 +2125,8 @@ class Settings:
                   cloudflare_account_id="", google_key="",
                   model_preset="",
                   local_pool=None, use_local_pool=False,
-                  max_orch_rounds=3, fireworks_budget_explicit=None):
+                  max_orch_rounds=3, fireworks_budget_explicit=None,
+                  paid_failover=False, owner_tier=False):
         self.use_free = use_free
         self.openrouter_enabled = bool(openrouter_enabled)
         self.fireworks_enabled = bool(fireworks_enabled or use_fireworks)
@@ -2155,6 +2205,14 @@ class Settings:
         self.expect_key_label = expect_key_label
         self.default_require_consent = default_require_consent
         self.allow_escalation = allow_escalation
+        # #1108: paid members join an automatic pool only when the session
+        # explicitly opts in (paid_failover for a free session's combined
+        # pools; use_free=False is the fully paid session). A connected key
+        # alone never arms paid composition.
+        self.paid_failover = bool(paid_failover)
+        # #1108: the owner tier is the only path that admits automatic
+        # selections above the spend fence's owner line; default off.
+        self.owner_tier = bool(owner_tier)
         self.mcp_allow_write = mcp_allow_write
         self.mcp_allow_verify = mcp_allow_verify
         self.mcp_allowed_roots = list(mcp_allowed_roots or [])
@@ -2209,7 +2267,8 @@ class Settings:
             "reasoning_effort", "reasoning_token_budget", "max_panelists",
             "max_rotations", "max_orch_rounds",
             "renew_consent", "ledger_path", "expect_key_label",
-            "default_require_consent", "allow_escalation", "mcp_allow_write",
+            "default_require_consent", "allow_escalation", "paid_failover",
+            "owner_tier", "mcp_allow_write",
             "mcp_allow_verify", "mcp_allowed_roots", "mcp_tool_timeout",
             "mcp_auth_token", "frontier_model", "hourglass_confirm",
             "hourglass_isolate", "hourglass_parallel",
@@ -2280,7 +2339,7 @@ GUI_READ_ONLY_SETTINGS = frozenset({
     "hourglass_parallel", "hourglass_require_attestation",
     "hourglass_decompose", "openrouter_floor_default",
     "max_price_prompt", "max_price_completion", "jev_endpoint",
-    "use_local_pool", "cloudflare_account_id",
+    "use_local_pool", "paid_failover", "owner_tier", "cloudflare_account_id",
 })
 
 # A pinned model id is data, never free text. Anything with whitespace, a
@@ -2541,12 +2600,12 @@ def load_settings(overrides=None):
         raise HarnessError(
             "HARNESS_USE_META=true requires a Meta API key "
             f"(set ${META_KEY_ENV} or write {META_KEY_FILE}).")
-    # Auto-escalation defaults ON when a paid key is connected: when the
-    # cheap tier saturates (429 across the pool) or exhausts its verify
-    # budget, the judge walks the escalation ladder into the lowest paid
-    # rung instead of failing the task. An explicit allow_escalation=false
-    # (config/env/overrides) still disarms it, and with no paid key there
-    # is nothing to walk into -- the default stays off.
+    # #1108: escalation and paid pool composition are opt-in, never armed
+    # by a connected key alone. allow_escalation defaults OFF; a session
+    # opts in explicitly (config/env/overrides). paid_failover is the same
+    # opt-in for pool composition in a free session: only with it set does
+    # a connected paid key extend the free pools with the paid ladders.
+    paid_failover = _as_bool(get("paid_failover", False))
     paid_key = (
         (overrides or {}).get("openrouter_api_key")
         or (overrides or {}).get("api_key")
@@ -2609,11 +2668,11 @@ def load_settings(overrides=None):
         default_apply_pool = list(FREE_APPLY_POOL)
         default_specialist_pool = list(SPECIALIST_POOL_FREE)
         default_escalation_pool = list(ESCALATION_POOL_FREE)
-        # Saturation ladder: free rungs first (they cost nothing), then the
-        # paid ladder cheapest-first -- a busy free rung rotates onward.
-        # Auto paid failover: when free tier exhausts (429 across pool),
-        # rotate seamlessly into the cheapest capable paid models.
-        if paid_key:
+        # Saturation ladder: free rungs only, unless the session explicitly
+        # opted into paid failover (paid_failover) -- #1108: a connected
+        # paid key by itself no longer appends the paid panel/apply/
+        # specialist/escalation pools to a free session's automatic pools.
+        if paid_key and paid_failover:
             default_escalation_pool = (ESCALATION_POOL_FREE
                                        + ESCALATION_POOL_PAID)
             default_apply_pool = list(FREE_APPLY_POOL) + list(DEFAULT_APPLY_POOL_PAID)
@@ -2726,6 +2785,62 @@ def load_settings(overrides=None):
             cloudflare_account_id=cloudflare_account_id or None,
             google_key=google_key or None)
 
+    specialist_pool = _split_list(get(
+        "specialist_pool", ",".join(default_specialist_pool))) \
+        or default_specialist_pool
+
+    # Chat-seat direct admission (#1142): the seat pools above are
+    # composed from the OpenRouter catalog only, so a direct backend
+    # whose key the operator configured in this home (Groq, NIM,
+    # Google AI, Z.ai, Cloudflare, Cerebras, TokenRouter, Kilo) could
+    # never serve a chat seat -- settings.local_pool reached the seats
+    # only through availability.failover_models, which yields direct
+    # ids solely when every primary is already ledger-excluded (a
+    # total-exhaustion corner ordinary rotation never reaches). Admit
+    # the key-gated direct ids here, at pool construction, through the
+    # existing direct_backend_pool machinery, merged cheapest-capable
+    # across backends (admit_direct_backends). Discipline:
+    #   * the stealth and free presets own their loads outright --
+    #     skipped, exactly as their local_pool composition is separate;
+    #   * the muse preset (use_meta) pins every surface to the Meta
+    #     allowlist -- admission does not run under it at all, or the
+    #     admitted non-Meta ids make _enforce_meta_allowlist refuse
+    #     the load (#1143 Codex P1);
+    #   * a plain free session admits only committed-$0 direct ids
+    #     unless paid_failover opted into paid composition -- the
+    #     #1108 rule, applied to direct ids exactly as it already
+    #     applies to the OpenRouter paid pools;
+    #   * Kilo joins only when a real kilo key is configured: the
+    #     bare no-key sentinel admits its one id (a stealth model) to
+    #     the laptop-local pool, but the general seat pools are not
+    #     the stealth lane;
+    #   * an id with no committed offer never enters --
+    #     direct_backend_pool already excludes it (GD-1's
+    #     refuse-by-name at composition), so every admitted id meters
+    #     at its committed price under its provider prefix.
+    if not use_stealth and not use_free_opt and not use_meta:
+        _direct_ids = direct_backend_pool(
+            groq_key=groq_key or None, cerebras_key=cerebras_key or None,
+            kilo_key=(kilo_key if kilo_key
+                      and kilo_key != KILO_NO_KEY_SENTINEL else ""),
+            tokenrouter_key=tokenrouter_key or None,
+            nim_key=nim_key or None, zai_key=zai_key or None,
+            cloudflare_key=cloudflare_key or None,
+            cloudflare_account_id=cloudflare_account_id or None,
+            google_key=google_key or None)
+        if use_free and not paid_failover:
+            _direct_ids = [
+                mid for mid in _direct_ids
+                if _free_committed_price(mid) == (0.0, 0.0)]
+        if _direct_ids:
+            panel = admit_direct_backends(panel, _direct_ids)
+            panel_pool = admit_direct_backends(panel_pool, _direct_ids)
+            apply_pool = admit_direct_backends(apply_pool, _direct_ids)
+            escalation_pool = admit_direct_backends(
+                escalation_pool, _direct_ids)
+            specialist_pool = admit_direct_backends(
+                specialist_pool, _direct_ids)
+
     settings = Settings(
         use_free=use_free,
         use_fireworks=use_fireworks,
@@ -2750,7 +2865,7 @@ def load_settings(overrides=None):
         judge=str(get("judge", default_judge)),
         judge_top=judge_top,
         convergence_model=get("convergence_model", None),
-        specialist_pool=_split_list(get("specialist_pool", ",".join(default_specialist_pool))) or default_specialist_pool,
+        specialist_pool=specialist_pool,
         apply_model=apply_model,
         apply_pool=apply_pool,
         escalation_pool=escalation_pool,
@@ -2770,8 +2885,9 @@ def load_settings(overrides=None):
         ledger_path=str(get("ledger_path", os.path.join(CONFIG_DIR, "ledger.jsonl"))),
         expect_key_label=get("expect_key_label", os.environ.get("FUSIONLITE_EXPECT_KEY_LABEL")),
         default_require_consent=_as_bool(get("default_require_consent", True)),
-        allow_escalation=(False if (use_stealth or use_free_opt) else
-                          _as_bool(get("allow_escalation", bool(paid_key)))),
+        allow_escalation=_as_bool(get("allow_escalation", False)),
+        paid_failover=paid_failover,
+        owner_tier=_as_bool(get("owner_tier", False)),
         mcp_allow_write=_as_bool(get("mcp_allow_write", False)),
         mcp_allow_verify=_as_bool(get("mcp_allow_verify", False)),
         mcp_allowed_roots=_split_list(get("mcp_allowed_roots", "")),

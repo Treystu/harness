@@ -259,7 +259,13 @@ class TestSlidingScale(unittest.TestCase):
         self.assertEqual(spec["jev_route"], "frontier")
 
     def test_load_settings_auto_paid_failover_pools(self):
-        # When use_free is true and a paid key is present, paid pools are appended as failovers
+        # #1108 contract change: a paid key being present no longer arms
+        # the paid failover pools by itself -- that silent arming is what
+        # let the GUI's automatic selection reach paid models with no
+        # spend decision on record. Paid rungs join a free session's
+        # pools only under the explicit paid_failover opt-in. (This test
+        # previously pinned the key-arms-pools behavior; the #1108 cure
+        # replaced that contract deliberately.)
         import tempfile
         from unittest import mock
         # Hermetic CONFIG_DIR: this asserts the loader's default contract,
@@ -271,10 +277,16 @@ class TestSlidingScale(unittest.TestCase):
             s = load_settings({"use_free": True,
                                "openrouter_api_key": "sk-or-paid-test"})
             self.assertTrue(s.use_free)
-            # Verify paid rungs are present in the default pools for failover
-            self.assertIn("deepseek/deepseek-v4.1-flash", s.apply_pool)
-            self.assertIn("deepseek/deepseek-v4.1-flash", s.panel)
-            self.assertIn("z-ai/glm-5.3-flash", s.escalation_pool)
+            self.assertNotIn("deepseek/deepseek-v4.1-flash", s.apply_pool)
+            self.assertNotIn("deepseek/deepseek-v4.1-flash", s.panel)
+            self.assertNotIn("z-ai/glm-5.3-flash", s.escalation_pool)
+            # The explicit opt-in restores the failover composition.
+            s2 = load_settings({"use_free": True,
+                                "paid_failover": True,
+                                "openrouter_api_key": "sk-or-paid-test"})
+            self.assertIn("deepseek/deepseek-v4.1-flash", s2.apply_pool)
+            self.assertIn("deepseek/deepseek-v4.1-flash", s2.panel)
+            self.assertIn("z-ai/glm-5.3-flash", s2.escalation_pool)
 
     def test_router_classify_and_route_falls_back_when_jev_route_raises(self):
         from unittest.mock import MagicMock

@@ -490,11 +490,22 @@ class EscalationDriver:
     def _ledger(self, model, rung, status, cost, reason=None):
         if not (self.ledger and self.task_id):
             return
+        # #1108: the rung's row carries its receipt fields (the
+        # governor's multiplier + approver for the model) and the ledger
+        # stamps the receipt id. Best-effort: a governor that cannot
+        # answer never fails the walk the row records.
+        try:
+            receipt = self.governor.receipt_fields(model, "escalation")
+        except Exception:
+            receipt = {}
+        if not isinstance(receipt, dict):
+            receipt = {}
         self.ledger.append(
-            "model_result", task_id=self.task_id,
+            "model_result", task_id=self.task_id, stamp_receipt=True,
             event_note=f"escalation_rung_{rung}",
             model=model, task_type="code",
             json_expected=False, json_ok=None,
             status=status, cost=cost, reported_cost=cost,
+            **receipt,
             **({"reason": reason} if reason else {}),
         )

@@ -209,6 +209,8 @@ def build_parser():
                                  "--auth-token optional, HARNESS_UI_AUTH_TOKEN)")
     sub.add_parser("desktop", help="Native desktop window over the same web UI "
                                    "(pywebview; browser fallback)")
+    sub.add_parser("ui-status", help="Authenticated read of the local Harness UI "
+                                    "status (saved owner credential; no key)")
 
     pdoctor = sub.add_parser(
         "doctor", help="Preflight Python, credentials, local services and ledger")
@@ -672,6 +674,33 @@ def build_parser():
 
     sub.add_parser("spend", help="Key identity & spend status")
     _add_output_flags(sub.choices["spend"])
+
+    pspend_approve = sub.add_parser(
+        "spend-approve", help="Write a verified spend approval record "
+                              "(#1108): bound to one model's CURRENT "
+                              "multiplier in the committed price record")
+    pspend_approve.add_argument("--model", required=True,
+                                help="the exact model id the approval binds")
+    pspend_approve.add_argument("--approver", required=True,
+                                help="who approves this dispatch band "
+                                     "(named on every stamped receipt)")
+    pspend_approve.add_argument("--expires-at", default=None,
+                                help="ISO-8601 expiry timestamp for the "
+                                     "approval record")
+    pspend_approve.add_argument("--hours", type=float, default=None,
+                                help="expiry this many hours from now "
+                                     "(instead of --expires-at)")
+    pspend_approve.add_argument("--max-multiplier", type=float, default=None,
+                                help="confirmation only: must match the "
+                                     "model's current multiplier in the "
+                                     "price record, or the write refuses; "
+                                     "the record's exact rate is written")
+    pspend_approve.add_argument("--reason", default="",
+                                help="why this approval exists (recorded "
+                                     "on the approval row)")
+    pspend_approve.add_argument("--task-id", default=None,
+                                help="task id to file the approval under")
+    _add_output_flags(pspend_approve)
 
     pcost = sub.add_parser("cost", help="Track spend by tier, model, lane, and calculate savings vs. naive frontier baseline")
     pcost.add_argument("--last", default=None,

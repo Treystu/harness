@@ -4,6 +4,7 @@ One file per cluster because the four cures share the same acceptance shape:
 the run continues (repair, build path, completed Response, generation path)
 instead of stopping early for a reason that does not apply.
 """
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -89,6 +90,48 @@ class DecompositionRepairTests(unittest.TestCase):
             _compose(chat_fn=lambda prompt: UNPARSEABLE, execute=False,
                      allow_heuristic_preview=False)
         self.assertEqual(ctx.exception.raw_output, UNPARSEABLE)
+
+
+class SalvageContractualLiteralTests(unittest.TestCase):
+    """#1126 site 2, seam: the repair door (``_salvage_decomposition``) admits
+    a DAG by the SAME rule as the direct path. Before this cure the direct
+    path refused the substitution, the parse failure fell through to salvage,
+    and salvage accepted the well-formed body with no literal check -- so a
+    substituting plan re-entered through the door written to repair truncation."""
+
+    GOAL = "Create hello.py that prints exactly: hello from tinsel"
+
+    def _substituting(self):
+        return json.dumps({"nodes": [{
+            "node_id": "task_1",
+            "instruction": (
+                "Create hello.py as a minimal runnable Python script that "
+                "prints 'Hello, world!' to standard output."),
+            "target_files": ["hello.py"],
+            "create_files": ["hello.py"],
+            "depends_on": []}]})
+
+    def test_a_well_formed_substituting_salvage_is_refused(self):
+        plan = _compose(chat_fn=lambda prompt: self._substituting(),
+                        opts_goal=self.GOAL)
+        self.assertFalse(plan["decomposition"].startswith("llm-salvage"),
+                         "a salvaged substitution must not be re-admitted")
+        self.assertEqual(plan["decomposition"], "heuristic")
+        self.assertTrue(plan["degraded"])
+        repair = plan["decomposition_repair"]
+        self.assertEqual(repair["outcome"], "heuristic")
+        self.assertIn("contractual literal", repair["parse_error"])
+        self.assertIn("hello from tinsel", repair["parse_error"])
+        self.assertEqual(repair["raw_output"], self._substituting())
+
+    def test_the_salvage_refusal_fails_closed_in_a_preview(self):
+        body = self._substituting()
+        with self.assertRaises(HarnessError) as ctx:
+            _compose(chat_fn=lambda prompt: body, opts_goal=self.GOAL,
+                     execute=False, allow_heuristic_preview=False)
+        self.assertIn("contractual literal", str(ctx.exception))
+        self.assertIn("hello from tinsel", str(ctx.exception))
+        self.assertEqual(ctx.exception.raw_output, body)
 
 
 class ArtifactRoutingTests(unittest.TestCase):
