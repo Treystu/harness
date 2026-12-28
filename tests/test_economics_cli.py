@@ -262,6 +262,58 @@ class SnapshotRefreshCliTests(unittest.TestCase):
         self.assertTrue(opts.refresh_snapshot)
         self.assertFalse(getattr(opts, "check_fresh", False))
 
+    def test_refresh_snapshot_retire_model_flag_parses(self):
+        opts = build_parser().parse_args([
+            "economics", "--refresh-snapshot", "--retire-model",
+            "acme/mid-a=delisted upstream"])
+        self.assertEqual(opts.retire_model, ["acme/mid-a=delisted upstream"])
+
+    def test_refresh_snapshot_passes_retire_model_to_the_writer(self):
+        from harness.cli import _cmd_economics
+        opts = build_parser().parse_args([
+            "economics", "--refresh-snapshot", "--retire-model",
+            "acme/mid-a=delisted upstream", "--json"])
+        gov = mock.Mock()
+        gov.fetch_models.return_value = [
+            row for row in self.CATALOG if row["id"] != "acme/mid-a"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._fixture(tmp)
+            buf = io.StringIO()
+            with mock.patch("harness.cli._governor", return_value=("k", gov)), \
+                    mock.patch("harness.routing_table.TIERS_SNAPSHOT_PATH", path), \
+                    redirect_stdout(buf):
+                _cmd_economics(opts, mock.Mock())
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["retired_ids"], ["acme/mid-a"])
+            with open(path, encoding="utf-8") as fh:
+                written = json.load(fh)
+            self.assertNotIn("acme/mid-a", written["price_table"])
+            self.assertEqual(written["retired"]["acme/mid-a"]["reason"],
+                             "delisted upstream")
+
+    def test_refresh_snapshot_rejects_a_malformed_retire_model(self):
+        from harness.cli import _cmd_economics
+        opts = build_parser().parse_args([
+            "economics", "--refresh-snapshot", "--retire-model",
+            "acme/mid-a", "--json"])
+        gov = mock.Mock()
+        gov.fetch_models.return_value = self.CATALOG
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._fixture(tmp)
+            with open(path, "rb") as fh:
+                before = fh.read()
+            buf, err = io.StringIO(), io.StringIO()
+            with mock.patch("harness.cli._governor", return_value=("k", gov)), \
+                    mock.patch("harness.routing_table.TIERS_SNAPSHOT_PATH", path), \
+                    redirect_stdout(buf), redirect_stderr(err):
+                with self.assertRaises(SystemExit) as ctx:
+                    _cmd_economics(opts, mock.Mock())
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertIn("--retire-model", err.getvalue())
+            with open(path, "rb") as fh:
+                self.assertEqual(fh.read(), before)
+
     def test_refresh_snapshot_emits_the_report_against_a_catalog_double(self):
         from harness.cli import _cmd_economics
         opts = build_parser().parse_args(["economics", "--refresh-snapshot", "--json"])

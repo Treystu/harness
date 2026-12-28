@@ -302,6 +302,88 @@ class TierSnapshotRefreshTests(unittest.TestCase):
             self.assertIn("no silent drop", str(ctx.exception))
             self.assertEqual(self._read_bytes(path), before)
 
+    def test_refresh_retires_a_delisted_tier_id_only_when_named(self):
+        from datetime import timedelta
+
+        from harness.routing_table import refresh_tier_snapshot
+
+        catalog = [row for row in self.CATALOG if row["id"] != "acme/free-b:free"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp)
+            report = refresh_tier_snapshot(
+                catalog, path=path, now=self.PINNED_NOW,
+                retire={"acme/free-b:free": "delisted upstream; see /models"})
+            with open(path, encoding="utf-8") as fh:
+                written = json.load(fh)
+            self.assertTrue(report["ok"])
+            self.assertEqual(written["tiers"]["T0"], ["acme/free-a:free"])
+            self.assertEqual(report["retired_ids"], ["acme/free-b:free"])
+            entry = written["retired"]["acme/free-b:free"]
+            self.assertEqual(entry["reason"], "delisted upstream; see /models")
+            self.assertEqual(entry["tier"], "T0")
+            self.assertEqual(entry["retired_at"], "2026-11-03")
+            # The retirement is recorded, so the next refresh needs no flag.
+            report2 = refresh_tier_snapshot(
+                catalog, path=path, now=self.PINNED_NOW + timedelta(days=1))
+            self.assertTrue(report2["ok"])
+            self.assertEqual(report2["retired_ids"], ["acme/free-b:free"])
+
+    def test_refresh_retires_a_delisted_priced_id_with_its_last_rate(self):
+        from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
+
+        catalog = [row for row in self.CATALOG if row["id"] != "acme/mid-a"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp)
+            before = self._read_bytes(path)
+            with self.assertRaises(SnapshotRefreshError) as ctx:
+                refresh_tier_snapshot(catalog, path=path, now=self.PINNED_NOW)
+            self.assertIn("acme/mid-a", str(ctx.exception))
+            self.assertEqual(self._read_bytes(path), before)
+            refresh_tier_snapshot(
+                catalog, path=path, now=self.PINNED_NOW,
+                retire={"acme/mid-a": "delisted upstream"})
+            with open(path, encoding="utf-8") as fh:
+                written = json.load(fh)
+            self.assertNotIn("acme/mid-a", written["price_table"])
+            self.assertEqual(written["tiers"]["T2"], [])
+            entry = written["retired"]["acme/mid-a"]
+            self.assertEqual(entry["reason"], "delisted upstream")
+            self.assertAlmostEqual(entry["last_price"]["prompt_per_token"], 5e-07)
+            # An emptied tier stays empty on the next refresh (no bootstrap).
+            self.assertTrue(refresh_tier_snapshot(
+                catalog, path=path, now=self.PINNED_NOW).get("ok"))
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["tiers"]["T2"], [])
+
+    def test_refresh_refuses_retiring_a_live_id_or_a_typo(self):
+        from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp)
+            before = self._read_bytes(path)
+            with self.assertRaises(SnapshotRefreshError) as live:
+                refresh_tier_snapshot(
+                    self.CATALOG, path=path, now=self.PINNED_NOW,
+                    retire={"acme/cheap-a": "still listed"})
+            self.assertIn("acme/cheap-a", str(live.exception))
+            with self.assertRaises(SnapshotRefreshError) as typo:
+                refresh_tier_snapshot(
+                    self.CATALOG, path=path, now=self.PINNED_NOW,
+                    retire={"acme/does-not-exist": "typo"})
+            self.assertIn("acme/does-not-exist", str(typo.exception))
+            self.assertEqual(self._read_bytes(path), before)
+
+    def test_load_tier_snapshot_honours_an_empty_tier_list(self):
+        from harness.routing_table import load_tier_snapshot
+
+        snapshot = json.loads(json.dumps(self.SNAPSHOT))
+        snapshot["tiers"]["T2"] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, snapshot)
+            loaded = load_tier_snapshot(path)
+        self.assertEqual(loaded["tiers"]["T2"], [])
+        self.assertNotEqual(loaded["tiers"]["T1"], [])
+
     def test_refresh_refuses_an_empty_catalog(self):
         from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
 
