@@ -17,10 +17,13 @@ no such surface. These tests pin the cure:
 import http.client
 import json
 import os
+import runpy
+import socket
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -676,6 +679,382 @@ class SupervisorControlChannelTests(unittest.TestCase):
                        "Start-ControlEndpoint", "Stop-ControlEndpoint",
                        "--serve-control", "HARNESS_SUPERVISOR_DIR"):
             self.assertIn(marker, script, marker)
+
+
+class ServiceControlSeamTests(unittest.TestCase):
+    """Every branch of the seams around service control (#1192 D12)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = os.path.join(self.temp.name, "state.json")
+
+    def test_supervisor_dir_env_override_and_home_default(self):
+        with mock.patch.dict(os.environ, {sc.SUPERVISOR_DIR_ENV: self.temp.name}):
+            self.assertEqual(sc.supervisor_dir(), os.path.expanduser(self.temp.name))
+            self.assertEqual(sc.default_state_path(),
+                             os.path.join(os.path.expanduser(self.temp.name), "state.json"))
+            self.assertEqual(sc.default_control_path(),
+                             os.path.join(os.path.expanduser(self.temp.name), "control.json"))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(sc.SUPERVISOR_DIR_ENV, None)
+            self.assertEqual(sc.supervisor_dir(),
+                             os.path.join(os.path.expanduser("~"), ".harness", "supervisor"))
+
+    def test_probe_port_reports_open_closed_and_invalid_ports(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        try:
+            self.assertTrue(sc.probe_port(port))
+        finally:
+            listener.close()
+        self.assertFalse(sc.probe_port(port))
+        self.assertFalse(sc.probe_port("not-a-port"))
+
+    def test_timestamp_parsing_accepts_z_naive_and_rejects_garbage(self):
+        self.assertIsNone(sc._parse_timestamp(""))
+        self.assertIsNotNone(sc._parse_timestamp("2026-12-28T00:00:00Z"))
+        self.assertIsNotNone(sc._parse_timestamp("2026-12-28T00:00:00"))
+        self.assertIsNone(sc._parse_timestamp("not-a-date"))
+        self.assertFalse(sc.state_is_fresh(["not", "a", "dict"]))
+        self.assertFalse(sc.state_is_fresh({}))
+        self.assertFalse(sc.state_is_fresh({"updated_at": "garbage"}))
+
+    def test_cli_present_checks_venv_exe_then_path(self):
+        with mock.patch.object(sc.os.path, "exists", return_value=True):
+            self.assertTrue(sc.cli_present())
+        with mock.patch.object(sc.os.path, "exists", return_value=False), \
+             mock.patch.object(sc.osal, "which", return_value=None):
+            self.assertFalse(sc.cli_present())
+        with mock.patch.object(sc.os.path, "exists", return_value=False), \
+             mock.patch.object(sc.osal, "which", return_value="/usr/bin/harness"):
+            self.assertTrue(sc.cli_present())
+
+    def test_snapshot_defaults_to_config_ui_port_and_installed_cli(self):
+        with mock.patch("harness.config.ui_port", return_value=9123), \
+             mock.patch.object(sc, "probe_port", return_value=True), \
+             mock.patch.object(sc, "cli_present", return_value=True):
+            snap = sc.snapshot(state_file=self.state)
+        self.assertEqual(snap["port"], 9123)
+        self.assertTrue(snap["cli"])
+        self.assertTrue(snap["running"])
+
+    def test_invalid_control_port_in_state_is_not_advertised(self):
+        _write_json(self.state, _fresh_state(control_port="not-a-port"))
+        snap = sc.snapshot("127.0.0.1", 8767, state_file=self.state,
+                           probe=lambda p, h: True, cli=True)
+        self.assertIsNone(snap["control_port"])
+        self.assertEqual(snap["control_url"], "")
+
+    def test_wait_port_down_returns_when_the_port_closes_or_times_out(self):
+        replies = iter([True, False])
+        sleeps = []
+        with mock.patch.object(sc, "probe_port",
+                               side_effect=lambda *a, **k: next(replies)), \
+             mock.patch.object(sc.time, "sleep",
+                               side_effect=lambda s: sleeps.append(s)):
+            self.assertTrue(sc._wait_port_down("127.0.0.1", 8767, timeout=5))
+        self.assertEqual(sleeps, [0.2])
+        with mock.patch.object(sc, "probe_port", return_value=True), \
+             mock.patch.object(sc.time, "sleep"), \
+             mock.patch.object(sc.time, "time", side_effect=[0.0, 0.0, 99.0]):
+            self.assertFalse(sc._wait_port_down("127.0.0.1", 8767, timeout=1))
+
+    def test_spawn_relaunch_builds_a_detached_relaunch_command(self):
+        seen = {}
+
+        def fake_spawn(argv, *, cwd=None, env=None):
+            seen["argv"] = argv
+            seen["cwd"] = cwd
+            return "proc"
+
+        with mock.patch.object(sc.osal, "spawn_detached", side_effect=fake_spawn):
+            self.assertEqual(sc.spawn_relaunch("127.0.0.1", 8767), "proc")
+            self.assertEqual(seen["argv"][:4], [
+                sc.osal.python_exe(), "-m", "harness.service_control", "--relaunch"])
+            self.assertNotIn("--log-file", seen["argv"])
+            self.assertEqual(seen["cwd"], sc._repo_root())
+            log_path = os.path.join(self.temp.name, "serve.log")
+            sc.spawn_relaunch("127.0.0.1", 8767, log_path=log_path)
+            self.assertIn("--log-file", seen["argv"])
+            self.assertEqual(seen["argv"][-1], log_path)
+
+    def test_relaunch_helper_waits_for_port_and_instance_lock_before_spawning(self):
+        with mock.patch.object(sc, "_wait_port_down", return_value=False):
+            self.assertEqual(sc._do_relaunch("127.0.0.1", 8767), 1)
+        spawned = []
+        with mock.patch.object(sc, "_wait_port_down", return_value=True), \
+             mock.patch.object(sc, "_wait_instance_lock_free") as waited_lock, \
+             mock.patch.object(sc.time, "sleep"), \
+             mock.patch.object(sc.osal, "spawn_detached",
+                               side_effect=lambda argv, **kw: spawned.append(argv)):
+            log_path = os.path.join(self.temp.name, "serve.log")
+            self.assertEqual(sc._do_relaunch("127.0.0.1", 8767, log_path), 0)
+        waited_lock.assert_called_once()
+        self.assertEqual(spawned[0][:4],
+                         [sc.osal.python_exe(), "-m", "harness", "serve"])
+        self.assertIn("--host", spawned[0])
+        self.assertIn("--log-file", spawned[0])
+
+    def test_instance_lock_wait_survives_a_release_error(self):
+        lock_path = os.path.join(self.temp.name, "gui-server.lock")
+        with mock.patch.dict(os.environ, {"HARNESS_GUI_INSTANCE_LOCK": lock_path}), \
+             mock.patch.object(sc.osal, "acquire_file_lock", return_value=5), \
+             mock.patch.object(sc.osal, "release_file_lock",
+                               side_effect=OSError("already gone")):
+            self.assertTrue(sc._wait_instance_lock_free(timeout=1))
+        with mock.patch.dict(os.environ, {"HARNESS_GUI_INSTANCE_LOCK": lock_path}), \
+             mock.patch.object(sc.osal, "acquire_file_lock",
+                               side_effect=sc.osal.OsalError("held")), \
+             mock.patch.object(sc.time, "sleep"), \
+             mock.patch.object(sc.time, "time", side_effect=[0.0, 0.0, 99.0]):
+            self.assertFalse(sc._wait_instance_lock_free(timeout=1))
+
+    def test_load_owner_token_reads_the_desktop_token(self):
+        token_file = os.path.join(self.temp.name, "desktop_token")
+        with open(token_file, "w", encoding="utf-8") as handle:
+            handle.write("owner-token-value\n")
+        self.assertEqual(sc._load_owner_token(self.temp.name), "owner-token-value")
+        with mock.patch("harness.config.CONFIG_DIR", self.temp.name):
+            self.assertEqual(sc._load_owner_token(), "owner-token-value")
+
+    def test_serve_control_wires_snapshot_and_control_file(self):
+        token_file = os.path.join(self.temp.name, "desktop_token")
+        with open(token_file, "w", encoding="utf-8") as handle:
+            handle.write("owner-token-value\n")
+        captured = {}
+        closed = []
+
+        class _StubServer:
+            def serve_forever(self):
+                raise KeyboardInterrupt
+
+            def server_close(self):
+                closed.append(True)
+
+        def fake_make(host, port, **kwargs):
+            captured.update(kwargs)
+            captured["host"] = host
+            captured["port"] = port
+            return _StubServer()
+
+        opts = types.SimpleNamespace(config_dir=self.temp.name, host="127.0.0.1",
+                                     port=0, managed_port=0)
+        with mock.patch.object(sc, "make_control_server", side_effect=fake_make):
+            self.assertEqual(sc.serve_control(opts), 0)
+        self.assertEqual(captured["owner_token"], "owner-token-value")
+        self.assertEqual(captured["control_file"], sc.default_control_path())
+        self.assertEqual(closed, [True])
+        snap_fn = captured["snapshot_fn"]
+        _write_json(self.state, _fresh_state(port=8767))
+        with mock.patch.dict(os.environ, {sc.SUPERVISOR_DIR_ENV: self.temp.name}), \
+             mock.patch.object(sc, "probe_port", return_value=True), \
+             mock.patch.object(sc, "cli_present", return_value=True):
+            payload = snap_fn()
+        self.assertEqual(payload["port"], 8767)
+        self.assertTrue(payload["running"])
+        os.unlink(self.state)
+        with mock.patch.dict(os.environ, {sc.SUPERVISOR_DIR_ENV: self.temp.name}), \
+             mock.patch.object(sc, "probe_port", return_value=False), \
+             mock.patch.object(sc, "cli_present", return_value=False), \
+             mock.patch("harness.config.ui_port", return_value=8123):
+            payload = snap_fn()
+        self.assertEqual(payload["port"], 8123)
+        self.assertFalse(payload["running"])
+
+    def test_main_dispatches_relaunch_and_serve_control(self):
+        self.assertEqual(sc.main([]), 2)
+        self.assertEqual(sc.main(["--relaunch"]), 2)
+        self.assertEqual(sc.main(["--serve-control"]), 2)
+        with mock.patch.object(sc, "_do_relaunch", return_value=0) as relaunch:
+            self.assertEqual(sc.main(["--relaunch", "--port", "8767",
+                                      "--log-file", "x.log"]), 0)
+        relaunch.assert_called_once()
+        with mock.patch.object(sc, "serve_control", return_value=0) as serve:
+            self.assertEqual(sc.main(["--serve-control", "--port", "19999",
+                                      "--managed-port", "8767"]), 0)
+        serve.assert_called_once()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(sc.SUPERVISOR_DIR_ENV, None)
+            self.assertEqual(sc.main(["--supervisor-dir", self.temp.name]), 2)
+            self.assertEqual(os.environ.get(sc.SUPERVISOR_DIR_ENV), self.temp.name)
+
+    def test_module_entrypoint_exits_two_without_an_action(self):
+        with mock.patch.object(sys, "argv", ["harness.service_control"]):
+            with self.assertRaises(SystemExit) as caught:
+                runpy.run_module("harness.service_control", run_name="__main__")
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_start_with_supervisor_when_down_writes_start(self):
+        _write_json(self.state, _fresh_state())
+        control_file = os.path.join(self.temp.name, "control.json")
+        control = sc.ServiceControl(
+            host="127.0.0.1", port=8767,
+            shutdown=lambda: None,
+            relaunch=lambda host, port, log_path=None: None,
+            state_file=self.state, control_file=control_file,
+            probe=lambda p, h: False, schedule=lambda fn: fn(), cli=True)
+        result = control.start()
+        self.assertFalse(result["already_running"])
+        self.assertEqual(result["via"], "supervisor")
+        with open(control_file, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["action"], "start")
+
+    def test_restart_without_shutdown_control_is_a_named_error(self):
+        control = sc.ServiceControl(host="127.0.0.1", port=8767,
+                                    state_file=self.state,
+                                    control_file=os.path.join(self.temp.name, "c.json"),
+                                    probe=lambda p, h: True, cli=True)
+        with self.assertRaises(sc.ServiceControlError):
+            control.restart()
+
+
+class ControlEndpointEdgeTests(ControlEndpointTests):
+    """Additional control endpoint branches (auth header, methods, failures)."""
+
+    def test_bearer_authorization_header_is_accepted(self):
+        code, payload, _ = self.call(
+            "GET", "/api/service/status", token=None,
+            headers={"Authorization": f"Bearer {TOKEN}"})
+        self.assertEqual(code, 200, payload)
+
+    def test_unknown_get_path_and_unsupported_methods(self):
+        code, _, _ = self.call("GET", "/api/service/unknown", token=None)
+        self.assertEqual(code, 404)
+        code, _, _ = self.call("PUT", "/api/service/status", body={})
+        self.assertEqual(code, 405)
+
+    def test_write_failure_answers_503(self):
+        directory = os.path.join(self.temp.name, "control-dir")
+        os.makedirs(directory, exist_ok=True)
+        httpd = sc.make_control_server(
+            "127.0.0.1", 0, owner_token=TOKEN,
+            snapshot_fn=lambda: {"running": True},
+            control_file=directory)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.control_port, timeout=10)
+        try:
+            conn.request("POST", "/api/service/start", body=b"{}",
+                         headers={"Host": "127.0.0.1", "Content-Type": "application/json",
+                                  "X-Harness-Auth": TOKEN})
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual(resp.status, 503)
+        finally:
+            conn.close()
+
+    def test_make_control_server_refuses_non_loopback_binds(self):
+        with self.assertRaises(sc.ServiceControlError):
+            sc.make_control_server("0.0.0.0", 0, owner_token=TOKEN)
+
+    def test_authorized_is_false_without_a_configured_token(self):
+        handler = object.__new__(sc.ControlHandler)
+        handler.server = types.SimpleNamespace(owner_token="")
+        self.assertFalse(handler._authorized())
+
+    def test_drain_ignores_bad_length_and_read_errors(self):
+        handler = object.__new__(sc.ControlHandler)
+        handler.headers = {"Content-Length": "abc"}
+        handler.close_connection = False
+        handler._drain()
+        self.assertFalse(handler.close_connection)
+
+        class _Boom:
+            def read(self, count):
+                raise OSError("reset")
+
+        handler.headers = {"Content-Length": "4"}
+        handler.rfile = _Boom()
+        handler._drain()
+        self.assertTrue(handler.close_connection)
+
+    def test_invalid_origin_url_is_not_loopback(self):
+        self.assertFalse(sc._is_loopback_origin("http://[::1"))
+
+
+class DesktopLifecycleFailureTests(unittest.TestCase):
+    def test_desktop_teardown_swallows_step_failures(self):
+        import harness.ui as ui_mod
+
+        httpd = mock.Mock()
+        httpd.ui.uninstall_event_sink.side_effect = RuntimeError("sink")
+        httpd.shutdown.side_effect = RuntimeError("down")
+        httpd.server_close.side_effect = RuntimeError("close")
+        httpd.serve_log = mock.Mock()
+        httpd.serve_log.close.side_effect = RuntimeError("log")
+        ui_mod._desktop_close.clear()
+        self.addCleanup(ui_mod._desktop_close.clear)
+        ui_mod._make_control_teardown(httpd)()
+        self.assertTrue(ui_mod._desktop_close.is_set())
+
+    def test_desktop_close_event_ignores_destroy_and_listing_failures(self):
+        import harness.ui as ui_mod
+
+        class _BadWindow:
+            def destroy(self):
+                raise RuntimeError("gone")
+
+        class _WebviewWindows:
+            def __init__(self):
+                self.windows = [_BadWindow()]
+                self.thread = None
+
+            def create_window(self, *args, **kwargs):
+                pass
+
+            def start(self, func=None):
+                self.thread = threading.Thread(target=func, daemon=True)
+                self.thread.start()
+
+        class _WebviewProperty:
+            def __init__(self):
+                self.thread = None
+
+            @property
+            def windows(self):
+                raise RuntimeError("no window list")
+
+            def create_window(self, *args, **kwargs):
+                pass
+
+            def start(self, func=None):
+                self.thread = threading.Thread(target=func, daemon=True)
+                self.thread.start()
+
+        for fake in (_WebviewWindows(), _WebviewProperty()):
+            ui_mod._desktop_close.clear()
+            with mock.patch.dict(sys.modules, {"webview": fake}):
+                mode = ui_mod._open_window("http://127.0.0.1:1/", "tok")
+                self.assertEqual(mode, "webview")
+                ui_mod._desktop_close.set()
+                fake.thread.join(timeout=3)
+        ui_mod._desktop_close.clear()
+
+
+class ServiceRouteFallbackTests(unittest.TestCase):
+    def test_status_creates_a_default_controller_when_none_is_attached(self):
+        server = _Server(self)
+        if hasattr(server.httpd, "service_control"):
+            del server.httpd.service_control
+        code, payload = server.call("GET", "/api/service/status")
+        self.assertEqual(code, 200, payload)
+        for key in ("running", "gui", "address", "controls"):
+            self.assertIn(key, payload)
+        self.assertIsInstance(server.httpd.service_control, sc.ServiceControl)
+
+    def test_status_controller_error_answers_503(self):
+        server = _Server(self)
+        broken = _StubController()
+        broken.status = mock.Mock(side_effect=sc.ServiceControlError("status failed"))
+        server.httpd.service_control = broken
+        code, payload = server.call("GET", "/api/service/status")
+        self.assertEqual(code, 503, payload)
+        self.assertIn("status failed", payload.get("error", ""))
 
 
 if __name__ == "__main__":

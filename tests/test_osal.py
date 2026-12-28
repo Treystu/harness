@@ -532,6 +532,38 @@ class OsalKeyfileTest(TempTree):
         self.assertEqual(warned.call_count, 0)
 
 
+class OsalSpawnDetachedTest(unittest.TestCase):
+    def test_spawn_detached_refuses_string_and_empty_argv(self):
+        with self.assertRaises(osal.OsalError):
+            osal.spawn_detached("python -c pass")
+        with self.assertRaises(osal.OsalError):
+            osal.spawn_detached([])
+
+    def test_spawn_detached_builds_no_console_detached_child(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with mock.patch.object(osal, "IS_WINDOWS", windows), \
+                     mock.patch.object(osal.subprocess, "Popen") as popen:
+                    popen.return_value = "proc"
+                    got = osal.spawn_detached(["python", "-c", "pass"],
+                                              cwd="/tmp", env={"A": "1"})
+                self.assertEqual(got, "proc")
+                argv = popen.call_args.args[0]
+                kwargs = popen.call_args.kwargs
+                self.assertEqual(argv, ["python", "-c", "pass"])
+                self.assertEqual(kwargs["stdin"], osal.subprocess.DEVNULL)
+                self.assertIs(kwargs["shell"], False)
+                self.assertTrue(kwargs["close_fds"])
+                self.assertEqual(kwargs["cwd"], "/tmp")
+                self.assertEqual(kwargs["env"], {"A": "1"})
+                if windows:
+                    self.assertIn("creationflags", kwargs)
+                    self.assertNotIn("start_new_session", kwargs)
+                else:
+                    self.assertTrue(kwargs["start_new_session"])
+                    self.assertNotIn("creationflags", kwargs)
+
+
 class OsalUiTest(unittest.TestCase):
     def test_open_url_delegates_to_webbrowser(self):
         opened = []

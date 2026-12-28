@@ -474,3 +474,238 @@ test("11 studio inspector: Proof makes one read and paints each section as it la
   expect(await body.locator("h3").count()).toBe(6);
   await expect(body.locator("[data-pane-loading]")).toHaveCount(0);
 });
+
+function serviceStatus(overrides = {}) {
+  return {
+    running: true, gui: true, mcp: true, tools: 4, cli: true,
+    supervisor: true, desired_running: true, state_fresh: true,
+    commit: "abc1234", port: 8767, address: "127.0.0.1:8767",
+    control_port: null, control_url: "",
+    controls: ["status", "start", "stop", "restart"],
+    ...overrides,
+  };
+}
+
+test("12 web service controls mirror the tray rows and start/stop/restart", async ({ page }) => {
+  let releaseInitial;
+  const initialGate = new Promise((resolve) => { releaseInitial = resolve; });
+  const state = { running: true, startAlready: false, initialServed: false };
+  const actions = [];
+  await page.route("**/api/service/**", async (route) => {
+    const url = new URL(route.request().url());
+    const reply = (status, body) => route.fulfill({
+      status, contentType: "application/json", body: JSON.stringify(body),
+    });
+    if (url.pathname === "/api/service/status") {
+      if (!state.initialServed) {
+        state.initialServed = true;
+        await initialGate;
+      }
+      return reply(200, serviceStatus({ running: state.running }));
+    }
+    const action = url.pathname.split("/").pop();
+    actions.push(action);
+    if (action === "start") state.running = true;
+    if (action === "stop") state.running = false;
+    if (action === "restart") state.running = true;
+    return reply(200, {
+      ok: true, action, via: "self",
+      already_running: action === "start" ? state.startAlready : false,
+      status: serviceStatus({ running: state.running }),
+    });
+  });
+  await signInOwner(page);
+  const toggle = page.locator("#btn-service-toggle");
+  const pop = page.locator("#service-popover");
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  // A control clicked before the first status lands still renders safely.
+  await page.locator("#service-start").click();
+  await expect(page.locator("#service-error")).toContainText("Harness start requested.");
+  releaseInitial();
+  await expect(page.locator("#service-text")).toHaveText("Service: running");
+  await expect(page.locator("#service-state")).toHaveText("running");
+  await expect(page.locator("#service-address")).toHaveText("127.0.0.1:8767");
+  await expect(page.locator("#service-gui")).toHaveText("on");
+  await expect(page.locator("#service-mcp")).toHaveText("on - 4 tools");
+  await expect(page.locator("#service-cli")).toHaveText("on");
+  await expect(page.locator("#service-supervisor")).toHaveText("on");
+  await expect(page.locator("#service-commit")).toHaveText("abc1234");
+  await expect(page.locator("#service-start")).toBeDisabled();
+  await expect(page.locator("#service-stop")).toBeEnabled();
+  await page.locator("#service-stop").click();
+  await expect(page.locator("#service-state")).toHaveText("stopped");
+  await expect(page.locator("#service-error"))
+    .toContainText("Reload this page after Harness starts again.");
+  await expect(page.locator("#service-start")).toBeEnabled();
+  await expect(page.locator("#service-stop")).toBeDisabled();
+  state.startAlready = true;
+  await page.locator("#service-start").click();
+  await expect(page.locator("#service-error")).toContainText("Harness is already running.");
+  state.startAlready = false;
+  await page.locator("#service-stop").click();
+  await expect(page.locator("#service-state")).toHaveText("stopped");
+  await page.locator("#service-start").click();
+  await expect(page.locator("#service-error")).toContainText("Harness start requested.");
+  await page.locator("#service-restart").click();
+  await expect(page.locator("#service-error")).toContainText("Harness is restarting.");
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await page.locator("#chat-feed").click({ position: { x: 5, y: 5 } });
+  await expect(pop).toBeHidden();
+  expect(actions).toEqual(["start", "stop", "start", "stop", "start", "restart"]);
+});
+
+test("12b web service controls stay reachable through the supervisor endpoint", async ({ page }) => {
+  const controlBase = "http://127.0.0.1:65530";
+  const supervisorStatus = { running: true };
+  let controlMode = "ok";
+  await page.route("**/api/service/**", async (route) => {
+    const url = new URL(route.request().url());
+    const isControl = url.origin === controlBase;
+    const reply = (status, body) => route.fulfill({
+      status, contentType: "application/json", body: JSON.stringify(body),
+    });
+    if (url.pathname === "/api/service/status") {
+      if (isControl && controlMode === "status-error") {
+        return reply(500, { error: "control endpoint down" });
+      }
+      return reply(200, serviceStatus({
+        running: supervisorStatus.running,
+        control_url: controlBase, control_port: 65530,
+      }));
+    }
+    const action = url.pathname.split("/").pop();
+    if (isControl) {
+      if (controlMode === "action-error") {
+        return reply(500, { error: "supervisor unavailable" });
+      }
+      if (action === "stop") supervisorStatus.running = false;
+      if (action === "start") supervisorStatus.running = true;
+      if (action === "restart") supervisorStatus.running = true;
+      return reply(200, {
+        ok: true, action, via: "supervisor", already_running: false,
+        status: serviceStatus({
+          running: supervisorStatus.running,
+          control_url: controlBase, control_port: 65530,
+        }),
+      });
+    }
+    if (action === "start") supervisorStatus.running = true;
+    if (action === "stop") supervisorStatus.running = false;
+    if (action === "restart") supervisorStatus.running = true;
+    return reply(200, {
+      ok: true, action, via: "self", already_running: false,
+      status: serviceStatus({
+        running: supervisorStatus.running,
+        control_url: controlBase, control_port: 65530,
+      }),
+    });
+  });
+  await signInOwner(page);
+  const toggle = page.locator("#btn-service-toggle");
+  const pop = page.locator("#service-popover");
+  await toggle.click();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  // Reopen so the refresh goes through the discovered control_url.
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  // Stop through the supervisor endpoint: it outlives the managed server.
+  await page.locator("#service-stop").click();
+  await expect(page.locator("#service-state")).toHaveText("stopped");
+  await expect(page.locator("#service-error"))
+    .toContainText("This control stays connected through the supervisor");
+  await expect(page.locator("#service-start")).toBeEnabled();
+  // Start again through the same endpoint.
+  await page.locator("#service-start").click();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  await expect(page.locator("#service-error")).toContainText("Harness start requested.");
+  // A failed supervisor action falls back to this server's own route.
+  controlMode = "action-error";
+  await page.locator("#service-restart").click();
+  await expect(page.locator("#service-error")).toContainText("Harness is restarting.");
+  await expect(page.locator("#service-state")).toHaveText("running");
+  // A failed supervisor status read falls back to this server's status route.
+  controlMode = "status-error";
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#service-state")).toHaveText("running");
+});
+
+test("12c service control 401 prompts for pairing and retries the action once", async ({ page }) => {
+  const controlBase = "http://127.0.0.1:65530";
+  const control = { running: true, allow: false };
+  let ownerAuth = "";
+  await page.route("**/api/auth/pair/redeem", (route) => {
+    control.allow = true;
+    return route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ token: ownerAuth }),
+    });
+  });
+  await page.route("**/api/service/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const isControl = url.origin === controlBase;
+    const reply = (status, body) => route.fulfill({
+      status, contentType: "application/json", body: JSON.stringify(body),
+    });
+    const statusPayload = serviceStatus({
+      running: control.running, control_url: controlBase, control_port: 65530,
+    });
+    if (url.pathname === "/api/service/status") return reply(200, statusPayload);
+    const action = url.pathname.split("/").pop();
+    if (isControl) {
+      if (!control.allow) {
+        return reply(401, { error: "This browser is not connected to Harness" });
+      }
+      if (action === "stop") control.running = false;
+      if (action === "start") control.running = true;
+      return reply(200, {
+        ok: true, action, via: "supervisor", already_running: false,
+        status: serviceStatus({
+          running: control.running, control_url: controlBase, control_port: 65530,
+        }),
+      });
+    }
+    return reply(200, {
+      ok: true, action, via: "self", already_running: false, status: statusPayload,
+    });
+  });
+  await signInOwner(page);
+  ownerAuth = await page.evaluate(() => localStorage.getItem("harness_ui_auth_token"));
+  const toggle = page.locator("#btn-service-toggle");
+  const pop = page.locator("#service-popover");
+  await toggle.click();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  await page.keyboard.press("Escape");
+  await toggle.click();
+  await expect(page.locator("#service-state")).toHaveText("running");
+  // A 401 opens the pairing modal; redeeming a one-time code retries once.
+  await page.locator("#service-stop").click();
+  await expect(page.locator("#auth-modal")).toBeVisible();
+  await page.locator("#auth-pair-input").fill("ABCDE-23456");
+  await page.locator("#btn-connect-pair").click();
+  await expect(page.locator("#auth-modal")).toBeHidden();
+  await expect(page.locator("#service-state")).toHaveText("stopped");
+  await expect(page.locator("#service-error"))
+    .toContainText("This control stays connected through the supervisor");
+  // The modal click closed the popover; reopen it for the next action.
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await expect(page.locator("#service-state")).toHaveText("stopped");
+  // Cancelling the pairing prompt surfaces the 401 in place.
+  control.allow = false;
+  await page.locator("#service-start").click();
+  await expect(page.locator("#auth-modal")).toBeVisible();
+  await page.locator("#btn-cancel-token").click();
+  await expect(page.locator("#service-error"))
+    .toContainText("This browser is not connected to Harness");
+});
