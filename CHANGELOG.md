@@ -13,16 +13,23 @@ Nothing yet.
 
 ## [0.6.0] — 2026-12-28
 
-702 commits and 120 pull requests since the `v0.5.1` tag, counted by the
-gate-ruled method (ruling on #1061) over the range `v0.5.1` (tag object
-`b7198757a2cfd1ecef6f2440fecd6abe8c43a166`) .. base main
-`bbd2115868a094719809fe94cadd4971516e08b4`: commits =
+906 commits and 141 pull requests since the `v0.5.1` tag, counted by the
+gate-ruled method (rulings on #1061, as amended) over the range `v0.5.1`
+(tag object `b7198757a2cfd1ecef6f2440fecd6abe8c43a166`, commit
+`f6ebf6be7faabede9e30172ffeeeebd0b8784578`) .. base main
+`bbd2115868a094719809fe94cadd4971516e08b4`, on a clone carrying complete
+commit history for the range (a full clone, or a filter clone with
+complete commit history, e.g. `--filter=blob:none`;
+`git rev-parse --is-shallow-repository` must read false — a shallow
+clone's output is not evidence for this enumeration and is discarded):
+commits =
 `git rev-list --count v0.5.1..bbd2115868a094719809fe94cadd4971516e08b4`
 (no --first-parent restriction, merge commits included); pull requests =
 the merge commits in that range whose subject matches
 "Merge pull request #N" (`git log --merges --format=%s
 v0.5.1..bbd2115868a094719809fe94cadd4971516e08b4`, filtered to that
-pattern and counted). The headline work:
+pattern and counted). Both seats derived 906 / 141 independently on
+conforming clones. The headline work:
 the conversation and apply pipelines were rebuilt around one deadline, one
 evidence-carrying escalation path and rotating candidate walks (the #1136
 series); spend governance now meters the chat paths and refuses stale or
