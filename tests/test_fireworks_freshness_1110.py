@@ -57,9 +57,18 @@ class FireworksFreshnessTests(unittest.TestCase):
         self.assertEqual(loaded["max_age_days"], 14)
         verdict = loaded["freshness"]
         self.assertEqual(verdict["captured_at"], loaded["captured"])
-        # Captured 2026-10-08: outside a 14-day window at any later read.
-        self.assertFalse(verdict["fresh"])
-        self.assertIn("fireworks.endpoints.json", verdict["warning"])
+        # The verdict must agree with the pack's own dates: fresh iff the
+        # age is within the limit, with the warning naming the pack
+        # exactly when it is stale. (Until the 2026-12-11 re-capture this
+        # test pinned the F1 finding itself -- captured 2026-10-08, stale
+        # at any later read; the cure cured the premise, so the pin now
+        # states the invariant instead of the stale instance.)
+        self.assertEqual(verdict["fresh"],
+                         verdict["age_days"] <= verdict["max_age_days"])
+        if verdict["fresh"]:
+            self.assertIsNone(verdict["warning"])
+        else:
+            self.assertIn("fireworks.endpoints.json", verdict["warning"])
 
     # D12 coverage (PR #1115 landing): the checker's three malformed-
     # pack branches, each a named not-fresh verdict, never an exception.
