@@ -888,7 +888,7 @@ class WebSurfaceTests(unittest.TestCase):
                        'id="service-exit"', 'id="service-state"',
                        'id="service-address"', 'id="service-gui"',
                        'id="service-mcp"', 'id="service-cli"',
-                       'id="service-supervisor"'):
+                       'id="service-supervisor"', 'id="service-commit"'):
             self.assertIn(marker, html, marker)
 
     def test_app_js_calls_the_service_routes(self):
@@ -907,6 +907,7 @@ class WebSurfaceTests(unittest.TestCase):
         # after a web Stop (#1192 P1 fix).
         self.assertIn("controlFetch", js)
         self.assertIn("control_url", js)
+        self.assertIn("harness_service_control_url", js)
 
 
 class SupervisorControlChannelTests(unittest.TestCase):
@@ -984,6 +985,28 @@ class ServiceControlSeamTests(unittest.TestCase):
         self.assertIsNotNone(sc._parse_timestamp("2026-12-28T00:00:00Z"))
         self.assertIsNotNone(sc._parse_timestamp("2026-12-28T00:00:00"))
         self.assertIsNone(sc._parse_timestamp("not-a-date"))
+        # PowerShell round-trip timestamps carry 7 fractional digits; Python
+        # 3.9 rejects that form of fromisoformat (#1192 E24 runtime defect).
+        stamp = sc._parse_timestamp("2026-12-28T15:31:57.0717284Z")
+        self.assertIsNotNone(stamp)
+        self.assertAlmostEqual(
+            stamp,
+            datetime(2026, 12, 28, 15, 31, 57, 71728, tzinfo=timezone.utc).timestamp(),
+            places=6)
+        self.assertIsNotNone(sc._parse_timestamp("2026-12-28T15:31:57.0717284+00:00"))
+        self.assertIsNotNone(sc._parse_timestamp("2026-12-28T15:31:57.1Z"))
+        self.assertIsNotNone(sc._parse_timestamp("2026-12-28T15:31:57.123456789Z"))
+        now = datetime(2026, 12, 28, 15, 32, 10, tzinfo=timezone.utc).timestamp()
+        _write_json(self.state, _fresh_state(
+            updated_at="2026-12-28T15:31:57.0717284Z", control_port=18766))
+        snap = sc.snapshot("127.0.0.1", 18765, state_file=self.state, now=now,
+                           probe=lambda p, h: True, cli=True)
+        self.assertTrue(snap["state_fresh"])
+        self.assertTrue(snap["supervisor"])
+        self.assertTrue(snap["mcp"])
+        self.assertEqual(snap["control_url"], "http://127.0.0.1:18766")
+        self.assertFalse(sc.state_is_fresh(
+            {"updated_at": "2026-12-28T15:31:57.0717284Z"}, now=now + 600))
         self.assertFalse(sc.state_is_fresh(["not", "a", "dict"]))
         self.assertFalse(sc.state_is_fresh({}))
         self.assertFalse(sc.state_is_fresh({"updated_at": "garbage"}))
