@@ -77,6 +77,16 @@ CONFIG_ISOLATION_DIR = os.path.join(HOME_ISOLATION_DIR, "config")
 os.environ["HARNESS_HOME"] = os.path.join(HOME_ISOLATION_DIR, "home")
 os.environ["HARNESS_CONFIG_DIR"] = CONFIG_ISOLATION_DIR
 
+#: The server-start catalog refresh (catalog_refresh) must not fire inside
+#: a test: key resolvers legitimately find the operator's real keys (env
+#: vars, ``~/.config`` files HOME still points at), so a server start in a
+#: test would make real catalog GETs -- the network guard below records
+#: exactly that. Pin the refresh's own opt-out for the process, the same
+#: pattern as the desktop-activation refusal above; the manual
+#: ``harness economics --refresh-catalogs`` path is not gated and the
+#: refresh tests drive ``refresh_catalogs`` directly with fixtures.
+os.environ["HARNESS_CATALOG_REFRESH_DISABLE"] = "1"
+
 #: The driver's C1 store is live operator state. Under the traced coverage
 #: battery argv is not unittest, so the watch's test-run temp store does not
 #: engage and the claim path resolved the real store; an empty hermetic home
