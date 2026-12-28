@@ -2204,6 +2204,12 @@ class UiRequestHandler(BaseHTTPRequestHandler):
                 return self._api_service_action("stop")
             if parsed.path == "/api/service/restart":
                 return self._api_service_action("restart")
+            # #1183 follow-up: Open Harness GUI and Exit Harness at parity
+            # with the tray menu (same handlers, same live process).
+            if parsed.path == "/api/service/open":
+                return self._api_service_action("open")
+            if parsed.path == "/api/service/exit":
+                return self._api_service_action("exit")
             m = RUN_SUB_RE.match(parsed.path)
             if m and m.group(2) == "cancel":
                 return self._api_cancel(m.group(1))

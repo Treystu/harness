@@ -5,6 +5,7 @@ param(
     [int]$Port = 8765,
     [int]$ProbeTimeoutMs = 1500,
     [string]$OpenUrl = '',
+    [string]$OpenScript = '',
     [string]$StartScript = '',
     [string]$StopScript = '',
     [string]$ServerExe = '',
@@ -92,13 +93,13 @@ function Get-BoundMb {
     return [pscustomobject]@{ Bound = $bound; Free = $m.Free; Total = $m.Total }
 }
 
-function Test-GuiPort {
-    param([int]$TimeoutMs = 0)
+function Test-TcpPort {
+    param([int]$TargetPort, [int]$TimeoutMs = 0)
     if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
     $client = $null
     try {
         $client = New-Object Net.Sockets.TcpClient
-        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        $task = $client.ConnectAsync('127.0.0.1', $TargetPort)
         if (-not $task.Wait($TimeoutMs)) { return $false }
         return [bool]$client.Connected
     } catch {
@@ -108,6 +109,12 @@ function Test-GuiPort {
             try { $client.Close() } catch { }
         }
     }
+}
+
+function Test-GuiPort {
+    param([int]$TimeoutMs = 0)
+    if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    return (Test-TcpPort -TargetPort $Port -TimeoutMs $TimeoutMs)
 }
 
 function Get-GuiPid {
@@ -182,7 +189,7 @@ function Get-OpenTarget {
     return $OpenUrl
 }
 
-function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
+function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000, [string]$ExtraArgs = '') {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $result = [pscustomobject]@{
         ok = $false
@@ -198,7 +205,7 @@ function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
         }
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = 'powershell.exe'
-        $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $scriptPath)
+        $psi.Arguments = ('-NoProfile -ExecutionPolicy Bypass -File "{0}" {1}' -f $scriptPath, $ExtraArgs)
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $process = New-Object System.Diagnostics.Process
@@ -224,6 +231,21 @@ function Invoke-HiddenScript([string]$scriptPath, [int]$timeoutMs = 20000) {
     return $result
 }
 
+function Invoke-OpenGui {
+    # Open Harness GUI: one handler for the tray item and the web control
+    # request. It opens the recovery .url shortcut itself, never its INI text.
+    param([string]$Reason = 'menu')
+    $target = Get-OpenTarget
+    if ($OpenScript) {
+        $argLine = '"{0}"' -f $target
+        $result = Invoke-HiddenScript -scriptPath $OpenScript -timeoutMs 10000 -ExtraArgs $argLine
+        if (-not $result.ok) { throw ('open helper failed: ' + $result.error) }
+    } else {
+        Start-Process -FilePath $target
+    }
+    Write-TrayLog ('OPEN gui shortcut=' + (Split-Path $target -Leaf) + ' reason=' + $Reason)
+}
+
 function Get-Snapshot {
     param([int]$TimeoutMs = 0)
     if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
@@ -245,11 +267,11 @@ function Get-Snapshot {
     $mcp = [bool]($gui -and $stateFresh -and $state -and ($state.mcp_ok -eq $true))
     $tools = 0
     if ($mcp -and $null -ne $state.mcp_tools) { $tools = [int]$state.mcp_tools }
-    $cli = Test-Path -LiteralPath $HarnessExe -PathType Leaf
-    $taskState = 'absent'
-    try {
-        $taskState = [string](Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop).State
-    } catch { }
+    # Parity with the web snapshot (#1195 defects 3 and 6): CLI checks the repo
+    # venv exe or the PATH, and Supervisor uses the same state freshness rule.
+    $cli = (Test-Path -LiteralPath $HarnessExe -PathType Leaf) -or
+        [bool](Get-Command 'harness' -CommandType Application -ErrorAction SilentlyContinue)
+    $supervisor = [bool]$stateFresh
     $commit = ''
     if ($gui -and $state -and $state.served_commit) { $commit = [string]$state.served_commit }
     return [pscustomobject]@{
@@ -258,7 +280,7 @@ function Get-Snapshot {
         mcp = $mcp
         tools = $tools
         cli = [bool]$cli
-        task = $taskState
+        supervisor = $supervisor
         commit = $commit
         state_fresh = $stateFresh
     }
@@ -331,6 +353,12 @@ if (Test-Path -LiteralPath $State) {
 $ControlFile = Join-Path $SupervisorDir 'control.json'
 $script:lastControlSeq = 0
 $script:controlBusy = $false
+$script:controlProc = $null
+$script:controlEndpointUp = $false
+$script:lastControlStartAttempt = [DateTime]::MinValue
+$script:exitRequested = $false
+$script:exitReason = ''
+$script:tray = $null
 if (Test-Path -LiteralPath $ControlFile) {
     try {
         $existingCtl = Get-Content -LiteralPath $ControlFile -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -352,6 +380,16 @@ function Save-UnifiedState {
     if ($portUp -and ($script:mcpOk -eq $true)) {
         $mcpOut = $true
         if ($null -ne $script:mcpTools) { $toolsOut = [int]$script:mcpTools }
+    }
+    $controlPortOut = $null
+    $controlUp = $false
+    if ($script:controlEndpointUp -and $script:controlProc) {
+        try { $controlUp = (-not $script:controlProc.HasExited) } catch { $controlUp = $false }
+    }
+    if ($controlUp -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
+        $controlPortOut = $ControlPort
+    } else {
+        $script:controlEndpointUp = $false
     }
     $obj = [pscustomobject]@{
         supervisor_pid = $PID
@@ -375,7 +413,7 @@ function Save-UnifiedState {
         mcp_tools = $toolsOut
         mcp_checked_at = $script:mcpAt
         control_seq = $script:lastControlSeq
-        control_port = $ControlPort
+        control_port = $controlPortOut
         port = $Port
         canonical_path = $Repo
         task = $TaskName
@@ -488,6 +526,19 @@ function Invoke-ControlRequest {
                 Start-HarnessServer 'web_restart' | Out-Null
                 Write-TrayLog 'RESTART action ok=true reason=web_restart'
             }
+            'open' {
+                try {
+                    Invoke-OpenGui 'web_open'
+                    Write-ServiceLog 'CONTROL open handled'
+                } catch {
+                    Write-TrayLog ('OPEN failed: ' + $_.Exception.Message)
+                    Write-ServiceLog ('CONTROL open failed: ' + $_.Exception.Message)
+                }
+            }
+            'exit' {
+                Invoke-ExitHarness 'web_exit'
+                Write-ServiceLog 'CONTROL exit handled'
+            }
             default {
                 Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
             }
@@ -503,33 +554,62 @@ function Start-ControlEndpoint {
     # Always-on control endpoint (#1192): a separate loopback process that
     # serves /api/service/* for the web GUI while the managed server is stopped,
     # so a web Stop keeps a reachable Start (parity with the tray icon).
+    # Retries and proves the port is listening before state advertises it.
     $exe = $ControlExe
     if (-not $exe) { $exe = $PyExe }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         Write-ServiceLog ('CONTROL endpoint missing exe: {0}' -f $exe)
-        return
+        $script:controlEndpointUp = $false
+        return $false
     }
-    try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $exe
-        $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
-        $psi.WorkingDirectory = $ControlRepo
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
-        $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
-        $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
-        $p = New-Object System.Diagnostics.Process
-        $p.StartInfo = $psi
-        if (-not $p.Start()) { throw 'process did not start' }
-        $script:controlProc = $p
-        Write-ServiceLog ('CONTROL endpoint up pid={0} port={1}' -f $p.Id, $ControlPort)
-    } catch {
-        Write-ServiceLog ('CONTROL endpoint start failed: {0}' -f $_.Exception.Message)
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $script:lastControlStartAttempt = Get-Date
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $exe
+            $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
+            $psi.WorkingDirectory = $ControlRepo
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
+            $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
+            $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
+            $p = New-Object System.Diagnostics.Process
+            $p.StartInfo = $psi
+            if (-not $p.Start()) { throw 'process did not start' }
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+                if ($p.HasExited) { break }
+                if (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200) { $ready = $true; break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($ready) {
+                $script:controlProc = $p
+                $script:controlEndpointUp = $true
+                Write-ServiceLog ('CONTROL endpoint up pid={0} port={1} attempt={2}' -f $p.Id, $ControlPort, $attempt)
+                return $true
+            }
+            Write-ServiceLog ('CONTROL endpoint attempt={0} failed port={1} ready=false' -f $attempt, $ControlPort)
+            try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+            try { $p.Dispose() } catch { }
+        } catch {
+            Write-ServiceLog ('CONTROL endpoint attempt={0} failed: {1}' -f $attempt, $_.Exception.Message)
+        }
+        if ($attempt -lt 3) { Start-Sleep -Milliseconds 250 }
     }
+    $script:controlEndpointUp = $false
+    Write-ServiceLog 'CONTROL endpoint unavailable after 3 attempts'
+    return $false
+}
+
+function Ensure-ControlEndpoint {
+    if ($script:controlEndpointUp) { return $true }
+    if (((Get-Date) - $script:lastControlStartAttempt).TotalSeconds -lt 30) { return $false }
+    return (Start-ControlEndpoint)
 }
 
 function Stop-ControlEndpoint {
+    $script:controlEndpointUp = $false
     if ($script:controlProc) {
         try {
             if (-not $script:controlProc.HasExited) {
@@ -538,6 +618,26 @@ function Stop-ControlEndpoint {
         } catch { }
         try { $script:controlProc.Dispose() } catch { }
         $script:controlProc = $null
+    }
+}
+
+function Invoke-ExitHarness {
+    # Exit Harness: one handler for the tray item and the web control request.
+    # It stops the managed server, disposes the tray and ends the supervisor.
+    param([string]$Reason = 'menu_exit')
+    $script:desiredRunning = $false
+    $script:exitReason = $Reason
+    $script:exitRequested = $true
+    try { Stop-HarnessServer $Reason } catch { }
+    try { Save-UnifiedState } catch { }
+    if ($script:tray) {
+        try { $script:tray.Visible = $false } catch { }
+        try { $script:tray.Dispose() } catch { }
+    }
+    Write-TrayLog ('EXIT by ' + $Reason)
+    $appType = 'System.Windows.Forms.Application' -as [type]
+    if ($appType) {
+        try { [System.Windows.Forms.Application]::Exit() } catch { }
     }
 }
 
@@ -624,6 +724,7 @@ function Complete-McpProbeIfDone {
 
 function Invoke-SupervisorCycle {
     $now = Get-Date
+    $null = Ensure-ControlEndpoint
     $portUp = Test-GuiPort -TimeoutMs 400
 
     if ($script:pendingStartAt) {
@@ -720,19 +821,25 @@ Write-ServiceLog ('SUPERVISOR up pid={0} repo={1} port={2} unified=true' -f $PID
 if ($RunForSeconds -gt 0) {
     # Headless supervisor exercise for tests: start the server, run cycles, stop
     # it cleanly. The real service adds the tray message loop below.
-    Start-ControlEndpoint
+    Start-ControlEndpoint | Out-Null
     Start-HarnessServer 'startup' | Out-Null
     $deadline = (Get-Date).AddSeconds($RunForSeconds)
-    while ((Get-Date) -lt $deadline) {
+    while (((Get-Date) -lt $deadline) -and (-not $script:exitRequested)) {
         Invoke-ControlRequest
+        if ($script:exitRequested) { break }
         Invoke-SupervisorCycle
         Start-Sleep -Milliseconds 200
     }
+    $exitReason = 'test_end'
+    if ($script:exitReason) { $exitReason = $script:exitReason }
     $script:desiredRunning = $false
+    if ($script:exitRequested) { Start-Sleep -Milliseconds 200 }
     Stop-ControlEndpoint
-    Stop-HarnessServer 'test_end'
-    Save-UnifiedState
-    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=test_end' -f $PID)
+    if (-not $script:exitRequested) {
+        Stop-HarnessServer $exitReason
+        Save-UnifiedState
+    }
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $exitReason)
     exit 0
 }
 
@@ -766,7 +873,8 @@ $itemAddr = $menu.Items.Add("Address: 127.0.0.1:$Port")
 $itemGui = $menu.Items.Add('GUI: unknown')
 $itemMcp = $menu.Items.Add('MCP: unknown')
 $itemCli = $menu.Items.Add('CLI: unknown')
-foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli)) {
+$itemSupervisor = $menu.Items.Add('Supervisor: unknown')
+foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli, $itemSupervisor)) {
     $item.Enabled = $false
 }
 $menu.Items.Add('-') | Out-Null
@@ -778,6 +886,7 @@ $menu.Items.Add('-') | Out-Null
 $itemExit = $menu.Items.Add('Exit Harness')
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
+$script:tray = $tray
 $tray.ContextMenuStrip = $menu
 $tray.Icon = New-Icon $false $false $false
 
@@ -786,7 +895,7 @@ $script:lastKey = ''
 $script:paint = {
     $snapshot = Get-Snapshot -TimeoutMs 400
     $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $snapshot.gui, $snapshot.mcp, $snapshot.cli,
-        $snapshot.task, $snapshot.commit, $snapshot.state_fresh, $script:busy
+        $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh, $script:busy
     if ($key -eq $script:lastKey) { return }
     $script:lastKey = $key
     $stateText = if ($snapshot.running) { 'running' } else { 'stopped' }
@@ -795,6 +904,7 @@ $script:paint = {
     $itemGui.Text = 'GUI: ' + (& $plain $snapshot.gui)
     $itemMcp.Text = 'MCP: ' + (& $plain $snapshot.mcp) + ' - ' + $snapshot.tools + ' tools'
     $itemCli.Text = 'CLI: ' + (& $plain $snapshot.cli)
+    $itemSupervisor.Text = 'Supervisor: ' + (& $plain $snapshot.supervisor)
     $itemStart.Enabled = (-not $script:busy) -and (-not $snapshot.running)
     $itemStop.Enabled = (-not $script:busy) -and [bool]$snapshot.running
     $itemRestart.Enabled = (-not $script:busy) -and [bool]$snapshot.running
@@ -807,16 +917,14 @@ $script:paint = {
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.mcp),
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.cli))
     $tray.Icon = New-Icon $snapshot.gui $snapshot.mcp $snapshot.cli
-    Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} task={5} commit={6} fresh={7}' -f `
+    Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} supervisor={5} commit={6} fresh={7}' -f `
         $snapshot.running, $snapshot.gui, $snapshot.mcp, $snapshot.cli,
-        $snapshot.tools, $snapshot.task, $snapshot.commit, $snapshot.state_fresh)
+        $snapshot.tools, $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh)
 }
 
 $openAction = {
     try {
-        $target = Get-OpenTarget
-        Start-Process -FilePath $target
-        Write-TrayLog ('OPEN gui shortcut=' + (Split-Path $target -Leaf))
+        Invoke-OpenGui 'menu'
     } catch {
         Write-TrayLog ('OPEN failed: ' + $_.Exception.Message)
     }
@@ -888,15 +996,7 @@ $itemRestart.add_Click({
 })
 
 $itemExit.add_Click({
-    $script:desiredRunning = $false
-    try { Stop-ControlEndpoint } catch { }
-    try { Stop-HarnessServer 'menu_exit' } catch { }
-    try { Save-UnifiedState } catch { }
-    $tray.Visible = $false
-    $tray.Dispose()
-    Write-TrayLog 'EXIT by menu'
-    Write-ServiceLog ('SUPERVISOR exit pid={0} reason=menu_exit' -f $PID)
-    [System.Windows.Forms.Application]::Exit()
+    Invoke-ExitHarness 'menu_exit'
 })
 
 $timer = New-Object System.Windows.Forms.Timer
@@ -905,6 +1005,7 @@ $script:lastPaintAt = [DateTime]::MinValue
 $timer.add_Tick({
     try {
         Invoke-ControlRequest
+        if ($script:exitRequested) { return }
         Invoke-SupervisorCycle
         $now = Get-Date
         if (($now - $script:lastPaintAt).TotalSeconds -ge 2) {
@@ -917,7 +1018,7 @@ $timer.add_Tick({
 })
 $timer.Start()
 
-Start-ControlEndpoint
+Start-ControlEndpoint | Out-Null
 Start-HarnessServer 'startup' | Out-Null
 Invoke-SupervisorCycle
 Save-UnifiedState
@@ -927,4 +1028,10 @@ $tray.Text = 'Harness: starting'
 $tray.Visible = $true
 & $script:paint
 [System.Windows.Forms.Application]::Run()
+if ($script:exitRequested) { Start-Sleep -Milliseconds 200 }
 Stop-ControlEndpoint
+if ($script:exitRequested) {
+    Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $script:exitReason)
+    try { Stop-HarnessServer $script:exitReason } catch { }
+    try { Save-UnifiedState } catch { }
+}

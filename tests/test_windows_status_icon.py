@@ -29,12 +29,12 @@ def _free_port():
     return port
 
 
-def _run_script(*args):
+def _run_script(*args, env=None):
     completed = subprocess.run(
         [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
          "-File", str(SCRIPT), *map(str, args)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=60,
+        timeout=60, env=env,
     )
     return completed
 
@@ -149,6 +149,58 @@ class WindowsStatusIconTests(unittest.TestCase):
         snapshot = json.loads(result.stdout)
         self.assertFalse(snapshot["state_fresh"])
         self.assertFalse(snapshot["mcp"])
+        self.assertFalse(snapshot["supervisor"])
+
+    def test_snapshot_cli_row_uses_repo_exe_or_path(self):
+        # Parity with web service_control.snapshot() (#1195 defect 3): repo
+        # .venv harness.exe OR harness on PATH; Supervisor uses state freshness.
+        port = _free_port()
+        self._write_state(port=port)
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        system_path = os.pathsep.join([
+            str(self.base / "empty-bin"), system_root,
+            os.path.join(system_root, "System32"),
+        ])
+        (self.base / "empty-bin").mkdir(exist_ok=True)
+        env = dict(os.environ)
+        env["PATH"] = system_path
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", self.repo,
+            "-Port", port, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertTrue(snapshot["cli"], "repo venv harness.exe must count as CLI")
+        self.assertTrue(snapshot["supervisor"])
+        self.assertEqual(snapshot["supervisor"], snapshot["state_fresh"])
+
+        other_repo = self.base / "repo-path"
+        other_repo.mkdir()
+        bindir = self.base / "bin"
+        bindir.mkdir()
+        (bindir / "harness.cmd").write_text("@echo off\r\n", encoding="utf-8")
+        env_path = dict(os.environ)
+        env_path["PATH"] = os.pathsep.join([
+            str(bindir), system_root, os.path.join(system_root, "System32"),
+        ])
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", other_repo,
+            "-Port", port, env=env_path,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertTrue(snapshot["cli"], "harness on PATH must count as CLI")
+
+        result = _run_script(
+            "-SnapshotJson", "-ConfigDir", self.config,
+            "-SupervisorDir", self.supervisor, "-Repo", other_repo,
+            "-Port", port, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertFalse(snapshot["cli"], "missing repo exe and PATH harness is off")
 
     def test_one_entrypoint_owns_supervisor_and_tray(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -159,6 +211,18 @@ class WindowsStatusIconTests(unittest.TestCase):
         no_json = text[text.index("if (-not $line) {"):text.index("MCP probe no-json")]
         self.assertIn("$script:mcpOk = $false", no_json)
         self.assertIn("$script:mcpTools = 0", no_json)
+        # #1183 follow-up: the tray icon is really shown while the service
+        # runs, its menu carries every control, and the web control requests
+        # share the same handlers as the tray menu items.
+        for label in ("Open Harness GUI", "Start Harness", "Stop Harness",
+                      "Restart Harness", "Exit Harness"):
+            self.assertIn(label, text, label)
+        self.assertIn("$tray.Icon = New-Icon", text)
+        self.assertIn("$tray.Visible = $true", text)
+        self.assertIn("[System.Windows.Forms.Application]::Run()", text)
+        self.assertIn("Invoke-OpenGui", text)
+        self.assertIn("Invoke-ExitHarness", text)
+        self.assertIn("Supervisor: unknown", text)
 
     def test_headless_service_starts_and_stops_the_server_in_one_process(self):
         port = _free_port()
@@ -209,6 +273,140 @@ class WindowsStatusIconTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, err)
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", port), timeout=0.5)
+
+    def _write_fake_server(self):
+        fake = self.base / "fake_server.py"
+        fake.write_text(
+            "import socket, sys, time\n"
+            "s = socket.socket()\n"
+            "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "s.bind(('127.0.0.1', int(sys.argv[1])))\n"
+            "s.listen(64)\n"
+            "s.settimeout(0.5)\n"
+            "while True:\n"
+            "    try:\n"
+            "        c, _ = s.accept()\n"
+            "        c.close()\n"
+            "    except socket.timeout:\n"
+            "        time.sleep(0.05)\n",
+            encoding="utf-8",
+        )
+        return fake
+
+    def _start_headless(self, port, control_port, fake, *extra, control_exe=None):
+        (self.config / "desktop_token").write_text("owner-token", encoding="utf-8")
+        return subprocess.Popen(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT),
+             "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
+             "-ConfigDir", str(self.config), "-Port", str(port),
+             "-ServerExe", sys.executable,
+             "-ServerArgumentsTemplate", f'"{fake}" {{port}}',
+             "-ControlExe", control_exe or sys.executable,
+             "-ControlRepo", str(ROOT),
+             "-ControlPort", str(control_port),
+             *map(str, extra)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+
+    def test_unavailable_control_endpoint_is_not_advertised(self):
+        # #1195 defect 4: a broken control endpoint retries three times and
+        # state.json never advertises control_port until it is really listening.
+        port = _free_port()
+        control_port = _free_port()
+        fake = self._write_fake_server()
+        broken = self.base / "broken-control.exe"
+        broken.write_text("not an executable", encoding="utf-8")
+        proc = self._start_headless(
+            port, control_port, fake, "-RunForSeconds", "3",
+            control_exe=str(broken))
+        self.addCleanup(self._cleanup_process, proc, port)
+        self.addCleanup(self._cleanup_process, proc, control_port)
+        _out, err = proc.communicate(timeout=25)
+        self.assertEqual(proc.returncode, 0, err)
+        state = json.loads((self.supervisor / "state.json").read_text(
+            encoding="utf-8-sig"))
+        self.assertIsNone(state.get("control_port"))
+        service_log = (self.supervisor / "supervisor.log").read_text(encoding="utf-8")
+        self.assertIn("CONTROL endpoint attempt=1 failed", service_log)
+        self.assertIn("CONTROL endpoint attempt=3 failed", service_log)
+        self.assertIn("CONTROL endpoint unavailable after 3 attempts", service_log)
+        self.assertFalse(self._port_open(control_port))
+
+    def test_web_open_action_opens_the_gui_shortcut(self):
+        port = _free_port()
+        control_port = _free_port()
+        fake = self._write_fake_server()
+        shortcut = self.config / "gui-open.url"
+        shortcut.write_text(
+            "[InternetShortcut]\r\n"
+            f"URL=http://127.0.0.1:{port}/#dummy-token\r\n",
+            encoding="utf-8",
+        )
+        marker = self.base / "opened.marker"
+        open_script = self.base / "fake-open.ps1"
+        open_script.write_text(
+            "param([string]$Target)\n"
+            f"Add-Content -LiteralPath '{marker}' -Value $Target\n",
+            encoding="utf-8",
+        )
+        proc = self._start_headless(
+            port, control_port, fake, "-OpenScript", str(open_script),
+            "-OpenUrl", str(shortcut), "-RunForSeconds", "8")
+        self.addCleanup(self._cleanup_process, proc, port)
+        self.addCleanup(self._cleanup_process, proc, control_port)
+        first = self._wait_control(
+            control_port,
+            lambda p: p.get("running") is True and p.get("supervisor") is True)
+        self.assertTrue(first.get("supervisor"), first)
+        code, payload = self._control_request(
+            control_port, "POST", "/api/service/open")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload.get("action"), "open")
+        deadline = time.time() + 8
+        while time.time() < deadline and not marker.exists():
+            time.sleep(0.2)
+        self.assertTrue(marker.exists(), "web open did not run the open handler")
+        opened = marker.read_text(encoding="utf-8").strip().splitlines()[-1]
+        self.assertEqual(os.path.normcase(os.path.abspath(opened)),
+                         os.path.normcase(str(shortcut.resolve())))
+        tray_log = (self.supervisor / "tray.log").read_text(encoding="utf-8")
+        self.assertIn("OPEN gui shortcut=gui-open.url reason=web_open", tray_log)
+        service_log = (self.supervisor / "supervisor.log").read_text(encoding="utf-8")
+        self.assertIn("CONTROL open handled", service_log)
+        _out, err = proc.communicate(timeout=25)
+        self.assertEqual(proc.returncode, 0, err)
+
+    def test_web_exit_action_stops_supervisor_tray_and_server(self):
+        port = _free_port()
+        control_port = _free_port()
+        fake = self._write_fake_server()
+        proc = self._start_headless(
+            port, control_port, fake, "-RunForSeconds", "45")
+        self.addCleanup(self._cleanup_process, proc, port)
+        self.addCleanup(self._cleanup_process, proc, control_port)
+        first = self._wait_control(
+            control_port,
+            lambda p: p.get("running") is True and p.get("supervisor") is True)
+        self.assertTrue(first.get("supervisor"), first)
+        code, payload = self._control_request(
+            control_port, "POST", "/api/service/exit")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload.get("action"), "exit")
+        _out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertTrue(self._wait_port(port, False, timeout=8),
+                        "web exit did not stop the managed server")
+        self.assertTrue(self._wait_port(control_port, False, timeout=8),
+                        "web exit did not stop the control endpoint")
+        state = json.loads((self.supervisor / "state.json").read_text(
+            encoding="utf-8-sig"))
+        self.assertFalse(state.get("desired_running"))
+        self.assertEqual(state.get("gui_pid"), 0)
+        tray_log = (self.supervisor / "tray.log").read_text(encoding="utf-8")
+        self.assertIn("EXIT by web_exit", tray_log)
+        service_log = (self.supervisor / "supervisor.log").read_text(encoding="utf-8")
+        self.assertIn("reason=web_exit", service_log)
 
     def _control_request(self, control_port, method, path, token="owner-token"):
         import urllib.error

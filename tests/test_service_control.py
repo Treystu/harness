@@ -114,7 +114,7 @@ class _StubController:
             "cli": True, "supervisor": False, "desired_running": None,
             "state_fresh": False, "commit": "abc123", "port": 8767,
             "address": "127.0.0.1:8767",
-            "controls": ["status", "start", "stop", "restart"],
+            "controls": ["status", "start", "stop", "restart", "open", "exit"],
         }
 
     def _reply(self, action):
@@ -130,6 +130,12 @@ class _StubController:
 
     def restart(self):
         return self._reply("restart")
+
+    def open(self):
+        return self._reply("open")
+
+    def exit(self):
+        return self._reply("exit")
 
 
 class _BrokenController(_StubController):
@@ -162,7 +168,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(snap["port"], 8767)
         self.assertEqual(snap["address"], "127.0.0.1:8767")
         self.assertEqual(snap["controls"],
-                         ["status", "start", "stop", "restart"])
+                         ["status", "start", "stop", "restart", "open", "exit"])
 
     def test_stale_state_cannot_report_a_green_mcp_row(self):
         _write_json(self.state, _fresh_state(
@@ -234,7 +240,74 @@ class ControlRequestFileTests(unittest.TestCase):
 
     def test_unknown_action_is_refused(self):
         with self.assertRaises(ValueError):
-            sc.write_control_request("exit", control_file=self.control)
+            sc.write_control_request("reboot", control_file=self.control)
+
+    def test_concurrent_writes_are_serialized_and_leave_no_temp_files(self):
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                results.append(sc.write_control_request(
+                    "restart", control_file=self.control))
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertFalse(errors, errors)
+        self.assertEqual(sorted(r["seq"] for r in results), list(range(1, 9)))
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_control_lock_retries_a_busy_os_lock(self):
+        real = osal.acquire_file_lock
+        calls = []
+
+        def flaky(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise osal.OsalError("busy")
+            return real(path)
+
+        with mock.patch.object(sc.osal, "acquire_file_lock", side_effect=flaky):
+            request = sc.write_control_request("stop", control_file=self.control)
+        self.assertEqual(request["seq"], 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_control_lock_times_out_with_a_named_error(self):
+        with mock.patch.object(sc.osal, "acquire_file_lock",
+                               side_effect=osal.OsalError("busy")):
+            with self.assertRaises(sc.ServiceControlError):
+                with sc._control_file_lock(self.control, timeout=0):
+                    pass
+
+    def test_failed_replace_removes_the_temp_file(self):
+        with mock.patch.object(sc.os, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaises(OSError):
+                sc.write_control_request("stop", control_file=self.control)
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_failed_replace_survives_temp_cleanup_failure(self):
+        with mock.patch.object(sc.os, "replace", side_effect=OSError("replace failed")), \
+             mock.patch.object(sc.os, "unlink", side_effect=OSError("unlink failed")):
+            with self.assertRaises(OSError):
+                sc.write_control_request("stop", control_file=self.control)
+
+    def test_control_lock_release_errors_do_not_fail_the_request(self):
+        real = osal.release_file_lock
+
+        def flaky(fd):
+            real(fd)
+            raise OSError("release failed")
+
+        with mock.patch.object(sc.osal, "release_file_lock", side_effect=flaky):
+            request = sc.write_control_request("stop", control_file=self.control)
+        self.assertEqual(request["seq"], 1)
 
 
 class ControllerTests(unittest.TestCase):
@@ -245,7 +318,8 @@ class ControllerTests(unittest.TestCase):
         self.control = os.path.join(self.temp.name, "control.json")
         self.events = []
 
-    def _controller(self, *, supervisor, running=True):
+    def _controller(self, *, supervisor, running=True, config_dir=None,
+                    open_url=None):
         if supervisor:
             _write_json(self.state, _fresh_state())
         return sc.ServiceControl(
@@ -256,7 +330,7 @@ class ControllerTests(unittest.TestCase):
             state_file=self.state, control_file=self.control,
             probe=lambda port, host: running,
             schedule=lambda fn: (self.events.append("scheduled"), fn()),
-            cli=True)
+            cli=True, config_dir=config_dir, open_url=open_url)
 
     def _control_file(self):
         with open(self.control, encoding="utf-8") as handle:
@@ -320,6 +394,61 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(sc.ServiceControlError):
             control.stop()
 
+    def test_open_with_supervisor_delegates_to_the_control_file(self):
+        result = self._controller(supervisor=True).open()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["action"], "open")
+        self.assertEqual(result["via"], "supervisor")
+        self.assertEqual(self._control_file()["action"], "open")
+
+    def test_open_without_supervisor_opens_the_recovery_shortcut(self):
+        shortcut = os.path.join(self.temp.name, "gui-open.url")
+        url = "http://127.0.0.1:8767/#secret-token"
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write(f"[InternetShortcut]\r\nURL={url}\r\n")
+        opened = []
+        result = self._controller(supervisor=False, running=True,
+                                  config_dir=self.temp.name,
+                                  open_url=lambda target: opened.append(target) or True).open()
+        self.assertEqual(result["via"], "self")
+        self.assertTrue(result["opened"])
+        self.assertEqual(opened, [url])
+        self.assertNotIn("secret-token", json.dumps(result))
+
+    def test_open_without_supervisor_and_no_shortcut_is_a_named_error(self):
+        with self.assertRaises(sc.ServiceControlError):
+            self._controller(supervisor=False,
+                             config_dir=self.temp.name).open()
+
+    def test_open_that_no_browser_accepts_is_a_named_error(self):
+        shortcut = os.path.join(self.temp.name, "gui-open.url")
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write("URL=http://127.0.0.1:8767/\r\n")
+        with self.assertRaises(sc.ServiceControlError):
+            self._controller(supervisor=False, config_dir=self.temp.name,
+                             open_url=lambda target: False).open()
+
+    def test_exit_with_supervisor_delegates_to_the_control_file(self):
+        result = self._controller(supervisor=True).exit()
+        self.assertEqual(result["action"], "exit")
+        self.assertEqual(result["via"], "supervisor")
+        self.assertEqual(self._control_file()["action"], "exit")
+        self.assertNotIn("shutdown", self.events)
+
+    def test_exit_without_supervisor_shuts_this_server_down(self):
+        result = self._controller(supervisor=False).exit()
+        self.assertEqual(result["via"], "self")
+        self.assertEqual(self.events, ["scheduled", "shutdown"])
+        self.assertFalse(os.path.exists(self.control))
+
+    def test_exit_without_shutdown_control_is_a_named_error(self):
+        control = sc.ServiceControl(host="127.0.0.1", port=8767,
+                                    state_file=self.state,
+                                    control_file=self.control,
+                                    probe=lambda port, host: True, cli=True)
+        with self.assertRaises(sc.ServiceControlError):
+            control.exit()
+
 
 class ServiceRouteTests(unittest.TestCase):
     def setUp(self):
@@ -338,11 +467,11 @@ class ServiceRouteTests(unittest.TestCase):
         for key in ("running", "gui", "mcp", "tools", "cli", "supervisor",
                     "state_fresh", "commit", "address", "controls"):
             self.assertIn(key, payload)
-        for action in ("start", "stop", "restart"):
+        for action in ("start", "stop", "restart", "open", "exit"):
             self.assertIn(action, payload["controls"])
 
     def test_actions_require_the_owner_credential(self):
-        for action in ("start", "stop", "restart"):
+        for action in ("start", "stop", "restart", "open", "exit"):
             with self.subTest(action=action):
                 code, payload = self.server.call(
                     "POST", f"/api/service/{action}", body={}, token=None)
@@ -350,17 +479,18 @@ class ServiceRouteTests(unittest.TestCase):
         self.assertEqual(self.controller.calls, [])
 
     def test_post_actions_call_the_matching_controller_method(self):
-        for action in ("start", "stop", "restart"):
+        for action in ("start", "stop", "restart", "open", "exit"):
             with self.subTest(action=action):
                 code, payload = self.server.call(
                     "POST", f"/api/service/{action}", body={})
                 self.assertEqual(code, 200, payload)
                 self.assertTrue(payload["ok"])
                 self.assertEqual(payload["action"], action)
-        self.assertEqual(self.controller.calls, ["start", "stop", "restart"])
+        self.assertEqual(self.controller.calls,
+                         ["start", "stop", "restart", "open", "exit"])
 
     def test_unknown_service_path_and_wrong_method_are_404(self):
-        code, _ = self.server.call("POST", "/api/service/exit", body={})
+        code, _ = self.server.call("POST", "/api/service/reboot", body={})
         self.assertEqual(code, 404)
         code, _ = self.server.call("GET", "/api/service/stop")
         self.assertEqual(code, 404)
@@ -381,7 +511,7 @@ class ServiceRouteTests(unittest.TestCase):
         self.addCleanup(httpd.server_close)
         control = httpd.service_control
         self.assertIsInstance(control, sc.ServiceControl)
-        for name in ("status", "start", "stop", "restart"):
+        for name in ("status", "start", "stop", "restart", "open", "exit"):
             self.assertTrue(callable(getattr(control, name, None)), name)
 
 
@@ -426,6 +556,73 @@ class LiveServiceControlTests(unittest.TestCase):
         self.assertEqual(request["seq"], 1)
         self.assertEqual(request["source"], "web")
 
+    def test_open_without_supervisor_opens_the_shortcut_through_the_route(self):
+        shortcut = os.path.join(self.temp.name, "gui-open.url")
+        url = "http://127.0.0.1:8767/#secret-token"
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write(f"[InternetShortcut]\r\nURL={url}\r\n")
+        opened = []
+        server = _Server(self)
+        server.httpd.service_control = sc.ServiceControl(
+            host="127.0.0.1", port=server.port,
+            shutdown=server.httpd.shutdown,
+            state_file=self.state, control_file=self.control,
+            probe=lambda port, host: True, cli=True,
+            config_dir=self.temp.name,
+            open_url=lambda target: opened.append(target) or True)
+        code, payload = server.call("POST", "/api/service/open", body={})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "open")
+        self.assertEqual(payload["via"], "self")
+        self.assertEqual(opened, [url])
+        self.assertNotIn("secret-token", json.dumps(payload))
+
+    def test_open_with_fresh_supervisor_writes_the_control_request(self):
+        _write_json(self.state, _fresh_state())
+        server = _Server(self)
+        server.httpd.service_control = sc.ServiceControl(
+            host="127.0.0.1", port=server.port,
+            shutdown=server.httpd.shutdown,
+            state_file=self.state, control_file=self.control,
+            probe=lambda port, host: True, cli=True)
+        code, payload = server.call("POST", "/api/service/open", body={})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["via"], "supervisor")
+        with open(self.control, encoding="utf-8") as handle:
+            request = json.load(handle)
+        self.assertEqual(request["action"], "open")
+
+    def test_exit_without_supervisor_shuts_this_server_down(self):
+        server = _Server(self)
+        server.httpd.service_control = sc.ServiceControl(
+            host="127.0.0.1", port=server.port,
+            shutdown=server.httpd.shutdown,
+            state_file=self.state, control_file=self.control,
+            probe=lambda port, host: True, cli=True)
+        code, payload = server.call("POST", "/api/service/exit", body={})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["action"], "exit")
+        self.assertEqual(payload["via"], "self")
+        server.thread.join(timeout=5)
+        self.assertFalse(server.thread.is_alive(),
+                         "exit did not shut the server down")
+
+    def test_exit_with_fresh_supervisor_writes_the_control_request(self):
+        _write_json(self.state, _fresh_state())
+        server = _Server(self)
+        server.httpd.service_control = sc.ServiceControl(
+            host="127.0.0.1", port=server.port,
+            shutdown=server.httpd.shutdown,
+            state_file=self.state, control_file=self.control,
+            probe=lambda port, host: True, cli=True)
+        code, payload = server.call("POST", "/api/service/exit", body={})
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["via"], "supervisor")
+        self.assertTrue(server.thread.is_alive())
+        with open(self.control, encoding="utf-8") as handle:
+            request = json.load(handle)
+        self.assertEqual(request["action"], "exit")
+
 
 class ControlEndpointTests(unittest.TestCase):
     """The supervisor's always-on endpoint survives a stopped managed server."""
@@ -440,7 +637,7 @@ class ControlEndpointTests(unittest.TestCase):
             "state_fresh": True, "commit": "abc123", "port": 8767,
             "address": "127.0.0.1:8767", "control_port": None,
             "control_url": "",
-            "controls": ["status", "start", "stop", "restart"],
+            "controls": ["status", "start", "stop", "restart", "open", "exit"],
         }
         self.httpd = sc.make_control_server(
             "127.0.0.1", 0, owner_token=TOKEN,
@@ -497,7 +694,7 @@ class ControlEndpointTests(unittest.TestCase):
                          "http://127.0.0.1:8767")
 
     def test_actions_write_the_supervisor_control_request(self):
-        for index, action in enumerate(("stop", "start", "restart"), start=1):
+        for index, action in enumerate(("stop", "start", "restart", "open", "exit"), start=1):
             with self.subTest(action=action):
                 code, payload, _ = self.call(
                     "POST", f"/api/service/{action}", body={},
@@ -512,7 +709,7 @@ class ControlEndpointTests(unittest.TestCase):
                 self.assertEqual(stored["source"], "web")
 
     def test_actions_require_the_owner_credential(self):
-        for action in ("start", "stop", "restart"):
+        for action in ("start", "stop", "restart", "open", "exit"):
             code, payload, _ = self.call(
                 "POST", f"/api/service/{action}", body={}, token=None)
             self.assertEqual(code, 401, payload)
@@ -539,7 +736,7 @@ class ControlEndpointTests(unittest.TestCase):
         code, _, _ = self.call("GET", "/api/service/status",
                                headers={"Host": "evil.example.com"})
         self.assertEqual(code, 403)
-        code, _, _ = self.call("POST", "/api/service/exit", body={})
+        code, _, _ = self.call("POST", "/api/service/reboot", body={})
         self.assertEqual(code, 404)
         code, _, _ = self.call("POST", "/api/service/status", body={})
         self.assertEqual(code, 404)
@@ -563,6 +760,45 @@ class ControlEndpointTests(unittest.TestCase):
             self.assertEqual(resp.status, 503)
         finally:
             conn.close()
+
+    def test_endpoint_reads_the_owner_token_for_each_request(self):
+        # A fresh host creates desktop_token after the control daemon starts:
+        # the daemon must accept it without a restart (#1195 defect 1).
+        config = os.path.join(self.temp.name, "config")
+        os.makedirs(config)
+        token_path = os.path.join(config, "desktop_token")
+        httpd = sc.make_control_server(
+            "127.0.0.1", 0,
+            owner_token=lambda: sc._load_owner_token(config),
+            snapshot_fn=lambda: {"running": False},
+            control_file=self.control)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def status(token):
+            headers = {"Host": "127.0.0.1"}
+            if token:
+                headers["X-Harness-Auth"] = token
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", httpd.control_port, timeout=10)
+            try:
+                conn.request("GET", "/api/service/status", headers=headers)
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+            finally:
+                conn.close()
+
+        self.assertEqual(status(None), 503)
+        with open(token_path, "w", encoding="utf-8") as handle:
+            handle.write("first-token\n")
+        self.assertEqual(status("first-token"), 200)
+        with open(token_path, "w", encoding="utf-8") as handle:
+            handle.write("second-token\n")
+        self.assertEqual(status("first-token"), 401)
+        self.assertEqual(status("second-token"), 200)
 
 
 class DesktopLifecycleTests(unittest.TestCase):
@@ -648,7 +884,8 @@ class WebSurfaceTests(unittest.TestCase):
             encoding="utf-8")
         for marker in ('id="btn-service-toggle"', 'id="service-popover"',
                        'id="service-start"', 'id="service-stop"',
-                       'id="service-restart"', 'id="service-state"',
+                       'id="service-restart"', 'id="service-open"',
+                       'id="service-exit"', 'id="service-state"',
                        'id="service-address"', 'id="service-gui"',
                        'id="service-mcp"', 'id="service-cli"',
                        'id="service-supervisor"'):
@@ -657,12 +894,15 @@ class WebSurfaceTests(unittest.TestCase):
     def test_app_js_calls_the_service_routes(self):
         js = (ROOT / "harness" / "ui" / "app.js").read_text(encoding="utf-8")
         for route in ("/api/service/status", "/api/service/start",
-                      "/api/service/stop", "/api/service/restart"):
+                      "/api/service/stop", "/api/service/restart",
+                      "/api/service/open", "/api/service/exit"):
             self.assertIn(route, js, route)
         self.assertIn("setupServiceControls", js)
         self.assertIn('act("start")', js)
         self.assertIn('act("stop")', js)
         self.assertIn('act("restart")', js)
+        self.assertIn('act("open")', js)
+        self.assertIn('act("exit")', js)
         # The always-on supervisor control endpoint keeps Start reachable
         # after a web Stop (#1192 P1 fix).
         self.assertIn("controlFetch", js)
@@ -675,7 +915,9 @@ class SupervisorControlChannelTests(unittest.TestCase):
             encoding="utf-8")
         for marker in ("control.json", "Invoke-ControlRequest",
                        "CONTROL action=", "'web_start'", "'web_stop'",
-                       "'web_restart'", "control_seq", "control_port",
+                       "'web_restart'", "'web_open'", "'web_exit'",
+                       "Invoke-OpenGui", "Invoke-ExitHarness",
+                       "control_seq", "control_port",
                        "Start-ControlEndpoint", "Stop-ControlEndpoint",
                        "--serve-control", "HARNESS_SUPERVISOR_DIR"):
             self.assertIn(marker, script, marker)
@@ -688,6 +930,30 @@ class ServiceControlSeamTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = os.path.join(self.temp.name, "state.json")
+
+    def test_config_dir_defaults_to_the_operator_config_folder(self):
+        from harness import config as harness_config
+
+        self.assertEqual(sc._config_dir(None), harness_config.CONFIG_DIR)
+        self.assertEqual(sc._config_dir(self.temp.name), os.path.expanduser(self.temp.name))
+
+    def test_read_open_url_parses_the_shortcut_and_rejects_bad_targets(self):
+        config = self.temp.name
+        shortcut = os.path.join(config, "gui-open.url")
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write("[InternetShortcut]\r\nURL=http://127.0.0.1:8767/#tok\r\n")
+        self.assertEqual(sc.read_open_url(config), "http://127.0.0.1:8767/#tok")
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write("[InternetShortcut]\r\nURL=https://evil.example/\r\n")
+        with self.assertRaises(sc.ServiceControlError):
+            sc.read_open_url(config)
+        with open(shortcut, "w", encoding="utf-8") as handle:
+            handle.write("[InternetShortcut]\r\n")
+        with self.assertRaises(sc.ServiceControlError):
+            sc.read_open_url(config)
+        os.remove(shortcut)
+        with self.assertRaises(sc.ServiceControlError):
+            sc.read_open_url(config)
 
     def test_supervisor_dir_env_override_and_home_default(self):
         with mock.patch.dict(os.environ, {sc.SUPERVISOR_DIR_ENV: self.temp.name}):
@@ -747,6 +1013,13 @@ class ServiceControlSeamTests(unittest.TestCase):
                            probe=lambda p, h: True, cli=True)
         self.assertIsNone(snap["control_port"])
         self.assertEqual(snap["control_url"], "")
+
+    def test_run_soon_keeps_the_process_alive_until_the_callback_finishes(self):
+        fired = threading.Event()
+        timer = sc._run_soon(fired.set, delay=0.01)
+        self.assertFalse(timer.daemon)
+        self.assertTrue(fired.wait(2))
+        timer.join(2)
 
     def test_wait_port_down_returns_when_the_port_closes_or_times_out(self):
         replies = iter([True, False])
@@ -844,7 +1117,11 @@ class ServiceControlSeamTests(unittest.TestCase):
                                      port=0, managed_port=0)
         with mock.patch.object(sc, "make_control_server", side_effect=fake_make):
             self.assertEqual(sc.serve_control(opts), 0)
-        self.assertEqual(captured["owner_token"], "owner-token-value")
+        self.assertTrue(callable(captured["owner_token"]))
+        self.assertEqual(captured["owner_token"](), "owner-token-value")
+        with open(token_file, "w", encoding="utf-8") as handle:
+            handle.write("fresh-token\n")
+        self.assertEqual(captured["owner_token"](), "fresh-token")
         self.assertEqual(captured["control_file"], sc.default_control_path())
         self.assertEqual(closed, [True])
         snap_fn = captured["snapshot_fn"]
@@ -955,6 +1232,16 @@ class ControlEndpointEdgeTests(ControlEndpointTests):
     def test_authorized_is_false_without_a_configured_token(self):
         handler = object.__new__(sc.ControlHandler)
         handler.server = types.SimpleNamespace(owner_token="")
+        self.assertFalse(handler._authorized())
+
+    def test_owner_token_provider_failure_is_treated_as_missing(self):
+        handler = object.__new__(sc.ControlHandler)
+
+        def boom():
+            raise OSError("unreadable token")
+
+        handler.server = types.SimpleNamespace(owner_token=boom)
+        self.assertEqual(handler._owner_token(), "")
         self.assertFalse(handler._authorized())
 
     def test_drain_ignores_bad_length_and_read_errors(self):
