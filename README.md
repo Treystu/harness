@@ -544,6 +544,7 @@ Exit codes: `0` ok, `1` fatal, `2` verify/lint failure (or unconfirmed run),
 harness serve --open     # token-protected loopback UI (default 127.0.0.1:8767)
 harness serve --auth-token <secret> --open  # use an explicit UI token
 harness-desktop          # pywebview native window over the same UI (browser fallback)
+harness ui-status --port 8765  # authenticated read of the local UI status (saved owner credential; no key)
 ```
 
 The third face of the same core: dispatch apply/verify/continue/bench from the

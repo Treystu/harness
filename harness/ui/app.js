@@ -38,7 +38,6 @@ function getAuthToken() {
 
 function setAuthToken(token) {
   const value = token ? String(token).trim() : null;
-  authTokenOverride = value;
   let persisted = true;
   try {
     if (value) localStorage.setItem("harness_ui_auth_token", value);
@@ -46,6 +45,9 @@ function setAuthToken(token) {
   } catch (_e) {
     persisted = false;
   }
+  // Keep the in-memory override only when storage is blocked; a persisted
+  // value must stay replaceable by a later launch fragment (recovery flow).
+  authTokenOverride = persisted ? undefined : value;
   authTokenPersisted = persisted;
   updateAuthDisplay();
   return persisted;
@@ -53,6 +55,20 @@ function setAuthToken(token) {
 
 window.HARNESS_GET_TOKEN = getAuthToken;
 window.HARNESS_SET_TOKEN = setAuthToken;
+
+// Opening the tokenized gui-open.url from an already-open bare tab changes only
+// the fragment. Adopt it like a fresh launch: store it, close the auth gate so
+// the pending 401 retry can proceed, and refresh the authenticated panels.
+window.addEventListener("hashchange", () => {
+  const token = getAuthToken();
+  updateAuthDisplay();
+  if (!token) return;
+  if (isAuthPromptOpen) finishAuthPrompt(token, authPromptGeneration);
+  pollRoute();
+  pollSpend();
+  refreshSessionList();
+  loadHistory();
+});
 
 let isAuthPromptOpen = false;
 let authPromptPromise = null;
