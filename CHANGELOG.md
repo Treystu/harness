@@ -13,7 +13,7 @@ Nothing yet.
 
 ## [0.6.0] — 2026-12-28
 
-700 commits and 119 pull requests since the `v0.5.1` tag. The headline work:
+718 commits and 120 pull requests since the `v0.5.1` tag. The headline work:
 the conversation and apply pipelines were rebuilt around one deadline, one
 evidence-carrying escalation path and rotating candidate walks (the #1136
 series); spend governance now meters the chat paths and refuses stale or
@@ -68,6 +68,11 @@ choice in this release, with a local fallback when it is not keyed in.
 
 ### Fixed
 
+- **Web GUI service-control parity at runtime (PR #1197).** The supervisor's
+  7-digit `updated_at` timestamp is normalized before parsing so fresh state
+  reads as fresh on Python 3.9, which lets the web GUI reach the always-on
+  control endpoint after Stop and keeps Start reachable; the tray menu adds
+  the `Commit:` row so both surfaces show the same seven status rows.
 - **One wall-clock deadline per request tree (#1136 T1, PR #1137).** The
   conversation pipeline could stack multiple full pipelines for one request
   and never answer; the request tree now shares one deadline across lane
