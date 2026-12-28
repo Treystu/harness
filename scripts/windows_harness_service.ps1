@@ -874,7 +874,8 @@ $itemGui = $menu.Items.Add('GUI: unknown')
 $itemMcp = $menu.Items.Add('MCP: unknown')
 $itemCli = $menu.Items.Add('CLI: unknown')
 $itemSupervisor = $menu.Items.Add('Supervisor: unknown')
-foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli, $itemSupervisor)) {
+$itemCommit = $menu.Items.Add('Commit: -')
+foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli, $itemSupervisor, $itemCommit)) {
     $item.Enabled = $false
 }
 $menu.Items.Add('-') | Out-Null
@@ -905,6 +906,8 @@ $script:paint = {
     $itemMcp.Text = 'MCP: ' + (& $plain $snapshot.mcp) + ' - ' + $snapshot.tools + ' tools'
     $itemCli.Text = 'CLI: ' + (& $plain $snapshot.cli)
     $itemSupervisor.Text = 'Supervisor: ' + (& $plain $snapshot.supervisor)
+    $commitText = if ($snapshot.commit) { $snapshot.commit } else { '-' }
+    $itemCommit.Text = 'Commit: ' + $commitText
     $itemStart.Enabled = (-not $script:busy) -and (-not $snapshot.running)
     $itemStop.Enabled = (-not $script:busy) -and [bool]$snapshot.running
     $itemRestart.Enabled = (-not $script:busy) -and [bool]$snapshot.running

@@ -623,8 +623,25 @@ function setupServiceControls() {
   let pollTimer = null;
   // Base URL of the supervisor's always-on control endpoint when the status
   // payload names one (#1192). It survives a stopped managed server, so the
-  // web GUI can still show status and Start after Stop.
+  // web GUI can still show status and Start after Stop. Remember it across
+  // page reloads and closed popovers: a page loaded before a tray Stop must
+  // still reach the control daemon while the managed server is down.
+  const SUPERVISOR_BASE_KEY = "harness_service_control_url";
   let supervisorBase = "";
+  try {
+    const savedBase = localStorage.getItem(SUPERVISOR_BASE_KEY) || "";
+    if (/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(savedBase)) {
+      supervisorBase = savedBase;
+    }
+  } catch (_e) {}
+
+  function rememberSupervisorBase(url) {
+    supervisorBase = url ? String(url).replace(/\/+$/, "") : "";
+    try {
+      if (supervisorBase) localStorage.setItem(SUPERVISOR_BASE_KEY, supervisorBase);
+      else localStorage.removeItem(SUPERVISOR_BASE_KEY);
+    } catch (_e) {}
+  }
 
   async function controlFetch(path, opts = {}) {
     const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
@@ -644,7 +661,7 @@ function setupServiceControls() {
   function adoptStatus(data) {
     if (!data || typeof data !== "object") return;
     latest = data;
-    if (data.control_url) supervisorBase = String(data.control_url).replace(/\/+$/, "");
+    if (data.control_url) rememberSupervisorBase(data.control_url);
     render();
   }
 
@@ -699,7 +716,7 @@ function setupServiceControls() {
         return;
       } catch (_e) {
         // The supervisor endpoint is gone; fall through to this server's route.
-        supervisorBase = "";
+        rememberSupervisorBase("");
       }
     }
     try {
@@ -738,7 +755,7 @@ function setupServiceControls() {
               throw err;
             }
           } else {
-            supervisorBase = "";
+            rememberSupervisorBase("");
             result = await api(url, { method: "POST", body: "{}" });
           }
         }
