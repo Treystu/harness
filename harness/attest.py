@@ -286,7 +286,8 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                 transport, api_key, judge,
                 [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
                  {"role": "user", "content": user}],
-                budget, reasoning_effort="none", governor=governor)
+                budget, reasoning_effort="none", governor=governor,
+                bill_to_governor=False)  # lane owns billing (#1086)
         except ToolCancelled:
             # Cancellation is not a transport failure: it stops the
             # verification immediately. Rotating would spend on more

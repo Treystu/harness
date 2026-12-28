@@ -334,7 +334,8 @@ def probe_consent(*, transport, api_key, governor, task_id, task, model,
                 label=f"consent:{task_id}:{m_}")
         try:
             status, resp = chat_routed(transport, api_key, m_, messages, cap,
-                                reasoning_effort="none", governor=governor)
+                                reasoning_effort="none", governor=governor,
+                                bill_to_governor=False)  # lane owns billing (#1086)
         except Exception:
             if allowance is not None:
                 assert token_budget is not None

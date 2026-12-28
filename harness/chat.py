@@ -435,9 +435,12 @@ def _ensure_accounted(governor, model, resp, usage):
 
     A reported zero stays zero (the free tier). A *missing* cost on a free
     model is 0. On a paid model it is estimated from the reported token
-    counts against live pricing and flagged cost_estimated; with neither
-    cost nor counts the call fails closed -- billing blind is how a paid
-    lane silently free-rides past its ceiling.
+    counts against the GD-1 pricing of record (packs/tiers.snapshot.json,
+    #1110) and flagged cost_estimated; a model the snapshot does not price
+    is unpriceable and fetch_pricing's GD-1 refusal decides here too --
+    never an estimate from a live catalog read. With neither cost nor
+    counts the call fails closed -- billing blind is how a paid lane
+    silently free-rides past its ceiling.
     """
     if governor.is_free(model):
         usage["cost"] = 0.0
@@ -596,7 +599,8 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
          max_price=None, provider_sort="price", meta_key=None,
          groq_key=None, cerebras_key=None, kilo_key=None,
          tokenrouter_key=None, nim_key=None, zai_key=None,
-         cloudflare_key=None, google_key=None, cloudflare_account_id=None):
+         cloudflare_key=None, google_key=None, cloudflare_account_id=None,
+         bill_to_governor=True):
     """One chat completion with the spend governor's payload guards.
 
     Provider dispatch happens at the head: Fireworks model paths and
@@ -612,6 +616,16 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
     merged into the retry response. Every 200 response also passes cost
     accounting: a missing usage.cost is resolved here, once, so no lane can
     bill a paid call as $0.
+
+    Billing ownership (#1086): on the OpenRouter path, a governor-bearing
+    call is preflighted and its priced 200 response is booked into the
+    governor here, exactly once -- a caller that drives chat/chat_routed
+    directly is metered by default instead of silently uncapped. Layers
+    that already own billing for their entry point (governed_completion
+    and the lanes, which preflight and record the returned cost
+    themselves) pass bill_to_governor=False so the call is never counted
+    twice. Governors without the preflight/record_actual surface (minimal
+    test doubles) are skipped, as with assert_no_tools above.
     """
     # Stealth preset gate (config.assert_stealth_gate): under
     # HARNESS_MODEL_PRESET=stealth, a non-qualifying model is refused here,
@@ -687,6 +701,65 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
     canonical_model = strip_variant_suffix(model)
     if governor:
         governor.check_byok(canonical_model)
+    if governor is not None and bill_to_governor:
+        # #1086: chat owns the preflight when no outer layer does. The
+        # reservation slots are the same upper bound the governed lanes
+        # preflight with: a reasoning-param rejection may draw one retry,
+        # so one logical request can be two provider calls. Pricing is
+        # GD-1's (#1110): packs/tiers.snapshot.json is the price table of
+        # record and fetch_pricing refuses an id it does not price (or a
+        # stale table) by name. That refusal is the answer here -- an
+        # uncatalogued paid model is refused before dispatch with the
+        # GD-1 refusal named, never dispatched unpriced on the hope the
+        # provider prices it in its response. The check is skipped only
+        # when pricing fails WITHOUT a refusal (a governor double whose
+        # pricing surface errors instead of deciding); the ceiling is
+        # still enforced at booking for those, where record_actual
+        # raises and the overrun is recorded.
+        preflight = getattr(governor, "preflight", None)
+        if callable(preflight):
+            fetch_pricing = getattr(governor, "fetch_pricing", None)
+            # Price the REQUESTED identity first: a variant the snapshot
+            # carries as its own entry (a :free variant is priced 0/0)
+            # must reserve at its own price, not its canonical sibling's
+            # -- pricing `paid/x:free` as `paid/x` refuses free requests
+            # outright once the paid budget is gone (Codex patrol on
+            # PR #1098). A variant suffix on a CATALOGUED canonical
+            # (:floor / :nitro routing suffixes) prices as the canonical
+            # id under GD-1's own identity rule in the snapshot reader.
+            # A variant whose canonical the snapshot does not price is
+            # uncatalogued: GD-1 refuses it, and so does this dispatch.
+            priced_model = canonical_model
+            pricing_refusal = None
+            if callable(fetch_pricing):
+                priced_model = None
+                for candidate in dict.fromkeys(
+                        m_ for m_ in (model, canonical_model) if m_):
+                    try:
+                        fetch_pricing([candidate])
+                    except HarnessError as exc:
+                        # A GD-1 pricing refusal (unpriced id, stale
+                        # table): the first one decides the dispatch if
+                        # neither identity prices.
+                        if pricing_refusal is None:
+                            pricing_refusal = exc
+                        continue
+                    except Exception:
+                        continue
+                    priced_model = candidate
+                    break
+            if priced_model is None and pricing_refusal is not None:
+                raise pricing_refusal
+            if priced_model is not None:
+                prompt_text = "\n".join(
+                    str(message.get("content") or "")
+                    for message in messages
+                    if isinstance(message, dict))
+                slots = _chat_reservation_slots(priced_model,
+                                                 reasoning_effort)
+                preflight(prompt_text,
+                          [("chat", priced_model, max_tokens, 0)
+                           for _ in range(slots)])
 
     def build(with_reasoning, tokens=None):
         model_to_send = floor_model(model, enable_floor=enable_floor)
@@ -711,6 +784,44 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 pass
         return payload
 
+    def _book_success(usage):
+        """Book a priced 200 response into the governor (#1086).
+
+        At this point usage["cost"] is the logical request's total: the
+        transport and the reasoning retry fold dropped-attempt spend into
+        it, and the estimation branch adds any carried retry_cost, so
+        booking it here is exactly once per chat() call. A paid BYOK
+        response is not booked -- its charge is invisible to this key,
+        and the owning layers record_byok themselves. A booking that
+        crosses the ceiling still lands (record_overrun, the
+        governed_completion contract) and then raises, so the caller
+        learns its cap was breached instead of reading a false $0.
+        """
+        if governor is None or not bill_to_governor:
+            return
+        record = getattr(governor, "record_actual", None)
+        if not callable(record):
+            return
+        try:
+            cost = float(usage.get("cost") or 0.0)
+        except (TypeError, ValueError):
+            cost = 0.0
+        if not math.isfinite(cost) or cost <= 0.0:
+            return
+        if usage.get("is_byok"):
+            is_free = getattr(governor, "is_free", None)
+            if not (callable(is_free) and is_free(canonical_model)):
+                return
+        try:
+            record(cost, canonical_model)
+        except HarnessError as exc:
+            overrun = getattr(governor, "record_overrun", None)
+            if callable(overrun):
+                overrun(cost, canonical_model)
+            exc.known_cost = cost
+            exc.cost_accounted = True
+            raise
+
     def _account(status, resp, payload):
         if status != 200:
             return status, resp
@@ -728,10 +839,14 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                     try:
                         _ensure_accounted(governor, canonical_model, resp, usage)
                     except HarnessError as exc:
+                        # The cause is named on the surface, not buried in
+                        # the chain: when _ensure_accounted refused because
+                        # the model is unpriceable, the GD-1 refusal text
+                        # is the reason this response cannot be accepted.
                         unknown = ProviderUsageUnknown(
                             f"provider omitted usage accounting for paid model "
                             f"'{canonical_model}'; refusing to accept a response "
-                            "whose cost cannot be established",
+                            f"whose cost cannot be established: {exc}",
                             known_cost=retry_cost)
                         account_unknown_usage(unknown, payload)
                         raise unknown from exc
@@ -747,6 +862,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 # Retry cost is separate until the final attempt's missing
                 # provider cost is estimated from its token counts.
                 usage["cost"] += retry_cost
+            _book_success(usage)
             return status, resp
 
         # A successful HTTP status without an object-shaped usage record is
@@ -1046,7 +1162,11 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
                             tokenrouter_key=tokenrouter_key,
                             nim_key=nim_key, zai_key=zai_key,
                             cloudflare_key=cloudflare_key,
-                            google_key=google_key)
+                            google_key=google_key,
+                            # This wrapper is the billing owner (preflight
+                            # above, record_actual below); chat must not
+                            # book the same call a second time (#1086).
+                            bill_to_governor=False)
     if status != 200:
         from .results import _http_error
         raise HarnessError(_http_error(status, resp))
@@ -1348,7 +1468,7 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                    groq_key=None, cerebras_key=None, kilo_key=None,
                    tokenrouter_key=None, nim_key=None, zai_key=None,
                    cloudflare_key=None, google_key=None,
-                   cloudflare_account_id=None):
+                   cloudflare_account_id=None, bill_to_governor=True):
     """Dispatch one call to the provider a Route names.
 
     OpenRouter routes go through the unchanged chat() path, including the
@@ -1401,7 +1521,8 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                                reasoning_effort=reasoning_effort,
                                reasoning_token_budget=reasoning_token_budget)
     return chat(transport, openrouter_key, route.wire_model, messages, max_tokens,
-                reasoning_effort, reasoning_token_budget, governor)
+                reasoning_effort, reasoning_token_budget, governor,
+                bill_to_governor=bill_to_governor)
 
 
 def chat_routed(transport, api_key, model, messages, max_tokens,
@@ -1410,7 +1531,7 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
                 fireworks_key=None, groq_key=None, cerebras_key=None,
                 kilo_key=None, tokenrouter_key=None, nim_key=None,
                 zai_key=None, cloudflare_key=None, google_key=None,
-                cloudflare_account_id=None):
+                cloudflare_account_id=None, bill_to_governor=True):
     """Resolve *model* to its backend and dispatch through that route.
 
     The single entry point for lanes that hold a model id -- panel seats, the
@@ -1489,7 +1610,8 @@ def chat_routed(transport, api_key, model, messages, max_tokens,
         tokenrouter_key=tokenrouter_key, nim_key=nim_key,
         zai_key=zai_key, cloudflare_key=cloudflare_key,
         google_key=google_key,
-        cloudflare_account_id=cloudflare_account_id)
+        cloudflare_account_id=cloudflare_account_id,
+        bill_to_governor=bill_to_governor)
 
 
 def chat_ladder(settings) -> list:

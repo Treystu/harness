@@ -3089,6 +3089,13 @@ def main(argv=None):
         print("[OK] use `harness serve --open` or `harness desktop` to open an authenticated UI",
               file=sys.stderr)
     sweeper = _start_ledger_health()
+    # Automatic direct-backend catalog refresh (catalog_refresh): TTL-
+    # gated, best-effort -- a stale cache pulls each keyed backend's
+    # /models feed once so new provider-priced $0 models join the free
+    # ladder without a code change; any failure leaves the committed
+    # catalog behavior untouched and never blocks serving.
+    from .catalog_refresh import refresh_catalogs_best_effort
+    refresh_catalogs_best_effort()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

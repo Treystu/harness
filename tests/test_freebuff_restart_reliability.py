@@ -823,6 +823,19 @@ class PinRefreshTests(unittest.TestCase):
             return_value={"ok": True, "defect": "", "pin": sha,
                           "expected": "e" * 64, "computed": "e" * 64,
                           "differing_files": [], "detail": "matches the pin"}))
+        # Step 6 (#1090): refresh also passes the R4 gate, which reads the
+        # claim store through _claim_store. The suite shares one store per
+        # process (tests/__init__ pins HARNESS_DRIVER_STATE_DIR), so a
+        # fixture claim another test wrote inside its 900 s TTL froze the
+        # pin here and failed these tests standalone while the sweep's
+        # ordering happened to spare them (Epoch 1 F3). These tests
+        # presuppose the duty boundary - no lease live - so the store the
+        # gate reads is this test's own empty one; the gate itself is
+        # pinned by PinFreezeTests in this module.
+        stack.enter_context(patch.object(
+            watch, "_claim_store",
+            return_value=watch.driver_state_store.Store(
+                root=Path(folder) / "claim-state", sha="0" * 40)))
         return stack
 
     def test_a_newly_installed_home_is_adopted_without_a_restart(self):
