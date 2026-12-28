@@ -95,6 +95,12 @@ class RunState:
     # for the escalation driver (ONE consumer); None = no Jev signal.
     pending_jev_directive: object = None
     structural: object = None
+    # #1151: structural Jev refusals recorded per candidate by the gate
+    # (model + verdict + evaluator reasons + the feedback text the next
+    # candidate's prompt carries). The dispatch rotates on a refusal, so
+    # this list is both the walk's memory and the exhaustion terminal's
+    # evidence: a jev_failed result names every entry here.
+    jev_refusals: list = field(default_factory=list)
     # MS envelope: the requested primary for this run (ApplyRequest.model).
     # rounds[] already record every model that actually served (observed).
     model_requested: object = None
