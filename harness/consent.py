@@ -175,8 +175,17 @@ def _manufactured_contradiction(reason, shown_text):
     global _QUOTED_FRAGMENT_RE
     if _QUOTED_FRAGMENT_RE is None:
         import re as _re
+        # An apostrophe flanked by letters is word-internal (a contraction
+        # -- can't, don't, it's), never a quotation delimiter (#1133): the
+        # ASCII and curly alternatives refuse a delimiter directly after a
+        # letter (opening) or directly before one (closing), so a genuine
+        # decline that uses a contraction before its quotation keeps its
+        # real fragments instead of pairing the contraction's apostrophe
+        # with the opening quote and manufacturing a false premise.
         _QUOTED_FRAGMENT_RE = _re.compile(
-            r"'([^']{3,})'|\u2018([^\u2019]{3,})\u2019|\"([^\"]{3,})\"")
+            r"(?<![A-Za-z])'([^']{3,})'(?![A-Za-z])"
+            r"|(?<![A-Za-z])\u2018([^\u2019]{3,})\u2019(?![A-Za-z])"
+            r"|\"([^\"]{3,})\"")
     text = str(reason or "")
     lowered = text.lower()
     if "contradict" not in lowered and "conflict" not in lowered:
