@@ -19,12 +19,14 @@ supervisor + tray). This module is the web GUI's side of the same contract:
 """
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import os
 import socket
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -209,6 +211,37 @@ def _next_seq(path):
         return 1
 
 
+_PROCESS_CONTROL_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _control_file_lock(path, timeout=5.0):
+    """Serialize the read-modify-write of control.json across threads/processes."""
+    lock_path = path + ".lock"
+    parent = os.path.dirname(lock_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with _PROCESS_CONTROL_LOCK:
+        deadline = time.monotonic() + timeout
+        fd = None
+        while True:
+            try:
+                fd = osal.acquire_file_lock(lock_path)
+                break
+            except osal.OsalError as exc:
+                if time.monotonic() >= deadline:
+                    raise ServiceControlError(
+                        "service control request lock timed out") from exc
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            try:
+                osal.release_file_lock(fd)
+            except OSError:
+                pass
+
+
 def write_control_request(action, *, source="web", control_file=None, seq=None):
     """Write one supervisor control request atomically; returns the payload."""
     if action not in ACTIONS:
@@ -217,18 +250,27 @@ def write_control_request(action, *, source="web", control_file=None, seq=None):
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    payload = {
-        "action": action,
-        "source": source,
-        "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "seq": int(seq) if seq is not None else _next_seq(path),
-    }
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(payload, handle, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    with _control_file_lock(path):
+        payload = {
+            "action": action,
+            "source": source,
+            "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "seq": int(seq) if seq is not None else _next_seq(path),
+        }
+        tmp = (f"{path}.{os.getpid()}.{threading.get_ident()}."
+               f"{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump(payload, handle, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     return payload
 
 
@@ -365,8 +407,17 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _error(self, code, message):
         self._send(code, {"error": message})
 
-    def _authorized(self):
-        token = self.server.owner_token
+    def _owner_token(self):
+        token = getattr(self.server, "owner_token", "")
+        if callable(token):
+            try:
+                token = token()
+            except Exception:
+                token = ""
+        return token or ""
+
+    def _authorized(self, token=None):
+        token = self._owner_token() if token is None else token
         if not token:
             return False
         candidates = [self.headers.get("X-Harness-Auth", "")]
@@ -398,11 +449,12 @@ class ControlHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._error(403, "forbidden host (loopback only)")
             return False
-        if not self.server.owner_token:
+        token = self._owner_token()
+        if not token:
             self._drain()
             self._error(503, "owner credential is not configured for service control")
             return False
-        if not self._authorized():
+        if not self._authorized(token):
             self._drain()
             self.close_connection = True
             self._error(401, "This browser is not connected to Harness")
@@ -446,7 +498,7 @@ class ControlHandler(BaseHTTPRequestHandler):
         try:
             request = write_control_request(action, source="web",
                                             control_file=self.server.control_file)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, ServiceControlError) as exc:
             return self._error(503, f"could not write the service control request: {exc}")
         return self._send(200, {"ok": True, "action": action,
                                 "via": "supervisor", "request": request,
@@ -497,7 +549,10 @@ def _load_owner_token(config_dir=None):
 
 def serve_control(opts):
     """Run the always-on control endpoint until interrupted."""
-    token = _load_owner_token(opts.config_dir)
+    # Read the owner token on each request: on a fresh host the managed server
+    # may create desktop_token after this always-on daemon starts (#1195 defect 1).
+    def token_provider():
+        return _load_owner_token(opts.config_dir)
 
     def snapshot_fn():
         state = read_supervisor_state(default_state_path()) or {}
@@ -508,7 +563,7 @@ def serve_control(opts):
         return snapshot(opts.host, managed, state_file=default_state_path(),
                         probe=probe_port, cli=cli_present())
 
-    server = make_control_server(opts.host, opts.port, owner_token=token,
+    server = make_control_server(opts.host, opts.port, owner_token=token_provider,
                                  snapshot_fn=snapshot_fn,
                                  control_file=default_control_path(),
                                  managed_port=opts.managed_port)

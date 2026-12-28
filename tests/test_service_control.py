@@ -242,6 +242,73 @@ class ControlRequestFileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sc.write_control_request("reboot", control_file=self.control)
 
+    def test_concurrent_writes_are_serialized_and_leave_no_temp_files(self):
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                results.append(sc.write_control_request(
+                    "restart", control_file=self.control))
+            except Exception as exc:  # pragma: no cover - asserted below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertFalse(errors, errors)
+        self.assertEqual(sorted(r["seq"] for r in results), list(range(1, 9)))
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_control_lock_retries_a_busy_os_lock(self):
+        real = osal.acquire_file_lock
+        calls = []
+
+        def flaky(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise osal.OsalError("busy")
+            return real(path)
+
+        with mock.patch.object(sc.osal, "acquire_file_lock", side_effect=flaky):
+            request = sc.write_control_request("stop", control_file=self.control)
+        self.assertEqual(request["seq"], 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_control_lock_times_out_with_a_named_error(self):
+        with mock.patch.object(sc.osal, "acquire_file_lock",
+                               side_effect=osal.OsalError("busy")):
+            with self.assertRaises(sc.ServiceControlError):
+                with sc._control_file_lock(self.control, timeout=0):
+                    pass
+
+    def test_failed_replace_removes_the_temp_file(self):
+        with mock.patch.object(sc.os, "replace", side_effect=OSError("replace failed")):
+            with self.assertRaises(OSError):
+                sc.write_control_request("stop", control_file=self.control)
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_failed_replace_survives_temp_cleanup_failure(self):
+        with mock.patch.object(sc.os, "replace", side_effect=OSError("replace failed")), \
+             mock.patch.object(sc.os, "unlink", side_effect=OSError("unlink failed")):
+            with self.assertRaises(OSError):
+                sc.write_control_request("stop", control_file=self.control)
+
+    def test_control_lock_release_errors_do_not_fail_the_request(self):
+        real = osal.release_file_lock
+
+        def flaky(fd):
+            real(fd)
+            raise OSError("release failed")
+
+        with mock.patch.object(sc.osal, "release_file_lock", side_effect=flaky):
+            request = sc.write_control_request("stop", control_file=self.control)
+        self.assertEqual(request["seq"], 1)
+
 
 class ControllerTests(unittest.TestCase):
     def setUp(self):
@@ -694,6 +761,45 @@ class ControlEndpointTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_endpoint_reads_the_owner_token_for_each_request(self):
+        # A fresh host creates desktop_token after the control daemon starts:
+        # the daemon must accept it without a restart (#1195 defect 1).
+        config = os.path.join(self.temp.name, "config")
+        os.makedirs(config)
+        token_path = os.path.join(config, "desktop_token")
+        httpd = sc.make_control_server(
+            "127.0.0.1", 0,
+            owner_token=lambda: sc._load_owner_token(config),
+            snapshot_fn=lambda: {"running": False},
+            control_file=self.control)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def status(token):
+            headers = {"Host": "127.0.0.1"}
+            if token:
+                headers["X-Harness-Auth"] = token
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", httpd.control_port, timeout=10)
+            try:
+                conn.request("GET", "/api/service/status", headers=headers)
+                resp = conn.getresponse()
+                resp.read()
+                return resp.status
+            finally:
+                conn.close()
+
+        self.assertEqual(status(None), 503)
+        with open(token_path, "w", encoding="utf-8") as handle:
+            handle.write("first-token\n")
+        self.assertEqual(status("first-token"), 200)
+        with open(token_path, "w", encoding="utf-8") as handle:
+            handle.write("second-token\n")
+        self.assertEqual(status("first-token"), 401)
+        self.assertEqual(status("second-token"), 200)
+
 
 class DesktopLifecycleTests(unittest.TestCase):
     """#1192 P1: desktop stop/restart releases the window, port and lock."""
@@ -1011,7 +1117,11 @@ class ServiceControlSeamTests(unittest.TestCase):
                                      port=0, managed_port=0)
         with mock.patch.object(sc, "make_control_server", side_effect=fake_make):
             self.assertEqual(sc.serve_control(opts), 0)
-        self.assertEqual(captured["owner_token"], "owner-token-value")
+        self.assertTrue(callable(captured["owner_token"]))
+        self.assertEqual(captured["owner_token"](), "owner-token-value")
+        with open(token_file, "w", encoding="utf-8") as handle:
+            handle.write("fresh-token\n")
+        self.assertEqual(captured["owner_token"](), "fresh-token")
         self.assertEqual(captured["control_file"], sc.default_control_path())
         self.assertEqual(closed, [True])
         snap_fn = captured["snapshot_fn"]
@@ -1122,6 +1232,16 @@ class ControlEndpointEdgeTests(ControlEndpointTests):
     def test_authorized_is_false_without_a_configured_token(self):
         handler = object.__new__(sc.ControlHandler)
         handler.server = types.SimpleNamespace(owner_token="")
+        self.assertFalse(handler._authorized())
+
+    def test_owner_token_provider_failure_is_treated_as_missing(self):
+        handler = object.__new__(sc.ControlHandler)
+
+        def boom():
+            raise OSError("unreadable token")
+
+        handler.server = types.SimpleNamespace(owner_token=boom)
+        self.assertEqual(handler._owner_token(), "")
         self.assertFalse(handler._authorized())
 
     def test_drain_ignores_bad_length_and_read_errors(self):
