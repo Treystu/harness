@@ -61,9 +61,15 @@ and tray icon, starts and stops `harness serve`, opens `gui-open.url` itself
 do not remain, and waits for the supported stop script before refreshing. One
 scheduled task (`Harness-Gui-Supervisor`) runs that single service.
 
-The web GUI exposes the same service controls as the tray (#1192). The header
-Service button opens status rows (Harness, Address, GUI, MCP, CLI, Supervisor,
-Commit) and Start, Stop, Restart, Open Harness GUI and Exit Harness actions on
+The web GUI exposes the same service controls as the tray (#1192). Both
+surfaces show the same seven status rows (Harness, Address, GUI, MCP, CLI,
+Supervisor, Commit) with the same rules: Supervisor is state.json freshness,
+Commit is the served commit while GUIs run (otherwise `-`), CLI accepts the
+repo `.venv/Scripts/harness.exe` or `harness` on PATH, and `updated_at`
+accepts the supervisor's 7-digit fractional seconds on every supported Python
+(3.9 included). The web header
+Service button opens those rows and Start, Stop, Restart, Open Harness GUI and
+Exit Harness actions on
 the authenticated routes `GET /api/service/status`, `POST /api/service/start`,
 `POST /api/service/stop`, `POST /api/service/restart`, `POST /api/service/open`
 and `POST /api/service/exit` (all `401` without the owner credential). When the
@@ -84,7 +90,9 @@ default) that serves the same `GET /api/service/status` and
 `POST /api/service/start|stop|restart` routes with the owner credential and
 loopback-origin CORS. That endpoint survives a stopped managed server, so the
 web GUI keeps status and Start reachable after Stop (parity with the tray icon
-that stays after Harness stops). The supervisor exports its selected folder as
+that stays after Harness stops). The browser remembers the learned control URL
+in local storage, so a page loaded before a tray Stop still reaches the control
+daemon while the managed server is down. The supervisor exports its selected folder as
 `HARNESS_SUPERVISOR_DIR` so the server and the daemon read the same `state.json`
 and `control.json`. In desktop mode a service-control stop or restart closes
 the native window and closes the listener and request log so the instance guard

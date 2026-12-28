@@ -23,6 +23,7 @@ import contextlib
 import hmac
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -112,12 +113,24 @@ def probe_port(port, host="127.0.0.1", timeout=0.4):
         return False
 
 
+_ISO_FRACTION_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\.(\d+)(.*)$")
+
+
 def _parse_timestamp(text):
     if not text:
         return None
     value = str(text).strip()
     if value.endswith("Z"):
         value = value[:-1] + "+00:00"
+    # The supervisor writes updated_at with PowerShell's round-trip format
+    # (7 fractional digits). Python 3.9's datetime.fromisoformat accepts only
+    # 3 or 6 digits, so normalize the fraction to 6 digits before parsing
+    # (#1192 E24 runtime defect: a fresh state read as stale on Python 3.9).
+    match = _ISO_FRACTION_RE.match(value)
+    if match:
+        head, fraction, tail = match.groups()
+        value = f"{head}.{fraction[:6].ljust(6, '0')}{tail}"
     try:
         stamp = datetime.fromisoformat(value)
     except ValueError:

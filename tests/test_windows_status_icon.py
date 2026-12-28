@@ -223,6 +223,10 @@ class WindowsStatusIconTests(unittest.TestCase):
         self.assertIn("Invoke-OpenGui", text)
         self.assertIn("Invoke-ExitHarness", text)
         self.assertIn("Supervisor: unknown", text)
+        # #1192 E25 parity: the tray menu carries the same Commit row as the web
+        # GUI popover, so both surfaces show the same seven rows.
+        self.assertIn("$itemCommit = $menu.Items.Add('Commit: -')", text)
+        self.assertIn("$itemCommit.Text = 'Commit: ' + $commitText", text)
 
     def test_headless_service_starts_and_stops_the_server_in_one_process(self):
         port = _free_port()
