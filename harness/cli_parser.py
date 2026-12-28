@@ -209,6 +209,8 @@ def build_parser():
                                  "--auth-token optional, HARNESS_UI_AUTH_TOKEN)")
     sub.add_parser("desktop", help="Native desktop window over the same web UI "
                                    "(pywebview; browser fallback)")
+    sub.add_parser("ui-status", help="Authenticated read of the local Harness UI "
+                                    "status (saved owner credential; no key)")
 
     pdoctor = sub.add_parser(
         "doctor", help="Preflight Python, credentials, local services and ledger")
