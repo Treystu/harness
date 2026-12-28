@@ -24,11 +24,20 @@ refused candidate is ever written. The evaluator's verdict shape
 (JevEvaluationResult: verdict + supported + confidence + reasons)
 carries no hard-refusal class, so every non-passing verdict rotates;
 a "defer" verdict rotates too, pinned below.
+
+D12 cure (PR #1152, audit build 34668): three changed lines in
+apply_policy.py sat below the coverage bar -- the rotation re-walk's
+deferral return, the deferral path's escalation return, and the
+round-context branch for a refusal-terminated history. Each is
+pinned by a behavior test below (RotatedWalkDeferralTests,
+DeferralEscalationResultTests, RefusalRoundContextTests).
 """
 import unittest
+from types import SimpleNamespace
 
 from harness.jev import JevEvaluationResult
-from tests._applyfixture import ApplyFixture, CHANGED, ORIGINAL, scripted_run
+from tests._applyfixture import (ApplyFixture, CHANGED, CODER_A, ESC,
+                                 ORIGINAL, scripted_run)
 from tests._fake import m, comp
 
 POOL = [
@@ -235,6 +244,173 @@ class HealthyCandidateUntouchedTests(ApplyFixture):
         self.assertEqual(len(stub.calls), 1)
         self.assertEqual(_refusal_rows(ledger), [])
         self.assertEqual(result.get("jev_refusals"), None)
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(f.read(), CHANGED)
+
+
+class RotatedWalkDeferralTests(ApplyFixture):
+    def test_refusal_then_rotated_walk_defers_lands_deferral_not_terminal(self):
+        """The rotation re-walk can itself end with no usable candidate:
+        here every remaining rung answers the readiness probe with a
+        defer. That outcome has its own honest terminal -- the
+        readiness deferral -- and it, not the gate's saved jev_failed
+        terminal, is what the dispatch returns. The refusal is still
+        on the record (ledger row + rounds entry); it just does not
+        outrank the re-walk's own ending."""
+        p = self.make_file()
+        stub = _RefusingJevPolicy()
+        posts = [comp(REFUSED)] + [
+            comp("HARNESS_READY: defer not qualified for this edit\n")
+            for _ in POOL[1:]]
+        fake, _, ledger, engine = self.make_env(
+            models=[m(x) for x in POOL],
+            posts=posts,
+            run=scripted_run([(0, "")]),
+            router_kw={"apply_pool": list(POOL)},
+            jev_policy=stub)
+        result = engine.apply_edit(
+            task_id="t1", file_path=p, instruction="change",
+            verify_cmd="check", require_consent=False,
+            model=POOL[0], apply_pool=[POOL[0]],
+            allow_escalation=False, max_rotations=10)
+        self.assertEqual(result["status"], "deferred")
+        self.assertEqual(result["category"], "readiness")
+        self.assertIn("not qualified", result["reason"])
+        # Every rung was tried exactly once, in ladder order: the
+        # refused primary, then the re-walk's deferring rungs.
+        self.assertEqual(_attempted_models(fake), POOL)
+        # Fail-closed: the refused candidate was never written, and a
+        # deferral writes nothing either.
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(f.read(), ORIGINAL)
+        # The refusal is recorded, and the rounds show both endings:
+        # the refusal that rotated the walk and the deferral that
+        # closed it.
+        self.assertEqual(len(_refusal_rows(ledger)), 1)
+        statuses = [r.get("status") for r in result["rounds"]]
+        self.assertIn("jev_refused", statuses)
+        self.assertIn("deferred", statuses)
+        defer_rows = [e for e in ledger.entries()
+                      if e.get("event") == "defer_midtask"]
+        self.assertEqual(len(defer_rows), 1)
+        self.assertEqual(defer_rows[0]["category"], "readiness")
+
+
+class DeferralEscalationResultTests(ApplyFixture):
+    def test_all_candidates_defer_and_escalation_rung_completes(self):
+        """A readiness defer is evidence the current rung cannot
+        finish, not a terminal handoff: when every candidate defers,
+        the configured escalation ladder gets its chance BEFORE the
+        deferral envelope is returned, and a rung that passes the
+        gate is the dispatch's result."""
+        p = self.make_file()
+        fake, _, ledger, engine = self.make_env(
+            posts=[comp("HARNESS_READY: defer not qualified\n"),
+                   comp("HARNESS_READY: defer still not qualified\n"),
+                   comp(CHANGED)],
+            run=scripted_run([(0, "")]),
+            router_kw={"apply_pool": [CODER_A],
+                       "escalation_pool": [ESC],
+                       "allow_escalation": True})
+        result = engine.apply_edit(
+            task_id="t1", file_path=p, instruction="change",
+            verify_cmd="check", require_consent=False, max_rotations=3)
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result.get("escalated"))
+        # The deferring candidates were the primary and the pool rung;
+        # the escalation rung is what served.
+        self.assertEqual(_attempted_models(fake),
+                         ["deepseek/deepseek-chat", CODER_A, ESC])
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(f.read(), CHANGED)
+        ready = [e for e in ledger.entries() if e.get("event") == "readiness"]
+        self.assertEqual([e["decision"] for e in ready], ["defer", "defer"])
+        esc_entries = [r for r in result["rounds"]
+                       if r.get("round") == "escalation"]
+        self.assertEqual(len(esc_entries), 1)
+        self.assertEqual(esc_entries[0]["model"], ESC)
+        self.assertEqual(esc_entries[0]["status"], "ok")
+        # No deferral was landed: the escalation result replaced it.
+        self.assertEqual([e for e in ledger.entries()
+                          if e.get("event") == "defer_midtask"], [])
+
+
+class RefusalRoundContextTests(ApplyFixture):
+    def test_round_context_after_refusal_is_the_refusals_own_feedback(self):
+        """_round_context contract: when the last recorded attempt was
+        refused by the gate, the next round's retry context is the
+        refusal's own recorded feedback -- the generic text would
+        claim the attempt "was applied", which a refused candidate
+        never was -- and the refusal is not a broken gate."""
+        from harness.apply_state import RunState
+        from harness.results import _round_entry
+        _, _, _, engine = self.make_env()
+        req = SimpleNamespace(model="m0", backend="harness",
+                              verify_cmd="check")
+        feedback = (
+            "Your previous attempt was refused by the structural "
+            "reviewer and was not written.\n"
+            f"Refusal: {REFUSAL_REASON}\n\n"
+            "Return the corrected COMPLETE file content.")
+        entry = _round_entry(1, "m0", "jev_refused", changed=True,
+                             verify_passed=False, cost=0.0,
+                             verify_output=feedback)
+        state = RunState(rounds=[entry], history=[],
+                         current_content=ORIGINAL)
+        ctx, gate_broken = engine._round_context(req, state)
+        self.assertEqual(ctx, feedback)
+        self.assertFalse(gate_broken)
+        # No gate_broken entry was recorded against the refusal.
+        self.assertEqual(state.rounds, [entry])
+        # Contrast: a verify failure DOES take the generic path, whose
+        # text asserts the attempt was applied -- the claim the
+        # refusal branch exists to avoid.
+        failed = _round_entry(1, "m0", "verify_failed", changed=True,
+                              verify_passed=False, cost=0.0,
+                              verify_output="boom")
+        state2 = RunState(rounds=[failed], history=[],
+                          current_content=ORIGINAL)
+        ctx2, gate_broken2 = engine._round_context(req, state2)
+        self.assertIn("was applied but did not pass verification", ctx2)
+        self.assertFalse(gate_broken2)
+
+    def test_resumed_run_after_refusal_gets_no_fabricated_context(self):
+        """End to end: a continuation whose recorded history ends in
+        a Jev refusal resumes without the generic applied-and-failed
+        context (the restored entry carries no output of its own, so
+        the resumed round starts clean) and without a broken-gate
+        stop; the new candidate is dispatched and lands."""
+        from harness.continuation import gate_id
+        from harness.filesafety import file_content_hash
+        p = self.make_file()
+        fake, _, _, engine = self.make_env(
+            posts=[comp(CHANGED)], run=scripted_run([(0, "")]))
+        cont = {
+            "schema_version": 1,
+            "file_path": p,
+            "target_hash": file_content_hash(p),
+            "task_id": "t1",
+            "backend": "harness",
+            "verify_only": False,
+            "edit_snippet": None,
+            "verify_cmd": "check",
+            "verify_gate_id": gate_id("check"),
+            "verification_required": True,
+            "remaining_scope": "change",
+            "reason": "verification did not pass on the free tier",
+            "history": [{"round": 1, "model": "m0",
+                         "status": "jev_refused"}],
+        }
+        result = engine.apply_edit(continuation=cont,
+                                   require_consent=False)
+        self.assertEqual(result["status"], "ok")
+        # The restored refusal entry really is the run's first round.
+        self.assertEqual(result["rounds"][0].get("status"), "jev_refused")
+        prompt = fake.payloads()[0]["messages"][0]["content"]
+        self.assertNotIn("was applied but did not pass verification",
+                         prompt)
+        self.assertNotIn("gate_broken",
+                         [r.get("status") for r in result["rounds"]])
         with open(p, encoding="utf-8") as f:
             self.assertEqual(f.read(), CHANGED)
 
