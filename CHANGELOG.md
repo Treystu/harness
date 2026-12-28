@@ -13,9 +13,16 @@ Nothing yet.
 
 ## [0.6.0] — 2026-12-28
 
-714 commits and 120 pull requests since the `v0.5.1` tag (counted firsthand
-at main `bbd21158`: `git rev-list --count v0.5.1..main` = 714, of which 120
-are `Merge pull request` merge commits). The headline work:
+702 commits and 120 pull requests since the `v0.5.1` tag, counted by the
+gate-ruled method (ruling on #1061) over the range `v0.5.1` (tag object
+`b7198757a2cfd1ecef6f2440fecd6abe8c43a166`) .. base main
+`bbd2115868a094719809fe94cadd4971516e08b4`: commits =
+`git rev-list --count v0.5.1..bbd2115868a094719809fe94cadd4971516e08b4`
+(no --first-parent restriction, merge commits included); pull requests =
+the merge commits in that range whose subject matches
+"Merge pull request #N" (`git log --merges --format=%s
+v0.5.1..bbd2115868a094719809fe94cadd4971516e08b4`, filtered to that
+pattern and counted). The headline work:
 the conversation and apply pipelines were rebuilt around one deadline, one
 evidence-carrying escalation path and rotating candidate walks (the #1136
 series); spend governance now meters the chat paths and refuses stale or
