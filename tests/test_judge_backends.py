@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from harness import judge_backends
+from harness.errors import HarnessError
 from harness.jev import JevEvaluationResult, LOCAL_HEURISTIC_MODEL
 
 ORIGINAL = "def add(a, b):\n    return a + b\n"
@@ -53,6 +54,49 @@ class _Governor:
 
     def __init__(self):
         self.actual = []
+
+    def record_actual(self, cost, model):
+        self.actual.append((cost, model))
+
+
+class _MechanicalEvaluator:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+
+    def check_diff_mechanics(self, diff, instruction="", file_path="",
+                             candidate=None):
+        self.calls += 1
+        return {"diff": diff}, self.result
+
+
+class _MechanicalPolicy(_Policy):
+    """A policy whose code-owned mechanical checks return a fixed verdict."""
+
+    def __init__(self, result, keyed=False):
+        super().__init__(result)
+        self.keyed = keyed
+        self.evaluator = _MechanicalEvaluator(result)
+        self.semantic_calls = 0
+
+    def evaluate_candidate(self, original, candidate, instruction, file_path,
+                           task_id=None):
+        self.semantic_calls += 1
+        raise AssertionError("live semantic evaluator was called")
+
+
+class _ReservingGovernor:
+    def __init__(self):
+        self.reserved = []
+        self.reconciled = []
+        self.actual = []
+
+    def reserve(self, amount, label):
+        self.reserved.append((amount, label))
+        return "tok-1"
+
+    def reconcile(self, token, actual, lane="apply", scope=None):
+        self.reconciled.append((token, actual, lane))
 
     def record_actual(self, cost, model):
         self.actual.append((cost, model))
@@ -192,6 +236,102 @@ class JudgeBackendTests(unittest.TestCase):
             _Policy(_fallback_pass()), transport=transport, api_key="or-key",
             env={"HARNESS_JUDGE_BACKEND": "not-a-backend"})
         self.assertEqual(backend, "openrouter")
+
+    def test_structural_refusal_blocks_an_api_pass_without_calling_judge(self):
+        """Codex P1 on PR #1203: mechanical fail hard-fails before an API
+        judge verdict is accepted or the API is even called."""
+        mechanical_fail = JevEvaluationResult(
+            "fail", 0.0, 0.0, {"ast_parse_ok": False},
+            ["candidate does not parse as Python"], is_fallback=False,
+            model="jev-latest")
+        transport = _Transport(200, _chat_response(
+            '{"verdict": "pass", "confidence": 0.99, "reasons": ["ok"]}'))
+        for backend_name in ("auto", "openrouter"):
+            policy = _MechanicalPolicy(mechanical_fail)
+            result, structural, backend = self._call(
+                policy, transport=transport, api_key="or-key",
+                env={"HARNESS_JUDGE_BACKEND": backend_name})
+            self.assertEqual(transport.calls, [])
+            self.assertEqual(result.verdict, "fail")
+            self.assertEqual(result.model, "structural-mechanics")
+            self.assertEqual(structural["judge_backend"], "structural-mechanics")
+            self.assertEqual(backend, "structural-mechanics")
+            self.assertEqual(policy.semantic_calls, 0)
+            self.assertEqual(policy.evaluator.calls, 1)
+
+    def test_deterministic_backend_uses_mechanical_checks_only_when_keyed(self):
+        """Codex P1 on PR #1203: even with a Jev key configured, the
+        deterministic backend never makes a live semantic (paid) Jev call."""
+        policy = _MechanicalPolicy(JevEvaluationResult(
+            "pass", 0.0, 1.0, {"mechanical_checks": "passed"},
+            ["All local code-owned structural checks passed."],
+            is_fallback=False, model="jev-latest"), keyed=True)
+        transport = _Transport(500, {})
+        result, _structural, backend = self._call(
+            policy, transport=transport, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "deterministic"})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertEqual(result.model, "deterministic-structural")
+        self.assertEqual(result.verdict, "pass")
+        self.assertFalse(result.is_fallback)
+        self.assertEqual(policy.semantic_calls, 0)
+        self.assertEqual(policy.evaluator.calls, 1)
+        self.assertEqual(transport.calls, [])
+
+    def test_paid_api_judge_reserves_and_settles_actual_cost(self):
+        """Codex P1 on PR #1203: API judge spend is reserved and settled."""
+        response = _chat_response(
+            '{"verdict": "pass", "confidence": 0.9, "reasons": ["ok"]}')
+        response["usage"]["cost"] = 0.0002
+        transport = _Transport(200, response)
+        governor, ledger = _ReservingGovernor(), _Ledger()
+        result, _structural, backend = self._call(
+            _Policy(_fallback_pass()), transport=transport, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter",
+                 "HARNESS_JUDGE_MODEL": "acme/judge-1"},
+            governor=governor, ledger=ledger)
+        self.assertEqual(backend, "openrouter")
+        self.assertEqual(len(governor.reserved), 1)
+        amount, label = governor.reserved[0]
+        self.assertGreater(amount, 0.0)
+        self.assertEqual(label, "judge:acme/judge-1")
+        self.assertEqual(governor.reconciled, [("tok-1", 0.0002, "judge")])
+        self.assertEqual(governor.actual, [])
+        self.assertAlmostEqual(result.cost, 0.0002)
+        self.assertAlmostEqual(ledger.events[0][1]["cost"], 0.0002)
+
+    def test_malformed_billed_judge_response_still_settles_its_cost(self):
+        response = _chat_response("not json")
+        response["usage"]["cost"] = 0.0001
+        transport = _Transport(200, response)
+        governor = _ReservingGovernor()
+        result, _structural, backend = self._call(
+            _Policy(_fallback_pass()), transport=transport, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, governor=governor)
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertEqual(governor.reconciled, [("tok-1", 0.0001, "judge")])
+        self.assertIn("malformed_response", " ".join(result.reasons))
+
+    def test_judge_reserve_refusal_degrades_without_calling_the_api(self):
+        class _RefusingGovernor:
+            def __init__(self):
+                self.actual = []
+
+            def reserve(self, amount, label):
+                raise HarnessError("budget ceiling reached")
+
+            def record_actual(self, cost, model):
+                self.actual.append((cost, model))
+
+        transport = _Transport(200, _chat_response(
+            '{"verdict": "pass", "confidence": 0.9, "reasons": ["ok"]}'))
+        governor = _RefusingGovernor()
+        result, _structural, backend = self._call(
+            _Policy(_fallback_pass()), transport=transport, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, governor=governor)
+        self.assertEqual(transport.calls, [])
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("budget_refused", " ".join(result.reasons))
 
     def test_config_json_supplies_the_backend_and_model(self):
         with tempfile.TemporaryDirectory() as tmp:
