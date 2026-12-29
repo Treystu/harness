@@ -333,6 +333,150 @@ class JudgeBackendTests(unittest.TestCase):
         self.assertEqual(backend, "deterministic-structural")
         self.assertIn("budget_refused", " ".join(result.reasons))
 
+    def test_parse_json_content_edges_and_fenced_or_prose_wrapped_json(self):
+        self.assertIsNone(judge_backends._parse_json_content(""))
+        self.assertIsNone(judge_backends._parse_json_content("[]"))
+        fenced = '```json\n{"verdict": "pass"}\n```'
+        self.assertEqual(judge_backends._parse_json_content(fenced)["verdict"],
+                         "pass")
+        prose = 'Result: {"verdict": "fail"} thanks'
+        self.assertEqual(judge_backends._parse_json_content(prose)["verdict"],
+                         "fail")
+        self.assertIsNone(judge_backends._parse_json_content("x {not json} y"))
+
+    def test_settle_judge_swallows_governor_failures_and_handles_no_governor(self):
+        judge_backends._settle_judge(None, "tok", 0.1, "m")
+
+        class _TypeFallback:
+            def reconcile(self, token, cost):
+                raise ValueError("still broken")
+
+        judge_backends._settle_judge(_TypeFallback(), "tok", 0.1, "m")
+
+        class _ReconcileRaises:
+            def reconcile(self, token, cost, lane="apply"):
+                raise RuntimeError("ledger down")
+
+        judge_backends._settle_judge(_ReconcileRaises(), "tok", 0.1, "m")
+
+        class _RecordRaises:
+            def record_actual(self, cost, model):
+                raise RuntimeError("ledger down")
+
+        judge_backends._settle_judge(_RecordRaises(), None, 0.1, "m")
+
+    def test_missing_jev_policy_is_a_named_refusal(self):
+        with self.assertRaises(HarnessError):
+            judge_backends.evaluate_candidate(
+                jev_policy=None, original=ORIGINAL, candidate=CHANGED,
+                instruction="x", file_path="math.py", env={}, config={})
+
+    def test_transport_missing_and_transport_exception_degrade_and_settle(self):
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=None, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("transport_missing", " ".join(result.reasons))
+
+        class _Boom:
+            def post(self, *args, **kwargs):
+                raise RuntimeError("offline")
+
+        governor = _ReservingGovernor()
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=_Boom(), api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, config={},
+            governor=governor)
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("transport_failure", " ".join(result.reasons))
+        self.assertEqual(governor.reconciled, [("tok-1", 0.0, "judge")])
+
+    def test_response_shape_verdict_and_confidence_edge_branches(self):
+        malformed_verdict = _Transport(200, _chat_response(
+            '{"verdict": "maybe", "confidence": 0.4}'))
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=malformed_verdict,
+            api_key="or-key", env={"HARNESS_JUDGE_BACKEND": "openrouter"},
+            config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("malformed_response", " ".join(result.reasons))
+
+        bad_shape = {"choices": "oops",
+                     "usage": {"prompt_tokens": 5, "completion_tokens": 1}}
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=_Transport(200, bad_shape),
+            api_key="or-key", env={"HARNESS_JUDGE_BACKEND": "openrouter"},
+            config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("malformed_response", " ".join(result.reasons))
+
+        odd_fields = _Transport(200, _chat_response(
+            '{"verdict": "pass", "confidence": "high", "reasons": "one"}'))
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=odd_fields, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, config={})
+        self.assertEqual(backend, "openrouter")
+        self.assertEqual(result.verdict, "pass")
+        self.assertEqual(result.confidence, 0.5)
+        self.assertEqual(result.reasons, ["one"])
+
+    def test_explicit_missing_key_and_missing_local_endpoint_degrade(self):
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), env={"HARNESS_JUDGE_BACKEND": "openrouter"},
+            config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("missing_key", " ".join(result.reasons))
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), env={"HARNESS_JUDGE_BACKEND": "local"},
+            config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertIn("local_endpoint_missing", " ".join(result.reasons))
+
+    def test_structural_refusal_with_empty_reasons_supplies_a_default(self):
+        failing = JevEvaluationResult(
+            "fail", 0.0, 0.0, {}, [], is_fallback=False, model="jev-latest")
+        result, _s, backend = self._call(
+            _MechanicalPolicy(failing), transport=_Transport(200, {}),
+            api_key="or-key", env={"HARNESS_JUDGE_BACKEND": "auto"}, config={})
+        self.assertEqual(backend, "structural-mechanics")
+        self.assertEqual(result.reasons,
+                         ["code-owned structural checks refused the candidate"])
+
+    def test_ledger_append_failure_never_breaks_a_live_verdict(self):
+        class _BadLedger:
+            def append(self, *args, **kwargs):
+                raise RuntimeError("disk full")
+
+        transport = _Transport(200, _chat_response(
+            '{"verdict": "pass", "confidence": 0.9, "reasons": ["ok"]}'))
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=transport, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "openrouter"}, config={},
+            ledger=_BadLedger())
+        self.assertEqual(backend, "openrouter")
+        self.assertEqual(result.verdict, "pass")
+
+    def test_auto_uses_a_configured_local_endpoint_and_reports_both_failures(self):
+        transport = _Transport(200, _chat_response(
+            '{"verdict": "pass", "confidence": 0.9, "reasons": ["ok"]}'))
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=transport,
+            env={"HARNESS_JUDGE_BACKEND": "auto",
+                 "HARNESS_JUDGE_ENDPOINT": "http://127.0.0.1:9/v1/chat/completions",
+                 "HARNESS_JUDGE_MODEL": "local/m"}, config={})
+        self.assertEqual(backend, "local")
+        self.assertEqual(transport.calls[0][0],
+                         "http://127.0.0.1:9/v1/chat/completions")
+        dead = _Transport(503, {})
+        result, _s, backend = self._call(
+            _Policy(_fallback_pass()), transport=dead, api_key="or-key",
+            env={"HARNESS_JUDGE_BACKEND": "auto",
+                 "HARNESS_JUDGE_ENDPOINT": "http://127.0.0.1:9/v1/chat/completions",
+                 "HARNESS_JUDGE_MODEL": "local/m"}, config={})
+        self.assertEqual(backend, "deterministic-structural")
+        self.assertEqual(len(dead.calls), 2)
+        self.assertIn("local: http_503", " ".join(result.reasons))
+
     def test_config_json_supplies_the_backend_and_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "config.json"), "w", encoding="utf-8") as fh:
