@@ -205,6 +205,28 @@ class InterruptedRunRecordTests(unittest.TestCase):
             (self.history / "ui_runs" / "r2.json").read_text(encoding="utf-8"))
         self.assertNotIn("result", saved)
 
+    def test_active_marker_heartbeat_keeps_a_long_run_fresh(self):
+        gate = threading.Event()
+        live = UiState(history_dir=self.history)
+        with mock.patch.dict(ui_server.RUNNERS,
+                             {"verify": lambda *a: (gate.wait(5), {"status": "ok"})[1]}), \
+             mock.patch.object(UiState, "ACTIVE_RUNS_HEARTBEAT_SECONDS", 0.05):
+            try:
+                record = live.create_run("verify", {"prompt": "long"})
+                first = self._marker()
+                time.sleep(0.12)
+                live._publish_active_runs()
+                later = self._marker()
+                self.assertEqual(later["count"], 1)
+                self.assertGreater(later["updated_at"], first["updated_at"])
+                self.assertTrue(live._active_runs_heartbeat.is_alive())
+            finally:
+                gate.set()
+        self.assertTrue(_wait(lambda: not live._active_runs_heartbeat.is_alive()))
+        self.assertEqual(self._marker()["count"], 0)
+        self.assertTrue(os.path.exists(
+            self.history / "ui_runs" / (record["id"] + ".json")))
+
     def test_supervisor_drains_active_runs_before_memory_bound_restart(self):
         script = (Path(__file__).resolve().parents[1] / "scripts"
                   / "windows_harness_service.ps1").read_text(encoding="utf-8")
@@ -214,6 +236,11 @@ class InterruptedRunRecordTests(unittest.TestCase):
         self.assertIn("action=restart_timeout", script)
         self.assertIn("$script:boundDrainMaxSeconds = 120", script)
         self.assertIn("$activeRuns = Get-ActiveRunCount", script)
+        self.assertIn(
+            "$script:boundDrainSince -eq [DateTime]::MinValue -or", script)
+        self.assertIn("ACTIVE_RUNS_HEARTBEAT_SECONDS = 10.0",
+                      (Path(__file__).resolve().parents[1] / "harness"
+                       / "server.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

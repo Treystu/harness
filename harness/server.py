@@ -1293,6 +1293,7 @@ class UiState:
     """One server's shared state: run registry, event ring, auth."""
 
     CACHE_TTL = 15.0  # seconds: dashboard polls beat on /api/spend et al.
+    ACTIVE_RUNS_HEARTBEAT_SECONDS = 10.0
 
     PAIR_CODE_TTL = 300
     PAIR_ATTEMPTS_PER_MINUTE = 10
@@ -1526,6 +1527,11 @@ class UiState:
         with self.lock:
             running = [rid for rid, rec in self.runs.items()
                        if rec.get("status") == "running"]
+        self._write_active_runs(running)
+        if running:
+            self._ensure_active_heartbeat()
+
+    def _write_active_runs(self, running):
         from .service_control import supervisor_dir
 
         directory = supervisor_dir()
@@ -1538,6 +1544,28 @@ class UiState:
                             "updated_at": time.time()}), newline=None)
         except OSError:
             pass
+
+    def _ensure_active_heartbeat(self):
+        """Keep active_runs.json fresh while a run outlives the stale window."""
+        with self.lock:
+            thread = getattr(self, "_active_runs_heartbeat", None)
+            if thread is not None and thread.is_alive():
+                return
+            thread = threading.Thread(target=self._active_heartbeat_loop,
+                                      name="harness-active-runs-heartbeat",
+                                      daemon=True)
+            self._active_runs_heartbeat = thread
+        thread.start()
+
+    def _active_heartbeat_loop(self):
+        while True:
+            time.sleep(self.ACTIVE_RUNS_HEARTBEAT_SECONDS)
+            with self.lock:
+                running = [rid for rid, rec in self.runs.items()
+                           if rec.get("status") == "running"]
+            self._write_active_runs(running)
+            if not running:
+                return
 
     def recovered_ui_runs(self):
         """Prior-process UI runs that were still running when it died (#1199)."""

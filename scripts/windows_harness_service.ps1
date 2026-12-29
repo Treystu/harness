@@ -802,7 +802,7 @@ function Invoke-SupervisorCycle {
             $b = Get-BoundMb
             if ($wsMb -gt $b.Bound) {
                 $activeRuns = Get-ActiveRunCount
-                if ($activeRuns -gt 0 -and (($now - $script:boundDrainSince).TotalSeconds -lt $script:boundDrainMaxSeconds)) {
+                if ($activeRuns -gt 0 -and ($script:boundDrainSince -eq [DateTime]::MinValue -or (($now - $script:boundDrainSince).TotalSeconds -lt $script:boundDrainMaxSeconds))) {
                     # #1199: a chat run in flight is allowed to finish (or fail)
                     # instead of being killed by a memory-bound restart. The
                     # wait is bounded by boundDrainMaxSeconds.
