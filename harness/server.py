@@ -110,6 +110,8 @@ SITE_TYPES = {
     ".svg": "image/svg+xml",
 }
 MAX_EVENT_BUFFER = 4000
+ACTIVE_RUNS_FILENAME = "active_runs.json"
+UI_RUN_RECORD_MAX_BYTES = 256_000
 
 
 def _default_backend_probe():
@@ -1299,6 +1301,10 @@ class UiState:
         self.lock = threading.Lock()
         self.runs = {}
         self.history_dir = history_dir
+        # #1199: UI runs are recorded durably only when a history directory is
+        # supplied (serve/desktop pass the default; bare test servers do not).
+        self._run_store = (Path(history_dir) / "ui_runs"
+                           if history_dir is not None else None)
         self.events = deque(maxlen=MAX_EVENT_BUFFER)
         self.last_seq = 0
         self.auth_token = auth_token or None
@@ -1435,6 +1441,8 @@ class UiState:
         record["_cancel"] = cancel_flag
         with self.lock:
             self.runs[run_id] = record
+        self._save_run_record(record)
+        self._publish_active_runs()
         t = threading.Thread(target=self._run_thread,
                              args=(record, task_id, cancel_flag),
                              name=f"harness-ui-{kind}-{run_id}", daemon=True)
@@ -1482,6 +1490,110 @@ class UiState:
                      ui_run=record["id"], status=record["status"],
                      error_kind=record.get("error_kind"),
                      known_cost_usd=record.get("known_cost_usd"))
+        self._save_run_record(record)
+        self._publish_active_runs()
+
+    def _save_run_record(self, record):
+        """Persist one UI run so a restart can report it as interrupted (#1199)."""
+        if self._run_store is None:
+            return
+        try:
+            args = record.get("args") if isinstance(record.get("args"), dict) else {}
+            from .run_recovery import redact
+
+            payload = self.run_public(record)
+            payload.update({
+                "session_id": str(args.get("session_id") or "default"),
+                "prompt": redact(str(args.get("prompt") or args.get("goal") or ""))[:4000],
+                "updated_at": time.time(),
+            })
+            result = record.get("result")
+            if result is not None:
+                encoded = json.dumps(result, default=str)
+                if len(encoded) <= UI_RUN_RECORD_MAX_BYTES:
+                    payload["result"] = result
+            self._run_store.mkdir(parents=True, exist_ok=True)
+            osal.atomic_write_text(
+                str(self._run_store / (str(record["id"]) + ".json")),
+                json.dumps(payload, sort_keys=True), newline=None)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _publish_active_runs(self):
+        """Tell the supervisor how many UI runs are in flight (#1199 drain)."""
+        if self._run_store is None:
+            return
+        with self.lock:
+            running = [rid for rid, rec in self.runs.items()
+                       if rec.get("status") == "running"]
+        from .service_control import supervisor_dir
+
+        directory = supervisor_dir()
+        if not os.path.isdir(directory):
+            return
+        try:
+            osal.atomic_write_text(
+                os.path.join(directory, ACTIVE_RUNS_FILENAME),
+                json.dumps({"count": len(running), "run_ids": running,
+                            "updated_at": time.time()}), newline=None)
+        except OSError:
+            pass
+
+    def recovered_ui_runs(self):
+        """Prior-process UI runs that were still running when it died (#1199)."""
+        if self._run_store is None or not self._run_store.is_dir():
+            return []
+        from .run_recovery import RECOVERY_RETENTION_SECONDS
+
+        now = time.time()
+        with self.lock:
+            live = set(self.runs)
+        try:
+            paths = sorted(self._run_store.glob("*.json"))
+        except OSError:
+            return []
+        items = []
+        for path in paths:
+            try:
+                raw = path.read_text(encoding="utf-8")
+                payload = (json.loads(raw)
+                           if len(raw) <= UI_RUN_RECORD_MAX_BYTES + 4096
+                           else None)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            run_id = str(payload.get("id") or path.stem)
+            if run_id in live or payload.get("status") != "running":
+                continue
+            updated = float(payload.get("updated_at")
+                            or payload.get("created_at") or 0.0)
+            age = max(0.0, now - updated)
+            if age > RECOVERY_RETENTION_SECONDS:
+                continue
+            items.append({
+                "id": run_id, "request_id": run_id,
+                "session_id": str(payload.get("session_id") or "default"),
+                "kind": "recovered",
+                "lane": str(payload.get("kind") or "run"),
+                "task_id": str(payload.get("task_id")
+                               or ("recovered/" + run_id)),
+                "state": "interrupted", "checkpoint_status": "running",
+                "stage": "",
+                "prompt": str(payload.get("prompt") or ""),
+                "resumable": False,
+                "reason": ("no live owner: the process that started it is "
+                           "gone (interrupted, for example by a supervisor "
+                           "restart)"),
+                "next_step": "start a fresh request; nothing was replayed",
+                "recovered": True, "interrupted_run": True,
+                "created_at": payload.get("created_at") or updated,
+                "updated_at": updated,
+                "age_seconds": round(age, 3),
+                "retention_days": RECOVERY_RETENTION_SECONDS // 86400,
+            })
+        items.sort(key=lambda item: item["updated_at"], reverse=True)
+        return items[:20]
 
     def run_public(self, record, with_result=False):
         out = {k: record.get(k) for k in
@@ -1511,8 +1623,12 @@ class UiState:
             return []
         # A checkpoint written by a request this process is still running is
         # not a recovered request: it has a live owner (#683 finding 31).
-        return [item for item in found
-                if str(item.get("request_id") or "") not in live]
+        combined = [item for item in found
+                    if str(item.get("request_id") or "") not in live]
+        combined.extend(self.recovered_ui_runs())
+        combined.sort(key=lambda item: float(item.get("updated_at") or 0.0),
+                      reverse=True)
+        return combined[:50]
 
 
 def _settings_view():
@@ -3112,7 +3228,8 @@ def main(argv=None):
 
     log_path = opts.log_file or default_log_path()
     httpd = make_server(opts.host, opts.port, auth_token=auth_token,
-                        owner_token=owner_token, log_path=log_path)
+                        owner_token=owner_token, log_path=log_path,
+                        history_dir=get_default_history_dir())
     host, port = httpd.server_address[:2]
     url = f"http://{host}:{port}/"
     try:

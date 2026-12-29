@@ -1,0 +1,220 @@
+"""#1199: a memory-bound restart drains active UI runs and keeps a record.
+
+D-R7-2: a chat run grew the GUI server past the supervisor memory bound; the
+supervisor restarted the server mid-run and the run vanished (404, absent
+from the run list). Cure:
+
+* the server persists each UI run record under ``<history>/ui_runs`` and
+  publishes ``active_runs.json`` in the supervisor directory; a restarted
+  server lists a still-running record as an interrupted run and serves it at
+  ``/api/runs/{id}/result``;
+* the supervisor reads ``active_runs.json`` and drains active runs (bounded)
+  before a memory-bound restart.
+"""
+import http.client
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from harness import osal
+from harness import server as ui_server
+from harness.server import UI_RUN_RECORD_MAX_BYTES, UiState, make_server
+
+
+def _request(port, path, token):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        headers = {"Host": "127.0.0.1", "X-Harness-Auth": token}
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read()
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            payload = {"raw": body.decode("utf-8", "replace")}
+        return resp.status, payload
+    finally:
+        conn.close()
+
+
+def _wait(predicate, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class InterruptedRunRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.history = self.root / "history"
+        self.history.mkdir()
+        self.supervisor = self.root / "supervisor"
+        self.supervisor.mkdir()
+        env = mock.patch.dict(
+            os.environ, {"HARNESS_SUPERVISOR_DIR": str(self.supervisor)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _marker(self):
+        path = self.supervisor / "active_runs.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_interrupted_run_survives_restart_and_is_served(self):
+        gate = threading.Event()
+        secret = "sk-" + "a" * 24
+
+        def runner(task_id, args, cancel_check):
+            gate.wait(5)
+            return {"status": "ok", "task_id": task_id, "answer": "done"}
+
+        live = UiState(history_dir=self.history)
+        with mock.patch.dict(ui_server.RUNNERS, {"verify": runner}):
+            record = live.create_run("verify", {"prompt": "hello " + secret})
+            run_id = record["id"]
+            try:
+                record_file = self.history / "ui_runs" / (run_id + ".json")
+                self.assertTrue(record_file.exists())
+                saved = json.loads(record_file.read_text(encoding="utf-8"))
+                self.assertEqual(saved["status"], "running")
+                self.assertIn("[redacted]", saved["prompt"])
+                self.assertNotIn(secret, saved["prompt"])
+                self.assertEqual(self._marker()["count"], 1)
+                self.assertEqual(self._marker()["run_ids"], [run_id])
+                # A live run is never reported as recovered.
+                self.assertEqual(live.recovered_ui_runs(), [])
+                # A fresh process over the same history lists it as interrupted.
+                restarted = UiState(history_dir=self.history)
+                recovered = restarted.recovered_ui_runs()
+                self.assertEqual([item["id"] for item in recovered], [run_id])
+                item = recovered[0]
+                self.assertEqual(item["state"], "interrupted")
+                self.assertTrue(item["interrupted_run"])
+                self.assertFalse(item["resumable"])
+                self.assertEqual(item["session_id"], "default")
+                self.assertEqual(item["lane"], "verify")
+                self.assertIn("[redacted]", item["prompt"])
+                self.assertIn(run_id,
+                              [entry["id"]
+                               for entry in restarted.recovered_requests()])
+                # The restarted server answers /result instead of 404.
+                httpd = make_server("127.0.0.1", 0, auth_token="tok",
+                                    history_dir=self.history)
+                thread = threading.Thread(target=httpd.serve_forever,
+                                          daemon=True)
+                thread.start()
+                try:
+                    port = httpd.server_address[1]
+                    status, payload = _request(
+                        port, "/api/runs/" + run_id + "/result", "tok")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(payload["id"], run_id)
+                    self.assertEqual(payload["state"], "interrupted")
+                    status, listing = _request(port, "/api/runs", "tok")
+                    self.assertEqual(status, 200)
+                    self.assertIn(run_id,
+                                  [entry["id"] for entry in listing["runs"]])
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    httpd.ui.uninstall_event_sink()
+            finally:
+                gate.set()
+        self.assertTrue(_wait(
+            lambda: live.recovered_ui_runs() == []
+            and json.loads(
+                (self.history / "ui_runs" / (run_id + ".json")).read_text(
+                    encoding="utf-8"))["status"] == "ok"))
+        saved = json.loads(
+            (self.history / "ui_runs" / (run_id + ".json")).read_text(
+                encoding="utf-8"))
+        self.assertEqual(saved["result"]["answer"], "done")
+        self.assertTrue(_wait(lambda: self._marker()["count"] == 0))
+        self.assertEqual(UiState(history_dir=self.history).recovered_ui_runs(),
+                         [])
+
+    def test_only_fresh_running_records_are_listed(self):
+        store = self.history / "ui_runs"
+        store.mkdir(parents=True)
+        now = time.time()
+        (store / "bad.json").write_text("not json", encoding="utf-8")
+        (store / "list.json").write_text("[]", encoding="utf-8")
+        (store / "big.json").write_text(
+            json.dumps({"id": "big", "status": "running",
+                        "updated_at": now,
+                        "pad": "x" * (UI_RUN_RECORD_MAX_BYTES + 5000)}),
+            encoding="utf-8")
+        (store / "stale.json").write_text(
+            json.dumps({"id": "stale", "status": "running",
+                        "updated_at": now - 8 * 86400}), encoding="utf-8")
+        (store / "done.json").write_text(
+            json.dumps({"id": "done", "status": "ok",
+                        "updated_at": now}), encoding="utf-8")
+        (store / "dir.json").mkdir()
+        (store / "good.json").write_text(
+            json.dumps({"id": "old1", "status": "running",
+                        "kind": "chat", "prompt": "p",
+                        "updated_at": now - 5}), encoding="utf-8")
+        state = UiState(history_dir=self.history)
+        items = state.recovered_ui_runs()
+        self.assertEqual([item["id"] for item in items], ["old1"])
+        self.assertEqual(items[0]["task_id"], "recovered/old1")
+        self.assertEqual(UiState().recovered_ui_runs(), [])
+        with mock.patch.object(Path, "glob", side_effect=OSError("boom")):
+            self.assertEqual(state.recovered_ui_runs(), [])
+        missing = UiState(history_dir=self.root / "no-history")
+        self.assertEqual(missing.recovered_ui_runs(), [])
+
+    def test_durable_write_failures_never_break_a_run(self):
+        state = UiState(history_dir=self.history)
+        with mock.patch.object(osal, "atomic_write_text",
+                               side_effect=OSError("disk full")):
+            record = {"id": "r1", "kind": "chat", "task_id": "ui/r1",
+                      "args": {"prompt": "p"}, "status": "running",
+                      "result": None, "error": None, "error_kind": None,
+                      "known_cost_usd": None, "created_at": time.time(),
+                      "finished_at": None,
+                      "_cancel": threading.Event()}
+            state._save_run_record(record)
+            state._publish_active_runs()
+        self.assertFalse(
+            (self.history / "ui_runs" / "r1.json").exists())
+        no_sup = self.root / "no-supervisor"
+        with mock.patch.dict(os.environ,
+                             {"HARNESS_SUPERVISOR_DIR": str(no_sup)}):
+            state._publish_active_runs()
+        self.assertFalse(no_sup.exists())
+        # A finished result above the record cap is omitted, not written raw.
+        done = {"id": "r2", "kind": "verify", "task_id": "ui/r2",
+                "args": {"prompt": "p"}, "status": "ok",
+                "result": {"blob": "x" * (UI_RUN_RECORD_MAX_BYTES + 10)},
+                "error": None, "error_kind": None, "known_cost_usd": None,
+                "created_at": time.time(), "finished_at": time.time(),
+                "_cancel": threading.Event()}
+        state._save_run_record(done)
+        saved = json.loads(
+            (self.history / "ui_runs" / "r2.json").read_text(encoding="utf-8"))
+        self.assertNotIn("result", saved)
+
+    def test_supervisor_drains_active_runs_before_memory_bound_restart(self):
+        script = (Path(__file__).resolve().parents[1] / "scripts"
+                  / "windows_harness_service.ps1").read_text(encoding="utf-8")
+        self.assertIn("function Get-ActiveRunCount", script)
+        self.assertIn("'active_runs.json'", script)
+        self.assertIn("BOUND drain pid={0}", script)
+        self.assertIn("action=restart_timeout", script)
+        self.assertIn("$script:boundDrainMaxSeconds = 120", script)
+        self.assertIn("$activeRuns = Get-ActiveRunCount", script)
+
+
+if __name__ == "__main__":
+    unittest.main()
