@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-11T00:42:43Z",
+  "captured_at": "2026-12-28T23:17:57Z",
   "max_age_days": 14,
   "price_table": {
     "deepseek/deepseek-v4-flash": {
@@ -8,24 +8,19 @@
       "tier": "T1"
     },
     "deepseek/deepseek-v4-pro": {
-      "completion_per_token": 1.558e-06,
-      "prompt_per_token": 5.5277e-07,
+      "completion_per_token": 1.5217e-06,
+      "prompt_per_token": 8.5866e-07,
       "tier": "T2"
     },
     "deepseek/deepseek-v4.1-flash": {
-      "completion_per_token": 1.992e-07,
-      "prompt_per_token": 4.98e-08,
+      "completion_per_token": 5.9e-07,
+      "prompt_per_token": 1.3e-07,
       "tier": "T1"
     },
     "google/gemini-3.8-flash": {
       "completion_per_token": 3.75e-06,
       "prompt_per_token": 7.5e-07,
       "tier": "T2"
-    },
-    "inclusionai/ling-3.0-flash": {
-      "completion_per_token": 1.8e-07,
-      "prompt_per_token": 6e-08,
-      "tier": "T1"
     },
     "openai/gpt-4.1": {
       "completion_per_token": 8e-06,
@@ -58,9 +53,20 @@
       "tier": "T3"
     },
     "z-ai/glm-5.3-flash": {
-      "completion_per_token": 7.84e-08,
-      "prompt_per_token": 3.56e-08,
+      "completion_per_token": 2.5e-07,
+      "prompt_per_token": 7.5e-08,
       "tier": "T2"
+    }
+  },
+  "retired": {
+    "inclusionai/ling-3.0-flash": {
+      "last_price": {
+        "completion_per_token": 1.8e-07,
+        "prompt_per_token": 6e-08
+      },
+      "reason": "absent from the live OpenRouter /models read on 2026-12-28; delisted (successors ling-3.1-flash, ling-3.2-flash published)",
+      "retired_at": "2026-12-28",
+      "tier": "T1"
     }
   },
   "schema": 1,
@@ -83,7 +89,6 @@
     "T1": [
       "deepseek/deepseek-v4.1-flash",
       "deepseek/deepseek-v4-flash",
-      "inclusionai/ling-3.0-flash",
       "openai/gpt-4o-mini"
     ],
     "T2": [
