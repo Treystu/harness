@@ -298,6 +298,60 @@ class ControlRequestFileTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 sc.write_control_request("stop", control_file=self.control)
 
+    def test_replace_retries_while_a_reader_holds_control_json(self):
+        calls = []
+        real = os.replace
+
+        def flaky(src, dst):
+            calls.append(dst)
+            if len(calls) <= 2:
+                raise PermissionError(13, "Access is denied")
+            real(src, dst)
+
+        with mock.patch.object(sc.os, "replace", side_effect=flaky), \
+             mock.patch.object(sc.time, "sleep", return_value=None):
+            request = sc.write_control_request("open", control_file=self.control)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(request["seq"], 1)
+        with open(self.control, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["action"], "open")
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_replace_retry_is_bounded_and_removes_the_temp_file(self):
+        with mock.patch.object(sc.os, "replace",
+                               side_effect=PermissionError(13, "Access is denied")), \
+             mock.patch.object(sc, "REPLACE_RETRY_SECONDS", 0.03), \
+             mock.patch.object(sc, "REPLACE_RETRY_INITIAL_DELAY", 0.005):
+            with self.assertRaises(PermissionError):
+                sc.write_control_request("stop", control_file=self.control)
+        leftovers = [n for n in os.listdir(self.temp.name) if n.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+        self.assertFalse(os.path.exists(self.control))
+
+    def test_write_succeeds_while_a_reader_holds_control_json(self):
+        sc.write_control_request("stop", control_file=self.control, seq=1)
+        reader = open(self.control, "rb")
+        outcome = {}
+
+        def writer():
+            try:
+                outcome["request"] = sc.write_control_request(
+                    "open", control_file=self.control)
+            except Exception as exc:  # pragma: no cover - failure path
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        time.sleep(0.05)
+        reader.close()
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn("error", outcome)
+        self.assertEqual(outcome["request"]["seq"], 2)
+        with open(self.control, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["action"], "open")
+
     def test_control_lock_release_errors_do_not_fail_the_request(self):
         real = osal.release_file_lock
 
