@@ -404,6 +404,20 @@ class TierSnapshotRefreshTests(unittest.TestCase):
         self.assertEqual(loaded["tiers"]["T2"], [])
         self.assertNotEqual(loaded["tiers"]["T1"], [])
 
+    def test_refresh_refuses_a_retirement_without_id_or_reason(self):
+        from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp)
+            before = self._read_bytes(path)
+            for retire in ({"": "delisted upstream"}, {"acme/mid-a": "   "}):
+                with self.assertRaises(SnapshotRefreshError) as ctx:
+                    refresh_tier_snapshot(
+                        self.CATALOG, path=path, now=self.PINNED_NOW,
+                        retire=retire)
+                self.assertIn("--retire-model ID=REASON", str(ctx.exception))
+                self.assertEqual(self._read_bytes(path), before)
+
     def test_refresh_refuses_an_empty_catalog(self):
         from harness.routing_table import SnapshotRefreshError, refresh_tier_snapshot
 
