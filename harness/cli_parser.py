@@ -760,6 +760,12 @@ def build_parser():
                      help="rewrite packs/tiers.snapshot.json from the live catalog "
                           "($0.00 /models read): catalog-validated, and a refusal "
                           "writes nothing (needs an OpenRouter key)")
+    pec.add_argument("--retire-model", action="append", default=[],
+                     metavar="ID=REASON",
+                     help="with --refresh-snapshot, explicitly retire a model id "
+                          "the live catalog no longer offers: drops it from its "
+                          "tier and the price table and records the reason under "
+                          "'retired' in the snapshot (repeatable)")
     pec.add_argument("--refresh-catalogs", action="store_true",
                      help="refresh the direct-backend catalog cache from each "
                           "provider's own /models feed ($0.00 catalog reads, no "

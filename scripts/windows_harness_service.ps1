@@ -142,6 +142,16 @@ function Get-GuiPid {
     return 0
 }
 
+function Test-GuiAlive {
+    # #1200: one 400 ms TCP miss is not proof the GUI is down. Confirm with
+    # the listener PID and a second probe so a transient miss never reports
+    # running=False while 8765 is up or launches a duplicate server.
+    if (Test-GuiPort -TimeoutMs 400) { return $true }
+    if ((Get-GuiPid) -gt 0) { return $true }
+    if (Test-GuiPort -TimeoutMs 800) { return $true }
+    return $false
+}
+
 function Get-ServedCommit {
     # The live server names the commit it loaded in the X-Harness-Commit header.
     # Read over a raw loopback socket: Invoke-WebRequest depends on the session's
@@ -387,7 +397,7 @@ if (Test-Path -LiteralPath $ControlFile) {
 }
 
 function Save-UnifiedState {
-    $portUp = Test-GuiPort -TimeoutMs 400
+    $portUp = Test-GuiAlive
     $pidNow = 0
     if ($portUp) { $pidNow = Get-GuiPid }
     $wsNow = 0
@@ -445,6 +455,11 @@ function Save-UnifiedState {
 
 function Start-HarnessServer([string]$reason) {
     if ($script:pendingStartAt) { return $false }
+    # #1200: never launch a second server while the port is already owned.
+    if ((Get-GuiPid) -gt 0 -or (Test-GuiPort -TimeoutMs 400)) {
+        Write-ServiceLog ('LAUNCH skip reason={0} note=port_{1}_already_listening' -f $reason, $Port)
+        return $false
+    }
     try {
         # Start-Process -WindowStyle Hidden is not enough on Adam: with Windows
         # Terminal as the default terminal, a hidden console app still gets a
@@ -745,7 +760,7 @@ function Complete-McpProbeIfDone {
 function Invoke-SupervisorCycle {
     $now = Get-Date
     $null = Ensure-ControlEndpoint
-    $portUp = Test-GuiPort -TimeoutMs 400
+    $portUp = Test-GuiAlive
 
     if ($script:pendingStartAt) {
         if ($portUp) {
@@ -758,6 +773,7 @@ function Invoke-SupervisorCycle {
             Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
             $script:pendingStartAt = $null
             $script:pendingStartReason = ''
+            $script:lastAutoStartAttempt = Get-Date
             $script:lastMcpProbeAt = [DateTime]::MinValue
             $script:lastSupervisorCycle = [DateTime]::MinValue
             Save-UnifiedState
