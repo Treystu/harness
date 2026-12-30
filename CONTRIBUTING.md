@@ -350,6 +350,7 @@ cheap; losing either is not.
 | `harness/edit_lifecycle.py` | auto-edit planning, preview/approval, execution receipts, and verification adapter |
 | `harness/task_lifecycle.py` | audit, driver, and provisioning adapters for shared Jev review and resumable task state |
 | `harness/apply_gate.py` | one candidate-to-gate transaction: write, verify, preview, rewind, and terminal gate results |
+| `harness/judge_backends.py` | pluggable apply-gate judge backends (auto, jev, openrouter, local, deterministic): config resolution, structural mechanics first, API judge through transport with spend reserve/reconcile, and deterministic structural fallback |
 | `harness/apply_state.py` | apply request data and mutable per-run state |
 | `harness/results.py` | the apply result vocabulary (round entries, terminal/deferred results, HTTP error rendering) -- one def site per result shape, plus the status-meaning policy: `SUCCESS_STATUSES` and `terminal_exit_code` (interfaces never re-derive what a status means) |
 | `harness/escalation.py` | auto-escalation driver: judge-directed rung stepping for apply -- a rung only counts if the real gate passes |
