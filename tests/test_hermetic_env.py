@@ -20,7 +20,7 @@ class HermeticEnvScratchTests(unittest.TestCase):
     def setUp(self):
         self.bash = shutil.which("bash")
         if not self.bash:
-            self.skipTest("bash not available")
+            self.skipTest("platform: bash not available")
 
     def _run(self, script, shell_body):
         proc = subprocess.run(
