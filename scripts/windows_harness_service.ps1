@@ -13,6 +13,8 @@ param(
     [string]$ControlExe = '',
     [string]$ControlRepo = '',
     [int]$ControlPort = 0,
+    [int]$MemoryBoundMb = 0,
+    [int]$CycleSeconds = 30,
     [int]$RunForSeconds = 0,
     [switch]$SnapshotJson,
     [switch]$OpenTargetPath,
@@ -43,7 +45,6 @@ $PyExe = Join-Path $Repo '.venv\Scripts\python.exe'
 $HarnessExe = Join-Path $Repo '.venv\Scripts\harness.exe'
 $StateMaxAgeSeconds = 120
 $TaskName = 'Harness-Gui-Supervisor'
-$CycleSeconds = 30
 $McpProbeSeconds = 300
 
 New-Item -ItemType Directory -Force -Path $SupervisorDir | Out-Null
@@ -84,8 +85,12 @@ function Get-FreeMb {
 
 function Get-BoundMb {
     # Bound: 35 percent of live free physical memory, never below 512 MB and never
-    # above a quarter of total RAM. Recomputed every cycle.
+    # above a quarter of total RAM. Recomputed every cycle. -MemoryBoundMb is a
+    # deterministic test override; production leaves it at 0.
     $m = Get-FreeMb
+    if ($MemoryBoundMb -gt 0) {
+        return [pscustomobject]@{ Bound = $MemoryBoundMb; Free = $m.Free; Total = $m.Total }
+    }
     $bound = [int][math]::Round($m.Free * 0.35)
     if ($bound -lt 512) { $bound = 512 }
     $ceiling = [int][math]::Round($m.Total * 0.25)
@@ -191,6 +196,34 @@ function Read-State {
         Start-Sleep -Milliseconds 40
     }
     return $null
+}
+
+function Test-GuiServesPage {
+    # A live TCP listener is not proof the user has a working page. Read the
+    # HTTP status over a raw loopback socket (proxy-free) and require 200.
+    param([int]$TimeoutMs = 1500)
+    $c = $null
+    try {
+        $c = New-Object Net.Sockets.TcpClient
+        if (-not $c.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs)) { return $false }
+        $s = $c.GetStream()
+        $s.ReadTimeout = $TimeoutMs
+        $s.WriteTimeout = $TimeoutMs
+        $req = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n`r`n")
+        $s.Write($req, 0, $req.Length)
+        $s.Flush()
+        $buf = New-Object byte[] 4096
+        $read = $s.Read($buf, 0, $buf.Length)
+        if ($read -le 0) { return $false }
+        $text = [Text.Encoding]::ASCII.GetString($buf, 0, $read)
+        return [bool]($text -match '^HTTP/1\.[01] 200\b')
+    } catch {
+        return $false
+    } finally {
+        if ($c) {
+            try { $c.Close() } catch { }
+        }
+    }
 }
 
 function Get-OpenTarget {
@@ -362,6 +395,11 @@ $script:mcpAt = ''
 $script:lastMcpProbeAt = [DateTime]::MinValue
 $script:boundDrainSince = [DateTime]::MinValue
 $script:boundDrainMaxSeconds = 120
+$script:overruns = 0
+$script:lastOverrunAt = ''
+$script:lastOverrunWsMb = 0
+$script:lastOverrunBoundMb = 0
+$script:lastBoundAction = ''
 $script:mcpProc = $null
 $script:mcpProcStartedAt = $null
 
@@ -370,6 +408,11 @@ if (Test-Path -LiteralPath $State) {
         $prev = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json
         if ($prev.starts_total) { $script:starts = [int]$prev.starts_total }
         if ($prev.bound_breaches_total) { $script:boundBreaches = [int]$prev.bound_breaches_total }
+        if ($prev.overruns_total) { $script:overruns = [int]$prev.overruns_total }
+        if ($prev.last_overrun_at) { $script:lastOverrunAt = [string]$prev.last_overrun_at }
+        if ($prev.last_overrun_ws_mb) { $script:lastOverrunWsMb = [int]$prev.last_overrun_ws_mb }
+        if ($prev.last_overrun_bound_mb) { $script:lastOverrunBoundMb = [int]$prev.last_overrun_bound_mb }
+        if ($prev.last_bound_action) { $script:lastBoundAction = [string]$prev.last_bound_action }
         if ($prev.served_commit) { $script:lastCommit = [string]$prev.served_commit }
         if ($prev.code_first_seen) { $script:codeFirstSeen = [string]$prev.code_first_seen }
         if ($prev.code_changed_at) { $script:codeChangedAt = [string]$prev.code_changed_at }
@@ -436,6 +479,11 @@ function Save-UnifiedState {
         starts_total = $script:starts
         restarts_total = [math]::Max(0, $script:starts - 1)
         bound_breaches_total = $script:boundBreaches
+        overruns_total = $script:overruns
+        last_overrun_at = $script:lastOverrunAt
+        last_overrun_ws_mb = $script:lastOverrunWsMb
+        last_overrun_bound_mb = $script:lastOverrunBoundMb
+        last_bound_action = $script:lastBoundAction
         served_commit = $script:lastCommit
         code_first_seen = $script:codeFirstSeen
         code_changed_at = $script:codeChangedAt
@@ -825,15 +873,58 @@ function Invoke-SupervisorCycle {
                     if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = $now }
                     Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} action=wait' -f $guiPid, $wsMb, $b.Bound, $activeRuns)
                 } else {
-                    if ($activeRuns -gt 0) {
+                    $drainTimedOut = ($activeRuns -gt 0)
+                    if ($drainTimedOut) {
                         Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} elapsed={4}s action=restart_timeout' -f $guiPid, $wsMb, $b.Bound, $activeRuns, [int](($now - $script:boundDrainSince).TotalSeconds))
                     }
                     $script:boundDrainSince = [DateTime]::MinValue
-                    $script:boundBreaches++
-                    Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
-                    Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
-                    if ($script:desiredRunning) {
-                        Start-HarnessServer 'memory_bound' | Out-Null
+                    $pageUp = $false
+                    if (-not $drainTimedOut) { $pageUp = Test-GuiServesPage -TimeoutMs 1200 }
+                    if ($pageUp) {
+                        # The bound is a watchdog, not a reason to kill a working
+                        # page. Record the overrun and keep serving; only a
+                        # non-answering GUI is recycled.
+                        $script:overruns++
+                        $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
+                        $script:lastOverrunWsMb = $wsMb
+                        $script:lastOverrunBoundMb = $b.Bound
+                        $script:lastBoundAction = 'keep_serving'
+                        Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB page=200 action=keep_serving overruns={5}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns)
+                    } else {
+                        $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
+                        $script:lastOverrunWsMb = $wsMb
+                        $script:lastOverrunBoundMb = $b.Bound
+                        $script:boundBreaches++
+                        $script:lastBoundAction = 'recycle'
+                        Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
+                        Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
+                        if (Test-GuiAlive) {
+                            # Stop did not release the port; keep the surviving
+                            # server serving instead of launching a duplicate.
+                            $script:overruns++
+                            $script:lastBoundAction = 'keep_serving_stop_failed'
+                            Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=keep_serving_stop_failed overruns={5}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns)
+                        } elseif ($script:desiredRunning) {
+                            $recycleWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                            $launched = Start-HarnessServer 'memory_bound'
+                            $recovered = $false
+                            if ($launched) {
+                                for ($ri = 0; $ri -lt 60; $ri++) {
+                                    Start-Sleep -Milliseconds 200
+                                    if (Test-GuiServesPage -TimeoutMs 400) { $recovered = $true; break }
+                                }
+                            }
+                            $recycleWatch.Stop()
+                            $newPid = Get-GuiPid
+                            if ($recovered) {
+                                $script:lastBoundAction = 'recycled'
+                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=200 action=recovered' -f $guiPid, $newPid, $Port, [int]$recycleWatch.ElapsedMilliseconds)
+                            } else {
+                                $script:lastBoundAction = 'recycle_pending'
+                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=down action=retry_pending' -f $guiPid, $newPid, $Port, [int]$recycleWatch.ElapsedMilliseconds)
+                            }
+                        }
+                        $portUp = Test-GuiAlive
                     }
                 }
             } else {
