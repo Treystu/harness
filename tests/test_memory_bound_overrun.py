@@ -396,7 +396,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                         "drain did not freeze admissions")
         self.assertTrue(_wait_for(lambda: marker.exists(), 5),
                         "supervisor did not write the drain signal")
-        drain = json.loads(marker.read_text(encoding="utf-8"))
+        drain = _wait_for(lambda: _read_json(marker), 5)
+        self.assertTrue(drain, "drain signal was not valid JSON")
         self.assertGreater(int(drain.get("target_pid") or 0), 0)
         self.assertEqual(drain.get("reason"), "sustained_overrun")
         self.assertTrue(_wait_for(lambda: "action=wait" in self._log(), 5),

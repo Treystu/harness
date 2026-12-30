@@ -3,7 +3,7 @@ param(
     [string]$SupervisorDir = '',
     [string]$Repo = '',
     [int]$Port = 8765,
-    [int]$ProbeTimeoutMs = 1500,
+    [int]$ProbeTimeoutMs = 3000,
     [string]$OpenUrl = '',
     [string]$OpenScript = '',
     [string]$StartScript = '',
@@ -228,12 +228,16 @@ function Test-PidOwnedBySupervisor([int]$ProcessId) {
 
 function Get-ExpectedServedCommit {
     if ($ExpectedCommit) { return $ExpectedCommit.Trim() }
+    if ($script:expectedCommitCache) { return $script:expectedCommitCache }
     try {
         $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
         if ($git -and (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
             # Match the server identity exactly: git describe --always --dirty.
             $out = & git -C $Repo describe --always --dirty 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out) { return ([string]$out).Trim() }
+            if ($LASTEXITCODE -eq 0 -and $out) {
+                $script:expectedCommitCache = ([string]$out).Trim()
+                return $script:expectedCommitCache
+            }
         }
     } catch { }
     return ''
@@ -432,12 +436,17 @@ function Step-HttpProbe {
 function New-VerifyProbe {
     param([int]$TimeoutMs = 0)
     if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    # Resolve the expected identity before starting the request deadline so git
+    # startup time can never turn a healthy page into a probe timeout.
+    $expectedCommit = Get-ExpectedServedCommit
+    $started = [System.Diagnostics.Stopwatch]::StartNew()
+    $http = New-HttpProbe -Path '/' -TimeoutMs ([int]$TimeoutMs)
     return [pscustomobject]@{
         Stage = 'page'
-        Started = [System.Diagnostics.Stopwatch]::StartNew()
+        Started = $started
         TimeoutMs = [int]$TimeoutMs
-        Http = (New-HttpProbe -Path '/' -TimeoutMs ([int]$TimeoutMs))
-        ExpectedCommit = (Get-ExpectedServedCommit)
+        Http = $http
+        ExpectedCommit = $expectedCommit
         ExpectedVersion = $ExpectedVersion
         Result = [pscustomobject]@{
             done = $false
@@ -753,6 +762,8 @@ $script:verifiedCommit = ''
 $script:verifiedVersion = ''
 $script:verifyProbe = $null
 $script:lastVerifyResult = $null
+$script:expectedCommitCache = ''
+$script:lastHealthCheckAt = [DateTime]::MinValue
 $script:lastVerifyReason = ''
 $script:lastVerifyHealthy = $null
 $script:recycle = $null
@@ -1263,7 +1274,17 @@ function Complete-McpProbeIfDone {
 
 function Update-GuiHealth {
     param([int]$TimeoutMs = 0)
-    if (-not $script:verifyProbe) { $script:verifyProbe = New-VerifyProbe -TimeoutMs $TimeoutMs }
+    $now = Get-Date
+    if (-not $script:verifyProbe) {
+        $due = (-not $script:guiVerified) -or (($now - $script:lastHealthCheckAt).TotalSeconds -ge 5)
+        if ($due) {
+            $script:verifyProbe = New-VerifyProbe -TimeoutMs $TimeoutMs
+            $script:lastHealthCheckAt = $now
+        }
+    }
+    if (-not $script:verifyProbe) {
+        return $script:lastVerifyResult
+    }
     $res = Step-VerifyProbe $script:verifyProbe
     if ($res -and $res.done) {
         $script:lastVerifyResult = $res
