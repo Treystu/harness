@@ -1755,9 +1755,20 @@ function Save-UnifiedState {
         canonical_path = $Repo
         task = $TaskName
     }
-    try {
-        $obj | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $State -Encoding utf8
-    } catch { }
+    # Atomic replace with bounded retries: a concurrent reader must never make
+    # the state write vanish or leave a truncated marker.
+    $json = $null
+    try { $json = $obj | ConvertTo-Json -Depth 6 } catch { return }
+    $tmpState = $State + '.tmp'
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
+        try {
+            Set-Content -LiteralPath $tmpState -Value $json -Encoding utf8 -ErrorAction Stop
+            Move-Item -Force -LiteralPath $tmpState -Destination $State -ErrorAction Stop
+            break
+        } catch {
+            Start-Sleep -Milliseconds 25
+        }
+    }
 }
 
 function Start-HarnessServer([string]$reason) {
@@ -2246,6 +2257,8 @@ function Invoke-SupervisorCycle {
             $script:drainActiveCount = 0
             $script:drainActiveIds = @()
             Remove-DrainSignal
+            Save-UnifiedState
+            $script:lastStateSave = Get-Date
         } elseif ($script:recycle.Watch.ElapsedMilliseconds -ge $script:recycle.DeadlineMs) {
             $script:recycle.Watch.Stop()
             Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=unverified reason={4} action=recovery_timeout' -f $script:recycle.OldPid, $verifiedPid, $Port, [int]$script:recycle.Watch.ElapsedMilliseconds, [string]$vr.reason)
