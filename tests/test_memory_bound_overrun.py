@@ -607,7 +607,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_owner_stop_during_inflight_probe_finishes_about_a_second(self):
         port = _free_port()
-        proc = self._run_supervisor(
+        self._run_supervisor(
             port, run_for=30,
             extra=["-ProbeTimeoutMs", "5000"],
             env_extra={"FAKE_DELAY_PAGE": "8"})
