@@ -1,3 +1,4 @@
+# ruff: noqa: E701, E702
 """Independent event-ring byte, payload, gap, HTTP and client regressions.
 
 Only process-local synthetic events and OS-assigned loopback server ports.
@@ -160,7 +161,7 @@ class EventHttpTests(ServerHarness):
         finally:conn.close()
 
 class EventClientTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('node'),'node required')
+    @unittest.skipUnless(shutil.which('node'),'optional deps: node required')
     def test_actual_run_poll_renders_persistent_notice_and_advances_gap(self):
         source=(ROOT/'harness/ui/app.js').read_text(encoding='utf-8')
         actual=source[source.index('function showRunEventLoss('):source.index('// Live Progress Stepper Updates')]
@@ -177,7 +178,7 @@ pollExecution('a',msg,1);setImmediate(()=>{assert.equal(eventSeq,9);assert.deepE
         subprocess.run([shutil.which('node'),'-e',script],check=True,timeout=15,capture_output=True,text=True)
         self.assertIn('class="event-loss-note" role="status"',source)
 
-    @unittest.skipUnless(shutil.which('node'),'node required')
+    @unittest.skipUnless(shutil.which('node'),'optional deps: node required')
     def test_run_poll_does_not_stop_on_terminal_result_with_remaining_pages(self):
         source=(ROOT/'harness/ui/app.js').read_text(encoding='utf-8')
         actual=source[source.index('function showRunEventLoss('):source.index('// Live Progress Stepper Updates')]
@@ -191,7 +192,7 @@ async function api(url){if(url.includes('/events?')){count++;return count===1?{e
 """+actual+"""pollExecution('a',msg,1);setImmediate(async()=>{assert.equal(final,0);assert.equal(eventSeq,1);await next();assert.equal(final,1);assert.deepEqual(seen,[1,2]);assert.equal(eventSeq,2);});"""
         subprocess.run([shutil.which('node'),'-e',script],check=True,timeout=15,capture_output=True,text=True)
 
-    @unittest.skipUnless(shutil.which('node'),'node required')
+    @unittest.skipUnless(shutil.which('node'),'optional deps: node required')
     def test_actual_driver_poll_warns_and_does_not_mark_truncated_step(self):
         source=(ROOT/'harness/ui/app.js').read_text(encoding='utf-8')
         poll=source[source.index('  async function pollOnce()'):source.index('  function startPolling()',source.index('  async function pollOnce()'))]
