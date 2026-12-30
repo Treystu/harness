@@ -560,7 +560,10 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
                    "-DrainTimeoutSeconds", "3", "-CycleSeconds", "1"])
-        self.assertTrue(_wait_for(lambda: "action=wait" in self._log(), 10),
+        self.assertTrue(_wait_for(lambda: "SUPERVISOR up" in self._log(), 20),
+                        "supervisor did not start under suite load")
+        self.assertTrue(_wait_for(lambda: "SUPERVISOR up" in self._log() and
+                        "action=wait" in self._log(), 10),
                         "active drain did not start waiting")
         active_path.write_text(json.dumps({
             "count": 1, "run_ids": ["run-live-1"], "updated_at": time.time() - 90,
