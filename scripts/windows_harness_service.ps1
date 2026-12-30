@@ -231,7 +231,8 @@ function Get-ExpectedServedCommit {
     try {
         $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
         if ($git -and (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
-            $out = & git -C $Repo rev-parse --short=7 HEAD 2>$null
+            # Match the server identity exactly: git describe --always --dirty.
+            $out = & git -C $Repo describe --always --dirty 2>$null
             if ($LASTEXITCODE -eq 0 -and $out) { return ([string]$out).Trim() }
         }
     } catch { }
@@ -249,7 +250,7 @@ function Get-OwnerToken {
 }
 
 function Get-HardRssLimit([int]$Bound) {
-if ($HardRssMb -gt 0) { return $HardRssMb }
+    if ($HardRssMb -gt 0) { return $HardRssMb }
     return [int][math]::Max($Bound * 2, 1536)
 }
 
