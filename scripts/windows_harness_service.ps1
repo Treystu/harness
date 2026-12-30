@@ -14,6 +14,15 @@ param(
     [string]$ControlRepo = '',
     [int]$ControlPort = 0,
     [int]$MemoryBoundMb = 0,
+    [int]$HardRssMb = 0,
+    [int]$CriticalFreeMb = 0,
+    [int]$SustainedOverrunCycles = 3,
+    [int]$DrainTimeoutSeconds = 0,
+    [int]$RecycleDeadlineSeconds = 30,
+    [string]$ExpectedCommit = '',
+    [string]$ExpectedVersion = '0.6.0',
+    [int]$StopDeadlineMs = 1000,
+    [switch]$SimulateStopFailure,
     [int]$CycleSeconds = 30,
     [int]$RunForSeconds = 0,
     [switch]$SnapshotJson,
@@ -116,9 +125,22 @@ function Get-ActiveRunCount {
     }
 }
 
+function Get-ActiveRunIds {
+    try {
+        $path = Join-Path $SupervisorDir 'active_runs.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
+        $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
+        if (-not $data -or $null -eq $data.run_ids) { return @() }
+        return @($data.run_ids | ForEach-Object { [string]$_ })
+    } catch { return @() }
+}
+
 function Test-TcpPort {
+    # Kept as a short compatibility probe for tray paint and snapshots. Health
+    # decisions use the nonblocking state machine below, never this helper.
     param([int]$TargetPort, [int]$TimeoutMs = 0)
     if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    if ($TimeoutMs -gt 60) { $TimeoutMs = 60 }
     $client = $null
     try {
         $client = New-Object Net.Sockets.TcpClient
@@ -141,6 +163,17 @@ function Test-GuiPort {
 }
 
 function Get-GuiPid {
+    # netstat is much faster than Get-NetTCPConnection on Windows and keeps
+    # read/stop deadlines in the expected sub-second range.
+    try {
+        $lines = & netstat.exe -ano -p tcp 2>$null
+        foreach ($line in $lines) {
+            if ($line -match '^\s*TCP\s+(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):' + $Port + '\s+\S+\s+LISTENING\s+(\d+)\s*$') {
+                return [int]$Matches[1]
+            }
+        }
+        return 0
+    } catch { }
     $conn = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($conn) { return [int]$conn.OwningProcess }
@@ -157,30 +190,359 @@ function Test-GuiAlive {
     return $false
 }
 
-function Get-ServedCommit {
-    # The live server names the commit it loaded in the X-Harness-Commit header.
-    # Read over a raw loopback socket: Invoke-WebRequest depends on the session's
-    # proxy settings and returns nothing inside a hidden task session.
+function Get-ProcessCommandLine([int]$ProcessId) {
     try {
-        $c = New-Object Net.Sockets.TcpClient
-        $c.ReceiveTimeout = 1000
-        $c.SendTimeout = 1000
-        if (-not $c.ConnectAsync('127.0.0.1', $Port).Wait(1000)) { $c.Close(); return '' }
-        $s = $c.GetStream()
-        $s.ReadTimeout = 1000
-        $s.WriteTimeout = 1000
-        $req = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n`r`n")
-        $s.Write($req, 0, $req.Length)
-        $s.Flush()
-        $buf = New-Object byte[] 4096
-        $read = $s.Read($buf, 0, $buf.Length)
-        $c.Close()
-        $text = [Text.Encoding]::ASCII.GetString($buf, 0, [math]::Max($read, 0))
-        foreach ($line in ($text -split "`r`n")) {
-            if ($line -match '^X-Harness-Commit:\s*(\S+)') { return $Matches[1].Trim() }
-        }
-    } catch { return '' }
+        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+        if ($p) { return [string]$p.CommandLine }
+    } catch { }
     return ''
+}
+
+function Test-ProcessDescendsFrom([int]$ProcessId, [int]$AncestorPid) {
+    if ($ProcessId -le 0 -or $AncestorPid -le 0) { return $false }
+    if ($ProcessId -eq $AncestorPid) { return $true }
+    $cursor = $ProcessId
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            $p = Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
+            if (-not $p) { return $false }
+            $parent = [int]$p.ParentProcessId
+            if ($parent -le 0) { return $false }
+            if ($parent -eq $AncestorPid) { return $true }
+            if ($parent -eq $cursor) { return $false }
+            $cursor = $parent
+        } catch { return $false }
+    }
+    return $false
+}
+
+function Test-PidOwnedBySupervisor([int]$ProcessId) {
+    # Every kill/stop action is bound to a PID this supervisor launched and
+    # recorded. A listener found only by port is never assumed to be ours.
+    if ($ProcessId -le 0) { return $false }
+    if ($script:ownedGuiPid -eq $ProcessId) { return $true }
+    if ($script:ownedLaunchPid -eq $ProcessId) { return $true }
+    if ($script:ownedLaunchPid -gt 0 -and (Test-ProcessDescendsFrom $ProcessId $script:ownedLaunchPid)) { return $true }
+    return $false
+}
+
+function Get-ExpectedServedCommit {
+    if ($ExpectedCommit) { return $ExpectedCommit.Trim() }
+    try {
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
+        if ($git -and (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
+            $out = & git -C $Repo rev-parse --short=7 HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) { return ([string]$out).Trim() }
+        }
+    } catch { }
+    return ''
+}
+
+function Get-OwnerToken {
+    try {
+        $path = Join-Path $ConfigDir 'desktop_token'
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            return (Get-Content -LiteralPath $path -Raw -ErrorAction Stop).Trim()
+        }
+    } catch { }
+    return ''
+}
+
+function Get-HardRssLimit([int]$Bound) {
+if ($HardRssMb -gt 0) { return $HardRssMb }
+    return [int][math]::Max($Bound * 2, 1536)
+}
+
+function Get-CriticalFreeLimit {
+    if ($CriticalFreeMb -gt 0) { return $CriticalFreeMb }
+    return 256
+}
+
+function Write-DrainSignal([int]$TargetPid, [string]$Reason) {
+    try {
+        $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $deadline = $nowEpoch + [math]::Max(5, $script:boundDrainMaxSeconds + 5)
+        $path = Join-Path $SupervisorDir 'drain.json'
+        $tmp = $path + '.tmp'
+        $obj = [pscustomobject]@{
+            target_pid = $TargetPid
+            reason = $Reason
+            requested_at = $nowEpoch
+            deadline_at = $deadline
+        }
+        $obj | ConvertTo-Json | Set-Content -LiteralPath $tmp -Encoding utf8
+        Move-Item -Force -LiteralPath $tmp -Destination $path
+    } catch { }
+}
+
+function Remove-DrainSignal {
+    try { Remove-Item -LiteralPath (Join-Path $SupervisorDir 'drain.json') -Force -ErrorAction SilentlyContinue } catch { }
+}
+
+function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunIds, [string]$Reason) {
+    try {
+        $path = Join-Path $SupervisorDir 'drain_timeout.json'
+        $tmp = $path + '.tmp'
+        $obj = [pscustomobject]@{
+            target_pid = $TargetPid
+            count = $Count
+            run_ids = @($RunIds)
+            reason = $Reason
+            durable = $true
+            recorded_at = (Get-Date).ToUniversalTime().ToString('o')
+        }
+        $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $tmp -Encoding utf8
+        Move-Item -Force -LiteralPath $tmp -Destination $path
+    } catch { }
+}
+
+function Complete-HttpProbe {
+    param($Probe, [string]$ErrorText = '')
+    if ($null -eq $Probe -or $Probe.Done) { return $Probe }
+    $Probe.Error = $ErrorText
+    try { if ($Probe.Client) { $Probe.Client.Close() } } catch { }
+    try { if ($Probe.Sock) { $Probe.Sock.Close() } } catch { }
+    try {
+        $text = [Text.Encoding]::ASCII.GetString($Probe.Response.ToArray())
+        $sep = $text.IndexOf("`r`n`r`n")
+        if ($sep -ge 0) {
+            $head = $text.Substring(0, $sep)
+            $body = $text.Substring($sep + 4)
+            $lines = $head -split "`r`n"
+            if ($lines.Count -gt 0 -and $lines[0] -match '^HTTP/1\.[01]\s+(\d{3})') {
+                $Probe.StatusCode = [int]$Matches[1]
+            }
+            for ($i = 1; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^([^:]+):\s*(.*)$') {
+                    $Probe.Headers[$Matches[1].Trim()] = $Matches[2].Trim()
+                }
+            }
+            $Probe.Body = $body
+            if ($Probe.StatusCode -eq 200 -and -not $Probe.Error) { $Probe.Ok = $true }
+        } elseif (-not $Probe.Error) {
+            $Probe.Error = 'incomplete_response'
+        }
+    } catch { $Probe.Error = $_.Exception.Message }
+    $Probe.Done = $true
+    return $Probe
+}
+
+function New-HttpProbe {
+    param([string]$Path = '/', [hashtable]$Headers = @{}, [int]$TimeoutMs = 1500)
+    $p = [pscustomobject]@{
+        Client = $null
+        ConnectTask = $null
+        Sock = $null
+        Phase = 'connecting'
+        Start = [System.Diagnostics.Stopwatch]::StartNew()
+        TimeoutMs = [int]$TimeoutMs
+        Request = $null
+        Sent = 0
+        Buffer = (New-Object byte[] 8192)
+        Response = (New-Object System.IO.MemoryStream)
+        Done = $false
+        Ok = $false
+        StatusCode = 0
+        Headers = @{}
+        Body = ''
+        Error = ''
+    }
+    try {
+        $client = New-Object Net.Sockets.TcpClient
+        $client.NoDelay = $true
+        $p.Client = $client
+        $p.ConnectTask = $client.ConnectAsync('127.0.0.1', $Port)
+        $lines = @("GET $Path HTTP/1.1", "Host: 127.0.0.1:$Port", 'Connection: close')
+        foreach ($k in $Headers.Keys) { $lines += ("{0}: {1}" -f $k, $Headers[$k]) }
+        $raw = ($lines -join "`r`n") + "`r`n`r`n"
+        $p.Request = [Text.Encoding]::ASCII.GetBytes($raw)
+    } catch {
+        $p.Error = $_.Exception.Message
+        $p.Done = $true
+    }
+    return $p
+}
+
+function Step-HttpProbe {
+    param($Probe)
+    if ($null -eq $Probe -or $Probe.Done) { return $Probe }
+    if ($Probe.Start.ElapsedMilliseconds -ge $Probe.TimeoutMs) {
+        return (Complete-HttpProbe $Probe 'timeout')
+    }
+    try {
+        if ($Probe.Phase -eq 'connecting') {
+            if ($Probe.ConnectTask -and $Probe.ConnectTask.IsCompleted) {
+                if ($Probe.ConnectTask.IsFaulted -or $Probe.ConnectTask.IsCanceled) {
+                    return (Complete-HttpProbe $Probe 'connect_failed')
+                }
+                $Probe.Sock = $Probe.Client.Client
+                $Probe.Sock.Blocking = $false
+                $Probe.Phase = 'sending'
+            }
+        }
+        if ($Probe.Phase -eq 'sending') {
+            while ($Probe.Sent -lt $Probe.Request.Length) {
+                try {
+                    $n = $Probe.Sock.Send($Probe.Request, $Probe.Sent, ($Probe.Request.Length - $Probe.Sent), [System.Net.Sockets.SocketFlags]::None)
+                } catch [System.Net.Sockets.SocketException] {
+                    $code = [string]$_.Exception.SocketErrorCode
+                    if ($code -eq 'WouldBlock') { break }
+                    return (Complete-HttpProbe $Probe ('send:' + $code))
+                }
+                if ($n -le 0) { break }
+                $Probe.Sent += $n
+            }
+            if ($Probe.Sent -ge $Probe.Request.Length) { $Probe.Phase = 'reading' }
+        }
+        if ($Probe.Phase -eq 'reading') {
+            while ($true) {
+                try {
+                    $n = $Probe.Sock.Receive($Probe.Buffer)
+                } catch [System.Net.Sockets.SocketException] {
+                    $code = [string]$_.Exception.SocketErrorCode
+                    if ($code -eq 'WouldBlock') { break }
+                    return (Complete-HttpProbe $Probe ('recv:' + $code))
+                }
+                if ($n -le 0) { return (Complete-HttpProbe $Probe '') }
+                $Probe.Response.Write($Probe.Buffer, 0, $n)
+                if ($Probe.Response.Length -gt 262144) { return (Complete-HttpProbe $Probe 'response_too_large') }
+                $bytes = $Probe.Response.ToArray()
+                $text = [Text.Encoding]::ASCII.GetString($bytes)
+                $sep = $text.IndexOf("`r`n`r`n")
+                if ($sep -ge 0) {
+                    $head = $text.Substring(0, $sep)
+                    $len = -1
+                    foreach ($line in ($head -split "`r`n")) {
+                        if ($line -match '^(?i)Content-Length:\s*(\d+)') { $len = [int]$Matches[1] }
+                    }
+                    if ($len -ge 0) {
+                        $bodyLen = $bytes.Length - ($sep + 4)
+                        if ($bodyLen -ge $len) { return (Complete-HttpProbe $Probe '') }
+                    }
+                }
+            }
+        }
+    } catch {
+        return (Complete-HttpProbe $Probe $_.Exception.Message)
+    }
+    return $Probe
+}
+
+function New-VerifyProbe {
+    param([int]$TimeoutMs = 0)
+    if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
+    return [pscustomobject]@{
+        Stage = 'page'
+        Started = [System.Diagnostics.Stopwatch]::StartNew()
+        TimeoutMs = [int]$TimeoutMs
+        Http = (New-HttpProbe -Path '/' -TimeoutMs ([int]$TimeoutMs))
+        ExpectedCommit = (Get-ExpectedServedCommit)
+        ExpectedVersion = $ExpectedVersion
+        Result = [pscustomobject]@{
+            done = $false
+            healthy = $false
+            pid = 0
+            commit = ''
+            version = ''
+            reason = ''
+            time = (Get-Date).ToUniversalTime().ToString('o')
+        }
+    }
+}
+
+function Fail-VerifyProbe {
+    param($Verify, [string]$Reason)
+    if ($null -eq $Verify) { return }
+    $Verify.Result.done = $true
+    $Verify.Result.healthy = $false
+    $Verify.Result.reason = $Reason
+    $Verify.Result.time = (Get-Date).ToUniversalTime().ToString('o')
+    try { if ($Verify.Http -and $Verify.Http.Sock) { $Verify.Http.Sock.Close() } } catch { }
+    $listener = Get-GuiPid
+    if ($listener -gt 0) { $Verify.Result.pid = $listener }
+    $script:guiVerified = $false
+}
+
+function Step-VerifyProbe {
+    param($Verify)
+    if ($null -eq $Verify) { return $null }
+    if ($Verify.Result.done) { return $Verify.Result }
+    $remaining = [int]($Verify.TimeoutMs - $Verify.Started.ElapsedMilliseconds)
+    if ($remaining -le 0) {
+        Fail-VerifyProbe $Verify 'timeout'
+        return $Verify.Result
+    }
+    if ($Verify.Stage -eq 'page') {
+        Step-HttpProbe $Verify.Http | Out-Null
+        if (-not $Verify.Http.Done) { return $Verify.Result }
+        if (-not $Verify.Http.Ok) {
+            Fail-VerifyProbe $Verify ('page_status_' + $Verify.Http.StatusCode + '_' + $Verify.Http.Error)
+            return $Verify.Result
+        }
+        $hc = [string]$Verify.Http.Headers['X-Harness-Commit']
+        $hv = [string]$Verify.Http.Headers['X-Harness-Version']
+        if ($Verify.ExpectedCommit -and $hc -ne $Verify.ExpectedCommit) {
+            Fail-VerifyProbe $Verify ('commit_mismatch:' + $hc)
+            return $Verify.Result
+        }
+        if ($Verify.ExpectedVersion -and $hv -ne $Verify.ExpectedVersion) {
+            Fail-VerifyProbe $Verify ('version_mismatch:' + $hv)
+            return $Verify.Result
+        }
+        $token = Get-OwnerToken
+        $headers = @{ 'Accept' = 'application/json' }
+        if ($token) { $headers['X-Harness-Auth'] = $token }
+        $Verify.Stage = 'status'
+        $Verify.Http = New-HttpProbe -Path '/api/status' -Headers $headers -TimeoutMs ([math]::Max(100, [int]($Verify.TimeoutMs - $Verify.Started.ElapsedMilliseconds)))
+        return $Verify.Result
+    }
+    if ($Verify.Stage -eq 'status') {
+        Step-HttpProbe $Verify.Http | Out-Null
+        if (-not $Verify.Http.Done) { return $Verify.Result }
+        if (-not $Verify.Http.Ok) {
+            Fail-VerifyProbe $Verify ('api_status_' + $Verify.Http.StatusCode + '_' + $Verify.Http.Error)
+            return $Verify.Result
+        }
+        try { $payload = $Verify.Http.Body | ConvertFrom-Json } catch {
+            Fail-VerifyProbe $Verify 'api_json_invalid'
+            return $Verify.Result
+        }
+        if (-not $payload -or [string]$payload.status -ne 'ok') {
+            Fail-VerifyProbe $Verify 'api_status_not_ok'
+            return $Verify.Result
+        }
+        if ($Verify.ExpectedCommit -and [string]$payload.commit -ne $Verify.ExpectedCommit) {
+            Fail-VerifyProbe $Verify ('api_commit_mismatch:' + [string]$payload.commit)
+            return $Verify.Result
+        }
+        if ($Verify.ExpectedVersion -and [string]$payload.version -ne $Verify.ExpectedVersion) {
+            Fail-VerifyProbe $Verify ('api_version_mismatch:' + [string]$payload.version)
+            return $Verify.Result
+        }
+        $listener = Get-GuiPid
+        if ($listener -le 0) {
+            Fail-VerifyProbe $Verify 'listener_missing'
+            return $Verify.Result
+        }
+        if (-not (Test-PidOwnedBySupervisor $listener)) {
+            Fail-VerifyProbe $Verify ('not_owned:' + $listener)
+            return $Verify.Result
+        }
+        $script:ownedGuiPid = $listener
+        $Verify.Result.done = $true
+        $Verify.Result.healthy = $true
+        $Verify.Result.pid = $listener
+        $Verify.Result.commit = [string]$payload.commit
+        $Verify.Result.version = [string]$payload.version
+        $Verify.Result.reason = 'verified'
+        $Verify.Result.time = (Get-Date).ToUniversalTime().ToString('o')
+        $script:guiVerified = $true
+        $script:verifiedCommit = [string]$payload.commit
+        $script:verifiedVersion = [string]$payload.version
+        $script:lastCommit = [string]$payload.commit
+        return $Verify.Result
+    }
+    return $Verify.Result
 }
 
 function Read-State {
@@ -196,34 +558,6 @@ function Read-State {
         Start-Sleep -Milliseconds 40
     }
     return $null
-}
-
-function Test-GuiServesPage {
-    # A live TCP listener is not proof the user has a working page. Read the
-    # HTTP status over a raw loopback socket (proxy-free) and require 200.
-    param([int]$TimeoutMs = 1500)
-    $c = $null
-    try {
-        $c = New-Object Net.Sockets.TcpClient
-        if (-not $c.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs)) { return $false }
-        $s = $c.GetStream()
-        $s.ReadTimeout = $TimeoutMs
-        $s.WriteTimeout = $TimeoutMs
-        $req = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n`r`n")
-        $s.Write($req, 0, $req.Length)
-        $s.Flush()
-        $buf = New-Object byte[] 4096
-        $read = $s.Read($buf, 0, $buf.Length)
-        if ($read -le 0) { return $false }
-        $text = [Text.Encoding]::ASCII.GetString($buf, 0, $read)
-        return [bool]($text -match '^HTTP/1\.[01] 200\b')
-    } catch {
-        return $false
-    } finally {
-        if ($c) {
-            try { $c.Close() } catch { }
-        }
-    }
 }
 
 function Get-OpenTarget {
@@ -395,11 +729,32 @@ $script:mcpAt = ''
 $script:lastMcpProbeAt = [DateTime]::MinValue
 $script:boundDrainSince = [DateTime]::MinValue
 $script:boundDrainMaxSeconds = 120
+if ($DrainTimeoutSeconds -gt 0) { $script:boundDrainMaxSeconds = $DrainTimeoutSeconds }
 $script:overruns = 0
 $script:lastOverrunAt = ''
 $script:lastOverrunWsMb = 0
 $script:lastOverrunBoundMb = 0
 $script:lastBoundAction = ''
+$script:overrunStreak = 0
+$script:lastBoundReason = ''
+$script:hardRssLimitMb = 0
+$script:criticalFreeLimitMb = 0
+$script:draining = $false
+$script:drainPid = 0
+$script:lastDrainAt = ''
+$script:lastDrainMs = 0
+$script:lastDrainRecorded = 0
+$script:lastStopResult = ''
+$script:ownedGuiPid = 0
+$script:ownedLaunchPid = 0
+$script:guiVerified = $false
+$script:verifiedCommit = ''
+$script:verifiedVersion = ''
+$script:verifyProbe = $null
+$script:lastVerifyResult = $null
+$script:lastVerifyReason = ''
+$script:lastVerifyHealthy = $null
+$script:recycle = $null
 $script:mcpProc = $null
 $script:mcpProcStartedAt = $null
 
@@ -413,7 +768,22 @@ if (Test-Path -LiteralPath $State) {
         if ($prev.last_overrun_ws_mb) { $script:lastOverrunWsMb = [int]$prev.last_overrun_ws_mb }
         if ($prev.last_overrun_bound_mb) { $script:lastOverrunBoundMb = [int]$prev.last_overrun_bound_mb }
         if ($prev.last_bound_action) { $script:lastBoundAction = [string]$prev.last_bound_action }
+        if ($prev.overrun_streak) { $script:overrunStreak = [int]$prev.overrun_streak }
+        if ($prev.bound_reason) { $script:lastBoundReason = [string]$prev.bound_reason }
+        if ($prev.last_drain_at) { $script:lastDrainAt = [string]$prev.last_drain_at }
+        if ($prev.last_drain_ms) { $script:lastDrainMs = [int]$prev.last_drain_ms }
+        if ($prev.last_drain_recorded) { $script:lastDrainRecorded = [int]$prev.last_drain_recorded }
+        if ($prev.last_stop_result) { $script:lastStopResult = [string]$prev.last_stop_result }
+        if ($prev.owned_listen_pid) { $script:ownedGuiPid = [int]$prev.owned_listen_pid }
+        if ($prev.owned_launch_pid) { $script:ownedLaunchPid = [int]$prev.owned_launch_pid }
         if ($prev.served_commit) { $script:lastCommit = [string]$prev.served_commit }
+        if ($script:ownedGuiPid -gt 0) {
+            $cmd = Get-ProcessCommandLine $script:ownedGuiPid
+            if (-not $cmd -or ($Repo -and $cmd -notlike "*$Repo*")) {
+                $script:ownedGuiPid = 0
+                if ($script:ownedLaunchPid -gt 0 -and -not (Get-Process -Id $script:ownedLaunchPid -ErrorAction SilentlyContinue)) { $script:ownedLaunchPid = 0 }
+            }
+        }
         if ($prev.code_first_seen) { $script:codeFirstSeen = [string]$prev.code_first_seen }
         if ($prev.code_changed_at) { $script:codeChangedAt = [string]$prev.code_changed_at }
     } catch { }
@@ -441,16 +811,25 @@ if (Test-Path -LiteralPath $ControlFile) {
 
 function Save-UnifiedState {
     $portUp = Test-GuiAlive
-    $pidNow = 0
-    if ($portUp) { $pidNow = Get-GuiPid }
+    $pidNow = Get-GuiPid
+    $ownedNow = 0
+    if ($pidNow -gt 0 -and (Test-PidOwnedBySupervisor $pidNow)) {
+        $ownedNow = $pidNow
+        $script:ownedGuiPid = $pidNow
+    }
     $wsNow = 0
     if ($pidNow -gt 0) {
         try { $wsNow = [int][math]::Round((Get-Process -Id $pidNow -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
     }
     $b = Get-BoundMb
+    $hardRss = Get-HardRssLimit $b.Bound
+    $critFree = Get-CriticalFreeLimit
+    $script:hardRssLimitMb = $hardRss
+    $script:criticalFreeLimitMb = $critFree
+    $healthy = [bool]($script:guiVerified -and $script:lastVerifyResult -and $script:lastVerifyResult.done -and $script:lastVerifyResult.healthy -and $ownedNow -gt 0)
     $mcpOut = $false
     $toolsOut = 0
-    if ($portUp -and ($script:mcpOk -eq $true)) {
+    if ($portUp -and $healthy -and ($script:mcpOk -eq $true)) {
         $mcpOut = $true
         if ($null -ne $script:mcpTools) { $toolsOut = [int]$script:mcpTools }
     }
@@ -459,11 +838,13 @@ function Save-UnifiedState {
     if ($script:controlEndpointUp -and $script:controlProc) {
         try { $controlUp = (-not $script:controlProc.HasExited) } catch { $controlUp = $false }
     }
-    if ($controlUp -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
+    if ($controlUp -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 100)) {
         $controlPortOut = $ControlPort
     } else {
         $script:controlEndpointUp = $false
     }
+    $servedCommit = ''
+    if ($healthy) { $servedCommit = [string]$script:verifiedCommit }
     $obj = [pscustomobject]@{
         supervisor_pid = $PID
         service_pid = $PID
@@ -472,19 +853,35 @@ function Save-UnifiedState {
         updated_at = (Get-Date).ToUniversalTime().ToString('o')
         cycle = $script:cycle
         gui_pid = $pidNow
+        owned_listen_pid = $ownedNow
+        owned_launch_pid = $script:ownedLaunchPid
+        gui_verified = $healthy
+        verified_commit = [string]$script:verifiedCommit
+        verified_version = [string]$script:verifiedVersion
         gui_ws_mb = $wsNow
         bound_mb = $b.Bound
+        hard_rss_mb = $hardRss
+        critical_free_mb = $critFree
+        sustained_overrun_cycles = $SustainedOverrunCycles
         free_mb = $b.Free
         total_mb = $b.Total
         starts_total = $script:starts
         restarts_total = [math]::Max(0, $script:starts - 1)
         bound_breaches_total = $script:boundBreaches
         overruns_total = $script:overruns
+        overrun_streak = $script:overrunStreak
+        bound_reason = $script:lastBoundReason
         last_overrun_at = $script:lastOverrunAt
         last_overrun_ws_mb = $script:lastOverrunWsMb
         last_overrun_bound_mb = $script:lastOverrunBoundMb
         last_bound_action = $script:lastBoundAction
-        served_commit = $script:lastCommit
+        draining = [bool]$script:draining
+        drain_pid = $script:drainPid
+        last_drain_at = $script:lastDrainAt
+        last_drain_ms = $script:lastDrainMs
+        last_drain_recorded = $script:lastDrainRecorded
+        last_stop_result = $script:lastStopResult
+        served_commit = $servedCommit
         code_first_seen = $script:codeFirstSeen
         code_changed_at = $script:codeChangedAt
         mcp_ok = $mcpOut
@@ -524,6 +921,13 @@ function Start-HarnessServer([string]$reason) {
         if (-not $p.Start()) { throw 'process did not start' }
         $script:serverProcess = $p
         $script:launchPid = $p.Id
+        $script:ownedLaunchPid = $p.Id
+        $script:ownedGuiPid = 0
+        $script:guiVerified = $false
+        $script:verifiedCommit = ''
+        $script:verifiedVersion = ''
+        $script:verifyProbe = $null
+        $script:lastVerifyResult = $null
         $script:pendingStartAt = Get-Date
         $script:pendingStartReason = $reason
         $script:lastAutoStartAttempt = Get-Date
@@ -540,33 +944,82 @@ function Start-HarnessServer([string]$reason) {
 }
 
 function Stop-HarnessServer([string]$reason) {
-    $guiPid = Get-GuiPid
-    try {
-        if ($guiPid -gt 0) {
-            Stop-Process -Id $guiPid -Force -ErrorAction Stop
-        }
-    } catch {
-        Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error={2}' -f $guiPid, $reason, $_.Exception.Message)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $listenerPid = Get-GuiPid
+    $ownedListener = 0
+    if ($listenerPid -gt 0 -and (Test-PidOwnedBySupervisor $listenerPid)) { $ownedListener = $listenerPid }
+    if ($listenerPid -gt 0 -and $ownedListener -eq 0) {
+        # Never terminate a process that is only guessed from the port.
+        $script:lastStopResult = 'refused_not_owned'
+        Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=not_owned_by_supervisor owned_pid={2}' -f $listenerPid, $reason, $script:ownedGuiPid)
+        return $false
     }
-    if ($script:serverProcess) {
+    if ($ownedListener -eq 0 -and $script:ownedLaunchPid -le 0 -and -not $script:serverProcess) {
+        $script:lastStopResult = 'not_running'
+        Write-ServiceLog ('STOP gui pid=0 reason={0} port_up=False result=not_running' -f $reason)
+        return $true
+    }
+    if ($SimulateStopFailure) {
+        $script:lastStopResult = 'stop_failed'
+        Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=simulated_stop_failure owned_pid={2}' -f $listenerPid, $reason, $script:ownedGuiPid)
+        return $false
+    }
+    $drainPid = if ($ownedListener -gt 0) { $ownedListener } else { $script:ownedGuiPid }
+    if ($drainPid -gt 0) { Write-DrainSignal $drainPid $reason }
+    $targets = @()
+    if ($ownedListener -gt 0) { $targets += $ownedListener }
+    if ($script:ownedLaunchPid -gt 0 -and ($targets -notcontains $script:ownedLaunchPid)) { $targets += $script:ownedLaunchPid }
+    if ($script:serverProcess -and $script:serverProcess.Id -gt 0 -and ($targets -notcontains $script:serverProcess.Id)) { $targets += $script:serverProcess.Id }
+    foreach ($target in $targets) {
         try {
-            if (-not $script:serverProcess.HasExited) {
-                Stop-Process -Id $script:serverProcess.Id -Force -ErrorAction SilentlyContinue
+            if (Get-Process -Id $target -ErrorAction SilentlyContinue) {
+                Stop-Process -Id $target -Force -ErrorAction Stop
             }
-        } catch { }
+        } catch {
+            Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error={2}' -f $target, $reason, $_.Exception.Message)
+        }
     }
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Milliseconds 250
-        if (-not (Test-GuiPort -TimeoutMs 300)) { break }
+    # Nonblocking bounded wait: poll process exit, never sleep in a serial loop.
+    while ($watch.ElapsedMilliseconds -lt $StopDeadlineMs) {
+        $alive = $false
+        foreach ($target in $targets) {
+            if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $alive = $true; break }
+        }
+        if (-not $alive) { break }
+        Start-Sleep -Milliseconds 30
     }
-    $portUp = Test-GuiPort -TimeoutMs 300
-    Write-ServiceLog ('STOP gui pid={0} reason={1} port_up={2}' -f $guiPid, $reason, $portUp)
-    $script:serverProcess = $null
-    $script:pendingStartAt = $null
-    $script:pendingStartReason = ''
-    $script:launchPid = 0
-    $script:mcpOk = $false
-    $script:mcpTools = 0
+    $nowListener = Get-GuiPid
+    $portUp = ($nowListener -gt 0)
+    $targetsAlive = $false
+    foreach ($target in $targets) {
+        if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $targetsAlive = $true; break }
+    }
+    $stopOk = (-not $targetsAlive) -and (-not $portUp)
+    if ($stopOk) {
+        $script:lastStopResult = 'stopped'
+        Remove-DrainSignal
+        $script:ownedGuiPid = 0
+        $script:ownedLaunchPid = 0
+        $script:serverProcess = $null
+        $script:pendingStartAt = $null
+        $script:pendingStartReason = ''
+        $script:launchPid = 0
+        $script:guiVerified = $false
+        $script:verifiedCommit = ''
+        $script:verifiedVersion = ''
+        $script:verifyProbe = $null
+        $script:lastVerifyResult = $null
+        $script:mcpOk = $false
+        $script:mcpTools = 0
+    } else {
+        $script:lastStopResult = 'stop_failed'
+        $script:guiVerified = $false
+        $script:mcpOk = $false
+        $script:mcpTools = 0
+    }
+    $watch.Stop()
+    Write-ServiceLog ('STOP gui pid={0} reason={1} port_up={2} result={3} ms={4}' -f $listenerPid, $reason, $portUp, $script:lastStopResult, [int]$watch.ElapsedMilliseconds)
+    return $stopOk
 }
 
 function Invoke-ControlRequest {
@@ -599,15 +1052,17 @@ function Invoke-ControlRequest {
             }
             'stop' {
                 $script:desiredRunning = $false
-                Stop-HarnessServer 'web_stop'
-                Write-TrayLog 'STOP action ok=true reason=web_stop'
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                $ok = Stop-HarnessServer 'web_stop'
+                $sw.Stop()
+                Write-TrayLog ('STOP action ok={0} ms={1} reason=web_stop result={2}' -f [bool]$ok, [int]$sw.ElapsedMilliseconds, $script:lastStopResult)
             }
             'restart' {
                 $script:desiredRunning = $true
-                Stop-HarnessServer 'web_restart'
+                $ok = Stop-HarnessServer 'web_restart'
                 $script:lastAutoStartAttempt = [DateTime]::MinValue
-                Start-HarnessServer 'web_restart' | Out-Null
-                Write-TrayLog 'RESTART action ok=true reason=web_restart'
+                if ($ok) { Start-HarnessServer 'web_restart' | Out-Null }
+                Write-TrayLog ('RESTART action ok={0} reason=web_restart result={1}' -f [bool]$ok, $script:lastStopResult)
             }
             'open' {
                 try {
@@ -805,20 +1260,61 @@ function Complete-McpProbeIfDone {
     }
 }
 
+function Update-GuiHealth {
+    param([int]$TimeoutMs = 0)
+    if (-not $script:verifyProbe) { $script:verifyProbe = New-VerifyProbe -TimeoutMs $TimeoutMs }
+    $res = Step-VerifyProbe $script:verifyProbe
+    if ($res -and $res.done) {
+        $script:lastVerifyResult = $res
+        $script:verifyProbe = $null
+        if ($res.reason -ne $script:lastVerifyReason -or $res.healthy -ne $script:lastVerifyHealthy) {
+            Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version)
+            $script:lastVerifyReason = $res.reason
+            $script:lastVerifyHealthy = $res.healthy
+        }
+        return $res
+    }
+    if ($script:lastVerifyResult) { return $script:lastVerifyResult }
+    return $res
+}
+
 function Invoke-SupervisorCycle {
     $now = Get-Date
     $null = Ensure-ControlEndpoint
     $portUp = Test-GuiAlive
+    $vr = Update-GuiHealth -TimeoutMs $ProbeTimeoutMs
+    $healthy = [bool]($vr -and $vr.done -and $vr.healthy -and $script:guiVerified)
+    $verifiedPid = 0
+    if ($healthy) { $verifiedPid = [int]$vr.pid }
+
+    if ($script:recycle) {
+        if ($healthy -and $verifiedPid -gt 0 -and $verifiedPid -ne $script:recycle.OldPid) {
+            $script:recycle.Watch.Stop()
+            $ms = [int]$script:recycle.Watch.ElapsedMilliseconds
+            Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=verified commit={4} version={5} api=ok action=recovered' -f $script:recycle.OldPid, $verifiedPid, $Port, $ms, $vr.commit, $vr.version)
+            $script:lastBoundAction = 'recycled'
+            $script:lastBoundReason = 'recovered'
+            $script:lastDrainMs = $ms
+            $script:recycle = $null
+            $script:draining = $false
+            Remove-DrainSignal
+        } elseif ($script:recycle.Watch.ElapsedMilliseconds -ge $script:recycle.DeadlineMs) {
+            $script:recycle.Watch.Stop()
+            Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=unverified reason={4} action=recovery_timeout' -f $script:recycle.OldPid, $verifiedPid, $Port, [int]$script:recycle.Watch.ElapsedMilliseconds, [string]$vr.reason)
+            $script:lastBoundAction = 'recycle_pending'
+            $script:recycle = $null
+            $script:draining = $false
+            Remove-DrainSignal
+        }
+    }
 
     if ($script:pendingStartAt) {
-        if ($portUp) {
+        if ($healthy -and $verifiedPid -gt 0) {
             $script:starts++
-            $listenPid = Get-GuiPid
+            $listenPid = $verifiedPid
             $wsMb = 0
-            if ($listenPid -gt 0) {
-                try { $wsMb = [int][math]::Round((Get-Process -Id $listenPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
-            }
-            Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
+            try { $wsMb = [int][math]::Round((Get-Process -Id $listenPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+            Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none verified=true commit={6} version={7}' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf), $vr.commit, $vr.version)
             $script:pendingStartAt = $null
             $script:pendingStartReason = ''
             $script:lastAutoStartAttempt = Get-Date
@@ -837,6 +1333,8 @@ function Invoke-SupervisorCycle {
                 try { $code = $script:serverProcess.ExitCode } catch { }
                 Write-ServiceLog ('FAIL start pid={0} exited={1} reason={2} log={3}' -f $script:launchPid, $code, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
                 $script:serverProcess = $null
+                $script:ownedLaunchPid = 0
+                $script:ownedGuiPid = 0
                 $script:pendingStartAt = $null
                 $script:pendingStartReason = ''
                 $script:lastAutoStartAttempt = Get-Date
@@ -844,6 +1342,8 @@ function Invoke-SupervisorCycle {
                 Write-ServiceLog ('FAIL start pid={0} port={1} not up after 30s reason={2}' -f $script:launchPid, $Port, $script:pendingStartReason)
                 try { if ($script:serverProcess -and -not $script:serverProcess.HasExited) { Stop-Process -Id $script:serverProcess.Id -Force -ErrorAction SilentlyContinue } } catch { }
                 $script:serverProcess = $null
+                $script:ownedLaunchPid = 0
+                $script:ownedGuiPid = 0
                 $script:pendingStartAt = $null
                 $script:pendingStartReason = ''
                 $script:lastAutoStartAttempt = Get-Date
@@ -855,84 +1355,139 @@ function Invoke-SupervisorCycle {
         }
     }
 
-    if (($now - $script:lastSupervisorCycle).TotalSeconds -ge $CycleSeconds) {
+    if (($now - $script:lastSupervisorCycle).TotalSeconds -ge $CycleSeconds -and ($vr -and $vr.done)) {
         $script:lastSupervisorCycle = $now
         $script:cycle++
-        $guiPid = 0
-        if ($portUp) { $guiPid = Get-GuiPid }
-        if ($guiPid -gt 0 -and $portUp) {
+        $guiPid = Get-GuiPid
+        $ownedNow = ($guiPid -gt 0 -and (Test-PidOwnedBySupervisor $guiPid))
+        if ($guiPid -gt 0 -and -not $ownedNow) {
+            $script:guiVerified = $false
+            $script:mcpOk = $false
+            $script:mcpTools = 0
+            Write-ServiceLog ('BOUND foreign pid={0} port={1} owned=false action=none healthy=false' -f $guiPid, $Port)
+        } elseif ($guiPid -gt 0 -and $ownedNow) {
             $wsMb = 0
             try { $wsMb = [int][math]::Round((Get-Process -Id $guiPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
             $b = Get-BoundMb
+            $hardRss = Get-HardRssLimit $b.Bound
+            $critFree = Get-CriticalFreeLimit
+            $script:hardRssLimitMb = $hardRss
+            $script:criticalFreeLimitMb = $critFree
             if ($wsMb -gt $b.Bound) {
+                $script:overrunStreak++
                 $activeRuns = Get-ActiveRunCount
-                if ($activeRuns -gt 0 -and ($script:boundDrainSince -eq [DateTime]::MinValue -or (($now - $script:boundDrainSince).TotalSeconds -lt $script:boundDrainMaxSeconds))) {
-                    # #1199: a chat run in flight is allowed to finish (or fail)
-                    # instead of being killed by a memory-bound restart. The
-                    # wait is bounded by boundDrainMaxSeconds.
-                    if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = $now }
-                    Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} action=wait' -f $guiPid, $wsMb, $b.Bound, $activeRuns)
-                } else {
-                    $drainTimedOut = ($activeRuns -gt 0)
-                    if ($drainTimedOut) {
-                        Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} elapsed={4}s action=restart_timeout' -f $guiPid, $wsMb, $b.Bound, $activeRuns, [int](($now - $script:boundDrainSince).TotalSeconds))
+                $hardReasons = @()
+                if ($wsMb -ge $hardRss) { $hardReasons += 'rss_ceiling' }
+                if ($b.Free -lt $critFree) { $hardReasons += 'critical_free' }
+                if ($SustainedOverrunCycles -gt 0 -and $script:overrunStreak -ge $SustainedOverrunCycles) { $hardReasons += 'sustained_overrun' }
+                $pageOk = [bool]$healthy
+                $forced = ($hardReasons.Count -gt 0 -or -not $pageOk)
+                if ($forced) {
+                    if ($hardReasons.Count -gt 0) { $why = ($hardReasons -join '+') } else { $why = 'page_unverified' }
+                    $script:lastBoundReason = $why
+                    if (-not $script:draining) {
+                        $script:draining = $true
+                        $script:drainPid = $guiPid
+                        $script:boundDrainSince = $now
+                        $script:lastDrainAt = $now.ToUniversalTime().ToString('o')
+                        Write-DrainSignal $guiPid $why
+                        Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} action=freeze_admissions reason={4}' -f $guiPid, $wsMb, $b.Bound, $activeRuns, $why)
                     }
-                    $script:boundDrainSince = [DateTime]::MinValue
-                    $pageUp = $false
-                    if (-not $drainTimedOut) { $pageUp = Test-GuiServesPage -TimeoutMs 1200 }
-                    if ($pageUp) {
-                        # The bound is a watchdog, not a reason to kill a working
-                        # page. Record the overrun and keep serving; only a
-                        # non-answering GUI is recycled.
-                        $script:overruns++
-                        $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
-                        $script:lastOverrunWsMb = $wsMb
-                        $script:lastOverrunBoundMb = $b.Bound
-                        $script:lastBoundAction = 'keep_serving'
-                        Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB page=200 action=keep_serving overruns={5}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns)
+                    $doRecycle = $false
+                    if ($script:boundDrainSince -eq [DateTime]::MinValue -or (($now - $script:boundDrainSince).TotalSeconds -lt $script:boundDrainMaxSeconds)) {
+                        if ($activeRuns -gt 0) {
+                            # #1199: let an in-flight run finish; the wait is bounded.
+                            Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} action=wait' -f $guiPid, $wsMb, $b.Bound, $activeRuns)
+                        } else {
+                            $doRecycle = $true
+                        }
                     } else {
+                        $runIds = Get-ActiveRunIds
+                        if ($activeRuns -gt 0) {
+                            Write-DrainTimeoutRecord $guiPid $activeRuns $runIds $why
+                            $script:lastDrainRecorded = $activeRuns
+                        }
+                        Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} elapsed={4}s action=restart_timeout recorded={5}' -f $guiPid, $wsMb, $b.Bound, $activeRuns, [int](($now - $script:boundDrainSince).TotalSeconds), $script:lastDrainRecorded)
+                        $doRecycle = $true
+                    }
+                    if ($doRecycle) {
                         $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
                         $script:lastOverrunWsMb = $wsMb
                         $script:lastOverrunBoundMb = $b.Bound
                         $script:boundBreaches++
                         $script:lastBoundAction = 'recycle'
-                        Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
-                        Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
-                        if (Test-GuiAlive) {
-                            # Stop did not release the port; keep the surviving
-                            # server serving instead of launching a duplicate.
-                            $script:overruns++
-                            $script:lastBoundAction = 'keep_serving_stop_failed'
-                            Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=keep_serving_stop_failed overruns={5}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns)
+                        if ($script:boundDrainSince -ne [DateTime]::MinValue) {
+                            $script:lastDrainMs = [int](($now - $script:boundDrainSince).TotalSeconds * 1000)
+                        }
+                        Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
+                        $script:overrunStreak = 0
+                        $stopOk = Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
+                        if (-not $stopOk) {
+                            $script:lastBoundAction = 'stop_failed'
+                            $script:draining = $false
+                            $script:boundDrainSince = [DateTime]::MinValue
+                            Remove-DrainSignal
+                            Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
                         } elseif ($script:desiredRunning) {
-                            $recycleWatch = [System.Diagnostics.Stopwatch]::StartNew()
+                            Remove-DrainSignal
+                            $script:draining = $false
+                            $script:boundDrainSince = [DateTime]::MinValue
                             $launched = Start-HarnessServer 'memory_bound'
-                            $recovered = $false
                             if ($launched) {
-                                for ($ri = 0; $ri -lt 60; $ri++) {
-                                    Start-Sleep -Milliseconds 200
-                                    if (Test-GuiServesPage -TimeoutMs 400) { $recovered = $true; break }
+                                $script:recycle = [pscustomobject]@{
+                                    OldPid = $guiPid
+                                    Watch = [System.Diagnostics.Stopwatch]::StartNew()
+                                    DeadlineMs = ([math]::Max(1, $RecycleDeadlineSeconds) * 1000)
                                 }
-                            }
-                            $recycleWatch.Stop()
-                            $newPid = Get-GuiPid
-                            if ($recovered) {
-                                $script:lastBoundAction = 'recycled'
-                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=200 action=recovered' -f $guiPid, $newPid, $Port, [int]$recycleWatch.ElapsedMilliseconds)
+                                $script:lastBoundAction = 'recycle_pending'
+                                Write-ServiceLog ('BOUND recycle pid={0} launched_pid={1} port={2} action=waiting_verified deadline_ms={3}' -f $guiPid, $script:launchPid, $Port, $script:recycle.DeadlineMs)
                             } else {
                                 $script:lastBoundAction = 'recycle_pending'
-                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=down action=retry_pending' -f $guiPid, $newPid, $Port, [int]$recycleWatch.ElapsedMilliseconds)
+                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
                             }
+                        } else {
+                            Remove-DrainSignal
+                            $script:draining = $false
+                            $script:boundDrainSince = [DateTime]::MinValue
+                            $script:lastBoundAction = 'recycled'
                         }
-                        $portUp = Test-GuiAlive
                     }
+                } else {
+                    # Soft healthy cap: a verified page keeps serving and records
+                    # the overrun. Stricter limits above still force a recycle.
+                    if ($script:draining) {
+                        $script:draining = $false
+                        $script:boundDrainSince = [DateTime]::MinValue
+                        Remove-DrainSignal
+                    }
+                    $script:overruns++
+                    $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
+                    $script:lastOverrunWsMb = $wsMb
+                    $script:lastOverrunBoundMb = $b.Bound
+                    $script:lastBoundReason = 'soft_bound'
+                    $script:lastBoundAction = 'keep_serving'
+                    Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB page=200 action=keep_serving overruns={5} streak={6}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns, $script:overrunStreak)
+                    Save-UnifiedState
+                    $script:lastStateSave = Get-Date
                 }
             } else {
+                $script:overrunStreak = 0
+                if ($script:draining -and -not $script:recycle) {
+                    $script:draining = $false
+                    $script:boundDrainSince = [DateTime]::MinValue
+                    Remove-DrainSignal
+                }
+            }
+        } elseif ($guiPid -eq 0) {
+            $script:overrunStreak = 0
+            if ($script:draining -and -not $script:recycle) {
+                $script:draining = $false
                 $script:boundDrainSince = [DateTime]::MinValue
+                Remove-DrainSignal
             }
         }
-        if ($portUp) {
-            $commit = Get-ServedCommit
+        if ($healthy -and $verifiedPid -gt 0) {
+            $commit = [string]$vr.commit
             if ($commit) {
                 if (-not $script:lastCommit) {
                     $script:lastCommit = $commit
@@ -946,7 +1501,7 @@ function Invoke-SupervisorCycle {
                 }
             }
         }
-        if ($portUp -and $script:desiredRunning) { Start-McpProbeIfDue }
+        if ($healthy -and $script:desiredRunning) { Start-McpProbeIfDue }
     }
 
     Complete-McpProbeIfDone
@@ -1085,11 +1640,12 @@ $itemStart.add_Click({
         [System.Windows.Forms.Application]::DoEvents()
         $script:desiredRunning = $true
         $script:lastAutoStartAttempt = [DateTime]::MinValue
+        $started = $false
         if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
-            Start-HarnessServer 'menu_start' | Out-Null
+            $started = Start-HarnessServer 'menu_start'
         }
         Save-UnifiedState
-        Write-TrayLog 'START action ok=true requested=menu_start'
+        Write-TrayLog ('START action ok=true requested=menu_start launched={0}' -f [bool]$started)
     } finally {
         $itemStart.Text = 'Start Harness'
         $script:busy = $false
@@ -1106,10 +1662,10 @@ $itemStop.add_Click({
         [System.Windows.Forms.Application]::DoEvents()
         $script:desiredRunning = $false
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        Stop-HarnessServer 'menu_stop'
+        $ok = Stop-HarnessServer 'menu_stop'
         Save-UnifiedState
         $watch.Stop()
-        Write-TrayLog ('STOP action ok=true ms={0} reason=menu_stop' -f [int]$watch.ElapsedMilliseconds)
+        Write-TrayLog ('STOP action ok={0} ms={1} reason=menu_stop result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
     } finally {
         $itemStop.Text = 'Stop Harness'
         $script:busy = $false
@@ -1126,12 +1682,12 @@ $itemRestart.add_Click({
         [System.Windows.Forms.Application]::DoEvents()
         $script:desiredRunning = $true
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        Stop-HarnessServer 'menu_restart'
+        $ok = Stop-HarnessServer 'menu_restart'
         $script:lastAutoStartAttempt = [DateTime]::MinValue
-        Start-HarnessServer 'menu_restart' | Out-Null
+        if ($ok) { Start-HarnessServer 'menu_restart' | Out-Null }
         Save-UnifiedState
         $watch.Stop()
-        Write-TrayLog ('RESTART action ok=true ms={0} reason=menu_restart' -f [int]$watch.ElapsedMilliseconds)
+        Write-TrayLog ('RESTART action ok={0} ms={1} reason=menu_restart result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
     } finally {
         $itemRestart.Text = 'Restart Harness'
         $script:busy = $false
@@ -1145,7 +1701,7 @@ $itemExit.add_Click({
 })
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 1000
+$timer.Interval = 250
 $script:lastPaintAt = [DateTime]::MinValue
 $timer.add_Tick({
     try {

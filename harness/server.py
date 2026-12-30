@@ -1431,6 +1431,12 @@ class UiState:
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
+        from .service_control import read_drain_request
+
+        drain = read_drain_request(pid=os.getpid())
+        if drain is not None:
+            raise HarnessError(
+                "Harness is draining for a restart; new work is paused.")
         run_id = uuid.uuid4().hex[:12]
         task_id = f"ui/{run_id}"
         record = {

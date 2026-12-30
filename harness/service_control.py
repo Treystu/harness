@@ -37,6 +37,7 @@ from . import osal
 SUPERVISOR_DIR_ENV = "HARNESS_SUPERVISOR_DIR"
 STATE_FILENAME = "state.json"
 CONTROL_FILENAME = "control.json"
+DRAIN_FILENAME = "drain.json"
 STATE_MAX_AGE_SECONDS = 120
 STATE_FUTURE_TOLERANCE_SECONDS = 30
 ACTIONS = ("start", "stop", "restart", "open", "exit")
@@ -67,6 +68,40 @@ def default_state_path():
 
 def default_control_path():
     return os.path.join(supervisor_dir(), CONTROL_FILENAME)
+
+
+def default_drain_path():
+    return os.path.join(supervisor_dir(), DRAIN_FILENAME)
+
+
+def read_drain_request(directory=None, *, now=None, pid=None):
+    """Return the active drain signal for this server process, or None.
+
+    The supervisor writes drain.json atomically before a bounded memory-bound
+    drain. A signal only applies to the targeted old PID while its deadline is
+    in the future, so a replacement server is never blocked by a stale file.
+    """
+    path = os.path.join(directory or globals()["supervisor_dir"](),
+                        DRAIN_FILENAME)
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        deadline = float(data.get("deadline_at") or 0)
+        target = int(data.get("target_pid") or 0)
+    except (TypeError, ValueError):
+        return None
+    now = time.time() if now is None else now
+    if deadline <= now:
+        return None
+    current = os.getpid() if pid is None else int(pid)
+    if target and target != current:
+        return None
+    return data
 
 
 def _config_dir(config_dir=None):
