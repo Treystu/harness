@@ -343,22 +343,57 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const fmtCost = (v) => (typeof v === "number") ? `$${v.toFixed(4)}` : "$0.0000";
 
+// Browser storage can be denied (blocked site data/cookies) or full. Raw
+// localStorage/sessionStorage access then throws and stops this script before
+// the page can boot or pair. These wrappers keep a tab-local memory map
+// authoritative: a value written or removed in this tab is always read back
+// from memory, even when the browser write fails (quota or denial).
+function uiStorage(kind) {
+  const memory = new Map();
+  let store = null;
+  try {
+    store = kind === "session" ? window.sessionStorage : window.localStorage;
+  } catch (_e) {
+    store = null;
+  }
+  const browserGet = (key) => {
+    try { return store ? store.getItem(key) : null; } catch (_e) { return null; }
+  };
+  return {
+    getItem(key) {
+      if (memory.has(key)) return memory.get(key);
+      return browserGet(key);
+    },
+    setItem(key, value) {
+      const text = String(value);
+      memory.set(key, text);
+      try { if (store) store.setItem(key, text); } catch (_e) {}
+    },
+    removeItem(key) {
+      memory.set(key, null);
+      try { if (store) store.removeItem(key); } catch (_e) {}
+    },
+  };
+}
+const localUiStorage = uiStorage("local");
+const sessionUiStorage = uiStorage("session");
+
 // Client State
-let sessionId = localStorage.getItem("harness_session_id") || "sess_" + Math.random().toString(36).slice(2, 10);
-localStorage.setItem("harness_session_id", sessionId);
+let sessionId = localUiStorage.getItem("harness_session_id") || "sess_" + Math.random().toString(36).slice(2, 10);
+localUiStorage.setItem("harness_session_id", sessionId);
 
 // A fresh page starts review-first. Auto Apply is a deliberate page-local choice.
-localStorage.removeItem("harness_auto_apply");
+localUiStorage.removeItem("harness_auto_apply");
 let autoApply = false;
 // Mirror of the server-side ``allow_escalation`` setting (single source of
 // truth: /api/settings). The old localStorage flag is gone -- it desynced
 // from the server and clicking the route badge changed nothing real.
 let paidEnabled = null;
-let webEnabled = localStorage.getItem("harness_web_enabled") === "true";
+let webEnabled = localUiStorage.getItem("harness_web_enabled") === "true";
 // Retire the old profile-global workspace: blank now means chat-only.
-localStorage.removeItem("harness_workdir");
+localUiStorage.removeItem("harness_workdir");
 const workspaceKey = (id) => `harness_workspace:${id}`;
-let workDir = sessionStorage.getItem(workspaceKey(sessionId)) || "";
+let workDir = sessionUiStorage.getItem(workspaceKey(sessionId)) || "";
 window.getHarnessWorkspace = () => workDir.trim();
 let currentRunId = null;
 let activeAgentMessage = null;
@@ -389,8 +424,8 @@ function setupSidebar() {
     workdirInput.value = workDir;
     workdirInput.addEventListener("change", () => {
       workDir = workdirInput.value.trim();
-      if (workDir) sessionStorage.setItem(workspaceKey(sessionId), workDir);
-      else sessionStorage.removeItem(workspaceKey(sessionId));
+      if (workDir) sessionUiStorage.setItem(workspaceKey(sessionId), workDir);
+      else sessionUiStorage.removeItem(workspaceKey(sessionId));
     });
   }
   refreshSessionList();
@@ -431,8 +466,8 @@ async function refreshSessionList() {
 async function switchSession(id) {
   if (id === sessionId) return;
   sessionId = id;
-  localStorage.setItem("harness_session_id", sessionId);
-  workDir = sessionStorage.getItem(workspaceKey(sessionId)) || "";
+  localUiStorage.setItem("harness_session_id", sessionId);
+  workDir = sessionUiStorage.getItem(workspaceKey(sessionId)) || "";
   const workdirInput = $("#workdir-input");
   if (workdirInput) workdirInput.value = workDir;
   autoApply = false;
@@ -449,7 +484,7 @@ async function deleteSession(id) {
     await api("/api/chat/session/delete", { method: "POST", body: JSON.stringify({ session_id: id }) });
     if (id === sessionId) {
       sessionId = "sess_" + Math.random().toString(36).slice(2, 10);
-      localStorage.setItem("harness_session_id", sessionId);
+      localUiStorage.setItem("harness_session_id", sessionId);
       workDir = "";
       autoApply = false;
       const workdirInput = $("#workdir-input");
@@ -556,7 +591,7 @@ function setupHeaderControls() {
 
   $("#btn-new-chat").addEventListener("click", () => {
     sessionId = "sess_" + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem("harness_session_id", sessionId);
+    localUiStorage.setItem("harness_session_id", sessionId);
     workDir = "";
     autoApply = false;
     const workdirInput = $("#workdir-input");
@@ -581,7 +616,7 @@ function setupHeaderControls() {
         return;
       }
       webEnabled = !webEnabled;
-      localStorage.setItem("harness_web_enabled", webEnabled ? "true" : "false");
+      localUiStorage.setItem("harness_web_enabled", webEnabled ? "true" : "false");
       updateWebDisplay();
     });
     const webPop = $("#web-popover");

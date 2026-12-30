@@ -2063,6 +2063,79 @@ assert.equal(elements.get("auth-text").textContent, "Tab only");
                                 text=True, env=env, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+class UiBlockedStorageTests(unittest.TestCase):
+
+    def test_client_state_survives_denied_and_full_storage(self):
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("deps: Node.js runtime is not installed for this UI behavior check")
+        app = Path("harness/ui/app.js").read_text(encoding="utf-8")
+        script = r'''
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+function runApp(local, session) {
+  const listeners = {};
+  const context = vm.createContext({
+    console,
+    window: { addEventListener(type, fn) { listeners[type] = fn; }, localStorage: local, sessionStorage: session },
+    document: {
+      getElementById() { return null; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    },
+    localStorage: local,
+    sessionStorage: session,
+    location: { hash: "", pathname: "/", search: "" },
+    history: { state: null, replaceState() {} },
+  });
+  vm.runInContext(process.env.HARNESS_APP_SOURCE +
+    "\n;globalThis.__ui = { localUiStorage, sessionUiStorage, workspaceKey };", context);
+  return { context, listeners };
+}
+const denied = () => ({
+  getItem() { throw new Error("storage denied"); },
+  setItem() { throw new Error("storage denied"); },
+  removeItem() { throw new Error("storage denied"); },
+});
+const blocked = runApp(denied(), denied());
+assert.equal(typeof blocked.context.window.getHarnessWorkspace, "function");
+assert.equal(blocked.context.window.getHarnessWorkspace(), "");
+assert.equal(typeof blocked.listeners.DOMContentLoaded, "function");
+assert.equal(blocked.context.window.HARNESS_GET_TOKEN(), null);
+assert.equal(typeof blocked.context.window.HARNESS_PROMPT_AUTH, "function");
+// Negative control: raw storage access still throws in this same context, so
+// the unfixed client-state reads would stop the script before pairing.
+assert.throws(() => blocked.context.localStorage.getItem("harness_session_id"), /storage denied/);
+blocked.context.__ui.localUiStorage.setItem("harness_session_id", "sess_memory");
+assert.equal(blocked.context.__ui.localUiStorage.getItem("harness_session_id"), "sess_memory");
+
+// Partial failure: reads still work, writes throw quota. A newer tab-memory
+// value must win over the stale persisted value, and remove must hide it.
+const persisted = new Map([["harness_session_id", "sess_stale"]]);
+const quotaLocal = {
+  getItem(key) { return persisted.has(key) ? persisted.get(key) : null; },
+  setItem() { throw new Error("quota exceeded"); },
+  removeItem() { throw new Error("quota exceeded"); },
+};
+const partial = runApp(quotaLocal, denied());
+const localUi = partial.context.__ui.localUiStorage;
+assert.equal(localUi.getItem("harness_session_id"), "sess_stale");
+localUi.setItem("harness_session_id", "sess_fresh");
+assert.equal(localUi.getItem("harness_session_id"), "sess_fresh");
+assert.equal(persisted.get("harness_session_id"), "sess_stale");
+localUi.removeItem("harness_session_id");
+assert.equal(localUi.getItem("harness_session_id"), null);
+assert.equal(persisted.get("harness_session_id"), "sess_stale");
+'''
+        env = dict(os.environ, HARNESS_APP_SOURCE=app)
+        result = subprocess.run([node, "-e", script], capture_output=True,
+                                text=True, env=env, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class ChatEndpointTests(ServerHarness):
     def test_chat_post_and_history(self):
         fake_chat_result = {

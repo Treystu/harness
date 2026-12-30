@@ -179,6 +179,56 @@ test("01b shortcut hash recovers an already-open bare tab", async ({ page }) => 
   expect(await page.locator("body").innerText()).not.toContain(ownerToken);
 });
 
+test("01c blocked browser storages still boot and pair with a volatile tab store", async ({ page, browser }) => {
+  await page.context().addInitScript(() => {
+    for (const name of ["localStorage", "sessionStorage"]) {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        get() {
+          throw new DOMException(`Access to ${name} is denied for this document.`, "SecurityError");
+        },
+      });
+    }
+  });
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  await page.goto(baseUrl);
+  await startCoverage(page);
+  // Negative control: raw storage reads throw in this context, so the old
+  // unguarded client-state reads would stop the script before pairing.
+  const denied = await page.evaluate(() => {
+    const errors = {};
+    for (const name of ["localStorage", "sessionStorage"]) {
+      try {
+        window[name].getItem("harness_session_id");
+        errors[name] = "allowed";
+      } catch (error) {
+        errors[name] = error.name;
+      }
+    }
+    return errors;
+  });
+  expect(denied).toEqual({ localStorage: "SecurityError", sessionStorage: "SecurityError" });
+  await expect(page.locator("#auth-modal")).toBeVisible();
+  await expect(page.getByText("One-time pairing code", { exact: true })).toBeVisible();
+  const ownerContext = await browser.newContext();
+  const ownerPage = await ownerContext.newPage();
+  await ownerPage.goto(baseUrl + "#" + ownerToken);
+  await expect(ownerPage.locator("#auth-text")).toHaveText("Connected");
+  await ownerPage.locator("#btn-auth-toggle").click();
+  await ownerPage.locator("#btn-create-pair").click();
+  const codeOutput = ownerPage.locator("#auth-pair-code");
+  await expect(codeOutput).toHaveText(/[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}/);
+  const code = await codeOutput.textContent();
+  await ownerContext.close();
+  await page.locator("#auth-pair-input").fill(code);
+  await page.locator("#btn-connect-pair").click();
+  await expect(page.locator("#auth-modal")).toBeHidden();
+  await expect(page.locator("#auth-text")).toHaveText("Tab only");
+  expect(await page.locator("body").innerText()).not.toContain(ownerToken);
+  expect(pageErrors).toEqual([]);
+});
+
 test("02 primary chat request uses the served UI and real CLI route", async ({ page }) => {
   await signInOwner(page);
   const request = page.waitForResponse((response) => {
