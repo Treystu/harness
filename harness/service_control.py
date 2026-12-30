@@ -178,15 +178,47 @@ def _parse_timestamp(text):
     return stamp.timestamp()
 
 
-def read_supervisor_state(path=None):
-    """The supervisor's last state.json, or None when missing/unreadable."""
+def read_supervisor_marker(path=None, *, now=None,
+                           max_age=STATE_MAX_AGE_SECONDS):
+    """Classify the supervisor state marker as fresh, stale, absent or invalid.
+
+    A missing file, a corrupt file and an aged file are different facts. The
+    status surface keeps the old boolean ``state_fresh`` for callers while
+    also publishing the exact marker classification so an operator can tell a
+    first start from a broken marker from a stale supervisor.
+    """
     path = path or default_state_path()
     try:
         with open(path, encoding="utf-8-sig") as handle:
             data = json.load(handle)
+    except FileNotFoundError:
+        return {"marker": "absent", "state": None, "fresh": False,
+                "reason": "state file not found"}
     except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+        return {"marker": "invalid", "state": None, "fresh": False,
+                "reason": "state file is unreadable or not valid JSON"}
+    if not isinstance(data, dict):
+        return {"marker": "invalid", "state": None, "fresh": False,
+                "reason": "state file is not a JSON object"}
+    stamp = _parse_timestamp(data.get("updated_at"))
+    if stamp is None:
+        return {"marker": "invalid", "state": data, "fresh": False,
+                "reason": "updated_at is missing or invalid"}
+    now = time.time() if now is None else now
+    age = now - stamp
+    if age < -STATE_FUTURE_TOLERANCE_SECONDS:
+        return {"marker": "invalid", "state": data, "fresh": False,
+                "reason": "updated_at is in the future"}
+    if age > max_age:
+        return {"marker": "stale", "state": data, "fresh": False,
+                "reason": "state marker is older than the freshness limit"}
+    return {"marker": "fresh", "state": data, "fresh": True,
+            "reason": "state marker is fresh"}
+
+
+def read_supervisor_state(path=None):
+    """The supervisor's last state.json, or None when missing/unreadable."""
+    return read_supervisor_marker(path)["state"]
 
 
 def state_is_fresh(state, now=None, max_age=STATE_MAX_AGE_SECONDS):
@@ -222,9 +254,10 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
         from .config import ui_port
         port = ui_port()
     port = int(port)
-    state = read_supervisor_state(state_file)
+    marker = read_supervisor_marker(state_file, now=now)
+    state = marker["state"]
     gui = bool((probe or probe_port)(port, host))
-    fresh = state_is_fresh(state, now=now)
+    fresh = bool(marker["fresh"] and state_is_fresh(state, now=now))
     mcp = bool(gui and fresh and state.get("mcp_ok") is True)
     tools = int(state.get("mcp_tools") or 0) if mcp else 0
     desired = state.get("desired_running") if fresh else None
@@ -244,6 +277,8 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
         "supervisor": bool(fresh),
         "desired_running": bool(desired) if isinstance(desired, bool) else None,
         "state_fresh": fresh,
+        "state_marker": marker["marker"],
+        "state_reason": marker["reason"],
         "commit": str(state.get("served_commit") or "") if (gui and state) else "",
         "port": port,
         "address": f"{host}:{port}",

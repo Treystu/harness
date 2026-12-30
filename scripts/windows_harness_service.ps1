@@ -27,7 +27,9 @@ param(
     [int]$RunForSeconds = 0,
     [switch]$SnapshotJson,
     [switch]$OpenTargetPath,
-    [switch]$StopAction
+    [switch]$StopAction,
+    [switch]$EmergencyStop,
+    [int]$HealthFailureThreshold = 2
 )
 
 $ErrorActionPreference = 'Continue'
@@ -842,6 +844,149 @@ if ($StopAction) {
     if ($result.ok) { exit 0 } else { exit 1 }
 }
 
+if ($EmergencyStop) {
+    # Emergency teardown: end the supervisor, its GUI listener and the owned
+    # launch even when the state marker is stale or a recorded PID has already
+    # been reused. Ownership is never guessed from the marker PID alone.
+    $result = [pscustomobject]@{
+        ok = $false
+        supervisor = @()
+        gui = @()
+        launch = @()
+        skipped = @()
+        error = ''
+    }
+    try {
+        $stateObj = $null
+        if (Test-Path -LiteralPath $State -PathType Leaf) {
+            try { $stateObj = Get-Content -LiteralPath $State -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+        }
+        $normSup = [System.IO.Path]::GetFullPath($SupervisorDir).Replace('/', '\').TrimEnd('\')
+        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $supIds = New-Object System.Collections.Generic.List[int]
+        $guiIds = New-Object System.Collections.Generic.List[int]
+        $launchIds = New-Object System.Collections.Generic.List[int]
+        $skippedIds = New-Object System.Collections.Generic.List[int]
+        foreach ($p in $allProcs) {
+            $procId = [int]$p.ProcessId
+            if ($procId -eq $PID) { continue }
+            $cmd = [string]$p.CommandLine
+            if (-not $cmd) { continue }
+            if ($cmd -notmatch 'windows_harness_service\.ps1') { continue }
+            if ($cmd.IndexOf($normSup, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            if ($cmd -match '(?i)-EmergencyStop') { continue }
+            if (-not $supIds.Contains($procId)) { $supIds.Add($procId) }
+        }
+        if ($stateObj) {
+            if ($stateObj.owned_listen_pid) {
+                $mPid = [int]$stateObj.owned_listen_pid
+                $cached = [pscustomobject]@{
+                    pid = $mPid
+                    birth_ticks = if ($stateObj.owned_listen_birth_ticks) { [long]$stateObj.owned_listen_birth_ticks } else { 0 }
+                    image_path = [string]$stateObj.owned_listen_image_path
+                }
+                if ($mPid -gt 0 -and (Test-CachedProcessIdentity $mPid $cached)) {
+                    if (-not $guiIds.Contains($mPid)) { $guiIds.Add($mPid) }
+                } elseif ($mPid -gt 0 -and -not $skippedIds.Contains($mPid)) {
+                    $skippedIds.Add($mPid)
+                }
+            }
+            if ($stateObj.owned_launch_pid) {
+                $mPid = [int]$stateObj.owned_launch_pid
+                $cached = [pscustomobject]@{
+                    pid = $mPid
+                    birth_ticks = if ($stateObj.owned_launch_birth_ticks) { [long]$stateObj.owned_launch_birth_ticks } else { 0 }
+                    image_path = [string]$stateObj.owned_launch_image_path
+                }
+                if ($mPid -gt 0 -and (Test-CachedProcessIdentity $mPid $cached)) {
+                    if (-not $launchIds.Contains($mPid)) { $launchIds.Add($mPid) }
+                } elseif ($mPid -gt 0 -and -not $skippedIds.Contains($mPid)) {
+                    $skippedIds.Add($mPid)
+                }
+            }
+            if ($stateObj.supervisor_pid) {
+                $mSup = [int]$stateObj.supervisor_pid
+                if ($mSup -gt 0 -and $mSup -ne $PID -and -not $supIds.Contains($mSup)) {
+                    $okSup = $false
+                    if ($stateObj.supervisor_birth_ticks -and $stateObj.supervisor_image_path) {
+                        $cached = [pscustomobject]@{
+                            pid = $mSup
+                            birth_ticks = [long]$stateObj.supervisor_birth_ticks
+                            image_path = [string]$stateObj.supervisor_image_path
+                        }
+                        $okSup = Test-CachedProcessIdentity $mSup $cached
+                    }
+                    if ($okSup) { $supIds.Add($mSup) }
+                    elseif (-not $skippedIds.Contains($mSup)) { $skippedIds.Add($mSup) }
+                }
+            }
+        }
+        # Every process actually descended from the located supervisor or a
+        # validated owned PID belongs to this service, even if the marker PID
+        # was reused. Build the parent map once and walk it iteratively.
+        $children = @{}
+        foreach ($p in $allProcs) {
+            $ppid = [int]$p.ParentProcessId
+            if (-not $children.ContainsKey($ppid)) {
+                $children[$ppid] = New-Object System.Collections.ArrayList
+            }
+            [void]$children[$ppid].Add([int]$p.ProcessId)
+        }
+        $allTargets = New-Object System.Collections.Generic.List[int]
+        $queue = New-Object System.Collections.Generic.Queue[int]
+        foreach ($id in @($supIds) + @($guiIds) + @($launchIds)) {
+            if ($id -gt 0 -and $id -ne $PID -and -not $allTargets.Contains($id)) {
+                $allTargets.Add($id)
+                $queue.Enqueue($id)
+            }
+        }
+        while ($queue.Count -gt 0) {
+            $parent = $queue.Dequeue()
+            if ($children.ContainsKey($parent)) {
+                foreach ($kid in $children[$parent]) {
+                    if ($kid -gt 0 -and $kid -ne $PID -and -not $allTargets.Contains($kid)) {
+                        $allTargets.Add($kid)
+                        $queue.Enqueue($kid)
+                    }
+                }
+            }
+        }
+        $supervisorSet = @($supIds)
+        foreach ($target in @($allTargets)) {
+            if ($supervisorSet -notcontains $target) {
+                try { Stop-Process -Id $target -Force -ErrorAction SilentlyContinue } catch { }
+            }
+        }
+        foreach ($target in $supervisorSet) {
+            try { Stop-Process -Id $target -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        $deadline = (Get-Date).AddSeconds(4)
+        while ((Get-Date) -lt $deadline) {
+            $aliveNow = $false
+            foreach ($target in $allTargets) {
+                if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $aliveNow = $true; break }
+            }
+            if (-not $aliveNow) { break }
+            Start-Sleep -Milliseconds 50
+        }
+        $alive = @()
+        foreach ($target in $allTargets) {
+            if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $alive += $target }
+        }
+        $result.supervisor = @($supIds)
+        $result.gui = @($guiIds)
+        $result.launch = @($launchIds)
+        $result.skipped = @($skippedIds)
+        $result.ok = ($alive.Count -eq 0)
+        if ($alive.Count -gt 0) { $result.error = ('still_alive:' + ($alive -join ',')) }
+    } catch {
+        $result.ok = $false
+        $result.error = $_.Exception.Message
+    }
+    ($result | ConvertTo-Json -Compress)
+    if ($result.ok) { exit 0 } else { exit 1 }
+}
+
 # --- Unified supervisor and tray runtime ---------------------------------
 
 $created = $false
@@ -901,6 +1046,8 @@ $script:expectedCommitCache = ''
 $script:lastHealthCheckAt = [DateTime]::MinValue
 $script:lastVerifyReason = ''
 $script:lastVerifyHealthy = $null
+$script:verifyFailureStreak = 0
+$script:supervisorIdentity = $null
 $script:recycle = $null
 $script:mcpProc = $null
 $script:mcpProcStartedAt = $null
@@ -1010,8 +1157,11 @@ function Save-UnifiedState {
     }
     $servedCommit = ''
     if ($healthy) { $servedCommit = [string]$script:verifiedCommit }
+    if ($null -eq $script:supervisorIdentity) { $script:supervisorIdentity = Get-ProcessIdentity $PID }
     $obj = [pscustomobject]@{
         supervisor_pid = $PID
+        supervisor_birth_ticks = if ($null -ne $script:supervisorIdentity) { [long]$script:supervisorIdentity.birth_ticks } else { 0 }
+        supervisor_image_path = if ($null -ne $script:supervisorIdentity) { [string]$script:supervisorIdentity.image_path } else { '' }
         service_pid = $PID
         unified = $true
         desired_running = [bool]$script:desiredRunning
@@ -1465,10 +1615,31 @@ function Update-GuiHealth {
     if (-not $script:verifyProbe) {
         return $script:lastVerifyResult
     }
+    $wasVerified = [bool]$script:guiVerified
     $res = Step-VerifyProbe $script:verifyProbe
     if ($res -and $res.done) {
-        $script:lastVerifyResult = $res
         $script:verifyProbe = $null
+        if ($res.healthy) {
+            $script:verifyFailureStreak = 0
+            $script:lastVerifyResult = $res
+            if ($res.reason -ne $script:lastVerifyReason -or $res.healthy -ne $script:lastVerifyHealthy) {
+                Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version)
+                $script:lastVerifyReason = $res.reason
+                $script:lastVerifyHealthy = $res.healthy
+            }
+            return $res
+        }
+        $script:verifyFailureStreak++
+        $threshold = [math]::Max(1, $HealthFailureThreshold)
+        $transient = ($res.reason -eq 'timeout' -or $res.reason -eq 'api_status_not_ok' -or $res.reason -eq 'incomplete_response' -or $res.reason -like 'api_status_5*' -or $res.reason -like '*timeout*')
+        if ($wasVerified -and $transient -and $script:verifyFailureStreak -lt $threshold) {
+            # A single slow/5xx probe under load is not a health transition.
+            $script:guiVerified = $true
+            Write-ServiceLog ('VERIFY transient_failure pid={0} reason={1} streak={2} threshold={3} action=keep_verified' -f $res.pid, $res.reason, $script:verifyFailureStreak, $threshold)
+            if ($script:lastVerifyResult) { return $script:lastVerifyResult }
+            return $res
+        }
+        $script:lastVerifyResult = $res
         if ($res.reason -ne $script:lastVerifyReason -or $res.healthy -ne $script:lastVerifyHealthy) {
             Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version)
             $script:lastVerifyReason = $res.reason
@@ -1608,7 +1779,7 @@ function Invoke-SupervisorCycle {
                         if (-not $signalOk) {
                             # Fail closed: never kill runs when admissions could not be frozen.
                             $script:lastBoundAction = 'drain_write_failed'
-                            Write-ServiceLog ('BOUND drain_write_failed pid={0} ws={1}MB bound={2}MB error={3} action=keep_server' -f $guiPid, $wsMb, $b.Bound, [string]$script:drainSignalError)
+                            Write-ServiceLog ('BOUND drain_write_failed pid={0} ws={1}MB bound={2}MB reason={3} error={4} action=keep_server' -f $guiPid, $wsMb, $b.Bound, $why, [string]$script:drainSignalError)
                         } else {
                             $script:draining = $true
                             $script:drainPid = $guiPid

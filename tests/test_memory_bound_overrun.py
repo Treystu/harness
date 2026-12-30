@@ -40,6 +40,8 @@ state = {
 delay_page = float(os.environ.get("FAKE_DELAY_PAGE", "0") or 0)
 delay_status = float(os.environ.get("FAKE_DELAY_STATUS", "0") or 0)
 fail_first = int(os.environ.get("FAKE_API_FAIL_FIRST", "0") or 0)
+fail_at = int(os.environ.get("FAKE_API_FAIL_AT", "0") or 0)
+fail_marker_path = os.environ.get("FAKE_API_FAIL_MARKER", "")
 page_status = int(os.environ.get("FAKE_PAGE_STATUS", "200") or 200)
 lock = threading.Lock()
 sup = os.environ.get("HARNESS_SUPERVISOR_DIR", "")
@@ -88,7 +90,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 api_ok = state["api_ok"]
                 commit = state["commit"]
                 version = state["version"]
-            ok = api_ok and not (fail_first and n <= fail_first)
+            ok = api_ok and not (fail_first and n <= fail_first) and not (fail_at and n == fail_at)
+            if fail_at and n == fail_at and fail_marker_path:
+                try:
+                    with open(fail_marker_path, "w", encoding="utf-8") as fh:
+                        fh.write(str(n))
+                except OSError:
+                    pass
             payload = json.dumps({
                 "status": "ok" if ok else "error",
                 "version": version,
@@ -157,6 +165,22 @@ def _read_json(path):
         return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
+
+
+def _pid_alive(pid):
+    import ctypes
+    if int(pid) <= 0:
+        return False
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
 
 
 def _wait_for(predicate, timeout=15.0, interval=0.05):
@@ -253,7 +277,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertTrue(ok, "foreign fake server did not bind")
         return proc
 
-    def _run_supervisor(self, port, run_for=8, extra=None, env_extra=None):
+    def _run_supervisor(self, port, run_for=8, extra=None, env_extra=None,
+                        server_template=None):
         control_port = _free_port()
         env = os.environ.copy()
         env["HARNESS_SUPERVISOR_DIR"] = str(self.supervisor)
@@ -268,7 +293,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "-Port", str(port),
             "-ControlPort", str(control_port),
             "-ServerExe", sys.executable,
-            "-ServerArgumentsTemplate", '"{}" {{port}}'.format(self.fake),
+            "-ServerArgumentsTemplate", server_template or '"{}" {{port}}'.format(self.fake),
             "-ControlExe", str(self.broken),
             "-ControlRepo", str(ROOT),
             "-ExpectedCommit", "abd04bac",
@@ -676,6 +701,122 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(state.get("served_commit"), "abd04bac")
         self.assertEqual(state.get("verified_version"), "0.6.0")
         proc.communicate(timeout=20)
+
+
+    def test_low_memory_persistent_write_failure_survives_and_reports_both(self):
+        port = _free_port()
+        (self.supervisor / "drain.json.tmp").mkdir()
+        (self.supervisor / "state.json").mkdir()
+        proc = self._run_supervisor(
+            port, run_for=7,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1"])
+        log = _wait_for(
+            lambda: self._log() if self._log().count("BOUND drain_write_failed") >= 2 else None,
+            15)
+        self.assertTrue(log, "persistent disk write refusal was not retried and reported")
+        lines = [ln for ln in log.splitlines() if "BOUND drain_write_failed" in ln]
+        self.assertGreaterEqual(len(lines), 2)
+        self.assertTrue(all("reason=critical_free" in ln for ln in lines), lines)
+        self.assertTrue(all("action=keep_server" in ln for ln in lines), lines)
+        self.assertIsNone(proc.poll(),
+                          "supervisor exited under low memory plus persistent write failure")
+        self.assertNotIn("STOP gui", log)
+        self.assertNotIn("BOUND hard", log)
+        proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0)
+
+    def test_health_check_does_not_flap_on_single_transient_failure(self):
+        port = _free_port()
+        marker = self.base / "api_fail_at.marker"
+        proc = self._run_supervisor(
+            port, run_for=9, extra=["-ProbeTimeoutMs", "3000"],
+            env_extra={"FAKE_API_FAIL_AT": "2",
+                       "FAKE_API_FAIL_MARKER": str(marker)})
+        self.assertTrue(_wait_for(lambda: "VERIFY healthy=True" in self._log(), 10),
+                        "initial health check did not verify the page")
+        self.assertTrue(_wait_for(lambda: marker.exists(), 12),
+                        "second health probe never ran")
+        time.sleep(0.8)
+        log = self._log()
+        self.assertNotIn("VERIFY healthy=False", log,
+                         "one transient probe failure flapped health red")
+        state = self._state()
+        self.assertTrue(state.get("gui_verified"), state)
+        self.assertEqual(state.get("served_commit"), "abd04bac")
+        proc.communicate(timeout=20)
+
+    def _launch_split_supervisor(self, port):
+        fake_in_repo = self.repo / "fake_http_server.py"
+        fake_in_repo.write_text(FAKE_SERVER, encoding="utf-8")
+        launcher = self.repo / "launch_fake.py"
+        launcher.write_text(
+            "import os, subprocess, sys\n"
+            "subprocess.Popen([sys.executable, os.environ['FAKE_SERVER_PATH'], sys.argv[1]]).wait()\n",
+            encoding="utf-8")
+        proc = self._run_supervisor(
+            port, run_for=60, extra=["-ProbeTimeoutMs", "3000"],
+            env_extra={"FAKE_SERVER_PATH": str(fake_in_repo)},
+            server_template='"{0}" {{port}}'.format(launcher))
+        state = _wait_for(
+            lambda: self._state()
+            if self._state().get("owned_launch_pid")
+            and self._state().get("owned_listen_pid")
+            and self._state().get("gui_verified") else None, 20)
+        self.assertTrue(state, "split supervisor did not publish owned launch and listener")
+        self.assertNotEqual(int(state["owned_launch_pid"]), int(state["owned_listen_pid"]))
+        return proc, state
+
+    def _emergency_stop(self, port):
+        completed = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT), "-EmergencyStop",
+             "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
+             "-ConfigDir", str(self.config), "-Port", str(port)],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+        return json.loads(completed.stdout)
+
+    def test_emergency_stop_ends_supervisor_gui_and_launch_with_stale_marker(self):
+        port = _free_port()
+        proc, state = self._launch_split_supervisor(port)
+        marker = self._state()
+        marker["updated_at"] = "2000-01-01T00:00:00.0000000Z"
+        (self.supervisor / "state.json").write_text(json.dumps(marker), encoding="utf-8")
+        result = self._emergency_stop(port)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(_wait_for(lambda: proc.poll() is not None, 8),
+                        "stale marker stop left the supervisor alive")
+        self.assertFalse(_pid_alive(int(state["owned_launch_pid"])),
+                         "stale marker stop left the owned launch alive")
+        self.assertFalse(_pid_alive(int(state["owned_listen_pid"])),
+                         "stale marker stop left the GUI listener alive")
+
+    def test_emergency_stop_ignores_reused_marker_pid_and_still_ends_owned_tree(self):
+        port = _free_port()
+        proc, state = self._launch_split_supervisor(port)
+        innocent = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"],
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+        self.extra_procs.append(innocent)
+        marker = self._state()
+        marker["owned_launch_pid"] = innocent.pid
+        marker["owned_launch_birth_ticks"] = 1
+        marker["owned_launch_image_path"] = sys.executable
+        marker["owned_listen_pid"] = innocent.pid
+        marker["owned_listen_birth_ticks"] = 1
+        marker["owned_listen_image_path"] = sys.executable
+        (self.supervisor / "state.json").write_text(json.dumps(marker), encoding="utf-8")
+        result = self._emergency_stop(port)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(_wait_for(lambda: proc.poll() is not None, 8),
+                        "reused-PID stop left the supervisor alive")
+        self.assertFalse(_pid_alive(int(state["owned_launch_pid"])),
+                         "reused-PID stop left the owned launch alive")
+        self.assertFalse(_pid_alive(int(state["owned_listen_pid"])),
+                         "reused-PID stop left the GUI listener alive")
+        self.assertIsNone(innocent.poll(),
+                          "emergency stop killed a PID that no longer belongs to us")
 
 
 class DrainAdmissionTests(unittest.TestCase):
