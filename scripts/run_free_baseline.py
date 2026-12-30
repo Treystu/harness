@@ -81,7 +81,8 @@ def main():
                 status, resp = chat_routed(
                     transport, api_key, model,
                     [{"role": "user", "content": prompt}], max_tokens,
-                    governor=governor, settings=settings)
+                    governor=governor, settings=settings,
+                    bill_to_governor=False)
             except Exception as exc:  # transport-level failure: retry
                 status, resp = None, {}
                 last_error = f"{type(exc).__name__}: {exc}"

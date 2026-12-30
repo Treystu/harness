@@ -597,9 +597,17 @@ class SpendGovernor:
         to leak. Pricing already cached from a preflight is treated the same
         way.
         """
-        if (model_id.endswith(":free") or model_id in FREE_ROUTER_MODEL_IDS
+        if (model_id in FREE_ROUTER_MODEL_IDS
                 or self._pricing_cache.get(model_id) == (0.0, 0.0)):
             return False
+        # An explicitly catalogued zero-rate free alias is not blocked by a
+        # learned paid org prefix; the suffix alone is never a zero claim.
+        try:
+            from .routing_table import snapshot_price_per_token
+            if snapshot_price_per_token(model_id) == (0.0, 0.0):
+                return False
+        except Exception:
+            pass
         return any(model_id.startswith(p) for p in self._learned_byok)
 
     def record_byok(self, model_id):
@@ -721,7 +729,7 @@ class SpendGovernor:
                 except StaleSnapshotError as exc:
                     raise HarnessError(str(exc)) from exc
                 for mid in or_missing:
-                    if mid in FREE_ROUTER_MODEL_IDS or mid.endswith(":free"):
+                    if mid in FREE_ROUTER_MODEL_IDS:
                         self._pricing_cache[mid] = (0.0, 0.0)
                         continue
                     rates = snapshot_price_per_token(mid)
@@ -1065,6 +1073,29 @@ class SpendGovernor:
             self._reservations.append(token)
             return token
 
+    def _assert_route_local_capacity(self, amount, label):
+        """Under the spend lock, include every outstanding same-provider token.
+
+        Unknown reservations carry a suffixed model label, still classified by
+        provider prefix. Count these once, not also via Meta's mirror counter.
+        """
+        if is_meta_model_id(label):
+            predicate, budget, spent, name = is_meta_model_id, self.meta_budget_usd, self.meta_spent(), "Meta"
+        elif is_fireworks_model_path(label):
+            predicate, budget, spent, name = is_fireworks_model_path, self.fireworks_budget_usd, self.fireworks_spent(), "Fireworks"
+        else:
+            return
+        held = sum(token[1] for token in self._reservations if predicate(token[0]))
+        if spent + held + amount > budget:
+            raise HarnessError(f"{name} spend ${spent+held+amount:.6f} includes in-flight or unknown liability and exceeds local budget ${budget:.6f}")
+
+    def reserve_route(self, amount, label, scope=None):
+        """Reserve a chat route atomically against shared and provider-local caps."""
+        amount = finite_number(amount, "reservation", 0.0)
+        with self._spend_lock:
+            self._assert_route_local_capacity(amount, label)
+            return self.reserve(amount, label, scope=scope)
+
     def retain_unknown(self, amount, label, scope=None):
         """Keep conservative liability after dispatch loses its usage reply.
 
@@ -1091,6 +1122,26 @@ class SpendGovernor:
             self._reservations.append(
                 (f"{label} (usage unknown)", amount, bound, tuple(targets)))
         return amount
+
+    def release(self, token):
+        """Release a reservation without booking spend (failed/zero call).
+
+        Removes the outstanding liability and restores the reservation's
+        scope snapshots. It records no actual cost and no model label.
+        """
+        with self._spend_lock:
+            try:
+                self._reservations.remove(token)
+            except ValueError:
+                raise HarnessError(
+                    "release of an unknown reservation token") from None
+            self._outstanding = max(0.0, self._outstanding - token[1])
+            origin = (token[2] if isinstance(token, tuple) and len(token) > 2
+                      else self._resolve_scope(None))
+            targets = self._token_targets(
+                token, self._scope_targets(origin))
+            self._scope_settle(targets, outstanding=-token[1])
+            return token[1]
 
     def reclassify_unknown(self, token):
         """Convert an existing dispatch reservation into unknown liability.
@@ -1121,6 +1172,8 @@ class SpendGovernor:
                 if isinstance(token, tuple) and len(token) > 3
                 else (f"{label} (usage unknown)", amount, bound))
             self._unknown_liability += amount
+            if is_meta_model_id(label):
+                self._meta_unknown_liability += amount
             self._scope_settle(targets, unknown=amount)
             return amount
 
@@ -1190,6 +1243,54 @@ class SpendGovernor:
             lane_key = str(lane or "apply")
             self._cost_by_lane[lane_key] = (
                 self._cost_by_lane.get(lane_key, 0.0) + actual_f)
+
+    def settle_billed_reservation(self, token, actual, lane="apply"):
+        """Atomically settle a chat route's reserved and already billed usage.
+
+        Unlike reconcile's general contract, retain a provider charge even
+        when it exceeds its cap, and report that overrun to the caller.
+        The reservation's original scope snapshot owns the settlement.
+        """
+        actual = finite_number(actual, "reported cost", 0.0)
+        with self._spend_lock:
+            if token not in self._reservations:
+                raise HarnessError("settlement of an unknown reservation token")
+            label = token[0]
+            bound = token[2] if len(token) > 2 else None
+            targets = self._token_targets(token, self._scope_targets(bound))
+            # Hold the outer lock while releasing the reservation and booking
+            # the charge, so another worker cannot spend the released budget
+            # before the actual charge replaces it.
+            self.reconcile(token, 0.0, lane=lane)
+            breach = None
+            if actual > 0.0:
+                from .config import free_preset_active, stealth_preset_active
+                if free_preset_active() or stealth_preset_active():
+                    breach = HarnessError("provider charged a zero-spend request")
+                elif self.spent + self._outstanding + actual > self._phase_ceiling():
+                    breach = HarnessError(
+                        f"billed route cost ${actual:.6f} exceeds the remaining ceiling")
+                else:
+                    try:
+                        self._assert_route_local_capacity(actual, label)
+                        self._refuse_over_scope(
+                            targets, actual, "billed route cost",
+                            ending="Aborting.", dispatched=True)
+                    except HarnessError as exc:
+                        breach = exc
+            self.spent += actual
+            self._scope_settle(targets, spent=actual)
+            self._cost_by_model[label] = self._cost_by_model.get(label, 0.0) + actual
+            lane_key = str(lane or "apply")
+            self._cost_by_lane[lane_key] = self._cost_by_lane.get(lane_key, 0.0) + actual
+            if breach is not None:
+                self.overruns += 1
+                breach.known_cost = actual
+                breach.cost_accounted = True
+                self._record_refusal(site="direct_settlement", reason=str(breach),
+                                     requested=actual, label=label,
+                                     outcome=OVERRUN_OUTCOME)
+                raise breach
 
     def record_overrun(self, cost, label, lane="apply"):
         """Book a billed amount that no longer fits the ceiling.
@@ -1495,9 +1596,8 @@ def _dollar_amount(value):
 
 
 def _is_free_model(m):
-    mid = m.get("id", "")
     p = m.get("pricing", {})
-    return mid.endswith(":free") or (str(p.get("prompt")) == "0" and str(p.get("completion")) == "0")
+    return str(p.get("prompt")) == "0" and str(p.get("completion")) == "0"
 
 
 def discover_free_models(transport, api_key, prefer=None, limit=40):

@@ -15,7 +15,7 @@ class CostCliTests(unittest.TestCase):
 
         # Seed realistic entries across tiers
         # T0: Free
-        self.ledger.append("model_result", model="deepseek/deepseek-chat:free", cost=0.0)
+        self.ledger.append("model_result", model="google/gemma-4-31b-it:free", cost=0.0)
         # T1: Ultra-cheap
         self.ledger.append("model_result", model="deepseek/deepseek-chat", cost=0.0002)
         # T2: Mid-tier
