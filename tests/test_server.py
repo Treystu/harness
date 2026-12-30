@@ -1957,7 +1957,7 @@ for (const [id, value] of Object.entries({
 const storage = new Map();
 const calls = [];
 const context = vm.createContext({
-  window: {},
+  window: { addEventListener() {} },
   document: { getElementById(id) { return elements.get(id) || null; } },
   localStorage: {
     getItem(key) { return storage.get(key) ?? null; },
@@ -1986,7 +1986,7 @@ assert.equal(JSON.parse(calls[0].options.body).code, "ABCDEFG234");
 assert.equal(elements.get("auth-pair-code").textContent.includes("persistent-owner-token"), false);
 
 const reloaded = vm.createContext({
-  window: {},
+  window: { addEventListener() {} },
   document: { getElementById(id) { return elements.get(id) || null; } },
   location: { hash: "", pathname: "/", search: "" },
   history: { state: null, replaceState() {} },
@@ -2035,7 +2035,7 @@ for (const [id, value] of Object.entries({
   "auth-icon": { textContent: "" },
 })) elements.set(id, value);
 const context = vm.createContext({
-  window: {},
+  window: { addEventListener() {} },
   document: { getElementById(id) { return elements.get(id) || null; } },
   localStorage: {
     getItem() { throw new Error("storage disabled"); },
