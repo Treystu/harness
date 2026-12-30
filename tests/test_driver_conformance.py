@@ -694,10 +694,10 @@ print(json.dumps({"status": outcome["status"], "body": outcome["body"],
                    self.consent_ledger_path, self.token, consent_id]
 
         first = json.loads(subprocess.run(
-            command, cwd=os.getcwd(), check=True, capture_output=True,
+            command, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), check=True, capture_output=True,
             text=True, timeout=15).stdout)
         replay = json.loads(subprocess.run(
-            command, cwd=os.getcwd(), check=True, capture_output=True,
+            command, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), check=True, capture_output=True,
             text=True, timeout=15).stdout)
 
         self.assertEqual(first["status"], 200)

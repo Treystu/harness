@@ -339,7 +339,8 @@ class FreePresetTests(_IsolatedHome):
             with open(key_path, "w") as f:
                 f.write("TOKENROUTER_API_KEY=" "fixture-leak-key-123\n")
             os.chmod(key_path, 0o600)
-            with mock.patch.dict(os.environ, {"HOME": fake_home}):
+            with mock.patch.dict(os.environ, {"HOME": fake_home,
+                                               "USERPROFILE": fake_home}):
                 self.assertEqual(config.resolve_tokenrouter_key(),
                                  "fixture-leak-key-123")
         finally:

@@ -1166,7 +1166,7 @@ class OsalGuiHand:
             if os.path.isfile(path):
                 break
         else:
-            return False, (f"no file exists at the save path {path!r} "
+            return False, (f"no file exists at the save path '{path}' "
                            f"after the save gesture reported success; "
                            f"the gesture's ok is not evidence the file "
                            f"persisted")
@@ -1176,12 +1176,12 @@ class OsalGuiHand:
             with open(path, encoding="utf-8-sig") as handle:
                 contents = handle.read()
         except (OSError, UnicodeDecodeError) as exc:
-            return False, (f"the saved file at {path!r} could not be "
+            return False, (f"the saved file at '{path}' could not be "
                            f"read back for verification: {exc}")
         if (contents.replace("\r\n", "\n")
                 == expected_text.replace("\r\n", "\n")):
             return True, ""
-        return False, (f"the file at {path!r} exists but its contents "
+        return False, (f"the file at '{path}' exists but its contents "
                        f"are not the typed text ({len(contents)} "
                        f"characters read back against "
                        f"{len(expected_text)} typed); the save did not "

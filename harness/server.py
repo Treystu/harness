@@ -1431,6 +1431,12 @@ class UiState:
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
+        from .service_control import read_drain_request
+
+        drain = read_drain_request(pid=os.getpid())
+        if drain is not None:
+            raise HarnessError(
+                "Harness is draining for a restart; new work is paused.")
         run_id = uuid.uuid4().hex[:12]
         task_id = f"ui/{run_id}"
         record = {
@@ -1541,6 +1547,9 @@ class UiState:
             osal.atomic_write_text(
                 os.path.join(directory, ACTIVE_RUNS_FILENAME),
                 json.dumps({"count": len(running), "run_ids": running,
+                            "pid": os.getpid(),
+                            "generation": "{}-{:.3f}".format(
+                                os.getpid(), self.started_at),
                             "updated_at": time.time()}), newline=None)
         except OSError:
             pass

@@ -222,7 +222,7 @@ class CheckoutHygieneTest(unittest.TestCase):
                          + "\n  ".join(offenders))
 
     def test_the_declared_binary_exclusions_are_still_binary(self):
-        text = _read(".gitattributes")
+        text = _read(GITATTRIBUTES)
         self.assertIn("bench/tasks/** -text", text,
                       "the bench fixtures must stay excluded from normalization")
 

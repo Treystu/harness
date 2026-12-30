@@ -198,6 +198,66 @@ class SnapshotTests(unittest.TestCase):
         self.assertIsNone(sc.read_supervisor_state(self.state))
         self.assertFalse(self._snap(probe=False)["state_fresh"])
 
+    def test_absent_corrupt_stale_and_fresh_markers_are_distinct(self):
+        now = time.time()
+        absent = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(absent["marker"], "absent")
+        self.assertIsNone(absent["state"])
+        self.assertFalse(absent["fresh"])
+        self.assertEqual(self._snap(probe=False)["state_marker"], "absent")
+
+        with open(self.state, "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        corrupt = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(corrupt["marker"], "invalid")
+        self.assertIsNone(corrupt["state"])
+        self.assertFalse(corrupt["fresh"])
+        self.assertEqual(self._snap(probe=False)["state_marker"], "invalid")
+
+        _write_json(self.state, _fresh_state(updated_at=_iso(-300)))
+        stale = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(stale["marker"], "stale")
+        self.assertIsNotNone(stale["state"])
+        self.assertFalse(stale["fresh"])
+        self.assertEqual(self._snap(probe=False)["state_marker"], "stale")
+
+        _write_json(self.state, _fresh_state())
+        fresh = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(fresh["marker"], "fresh")
+        self.assertIsNotNone(fresh["state"])
+        self.assertTrue(fresh["fresh"])
+        snap = self._snap(probe=False)
+        self.assertEqual(snap["state_marker"], "fresh")
+        self.assertTrue(snap["state_fresh"])
+
+    def test_malformed_marker_shapes_and_drain_requests_are_rejected(self):
+        now = time.time()
+        with open(self.state, "w", encoding="utf-8") as handle:
+            handle.write("[1, 2]")
+        not_object = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(not_object["marker"], "invalid")
+        self.assertIsNone(not_object["state"])
+
+        _write_json(self.state, {"served_commit": "abc"})
+        no_stamp = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(no_stamp["marker"], "invalid")
+        self.assertIsNotNone(no_stamp["state"])
+
+        _write_json(self.state, _fresh_state(updated_at=_iso(3600)))
+        future = sc.read_supervisor_marker(self.state, now=now)
+        self.assertEqual(future["marker"], "invalid")
+        self.assertIsNotNone(future["state"])
+
+        drain_path = sc.default_drain_path()
+        self.assertTrue(drain_path.endswith(sc.DRAIN_FILENAME))
+        drain_file = os.path.join(self.temp.name, sc.DRAIN_FILENAME)
+        with open(drain_file, "w", encoding="utf-8") as handle:
+            handle.write("[1]")
+        self.assertIsNone(sc.read_drain_request(self.temp.name, now=now))
+        with open(drain_file, "w", encoding="utf-8") as handle:
+            handle.write('{"deadline_at": "bad", "target_pid": "x"}')
+        self.assertIsNone(sc.read_drain_request(self.temp.name, now=now))
+
     def test_powershell_bom_state_file_is_read(self):
         _write_json(self.state, _fresh_state(), bom=True)
         self.assertTrue(self._snap(probe=True)["state_fresh"])

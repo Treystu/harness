@@ -77,6 +77,17 @@ CONFIG_ISOLATION_DIR = os.path.join(HOME_ISOLATION_DIR, "config")
 os.environ["HARNESS_HOME"] = os.path.join(HOME_ISOLATION_DIR, "home")
 os.environ["HARNESS_CONFIG_DIR"] = CONFIG_ISOLATION_DIR
 
+#: Hermetic user home for the whole process. Key resolvers read
+#: ``~/.config/scmorc/*.env`` through ``expanduser`` and the server instance
+#: lock lives under ``~/.harness``; if HOME/USERPROFILE point at the operator's
+#: real profile, the suite sees the live install and real key files and its
+#: results depend on the machine. Point both at an empty temp home so running
+#: tests never touches or inherits the operator tree.
+TEST_USER_HOME = os.path.join(HOME_ISOLATION_DIR, "user-home")
+os.makedirs(TEST_USER_HOME, exist_ok=True)
+os.environ["HOME"] = TEST_USER_HOME
+os.environ["USERPROFILE"] = TEST_USER_HOME
+
 #: The server-start catalog refresh (catalog_refresh) must not fire inside
 #: a test: key resolvers legitimately find the operator's real keys (env
 #: vars, ``~/.config`` files HOME still points at), so a server start in a
@@ -271,10 +282,21 @@ except Exception:  # pragma: no cover - must never break discovery
 
 if reset_reasoning_param_memory is not None:
     _testcase_setUp = unittest.TestCase.setUp
+    import time as _time
 
 
     def _setUp_clearing_reasoning_memory(self, *args, **kwargs):
         reset_reasoning_param_memory()
+        # The watch's tick envelope is real elapsed time since module import.
+        # A long full-suite process would otherwise hand later watch tests an
+        # already-spent tick and make them defer claims they expect to run.
+        watch_module = sys.modules.get("scripts.windows_freebuff_watch")
+        if watch_module is not None:
+            watch_module.TICK_STARTED = _time.monotonic()
+            try:
+                watch_module.TICK_STEP_MARKS.clear()
+            except Exception:
+                pass
         return _testcase_setUp(self, *args, **kwargs)
 
 

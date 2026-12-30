@@ -214,6 +214,9 @@ class InterruptedRunRecordTests(unittest.TestCase):
             try:
                 record = live.create_run("verify", {"prompt": "long"})
                 first = self._marker()
+                self.assertEqual(first.get("pid"), os.getpid())
+                self.assertTrue(str(first.get("generation", "")).startswith(
+                    str(os.getpid()) + "-"))
                 time.sleep(0.12)
                 live._publish_active_runs()
                 later = self._marker()
@@ -235,7 +238,8 @@ class InterruptedRunRecordTests(unittest.TestCase):
         self.assertIn("BOUND drain pid={0}", script)
         self.assertIn("action=restart_timeout", script)
         self.assertIn("$script:boundDrainMaxSeconds = 120", script)
-        self.assertIn("$activeRuns = Get-ActiveRunCount", script)
+        self.assertIn("$runState = Get-ActiveRunState", script)
+        self.assertIn("$activeRuns = [int]$runState.Count", script)
         self.assertIn(
             "$script:boundDrainSince -eq [DateTime]::MinValue -or", script)
         self.assertIn("ACTIVE_RUNS_HEARTBEAT_SECONDS = 10.0",

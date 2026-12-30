@@ -26,6 +26,9 @@ from harness.errors import HarnessError
 from scripts import windows_focus
 
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def _reap(child):
     """Kill if needed and wait, so a test never leaves a Popen to GC."""
     if child.poll() is None:
@@ -367,7 +370,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
                 "print(c.driver_watch_control('stop', by='owner-test')['state'], flush=True)")
         with osal.audit_path_lock(str(ctl.control_path())):
             child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True,
+                                     stderr=subprocess.PIPE, text=True, cwd=REPO_ROOT,
                                      **({"creationflags": subprocess.CREATE_NO_WINDOW}
                                         if os.name == "nt" else {}))
             self.addCleanup(_reap, child)
@@ -491,7 +494,8 @@ class WatchControlIntegrationTests(unittest.TestCase):
                 "creationflags=subprocess.DETACHED_PROCESS,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
                 "print(json.dumps([r,p.pid]),flush=True);time.sleep(60)")
         child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                                 stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                                 cwd=REPO_ROOT)
         self.addCleanup(child.stdout.close)
         self.addCleanup(child.stderr.close)
         self.addCleanup(_reap, child)
@@ -525,7 +529,7 @@ class WatchControlIntegrationTests(unittest.TestCase):
         self.assertEqual(ctl.driver_watch_status()["state"], "stopped")
         restart = subprocess.run([sys.executable, "-c", "from harness import laptop_driver_ctl as c;"
                                   "s=c.driver_watch_status();print(s['state'],s['stop_authority'])"],
-                                 capture_output=True, text=True, timeout=10,
+                                 capture_output=True, text=True, timeout=10, cwd=REPO_ROOT,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(restart.returncode, 0, restart.stderr)
         self.assertEqual(restart.stdout.strip(), "stopped owner")
