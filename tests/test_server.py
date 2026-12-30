@@ -24,6 +24,8 @@ from harness.server import make_server, validate_dispatch
 from harness.errors import HarnessError
 from harness.provider_errors import ProviderSpendLimitError
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
 
 def _request(conn, method, path, body=None, headers=None, host="127.0.0.1"):
     hdrs = dict(headers or {})
@@ -1914,7 +1916,7 @@ class DesktopTokenTests(unittest.TestCase):
 class UiAuthClientTests(unittest.TestCase):
 
     def test_auth_dialog_uses_pairing_and_hides_bearer_token_entry(self):
-        html = Path("harness/ui/index.html").read_text(encoding="utf-8").lower()
+        html = (REPO_ROOT / "harness/ui/index.html").read_text(encoding="utf-8").lower()
         self.assertIn("one-time pairing code", html)
         self.assertIn("create pairing code", html)
         self.assertIn("server token stays private", html)
@@ -1929,7 +1931,7 @@ class UiAuthClientTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("deps: Node.js runtime is not installed for this UI behavior check")
-        app = Path("harness/ui/app.js").read_text(encoding="utf-8")
+        app = (REPO_ROOT / "harness/ui/app.js").read_text(encoding="utf-8")
         client = app.split("const $ =", 1)[0]
         script = r'''
 const assert = require("node:assert/strict");
@@ -2012,7 +2014,7 @@ assert.equal(reloaded.window.HARNESS_GET_TOKEN(), "persistent-owner-token");
         node = shutil.which("node")
         if node is None:
             self.skipTest("deps: Node.js runtime is not installed for this UI behavior check")
-        app = Path("harness/ui/app.js").read_text(encoding="utf-8")
+        app = (REPO_ROOT / "harness/ui/app.js").read_text(encoding="utf-8")
         client = app.split("const $ =", 1)[0]
         script = r'''
 const assert = require("node:assert/strict");
@@ -2072,7 +2074,7 @@ class UiBlockedStorageTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("deps: Node.js runtime is not installed for this UI behavior check")
-        app = Path("harness/ui/app.js").read_text(encoding="utf-8")
+        app = (REPO_ROOT / "harness/ui/app.js").read_text(encoding="utf-8")
         script = r'''
 const assert = require("node:assert/strict");
 const vm = require("node:vm");

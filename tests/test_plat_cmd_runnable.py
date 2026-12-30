@@ -97,7 +97,7 @@ class GateRunsOnThisOSTest(unittest.TestCase):
     """The Jev bar for PLAT-cmd-data: the gates actually run, here."""
 
     def test_import_gate(self):
-        rc, out = run_gate(gate_argv("import"))
+        rc, out = run_gate(gate_argv("import"), cwd=REPO_ROOT)
         self.assertEqual(rc, 0, out)
         from harness import __version__
         self.assertIn(__version__, out)

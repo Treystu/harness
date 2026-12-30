@@ -128,7 +128,7 @@ class TestHttpWorkerCover(unittest.TestCase):
         import runpy
         from pathlib import Path as _Path
 
-        path = str(_Path("harness", "_http_worker.py"))
+        path = str(_Path(__file__).resolve().parents[1] / "harness" / "_http_worker.py")
         stdin = mock.Mock()
         stdin.buffer.read.return_value = json.dumps(
             self._payload()).encode("utf-8")

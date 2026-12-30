@@ -15,6 +15,8 @@ from harness.config import load_settings
 
 from tests.test_server import ServerHarness, _request
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def _unkeyed_settings():
     """Real settings with the Jev key stripped: the route endpoint then
@@ -90,21 +92,21 @@ class SitePageServingTests(ServerHarness):
             conn.close()
 
     def test_home_footer_does_not_claim_metrics_link_to_evidence(self):
-        path = Path("site/public/index.html")
+        path = ROOT / "site/public/index.html"
         page = path.read_text(encoding="utf-8")
         footer = page.split("<footer", 1)[1].split("</footer>", 1)[0]
         self.assertIn("Metrics summarize sanitized, consented site-export bundles", footer)
         self.assertNotIn("Every number on this site links", footer)
 
     def test_traces_footer_describes_confidence_badges(self):
-        path = Path("site/public/traces/index.html")
+        path = ROOT / "site/public/traces/index.html"
         page = path.read_text(encoding="utf-8")
         footer = page.split("<footer", 1)[1].split("</footer>", 1)[0]
         self.assertIn("Jev confidence appears on Jev-directed climb badges", footer)
         self.assertNotIn("confidence columns", footer)
 
     def test_publish_instructions_match_worker_submission_contract(self):
-        path = Path("site/public/publish/index.html")
+        path = ROOT / "site/public/publish/index.html"
         page = path.read_text(encoding="utf-8")
         self.assertNotIn('type="file"', page)
         self.assertIn("There is no file picker or pre-submission preview", page)
@@ -159,7 +161,7 @@ class SitePageServingTests(ServerHarness):
         so under the documented local entrypoint the site never tried
         /api/snapshot and rendered 'No snapshot available yet' forever.
         Mode is now an explicit ?mode=public opt-out, never a port guess."""
-        with open("site/public/assets/app.js", encoding="utf-8") as handle:
+        with open(ROOT / "site/public/assets/app.js", encoding="utf-8") as handle:
             src = handle.read()
         self.assertNotIn("8787", src)
         self.assertNotIn("location.port", src)
@@ -378,11 +380,10 @@ class SiteAppJsBehaviorTests(unittest.TestCase):
         import shutil
         import subprocess
         import tempfile
-        from pathlib import Path
         node = shutil.which("node")
         if node is None:
             self.skipTest("platform: node not available; JS behavior asserted in CI")
-        uri = Path("site/public/assets/app.js").resolve().as_uri()
+        uri = (ROOT / "site/public/assets/app.js").resolve().as_uri()
         script = (
             "globalThis.location = { search: " + json.dumps(location_search) + " };\n"
             "const mk = (tag) => ({ tag, kids: [], attrs: {},\n"
@@ -461,8 +462,7 @@ class SiteAppJsBehaviorTests(unittest.TestCase):
             "}));\n",
             location_search="?mode=public")
         data = json.loads(out)
-        expected = (Path("site/public/data/demo/snapshot.json")
-                    .resolve().as_uri())
+        expected = (ROOT / "site/public/data/demo/snapshot.json").resolve().as_uri()
         self.assertEqual(data["url"], expected)
         self.assertTrue(data["demo"])
 
@@ -492,6 +492,6 @@ class SiteAppJsBehaviorTests(unittest.TestCase):
         self.assertIn("CLI defaults to packs/model_route.pack.json", text)
         self.assertIn("MCP requires callers to supply a pack", text)
         self.assertNotIn("same pack the harness CLI/MCP route command uses", text)
-        router_html = Path("site/public/router/index.html").read_text(encoding="utf-8")
+        router_html = (ROOT / "site/public/router/index.html").read_text(encoding="utf-8")
         self.assertIn("fixed demo pack", router_html)
         self.assertNotIn("does not re-implement routing", router_html)

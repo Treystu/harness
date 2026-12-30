@@ -2,12 +2,14 @@
 the evidence source; candidates must pass the ONE-vote probe before they are
 proposed as probed. All hermetic (fake transport, no network)."""
 import unittest
+from pathlib import Path
 
 from harness.rankings import (_probe_vote, aggregate_rankings,
                               candidates_from_rankings, fetch_rankings)
 from tests._fake import FakeTransport, comp, m
 
 RANK_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _rows():
@@ -273,7 +275,7 @@ class UiContractPinTests(unittest.TestCase):
     @staticmethod
     def _loadrankings_source():
         import re
-        with open("harness/ui/app.js", encoding="utf-8") as f:
+        with open(REPO_ROOT / "harness/ui/app.js", encoding="utf-8") as f:
             src = f.read()
         return re.search(r"(function loadRankings[\s\S]*?\n\})", src).group(1)
 
@@ -360,7 +362,7 @@ class UiContractPinTests(unittest.TestCase):
             self.skipTest("node runtime not installed (optional deps: JS "
                           "render layer; the key-contract pin still runs)")
         env = self._real_envelope()
-        with open("harness/ui/app.js", encoding="utf-8") as f:
+        with open(REPO_ROOT / "harness/ui/app.js", encoding="utf-8") as f:
             app = f.read()
         fn = re.search(r"(function loadRankings[\s\S]*?\n\})", app).group(1)
         esc = re.search(

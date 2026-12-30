@@ -8,6 +8,8 @@ import unittest
 
 from driver_core import process
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 @unittest.skipUnless(os.name == "nt", "Windows Job lifetime containment")
 class WatchLifetimeTests(unittest.TestCase):
@@ -20,7 +22,7 @@ class WatchLifetimeTests(unittest.TestCase):
                 "print(p.pid,flush=True);time.sleep(60)")
         child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True,
-                                 creationflags=subprocess.CREATE_NO_WINDOW)
+                                 creationflags=subprocess.CREATE_NO_WINDOW, cwd=REPO_ROOT)
         self.addCleanup(child.stdout.close)
         self.addCleanup(child.stderr.close)
 
@@ -83,7 +85,8 @@ class WatchLifetimeTests(unittest.TestCase):
                 " try: process.begin_watch_lifetime()\\n"
                 " except OsalError: print('collision-refused',flush=True)\")")
         result = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                                text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                                text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+                                cwd=REPO_ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "collision-refused")
 
@@ -97,7 +100,8 @@ class WatchLifetimeTests(unittest.TestCase):
                 "time.sleep(.15);assert p.poll() is None;assert len(process.process_tree(p.pid))>1;"
                 "print(json.dumps(r),flush=True);time.sleep(60)")
         child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                                 stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+                                 cwd=REPO_ROOT)
         try:
             record = json.loads(child.stdout.readline())
             result = process.stop_watch_lifetime(record)
@@ -116,6 +120,7 @@ class WatchLifetimeTests(unittest.TestCase):
                 "exec(\"try:\\n subprocess.Popen([sys.executable,'-c','pass'],creationflags=0x01000000)\\n"
                 "except OSError: print('breakaway-refused',flush=True)\")")
         result = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                                text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                                text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+                                cwd=REPO_ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "breakaway-refused")
