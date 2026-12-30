@@ -7,7 +7,6 @@ oversized event visibly, persists a durable summary with dropped sequence
 ranges, and makes every read name the exact gap by range.
 """
 import json
-import os
 import tempfile
 import tracemalloc
 import unittest
