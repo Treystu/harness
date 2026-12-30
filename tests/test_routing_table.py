@@ -578,9 +578,14 @@ class TierSnapshotRefreshTests(unittest.TestCase):
             raw = json.load(fh)
         for tier, ids in raw["tiers"].items():
             self.assertTrue(ids, f"{tier} is empty")
-        for model_id in raw["price_table"]:
-            self.assertFalse(model_id.endswith(":free"),
-                             "free ids are zero by definition and stay unpriced")
+        for model_id, entry in raw["price_table"].items():
+            if model_id.endswith(":free"):
+                # A :free suffix is not a zero shortcut: it may appear only
+                # as an explicit catalog entry priced at exactly 0/0.
+                self.assertEqual(entry.get("prompt_per_token"), 0.0,
+                                 f"{model_id} has no explicit zero price")
+                self.assertEqual(entry.get("completion_per_token"), 0.0,
+                                 f"{model_id} has no explicit zero price")
         listed = {m for ids in raw["tiers"].values() for m in ids}
         self.assertTrue(set(raw["price_table"]).issubset(listed),
                         "a priced id is not routed by any tier")

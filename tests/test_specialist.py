@@ -21,7 +21,7 @@ class SpecialistRotationTests(unittest.TestCase):
             transport=fake, api_key="k", governor=gov, prompt="Q?",
             panel=[P1, P2], judge=JUDGE, run_convergence=True,
             convergence_model=spec_model,
-            specialist_pool=["z-ai/glm-5.2:free"])
+            specialist_pool=["google/gemma-4-31b-it:free"])
         return result
 
     def test_shortfall_panel_discloses_incomplete_coverage_in_specialist_block(self):
@@ -48,7 +48,7 @@ class SpecialistRotationTests(unittest.TestCase):
     def test_specialist_rotates_on_http_error(self):
         """A specialist that HTTP-errors is rotated to the fallback ladder."""
         fake = FakeTransport(
-            models=[m(P1), m(P2), m(JUDGE), m("z-ai/glm-5.2:free")],
+            models=[m(P1), m(P2), m(JUDGE), m("google/gemma-4-31b-it:free")],
             posts=[comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp("judge"),
@@ -57,7 +57,7 @@ class SpecialistRotationTests(unittest.TestCase):
         result = self._panel(fake, JUDGE)
         conv = result["convergence"]
         self.assertEqual(conv["status"], "ok")
-        self.assertEqual(conv["model"], "z-ai/glm-5.2:free",
+        self.assertEqual(conv["model"], "google/gemma-4-31b-it:free",
                          "specialist must land on the fallback after the primary failed")
         statuses = [a["status"] for a in conv.get("attempts", [])]
         self.assertEqual(statuses, ["error", "ok"])
@@ -66,7 +66,7 @@ class SpecialistRotationTests(unittest.TestCase):
         """Reasoning-only output must be treated as imperfect and rotated, never
         JSON-mined from the hidden trace."""
         fake = FakeTransport(
-            models=[m(P1), m(P2), m(JUDGE), m("z-ai/glm-5.2:free")],
+            models=[m(P1), m(P2), m(JUDGE), m("google/gemma-4-31b-it:free")],
             posts=[comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp("judge"),
@@ -75,7 +75,7 @@ class SpecialistRotationTests(unittest.TestCase):
         result = self._panel(fake, JUDGE)
         conv = result["convergence"]
         self.assertEqual(conv["status"], "ok")
-        self.assertEqual(conv["model"], "z-ai/glm-5.2:free")
+        self.assertEqual(conv["model"], "google/gemma-4-31b-it:free")
         failed = [a for a in conv.get("attempts", []) if a["status"] == "error"]
         self.assertEqual(len(failed), 1)
         self.assertIn("reasoning-only", failed[0]["error"])
@@ -83,7 +83,7 @@ class SpecialistRotationTests(unittest.TestCase):
     def test_specialist_rotates_on_unparseable_then_recovers(self):
         """Prose with no JSON rotates to the next candidate."""
         fake = FakeTransport(
-            models=[m(P1), m(P2), m(JUDGE), m("z-ai/glm-5.2:free")],
+            models=[m(P1), m(P2), m(JUDGE), m("google/gemma-4-31b-it:free")],
             posts=[comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp(json.dumps({"c1": {"real": False, "confidence": 0.9}})),
                    comp("judge"),
@@ -92,7 +92,7 @@ class SpecialistRotationTests(unittest.TestCase):
         result = self._panel(fake, JUDGE)
         conv = result["convergence"]
         self.assertEqual(conv["status"], "ok")
-        self.assertEqual(conv["model"], "z-ai/glm-5.2:free")
+        self.assertEqual(conv["model"], "google/gemma-4-31b-it:free")
 
     def test_specialist_rotation_keeps_ledger_cost_consistent(self):
         """Every billed attempt appears in the ledger and total cost accumulates
@@ -102,7 +102,7 @@ class SpecialistRotationTests(unittest.TestCase):
         ledger = AutonomyLedger(led_path)
         ledger.ensure_offered_task_id("rot1", source="test_setup")
         fake = FakeTransport(
-            models=[m(P1), m(P2), m(JUDGE), m("z-ai/glm-5.2:free")],
+            models=[m(P1), m(P2), m(JUDGE), m("google/gemma-4-31b-it:free")],
             posts=[comp(json.dumps({"c1": {"real": False, "confidence": 0.9}}), cost=0.0),
                    comp(json.dumps({"c1": {"real": False, "confidence": 0.9}}), cost=0.0),
                    comp("judge", cost=0.0),
@@ -112,7 +112,7 @@ class SpecialistRotationTests(unittest.TestCase):
         result = panel_judge(
             transport=fake, api_key="k", governor=gov, prompt="Q?",
             panel=[P1, P2], judge=JUDGE, run_convergence=True,
-            convergence_model=JUDGE, specialist_pool=["z-ai/glm-5.2:free"],
+            convergence_model=JUDGE, specialist_pool=["google/gemma-4-31b-it:free"],
             ledger=ledger, task_id="rot1")
         conv = result["convergence"]
         self.assertEqual(conv["status"], "ok")

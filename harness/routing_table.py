@@ -234,16 +234,20 @@ def require_fresh_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
 def snapshot_price_per_token(model_id: Optional[str]) -> Optional[Any]:
     """Per-token (prompt, completion) USD rates from the table of record.
 
-    Returns ``None`` when the snapshot carries no price for the id.
-    ``:free`` ids are zero by definition; a variant-suffixed id prices as
-    its canonical id, the identity rule the spend path has always applied.
+    Returns ``None`` when the snapshot carries no price for the id. Identity
+    is exact first: an explicit catalog entry for the requested id (including
+    an explicit zero-rate free alias) wins. A non-free routing suffix
+    (``:floor`` / ``:nitro``) still prices as its canonical id. A ``:free``
+    suffix is not a zero-price shortcut: without its own explicit snapshot
+    entry it is unknown and returns ``None``.
     """
     if not model_id:
         return None
     mid = str(model_id).strip().lower()
-    if mid.endswith(":free"):
-        return (0.0, 0.0)
-    entry = _current_price_table().get(strip_variant_suffix(mid))
+    table = _current_price_table()
+    entry = table.get(mid)
+    if entry is None and not mid.endswith(":free"):
+        entry = table.get(strip_variant_suffix(mid))
     if not isinstance(entry, dict):
         return None
     prompt = entry.get("prompt_per_token")
@@ -887,21 +891,29 @@ def classify_model_tier(model_id: str, *, profile: Any = None) -> str:
     """Classify an OpenRouter model ID into its cost tier (T0, T1, T2, T3).
 
     Resolution order (EV-2):
-    1. Free variant tag (``:free``) -> ``T0``.
+    1. Exact snapshot price-table entry's tier (explicit catalog identity;
+       an explicit zero-rate free alias is ``T0``).
     2. Snapshot ``TIER_MODELS`` membership.
-    3. ``SNAPSHOT_PRICE_TABLE`` or supplied ``profile`` per-token pricing.
+    3. Snapshot price entry or supplied ``profile`` per-token pricing.
     4. Substring heuristics (increments ``unlisted_tier_fallbacks`` counter).
+
+    A ``:free`` suffix alone is never a ``T0`` shortcut: an unlisted or
+    nonzero-rate ``:free`` id is classified from its actual catalog entry
+    (or refused/fallback-classified like any other unlisted id).
     """
     if not model_id:
         return TIER_0
     m = str(model_id).lower()
-    if m.endswith(":free") or ":free" in m:
-        return TIER_0
+    table = _current_price_table()
+    exact_entry = table.get(m)
+    if isinstance(exact_entry, dict) and exact_entry.get("tier") in TIER_ORDER:
+        return str(exact_entry["tier"])
     clean = strip_variant_suffix(m)
     for tier in (TIER_0, TIER_1, TIER_2, TIER_3):
-        if any(clean == strip_variant_suffix(x.lower()) for x in TIER_MODELS[tier]):
+        if any(m == x.lower() or clean == strip_variant_suffix(x.lower())
+               for x in TIER_MODELS[tier]):
             return tier
-    pt_entry = _current_price_table().get(clean)
+    pt_entry = table.get(clean)
     if isinstance(pt_entry, dict) and pt_entry.get("tier") in TIER_ORDER:
         return str(pt_entry["tier"])
     if profile is not None:

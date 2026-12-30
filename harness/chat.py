@@ -461,6 +461,277 @@ def _ensure_accounted(governor, model, resp, usage):
     usage["cost_estimated"] = True
 
 
+class _RouteBilling:
+    """One reservation and settlement owner for every chat route.
+
+    Direct, OpenRouter, Meta and Fireworks calls all start through
+    :meth:`begin` (preflight + one atomic reservation for the whole logical
+    request, including retry slots) and end through :meth:`settle` (book
+    the actual or bounded estimate exactly once), :meth:`release` (no bill)
+    or :meth:`mark_unknown` (turn the reservation into unknown liability).
+    """
+
+    def __init__(self, governor, *, model, messages, max_tokens,
+                 bill_to_governor=True, slots=1, label="chat"):
+        self.governor = (governor if (governor is not None
+                                      and bill_to_governor) else None)
+        self.model = model
+        self.messages = messages or []
+        self.max_tokens = int(max_tokens or 0)
+        self.slots = max(1, int(slots or 1))
+        self.label = label
+        self.token = None
+        self.worst = 0.0
+
+    def active(self):
+        return self.governor is not None
+
+    def prompt_text(self):
+        return "\n".join(
+            str(message.get("content") or "")
+            for message in self.messages if isinstance(message, dict))
+
+    def begin(self):
+        """Preflight with the exact model identity and reserve worst case."""
+        gov = self.governor
+        if gov is None:
+            return self
+        preflight = getattr(gov, "preflight", None)
+        if not callable(preflight):
+            return self
+        calls = [(self.label, self.model, self.max_tokens, 0)
+                 for _ in range(self.slots)]
+        try:
+            outcome = preflight(self.prompt_text(), calls)
+        except HarnessError:
+            # A real pricing/snapshot refusal (unpriced id, stale table,
+            # ceiling refusal) decides before dispatch.
+            raise
+        except Exception:
+            # A governor double whose pricing surface errors instead of
+            # deciding: keep the legacy fail-open dispatch shape; unknown
+            # usage is then retained by mark_unknown/fallback accounting.
+            return self
+        amount = None
+        if isinstance(outcome, (tuple, list)) and outcome:
+            try:
+                amount = float(outcome[0] or 0.0)
+            except (TypeError, ValueError):
+                amount = 0.0
+        elif isinstance(outcome, (int, float)) and not isinstance(outcome, bool):
+            amount = float(outcome)
+        reserve = getattr(gov, "reserve", None)
+        if amount is not None and callable(reserve):
+            self.worst = amount
+            # The token carries the exact model identity so reconcile and
+            # reclassify_unknown attribute cost/liability to the model (and
+            # to the Meta local cap when applicable), not to a lane label.
+            self.token = reserve(amount, self.model)
+        return self
+
+    def _release_raw_token(self, token):
+        gov = self.governor
+        release = getattr(gov, "release", None)
+        if callable(release):
+            try:
+                release(token)
+                return
+            except HarnessError:
+                pass
+        reconcile = getattr(gov, "reconcile", None)
+        if callable(reconcile):
+            try:
+                reconcile(token, 0.0, lane="apply")
+            except HarnessError:
+                pass
+
+    def release(self):
+        if self.governor is None or self.token is None:
+            return
+        token, self.token = self.token, None
+        self._release_raw_token(token)
+
+    def _book_without_token(self, cost, model_id):
+        gov = self.governor
+        record = getattr(gov, "record_actual", None)
+        if not callable(record):
+            return
+        try:
+            record(cost, model_id)
+        except HarnessError as exc:
+            overrun = getattr(gov, "record_overrun", None)
+            if callable(overrun):
+                overrun(cost, model_id)
+            exc.known_cost = cost
+            exc.cost_accounted = True
+            raise
+
+    def settle(self, cost, label=None, propagate=True):
+        """Reconcile the reservation with actual/bounded cost once."""
+        gov = self.governor
+        if gov is None:
+            return
+        model_id = label or self.model
+        try:
+            cost = max(0.0, float(cost or 0.0))
+        except (TypeError, ValueError):
+            cost = 0.0
+        if self.token is not None:
+            token, self.token = self.token, None
+            if cost <= 0.0:
+                self._release_raw_token(token)
+                return
+            reconcile = getattr(gov, "reconcile", None)
+            if callable(reconcile):
+                try:
+                    reconcile(token, cost, lane="apply")
+                    return
+                except HarnessError as exc:
+                    overrun = getattr(gov, "record_overrun", None)
+                    if callable(overrun):
+                        overrun(cost, model_id)
+                    exc.known_cost = cost
+                    exc.cost_accounted = True
+                    if propagate:
+                        raise
+                    return
+            self._release_raw_token(token)
+        try:
+            self._book_without_token(cost, model_id)
+        except HarnessError:
+            if propagate:
+                raise
+
+    def _unknown_bound(self, *, prompt_text=None, max_tokens=None,
+                       fallback=None):
+        gov = self.governor
+        if fallback is not None:
+            try:
+                value = float(fallback)
+                if math.isfinite(value) and value > 0.0:
+                    return value
+            except (TypeError, ValueError):
+                pass
+        try:
+            prompt = self.prompt_text() if prompt_text is None else prompt_text
+            pp, cp = gov.fetch_pricing([self.model])[self.model]
+            out_tokens = max(0, int(max_tokens if max_tokens is not None
+                                    else self.max_tokens))
+            cost = estimate_prompt_tokens(prompt) * pp + out_tokens * cp
+            if math.isfinite(cost) and cost > 0.0:
+                return cost
+        except Exception:
+            pass
+        try:
+            return max(0.0, max(float(getattr(gov, "max_cost", 0.0) or 0.0),
+                                float(gov.remaining() or 0.0)))
+        except Exception:
+            try:
+                return max(0.0, float(getattr(gov, "max_cost", 0.0) or 0.0))
+            except Exception:
+                return 0.0
+
+    def mark_unknown(self, exc, *, prompt_text=None, max_tokens=None,
+                     fallback=None):
+        """Turn this call's reservation into bounded unknown liability."""
+        gov = self.governor
+        if gov is None or getattr(exc, "cost_accounted", False):
+            return False
+        if self.token is None:
+            return False
+        token, self.token = self.token, None
+        amount = max(0.0, float(token[1]))
+        known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+        if known > 0.0:
+            self._release_raw_token(token)
+            try:
+                self._book_without_token(known, self.model)
+            except HarnessError:
+                pass
+            reserved = self._unknown_bound(
+                prompt_text=prompt_text, max_tokens=max_tokens,
+                fallback=fallback if fallback is not None else amount)
+            retain = getattr(gov, "retain_unknown", None)
+            if callable(retain) and reserved > 0.0:
+                retain(reserved, self.model)
+            exc.reserved_cost = reserved
+            exc.cost_accounted = True
+            return True
+        if amount <= 0.0:
+            self._release_raw_token(token)
+            exc.reserved_cost = 0.0
+            exc.cost_accounted = True
+            return True
+        reclass = getattr(gov, "reclassify_unknown", None)
+        if callable(reclass):
+            try:
+                reclass(token)
+            except HarnessError:
+                self._release_raw_token(token)
+                retain = getattr(gov, "retain_unknown", None)
+                if callable(retain):
+                    retain(amount, self.model)
+        else:
+            self._release_raw_token(token)
+            retain = getattr(gov, "retain_unknown", None)
+            if callable(retain):
+                retain(amount, self.model)
+        exc.reserved_cost = amount
+        exc.cost_accounted = True
+        return True
+
+
+def _settle_route_exception(owner, exc):
+    """Settle a direct/Meta/Fireworks exception through the one owner."""
+    if owner is None or not owner.active():
+        return False
+    if getattr(exc, "cost_accounted", False):
+        owner.release()
+        return True
+    known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+    if getattr(exc, "usage_unknown", False):
+        if not owner.mark_unknown(exc):
+            owner.release()
+        return True
+    if known > 0.0:
+        try:
+            owner.settle(known, label=owner.model, propagate=True)
+        except HarnessError:
+            pass
+        exc.cost_accounted = True
+    else:
+        owner.release()
+    return True
+
+
+def _route_post(owner, transport, url, api_key, payload):
+    """POST one direct/Meta/Fireworks request under the shared owner."""
+    try:
+        return transport.post(url, api_key, payload)
+    except (ToolCancelled, ProviderUsageUnknown) as exc:
+        _settle_route_exception(owner, exc)
+        raise
+    except (ProviderSpendLimitError, ProviderClientBlocked) as exc:
+        if owner is not None and owner.active():
+            known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+            if known > 0.0:
+                try:
+                    owner.settle(known, label=owner.model, propagate=True)
+                except HarnessError:
+                    pass
+                exc.cost_accounted = True
+            else:
+                owner.release()
+        raise
+    except (OSError, TimeoutError) as exc:
+        unknown = ProviderUsageUnknown(
+            "Provider response was lost after dispatch; usage is unknown "
+            "and this request will not be retransmitted automatically.",
+            known_cost=0.0)
+        _settle_route_exception(owner, unknown)
+        raise unknown from exc
+
+
 def _kilo_dispatch_key(key):
     """The credential actually posted to Kilo for a resolved Kilo key.
 
@@ -650,8 +921,11 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 "Meta key missing: set ~/.config/scmorc/meta.env, "
                 "$HARNESS_CONFIG_DIR/meta.env (default: "
                 "~/.config/harness/meta.env), META_API_KEY, or MUSE_API_KEY")
+        if bill_to_governor:
+            return _chat_meta(transport, key, model, messages, max_tokens,
+                              governor=governor)
         return _chat_meta(transport, key, model, messages, max_tokens,
-                          governor=governor)
+                          governor=governor, bill_to_governor=False)
     if is_fireworks_model_path(model):
         # #304: a confirmed Fireworks path names its own backend, and the
         # threaded api_key is normally the OpenRouter key -- posting it to
@@ -670,10 +944,16 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 "$HARNESS_CONFIG_DIR/fireworks.env (default: "
                 "~/.config/harness/fireworks.env), FIREWORKS_API_KEY, or "
                 "HARNESS_FIREWORKS_KEY")
-        return _chat_fireworks(transport, key, model, messages, max_tokens,
-                               governor=governor,
-                               reasoning_effort=reasoning_effort,
-                               reasoning_token_budget=reasoning_token_budget)
+        if bill_to_governor:
+            return _chat_fireworks(
+                transport, key, model, messages, max_tokens,
+                governor=governor, reasoning_effort=reasoning_effort,
+                reasoning_token_budget=reasoning_token_budget)
+        return _chat_fireworks(
+            transport, key, model, messages, max_tokens,
+            governor=governor, reasoning_effort=reasoning_effort,
+            reasoning_token_budget=reasoning_token_budget,
+            bill_to_governor=False)
     if is_direct_compat_id(model):
         # W0.5 (#510): a namespaced direct id names its own backend. The
         # threaded api_key is the OpenRouter key (session.governor_for) and
@@ -695,71 +975,26 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         key = _require_direct_key(provider, explicit[provider])
         if provider == KILO_PROVIDER:
             key = _kilo_dispatch_key(key)
+        if bill_to_governor:
+            return _chat_direct(transport, key, model, messages, max_tokens,
+                                governor=governor,
+                                account_id=cloudflare_account_id)
         return _chat_direct(transport, key, model, messages, max_tokens,
                             governor=governor,
-                            account_id=cloudflare_account_id)
+                            account_id=cloudflare_account_id,
+                            bill_to_governor=False)
     canonical_model = strip_variant_suffix(model)
     if governor:
         governor.check_byok(canonical_model)
-    if governor is not None and bill_to_governor:
-        # #1086: chat owns the preflight when no outer layer does. The
-        # reservation slots are the same upper bound the governed lanes
-        # preflight with: a reasoning-param rejection may draw one retry,
-        # so one logical request can be two provider calls. Pricing is
-        # GD-1's (#1110): packs/tiers.snapshot.json is the price table of
-        # record and fetch_pricing refuses an id it does not price (or a
-        # stale table) by name. That refusal is the answer here -- an
-        # uncatalogued paid model is refused before dispatch with the
-        # GD-1 refusal named, never dispatched unpriced on the hope the
-        # provider prices it in its response. The check is skipped only
-        # when pricing fails WITHOUT a refusal (a governor double whose
-        # pricing surface errors instead of deciding); the ceiling is
-        # still enforced at booking for those, where record_actual
-        # raises and the overrun is recorded.
-        preflight = getattr(governor, "preflight", None)
-        if callable(preflight):
-            fetch_pricing = getattr(governor, "fetch_pricing", None)
-            # Price the REQUESTED identity first: a variant the snapshot
-            # carries as its own entry (a :free variant is priced 0/0)
-            # must reserve at its own price, not its canonical sibling's
-            # -- pricing `paid/x:free` as `paid/x` refuses free requests
-            # outright once the paid budget is gone (Codex patrol on
-            # PR #1098). A variant suffix on a CATALOGUED canonical
-            # (:floor / :nitro routing suffixes) prices as the canonical
-            # id under GD-1's own identity rule in the snapshot reader.
-            # A variant whose canonical the snapshot does not price is
-            # uncatalogued: GD-1 refuses it, and so does this dispatch.
-            priced_model = canonical_model
-            pricing_refusal = None
-            if callable(fetch_pricing):
-                priced_model = None
-                for candidate in dict.fromkeys(
-                        m_ for m_ in (model, canonical_model) if m_):
-                    try:
-                        fetch_pricing([candidate])
-                    except HarnessError as exc:
-                        # A GD-1 pricing refusal (unpriced id, stale
-                        # table): the first one decides the dispatch if
-                        # neither identity prices.
-                        if pricing_refusal is None:
-                            pricing_refusal = exc
-                        continue
-                    except Exception:
-                        continue
-                    priced_model = candidate
-                    break
-            if priced_model is None and pricing_refusal is not None:
-                raise pricing_refusal
-            if priced_model is not None:
-                prompt_text = "\n".join(
-                    str(message.get("content") or "")
-                    for message in messages
-                    if isinstance(message, dict))
-                slots = _chat_reservation_slots(priced_model,
-                                                 reasoning_effort)
-                preflight(prompt_text,
-                          [("chat", priced_model, max_tokens, 0)
-                           for _ in range(slots)])
+    # One owner preflights with the exact requested identity and reserves the
+    # worst case for every possible provider call (including one reasoning
+    # retry) before dispatch. Pricing is GD-1's snapshot of record.
+    owner = _RouteBilling(
+        governor, model=model, messages=messages, max_tokens=max_tokens,
+        bill_to_governor=bill_to_governor,
+        slots=_chat_reservation_slots(model, reasoning_effort), label="chat")
+    if bill_to_governor:
+        owner.begin()
 
     def build(with_reasoning, tokens=None):
         model_to_send = floor_model(model, enable_floor=enable_floor)
@@ -799,31 +1034,23 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         """
         if governor is None or not bill_to_governor:
             return
-        record = getattr(governor, "record_actual", None)
-        if not callable(record):
-            return
         try:
             cost = float(usage.get("cost") or 0.0)
         except (TypeError, ValueError):
             cost = 0.0
         if not math.isfinite(cost) or cost <= 0.0:
+            owner.release()
             return
         if usage.get("is_byok"):
             is_free = getattr(governor, "is_free", None)
-            if not (callable(is_free) and is_free(canonical_model)):
+            if not (callable(is_free) and is_free(model)):
+                owner.release()
                 return
-        try:
-            record(cost, canonical_model)
-        except HarnessError as exc:
-            overrun = getattr(governor, "record_overrun", None)
-            if callable(overrun):
-                overrun(cost, canonical_model)
-            exc.known_cost = cost
-            exc.cost_accounted = True
-            raise
+        owner.settle(cost, label=model)
 
     def _account(status, resp, payload):
         if status != 200:
+            owner.release()
             return status, resp
 
         usage = resp.get("usage") if isinstance(resp, dict) else None
@@ -837,7 +1064,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 usage.pop("cost", None)
                 if governor is not None:
                     try:
-                        _ensure_accounted(governor, canonical_model, resp, usage)
+                        _ensure_accounted(governor, model, resp, usage)
                     except HarnessError as exc:
                         # The cause is named on the surface, not buried in
                         # the chain: when _ensure_accounted refused because
@@ -845,7 +1072,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                         # is the reason this response cannot be accepted.
                         unknown = ProviderUsageUnknown(
                             f"provider omitted usage accounting for paid model "
-                            f"'{canonical_model}'; refusing to accept a response "
+                            f"'{model}'; refusing to accept a response "
                             f"whose cost cannot be established: {exc}",
                             known_cost=retry_cost)
                         account_unknown_usage(unknown, payload)
@@ -869,10 +1096,10 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         # still an unpriced provider call. Preserve any retry charges carried
         # in the synthetic envelope, book those once, and hold liability for
         # this final attempt instead of letting callers accept its content.
-        if governor is not None and not governor.is_free(canonical_model):
+        if governor is not None and not governor.is_free(model):
             unknown = ProviderUsageUnknown(
                 f"provider returned no usable usage accounting for paid model "
-                f"'{canonical_model}'; refusing to bill blind",
+                f"'{model}'; refusing to bill blind",
                 known_cost=retry_cost)
             account_unknown_usage(unknown, payload)
             raise unknown
@@ -883,6 +1110,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                 known_cost=retry_cost)
             account_unknown_usage(unknown, payload)
             raise unknown
+        owner.release()
         return status, resp
 
     # A model already known to reject the reasoning parameter is called
@@ -902,19 +1130,34 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
             return
         known_cost = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
         reserved_cost = 0.0
+        if (owner.active() and owner.token is not None
+                and not getattr(exc, "cost_accounted", False)):
+            prompt_text = "\n".join(
+                str(message.get("content") or "")
+                for message in (payload.get("messages") or [])
+                if isinstance(message, dict))
+            owner.mark_unknown(exc, prompt_text=prompt_text,
+                               max_tokens=max_tokens)
+            known_cost = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+            reserved_cost = max(0.0, float(
+                getattr(exc, "reserved_cost", 0.0) or 0.0))
+            emit("provider_usage_unknown", model=model,
+                 known_cost=known_cost, reserved_cost=reserved_cost,
+                 phase="openrouter")
+            return
         if governor is not None and not getattr(exc, "cost_accounted", False):
             if known_cost > 0.0:
                 try:
-                    governor.record_actual(known_cost, canonical_model)
+                    governor.record_actual(known_cost, model)
                 except HarnessError:
-                    governor.record_overrun(known_cost, canonical_model)
+                    governor.record_overrun(known_cost, model)
             try:
                 prompt_text = "\n".join(
                     str(message.get("content") or "")
                     for message in (payload.get("messages") or [])
                     if isinstance(message, dict))
                 prompt_price, completion_price = governor.fetch_pricing(
-                    [canonical_model])[canonical_model]
+                    [model])[model]
                 reserved_cost = (
                     estimate_prompt_tokens(prompt_text) * prompt_price
                     + max(0, int(max_tokens)) * completion_price)
@@ -929,10 +1172,10 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                     reserved_cost = max(0.01, float(getattr(governor, "max_cost", 0.0) or 0.0))
             retain = getattr(governor, "retain_unknown", None)
             if callable(retain) and reserved_cost > 0.0:
-                retain(reserved_cost, canonical_model)
+                retain(reserved_cost, model)
             exc.cost_accounted = True
             exc.reserved_cost = reserved_cost
-        emit("provider_usage_unknown", model=canonical_model,
+        emit("provider_usage_unknown", model=model,
              known_cost=known_cost, reserved_cost=reserved_cost,
              phase="openrouter")
 
@@ -958,6 +1201,16 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
             raise
         except ProviderClientBlocked as exc:
             if governor is not None:
+                if owner.active() and not getattr(exc, "cost_accounted", False):
+                    if exc.known_cost > 0.0:
+                        try:
+                            owner.settle(exc.known_cost, label=model,
+                                         propagate=True)
+                        except HarnessError:
+                            pass
+                        exc.cost_accounted = True
+                    else:
+                        owner.release()
                 account_provider_spend_limit(exc, governor, canonical_model)
             emit("model_request_end", model=model, attempt=attempt,
                  request_id=request_id, outcome="error",
@@ -1003,18 +1256,34 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         exc.add_known_cost(additional_cost)
         if (governor is not None and exc.known_cost > 0.0
                 and not exc.cost_accounted):
-            try:
-                governor.record_actual(exc.known_cost, canonical_model)
-            except HarnessError:
-                # The provider has already billed this response. Preserve the
-                # real spend even when it crossed the configured ceiling, and
-                # keep cancellation as the user-visible outcome.
-                governor.record_overrun(exc.known_cost, canonical_model)
+            if owner.active():
+                try:
+                    owner.settle(exc.known_cost, label=model, propagate=True)
+                except HarnessError:
+                    pass
+            else:
+                try:
+                    governor.record_actual(exc.known_cost, model)
+                except HarnessError:
+                    # The provider has already billed this response. Preserve the
+                    # real spend even when it crossed the configured ceiling, and
+                    # keep cancellation as the user-visible outcome.
+                    governor.record_overrun(exc.known_cost, model)
             exc.cost_accounted = True
+        elif owner.active():
+            owner.release()
 
     def account_spend_limit(exc, additional_cost=0.0):
         exc.known_cost = max(0.0, float(exc.known_cost or 0.0)) + max(
             0.0, float(additional_cost or 0.0))
+        if (governor is not None and owner.active()
+                and not getattr(exc, "cost_accounted", False)
+                and exc.known_cost > 0.0):
+            try:
+                owner.settle(exc.known_cost, label=model, propagate=True)
+            except HarnessError:
+                pass
+            exc.cost_accounted = True
         account_provider_spend_limit(exc, governor, canonical_model)
         emit("provider_spend_limit", model=canonical_model,
              http_status=exc.http_status,
@@ -1026,7 +1295,14 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
         account_spend_limit(exc)
         clamped = affordable_retry_tokens(exc, max_tokens)
         if clamped is None:
+            owner.release()
             raise
+        if owner.active() and owner.token is None:
+            owner = _RouteBilling(
+                governor, model=model, messages=messages, max_tokens=clamped,
+                bill_to_governor=bill_to_governor, slots=1,
+                label="chat-retry")
+            owner.begin()
         # The provider named the only request it will accept. Nothing was
         # billed for the refused attempt, so this retry is bounded by the
         # provider's own number rather than by a guess at the balance.
@@ -1039,6 +1315,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
             retry_status, retry_resp = request(build(want_reasoning, clamped),
                                                "affordable_retry")
         except ProviderSpendLimitError:
+            owner.release()
             raise
         return _account(retry_status, retry_resp, build(want_reasoning, clamped))
     except ToolCancelled as exc:
@@ -1059,6 +1336,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
                     build(False), "reasoning_retry", prior_cost=prior_cost)
             except ProviderSpendLimitError as exc:
                 account_spend_limit(exc)
+                owner.release()
                 raise
             except ToolCancelled as exc:
                 account_cancelled(exc, prior_cost)
@@ -1145,7 +1423,7 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
         status, resp = _chat_meta(
             transport, meta_key, model,
             [{"role": "user", "content": prompt}], max_tokens,
-            governor=governor)
+            governor=governor, bill_to_governor=False)
     else:
         # A namespaced direct id names its own backend inside chat(): the
         # threaded key wins for that backend, then the configured key --
@@ -1245,7 +1523,7 @@ def _ensure_fireworks_accounted(offer, usage):
 
 def _chat_fireworks(transport, api_key, model, messages, max_tokens,
                     governor=None, reasoning_effort="auto",
-                    reasoning_token_budget=0.4):
+                    reasoning_token_budget=0.4, bill_to_governor=True):
     """One Fireworks chat completion.
 
     No OpenRouter provider object and no floor, but the reasoning control the
@@ -1273,17 +1551,26 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
         effort_to_send = _effort_to_send(reasoning_effort, model)
     if effort_to_send:
         payload["reasoning_effort"] = effort_to_send
+    worst_estimate = 0.0
     if governor is not None:
         governor.check_byok(model)
         governor.assert_no_tools(payload, model)
         prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
-        worst = cost_estimate(offer, estimate_prompt_tokens(prompt_text), max_tokens)
+        worst_estimate = cost_estimate(
+            offer, estimate_prompt_tokens(prompt_text), max_tokens)
         # No doubling here: the panel's preflight already reserves one slot per
         # reasoning-capable attempt (`_chat_reservation_slots`), so charging the
         # retry again inside the single-call check double-counts it and refuses
         # budgets that the reserved worst case already covers.
-        governor.assert_fireworks_budget(worst, model)
-    status, resp = transport.post(FIREWORKS_CHAT_URL, api_key, payload)
+        governor.assert_fireworks_budget(worst_estimate, model)
+    owner = _RouteBilling(
+        governor, model=model, messages=messages, max_tokens=max_tokens,
+        bill_to_governor=bill_to_governor,
+        slots=(2 if effort_to_send else 1), label="fireworks")
+    if bill_to_governor:
+        owner.begin()
+    status, resp = _route_post(
+        owner, transport, FIREWORKS_CHAT_URL, api_key, payload)
     if effort_to_send and status != 200:
         err = str(resp.get("error", {}).get("message", resp)
                   if isinstance(resp, dict) else resp).lower()
@@ -1294,17 +1581,41 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
             _events.emit("rotation", model=model,
                          reason="reasoning_param_rejected",
                          note="provider retry without the reasoning parameter")
+            prior_cost = _reported_cost(resp)
             payload.pop("reasoning_effort", None)
-            status, resp = transport.post(FIREWORKS_CHAT_URL, api_key, payload)
+            status, retry_resp = _route_post(
+                owner, transport, FIREWORKS_CHAT_URL, api_key, payload)
+            resp = _merge_retry_cost(retry_resp, prior_cost)
     if governor is not None and status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
-        if isinstance(usage, dict) and not valid_reported_cost(
-                usage.get("cost")):
-            # A present-but-unusable cost is not a priced call: normalize
-            # it exactly like a missing one instead of letting it pass
-            # through as free -- the rule the Meta lane follows (#449).
-            usage.pop("cost", None)
-            _ensure_fireworks_accounted(offer, usage)
+        if isinstance(usage, dict):
+            retry_cost = _retry_cost_value(usage)
+            if not valid_reported_cost(usage.get("cost")):
+                # A present-but-unusable cost is not a priced call: normalize
+                # it exactly like a missing one instead of letting it pass
+                # through as free -- the rule the Meta lane follows (#449).
+                usage.pop("cost", None)
+                try:
+                    _ensure_fireworks_accounted(offer, usage)
+                except HarnessError as exc:
+                    if owner.active():
+                        owner.mark_unknown(
+                            exc, prompt_text=prompt_text,
+                            max_tokens=max_tokens,
+                            fallback=worst_estimate)
+                    raise
+                usage["cost"] += retry_cost
+            if owner.active():
+                cost = usage.get("cost")
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool) \
+                        and math.isfinite(cost) and cost > 0.0:
+                    owner.settle(float(cost), label=model)
+                else:
+                    owner.release()
+        elif owner.active():
+            owner.release()
+    elif owner.active():
+        owner.release()
     return status, resp
 
 
@@ -1325,7 +1636,7 @@ def _ensure_direct_accounted(offer, usage):
 
 
 def _chat_direct(transport, api_key, model, messages, max_tokens,
-                 governor=None, account_id=None):
+                 governor=None, account_id=None, bill_to_governor=True):
     """One generic OpenAI-compatible chat completion (W0.5 #510).
 
     The payload is the plain OpenAI shape -- ``model`` (the provider-native
@@ -1338,30 +1649,56 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
     offer = resolve_direct_offer(model)
     payload = {"model": direct_wire_model(model), "messages": messages,
                "max_tokens": max_tokens}
+    prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
+    worst_estimate = 0.0
     if governor is not None:
         governor.check_byok(model)
         governor.assert_no_tools(payload, model)
-        prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
-        worst = direct_cost_estimate(
-            offer, estimate_prompt_tokens(prompt_text), max_tokens)
-        remaining = governor.remaining()
-        if worst > remaining:
-            raise HarnessError(
-                f"direct backend spend ${worst:.6f} would exceed the "
-                f"remaining budget ${remaining:.6f} for "
-                f"'{model}'; refusing to send")
-    status, resp = transport.post(
-        direct_chat_url_for(model, account_id=account_id), api_key,
-        payload)
+        if bill_to_governor:
+            worst_estimate = direct_cost_estimate(
+                offer, estimate_prompt_tokens(prompt_text), max_tokens)
+            remaining = governor.remaining()
+            if worst_estimate > remaining:
+                raise HarnessError(
+                    f"direct backend spend ${worst_estimate:.6f} would exceed the "
+                    f"remaining budget ${remaining:.6f} for "
+                    f"'{model}'; refusing to send")
+    owner = _RouteBilling(
+        governor, model=model, messages=messages, max_tokens=max_tokens,
+        bill_to_governor=bill_to_governor, slots=1, label="direct")
+    if bill_to_governor:
+        owner.begin()
+    status, resp = _route_post(
+        owner, transport, direct_chat_url_for(model, account_id=account_id),
+        api_key, payload)
     if governor is not None and status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
-        if isinstance(usage, dict) and not valid_reported_cost(
-                usage.get("cost")):
-            # A present-but-unusable cost is not a priced call: normalize
-            # it exactly like a missing one instead of letting it pass
-            # through as free -- the rule the Meta lane follows (#449).
-            usage.pop("cost", None)
-            _ensure_direct_accounted(offer, usage)
+        if isinstance(usage, dict):
+            if not valid_reported_cost(usage.get("cost")):
+                # A present-but-unusable cost is not a priced call: normalize
+                # it exactly like a missing one instead of letting it pass
+                # through as free -- the rule the Meta lane follows (#449).
+                usage.pop("cost", None)
+                try:
+                    _ensure_direct_accounted(offer, usage)
+                except HarnessError as exc:
+                    if owner.active():
+                        owner.mark_unknown(
+                            exc, prompt_text=prompt_text,
+                            max_tokens=max_tokens,
+                            fallback=worst_estimate)
+                    raise
+            if owner.active():
+                cost = usage.get("cost")
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool) \
+                        and math.isfinite(cost) and cost > 0.0:
+                    owner.settle(float(cost), label=model)
+                else:
+                    owner.release()
+        elif owner.active():
+            owner.release()
+    elif owner.active():
+        owner.release()
     return status, resp
 
 
@@ -1382,7 +1719,7 @@ def _ensure_meta_accounted(offer, usage):
 
 
 def _chat_meta(transport, api_key, model, messages, max_tokens,
-               governor=None):
+               governor=None, bill_to_governor=True):
     """One direct Meta chat completion.
 
     The payload is plain: no OpenRouter provider object, no floor, and no
@@ -1392,14 +1729,19 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
     """
     offer = resolve_meta_offer(model)
     payload = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
     if governor is not None:
         governor.check_byok(model)
         governor.assert_no_tools(payload, model)
-        prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
         worst = meta_cost_estimate(
             offer, estimate_prompt_tokens(prompt_text), max_tokens)
         governor.assert_meta_budget(worst, model)
-    status, resp = transport.post(META_CHAT_URL, api_key, payload)
+    owner = _RouteBilling(
+        governor, model=model, messages=messages, max_tokens=max_tokens,
+        bill_to_governor=bill_to_governor, slots=1, label="meta")
+    if bill_to_governor:
+        owner.begin()
+    status, resp = _route_post(owner, transport, META_CHAT_URL, api_key, payload)
     if status == 200 and isinstance(resp, dict):
         usage = resp.get("usage")
         if isinstance(usage, dict):
@@ -1417,7 +1759,12 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
                     _ensure_meta_accounted(offer, usage)
                 except HarnessError as exc:
                     if governor is None:
+                        owner.release()
                         raise
+                    # Release the in-flight reservation first; the unknown
+                    # liability is retained once by _book_unknown_meta so it
+                    # also counts against the local Meta cap.
+                    owner.release()
                     unknown = ProviderUsageUnknown(
                         f"Meta omitted usage accounting (no cost, no token "
                         f"counts) for '{offer.model}'; refusing to bill blind",
@@ -1425,6 +1772,17 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
                     _book_unknown_meta(governor, unknown, payload, model,
                                        offer, max_tokens)
                     raise unknown from exc
+            if owner.active():
+                cost = usage.get("cost")
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool) \
+                        and math.isfinite(cost) and cost > 0.0:
+                    owner.settle(float(cost), label=model)
+                else:
+                    owner.release()
+        elif owner.active():
+            owner.release()
+    elif owner.active():
+        owner.release()
     return status, resp
 
 
@@ -1485,8 +1843,12 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                 "Meta key missing: set ~/.config/scmorc/meta.env, "
                 "$HARNESS_CONFIG_DIR/meta.env (default: "
                 "~/.config/harness/meta.env), META_API_KEY, or MUSE_API_KEY")
+        if bill_to_governor:
+            return _chat_meta(transport, meta_key, route.wire_model,
+                              messages, max_tokens, governor)
         return _chat_meta(transport, meta_key, route.wire_model,
-                          messages, max_tokens, governor)
+                          messages, max_tokens, governor,
+                          bill_to_governor=False)
     if route.provider in (GROQ_PROVIDER, CEREBRAS_PROVIDER, KILO_PROVIDER,
                           TOKENROUTER_PROVIDER, NIM_PROVIDER, ZAI_PROVIDER,
                           CLOUDFLARE_PROVIDER, GOOGLEAI_PROVIDER):
@@ -1507,19 +1869,30 @@ def chat_for_route(route, transport, openrouter_key, fireworks_key, messages,
                                          explicit[route.provider])
         if route.provider == KILO_PROVIDER:
             direct_key = _kilo_dispatch_key(direct_key)
+        if bill_to_governor:
+            return _chat_direct(transport, direct_key, route.wire_model,
+                                messages, max_tokens, governor,
+                                account_id=cloudflare_account_id)
         return _chat_direct(transport, direct_key, route.wire_model,
                             messages, max_tokens, governor,
-                            account_id=cloudflare_account_id)
+                            account_id=cloudflare_account_id,
+                            bill_to_governor=False)
     if route.provider == FIREWORKS_PROVIDER:
         if not fireworks_key:
             raise HarnessError(
                 "Fireworks key missing: set ~/.config/scmorc/fireworks.env, "
                 "$HARNESS_CONFIG_DIR/fireworks.env (default: "
                 "~/.config/harness/fireworks.env), or FIREWORKS_API_KEY")
+        if bill_to_governor:
+            return _chat_fireworks(transport, fireworks_key, route.wire_model,
+                                   messages, max_tokens, governor,
+                                   reasoning_effort=reasoning_effort,
+                                   reasoning_token_budget=reasoning_token_budget)
         return _chat_fireworks(transport, fireworks_key, route.wire_model,
                                messages, max_tokens, governor,
                                reasoning_effort=reasoning_effort,
-                               reasoning_token_budget=reasoning_token_budget)
+                               reasoning_token_budget=reasoning_token_budget,
+                               bill_to_governor=False)
     return chat(transport, openrouter_key, route.wire_model, messages, max_tokens,
                 reasoning_effort, reasoning_token_budget, governor,
                 bill_to_governor=bill_to_governor)

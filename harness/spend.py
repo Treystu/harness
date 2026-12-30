@@ -597,9 +597,17 @@ class SpendGovernor:
         to leak. Pricing already cached from a preflight is treated the same
         way.
         """
-        if (model_id.endswith(":free") or model_id in FREE_ROUTER_MODEL_IDS
+        if (model_id in FREE_ROUTER_MODEL_IDS
                 or self._pricing_cache.get(model_id) == (0.0, 0.0)):
             return False
+        # An explicitly catalogued zero-rate free alias is not blocked by a
+        # learned paid org prefix; the suffix alone is never a zero claim.
+        try:
+            from .routing_table import snapshot_price_per_token
+            if snapshot_price_per_token(model_id) == (0.0, 0.0):
+                return False
+        except Exception:
+            pass
         return any(model_id.startswith(p) for p in self._learned_byok)
 
     def record_byok(self, model_id):
@@ -721,7 +729,7 @@ class SpendGovernor:
                 except StaleSnapshotError as exc:
                     raise HarnessError(str(exc)) from exc
                 for mid in or_missing:
-                    if mid in FREE_ROUTER_MODEL_IDS or mid.endswith(":free"):
+                    if mid in FREE_ROUTER_MODEL_IDS:
                         self._pricing_cache[mid] = (0.0, 0.0)
                         continue
                     rates = snapshot_price_per_token(mid)
@@ -1092,6 +1100,26 @@ class SpendGovernor:
                 (f"{label} (usage unknown)", amount, bound, tuple(targets)))
         return amount
 
+    def release(self, token):
+        """Release a reservation without booking spend (failed/zero call).
+
+        Removes the outstanding liability and restores the reservation's
+        scope snapshots. It records no actual cost and no model label.
+        """
+        with self._spend_lock:
+            try:
+                self._reservations.remove(token)
+            except ValueError:
+                raise HarnessError(
+                    "release of an unknown reservation token") from None
+            self._outstanding = max(0.0, self._outstanding - token[1])
+            origin = (token[2] if isinstance(token, tuple) and len(token) > 2
+                      else self._resolve_scope(None))
+            targets = self._token_targets(
+                token, self._scope_targets(origin))
+            self._scope_settle(targets, outstanding=-token[1])
+            return token[1]
+
     def reclassify_unknown(self, token):
         """Convert an existing dispatch reservation into unknown liability.
 
@@ -1121,6 +1149,8 @@ class SpendGovernor:
                 if isinstance(token, tuple) and len(token) > 3
                 else (f"{label} (usage unknown)", amount, bound))
             self._unknown_liability += amount
+            if is_meta_model_id(label):
+                self._meta_unknown_liability += amount
             self._scope_settle(targets, unknown=amount)
             return amount
 
@@ -1495,9 +1525,8 @@ def _dollar_amount(value):
 
 
 def _is_free_model(m):
-    mid = m.get("id", "")
     p = m.get("pricing", {})
-    return mid.endswith(":free") or (str(p.get("prompt")) == "0" and str(p.get("completion")) == "0")
+    return str(p.get("prompt")) == "0" and str(p.get("completion")) == "0"
 
 
 def discover_free_models(transport, api_key, prefer=None, limit=40):

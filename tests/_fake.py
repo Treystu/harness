@@ -62,7 +62,9 @@ del _fixture_id
 
 # Stated at 0/0 by the suites that use them (the judge-fallback reserve
 # predicate keys on is_free, i.e. a $0 price): register them free.
-for _fixture_id in ("x/b", "x/c"):
+for _fixture_id in ("x/b", "x/c", "deepseek/deepseek-r1:free",
+                    "vendor/gemma-free:free",
+                    "vendor-free/gemma-free:free"):
     _SNAPSHOT_PRICES[_fixture_id] = {
         "prompt_per_token": 0.0, "completion_per_token": 0.0,
         "tier": "T0"}
