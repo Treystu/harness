@@ -29,7 +29,11 @@ param(
     [switch]$OpenTargetPath,
     [switch]$StopAction,
     [switch]$EmergencyStop,
-    [int]$HealthFailureThreshold = 2
+    [int]$HealthFailureThreshold = 2,
+    [switch]$ActiveRunStateProbe,
+    [int]$ProbeCurrentPid = 0,
+    [int]$SimulateStallMs = 0,
+    [switch]$SimulateQueryFailure
 )
 
 $ErrorActionPreference = 'Continue'
@@ -94,6 +98,20 @@ public static class HarnessNativeStop {
     [StructLayout(LayoutKind.Sequential)]
     struct FILETIME { public uint dwLowDateTime; public uint dwHighDateTime; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_MEMORY_COUNTERS {
+        public uint cb;
+        public uint PageFaultCount;
+        public UIntPtr PeakWorkingSetSize;
+        public UIntPtr WorkingSetSize;
+        public UIntPtr QuotaPeakPagedPoolUsage;
+        public UIntPtr QuotaPagedPoolUsage;
+        public UIntPtr QuotaPeakNonPagedPoolUsage;
+        public UIntPtr QuotaNonPagedPoolUsage;
+        public UIntPtr PagefileUsage;
+        public UIntPtr PeakPagefileUsage;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32 {
         public uint dwSize;
@@ -130,6 +148,8 @@ public static class HarnessNativeStop {
     static extern bool Process32Next(IntPtr snap, ref PROCESSENTRY32 entry);
     [DllImport("iphlpapi.dll", SetLastError = true)]
     static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int af, int tableClass, uint reserved);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool K32GetProcessMemoryInfo(IntPtr h, out PROCESS_MEMORY_COUNTERS counters, uint cb);
 
     static long ReadBirth(IntPtr h, out int error) {
         FILETIME c, e, k, u;
@@ -288,6 +308,104 @@ public static class HarnessNativeStop {
             Marshal.FreeHGlobal(buf);
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MEMORYSTATUSEX {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX status);
+
+    public static bool MemoryMb(out int freeMb, out int totalMb) {
+        freeMb = 0; totalMb = 0;
+        MEMORYSTATUSEX ms = new MEMORYSTATUSEX();
+        ms.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+        if (!GlobalMemoryStatusEx(ref ms)) { return false; }
+        freeMb = (int)(ms.ullAvailPhys / 1048576UL);
+        totalMb = (int)(ms.ullTotalPhys / 1048576UL);
+        return true;
+    }
+
+    public static int WorkingSetMb(int pid) {
+        if (pid <= 0) { return -1; }
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) { return -1; }
+        try {
+            PROCESS_MEMORY_COUNTERS c;
+            if (!K32GetProcessMemoryInfo(h, out c, (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS)))) { return -1; }
+            return (int)(c.WorkingSetSize.ToUInt64() / 1048576UL);
+        } finally {
+            CloseHandle(h);
+        }
+    }
+
+    public static bool Alive(IntPtr handle) {
+        if (handle == IntPtr.Zero) { return false; }
+        uint code;
+        if (!GetExitCodeProcess(handle, out code)) { return true; }
+        return code == STILL_ACTIVE;
+    }
+
+    public static int DescendsFrom(int pid, int ancestorPid, long ancestorBirth, string ancestorImage) {
+        // 1 = verified descendant of the exact live ancestor, 0 = no, -1 = query failed.
+        // No CIM: one Toolhelp snapshot plus native handle birth checks.
+        if (pid <= 0 || ancestorPid <= 0) { return 0; }
+        if (pid == ancestorPid) { return 1; }
+        string st; long ab; string aimg;
+        IntPtr ah = OpenVerified(ancestorPid, ancestorBirth, ancestorImage, out st, out ab, out aimg);
+        if (ah == IntPtr.Zero) {
+            if (st == "gone" || st == "refused_identity") { return 0; }
+            return -1;
+        }
+        try {
+            if (!Alive(ah)) { return 0; }
+            string cst; long cb; string cimg;
+            IntPtr ch = OpenRaw(pid, out cst, out cb, out cimg);
+            if (ch == IntPtr.Zero) {
+                if (cst == "gone") { return 0; }
+                return -1;
+            }
+            CloseHandle(ch);
+            if (cb < ancestorBirth) { return 0; }
+            int err;
+            HarnessProcessEntry[] snap = Snapshot(out err);
+            if (snap == null) { return -1; }
+            Dictionary<int, int> parentOf = new Dictionary<int, int>();
+            foreach (HarnessProcessEntry e in snap) { if (!parentOf.ContainsKey(e.Pid)) { parentOf[e.Pid] = e.ParentPid; } }
+            int cursor = pid;
+            long prevBirth = cb;
+            for (int depth = 0; depth < 16; depth++) {
+                if (cursor == ancestorPid) { return Alive(ah) ? 1 : 0; }
+                int pp;
+                if (!parentOf.TryGetValue(cursor, out pp) || pp <= 0 || pp == cursor) { return 0; }
+                IntPtr ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pp);
+                if (ph == IntPtr.Zero) {
+                    int oerr = Marshal.GetLastWin32Error();
+                    if (oerr == 87 && pp == ancestorPid) { cursor = pp; continue; }
+                    return oerr == 87 ? 0 : -1;
+                }
+                long pb; int terr;
+                pb = ReadBirth(ph, out terr);
+                CloseHandle(ph);
+                if (pb <= 0) { return terr == 87 || terr == 0 ? 0 : -1; }
+                if (pb > prevBirth) { return 0; }
+                prevBirth = pb;
+                cursor = pp;
+            }
+            return 0;
+        } finally {
+            CloseHandle(ah);
+        }
+    }
 }
 '@ -ErrorAction Stop
         return $true
@@ -317,11 +435,28 @@ function Write-TrayLog([string]$msg) {
 }
 
 function Get-FreeMb {
+    # Native GlobalMemoryStatusEx: no CIM/WMI query on the supervisor timer path.
+    if (Initialize-HarnessNative) {
+        $freeMb = 0
+        $totalMb = 0
+        if ([HarnessNativeStop]::MemoryMb([ref]$freeMb, [ref]$totalMb)) {
+            return [pscustomobject]@{ Free = [int]$freeMb; Total = [int]$totalMb }
+        }
+    }
     $os = Get-CimInstance Win32_OperatingSystem
     return [pscustomobject]@{
         Free  = [int][math]::Round($os.FreePhysicalMemory / 1024)
         Total = [int][math]::Round($os.TotalVisibleMemorySize / 1024)
     }
+}
+
+function Get-WorkingSetMb([int]$ProcessId) {
+    if ($ProcessId -le 0) { return 0 }
+    if (Initialize-HarnessNative) {
+        $mb = [HarnessNativeStop]::WorkingSetMb($ProcessId)
+        if ($mb -ge 0) { return [int]$mb }
+    }
+    try { return [int][math]::Round((Get-Process -Id $ProcessId -ErrorAction Stop).WorkingSet64 / 1MB) } catch { return 0 }
 }
 
 function Get-BoundMb {
@@ -340,52 +475,108 @@ function Get-BoundMb {
 }
 
 function Get-ActiveRunState {
-    # #1199: the web server publishes active_runs.json while UI runs are in
-    # flight. A fresh non-zero count starts a drain wait; a stale file reads zero
-    # before a drain so a dead server never blocks recovery. Once a drain has
-    # seen active runs, the supervisor remembers their IDs and keeps waiting to
-    # the bounded active timeout even if the heartbeat goes stale.
-    $result = [pscustomobject]@{ Count = 0; RunIds = @(); Fresh = $false; Exists = $false }
+    param([int]$CurrentPid = 0)
+    # #1199: active_runs.json is written by the current GUI server while UI runs
+    # are in flight. Every field is validated: a malformed, future-dated or
+    # generation-mismatched marker is never read as "zero active runs". Only a
+    # fresh marker bound to the current server PID with valid run ids reports a
+    # count; a stale marker of the current generation reads zero before drain.
+    $result = [pscustomobject]@{
+        Count = 0; RunIds = @(); Fresh = $false; Exists = $false
+        Status = 'absent'; Unknown = $false; Stamp = 0.0; Generation = ''
+    }
+    $path = Join-Path $SupervisorDir 'active_runs.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $result }
+    $result.Exists = $true
+    $invalid = {
+        param($why)
+        $result.Status = 'invalid'
+        $result.Unknown = $true
+        $result.Fresh = $false
+        $result.Count = -1
+        $result.RunIds = @()
+        $result | Add-Member -NotePropertyName Reason -NotePropertyValue ([string]$why) -Force
+        return $result
+    }
+    $data = $null
+    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return (& $invalid 'malformed_json') }
+    if (-not $data -or $data -isnot [pscustomobject]) { return (& $invalid 'not_object') }
+    $stamp = 0.0
+    $stampProp = $data.PSObject.Properties['updated_at']
+    if (-not $stampProp -or $null -eq $stampProp.Value) { return (& $invalid 'missing_timestamp') }
+    $rawStamp = $stampProp.Value
     try {
-        $path = Join-Path $SupervisorDir 'active_runs.json'
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $result }
-        $result.Exists = $true
-        $age = ((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $path).LastWriteTimeUtc).TotalSeconds
-        $result.Fresh = ($age -le 30)
-        $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
-        if (-not $data) { return $result }
-        $stamp = 0.0
-        $stampProp = $data.PSObject.Properties['updated_at']
-        if ($stampProp -and $null -ne $stampProp.Value) {
-            $rawStamp = $stampProp.Value
-            try {
-                if ($rawStamp -is [datetime]) {
-                    $stamp = ([DateTime]$rawStamp).ToUniversalTime().Subtract([datetime]'1970-01-01T00:00:00Z').TotalSeconds
-                } elseif ([string]$rawStamp -match '^\d+(\.\d+)?$') {
-                    $stamp = [double]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)
-                } else {
-                    $stamp = ([DateTimeOffset]::Parse([string]$rawStamp)).ToUnixTimeSeconds()
-                }
-            } catch { $stamp = 0.0 }
+        if ($rawStamp -is [datetime]) {
+            $stamp = ([DateTime]$rawStamp).ToUniversalTime().Subtract([datetime]'1970-01-01T00:00:00Z').TotalSeconds
+        } elseif ($rawStamp -is [double] -or $rawStamp -is [int] -or $rawStamp -is [long] -or $rawStamp -is [decimal]) {
+            $stamp = [double]$rawStamp
+        } elseif ([string]$rawStamp -match '^\d+(\.\d+)?$') {
+            $stamp = [double]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)
+        } else {
+            $stamp = ([DateTimeOffset]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeSeconds()
         }
-        if ($stamp -gt 0) {
-            $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-            $result.Fresh = (($nowEpoch - $stamp) -le 30)
+    } catch { return (& $invalid 'bad_timestamp') }
+    if ($stamp -le 0) { return (& $invalid 'bad_timestamp') }
+    $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $result.Stamp = $stamp
+    if (($stamp - $nowEpoch) -gt 30) { return (& $invalid 'future_timestamp') }
+    $pidProp = $data.PSObject.Properties['pid']
+    $markerPid = 0
+    if (-not $pidProp -or -not $pidProp.Value) { return (& $invalid 'missing_pid') }
+    try { $markerPid = [int]$pidProp.Value } catch { return (& $invalid 'bad_pid') }
+    if ($markerPid -le 0) { return (& $invalid 'bad_pid') }
+    $genProp = $data.PSObject.Properties['generation']
+    $generation = if ($genProp -and $genProp.Value) { [string]$genProp.Value } else { '' }
+    if ($generation -and ($generation -notmatch ('^' + [string]$markerPid + '-'))) { return (& $invalid 'bad_generation') }
+    $result.Generation = $generation
+    $countProp = $data.PSObject.Properties['count']
+    $count = -1
+    if ($countProp -and $null -ne $countProp.Value) {
+        try { $count = [int]$countProp.Value } catch { return (& $invalid 'bad_count') }
+    }
+    if ($count -lt 0) { return (& $invalid 'bad_count') }
+    $ids = @()
+    $idsProp = $data.PSObject.Properties['run_ids']
+    if ($idsProp -and $null -ne $idsProp.Value) {
+        foreach ($item in @($idsProp.Value)) {
+            if ($null -eq $item) { return (& $invalid 'bad_run_id') }
+            $text = [string]$item
+            if (-not $text -or $text.Length -gt 128 -or $text -notmatch '^[A-Za-z0-9._:-]+$') { return (& $invalid 'bad_run_id') }
+            $ids += $text
         }
-        if ($result.Fresh) {
-            $result.Count = [int]$data.count
-            if ($null -ne $data.run_ids) { $result.RunIds = @($data.run_ids | ForEach-Object { [string]$_ }) }
-        }
-    } catch { }
+    }
+    if ($ids.Count -ne $count) { return (& $invalid 'count_mismatch') }
+    $unique = @($ids | Select-Object -Unique)
+    if ($unique.Count -ne $ids.Count) { return (& $invalid 'duplicate_run_id') }
+    if ($CurrentPid -gt 0 -and $markerPid -ne $CurrentPid) {
+        $result.Status = 'foreign_generation'
+        $result.Fresh = $false
+        $result.Count = 0
+        $result.RunIds = @()
+        return $result
+    }
+    if (($nowEpoch - $stamp) -gt 30) {
+        $result.Status = 'stale'
+        $result.Fresh = $false
+        $result.Count = 0
+        $result.RunIds = @()
+        return $result
+    }
+    $result.Status = 'fresh'
+    $result.Fresh = $true
+    $result.Count = $count
+    $result.RunIds = @($ids)
     return $result
 }
 
 function Get-ActiveRunCount {
-    return [int](Get-ActiveRunState).Count
+    param([int]$CurrentPid = 0)
+    return [int](Get-ActiveRunState -CurrentPid $CurrentPid).Count
 }
 
 function Get-ActiveRunIds {
-    return @((Get-ActiveRunState).RunIds)
+    param([int]$CurrentPid = 0)
+    return @((Get-ActiveRunState -CurrentPid $CurrentPid).RunIds)
 }
 
 function Test-TcpPort {
@@ -447,36 +638,61 @@ function Test-GuiAlive {
     return $false
 }
 
-function Get-ProcessCommandLine([int]$ProcessId) {
-    try {
-        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
-        if ($p) { return [string]$p.CommandLine }
-    } catch { }
-    return ''
+function Normalize-BirthTicks([long]$Ticks) {
+    # Canonical birth is FILETIME (100ns since 1601). Older fallback code stored
+    # .NET ticks (since 0001); convert that offset once so a legacy cached
+    # identity still names the exact same process.
+    if ($Ticks -ge 504911232000000000L) { return ($Ticks - 504911232000000000L) }
+    return $Ticks
 }
 
-function Test-ProcessDescendsFrom([int]$ProcessId, [int]$AncestorPid) {
+function Test-BirthTicksMatch([long]$ActualFileTime, [long]$StoredTicks) {
+    if ($ActualFileTime -le 0 -or $StoredTicks -le 0) { return $false }
+    if ($ActualFileTime -eq $StoredTicks) { return $true }
+    return ($ActualFileTime -eq (Normalize-BirthTicks $StoredTicks))
+}
+
+function Get-CachedProcessIdentityState([int]$ProcessId, $Cached) {
+    # Tri-state identity: match, mismatch, gone, query_failed. A failed OS query
+    # must never read as gone.
+    if ($ProcessId -le 0 -or $null -eq $Cached) { return 'mismatch' }
+    if ([int]$Cached.pid -ne $ProcessId) { return 'mismatch' }
+    if ([long]$Cached.birth_ticks -le 0 -or -not $Cached.image_path) { return 'mismatch' }
+    if (Initialize-HarnessNative) {
+        $birth = 0L
+        $image = ''
+        $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
+        if ($status -eq 0) { return 'gone' }
+        if ($status -lt 0) { return 'query_failed' }
+        if (-not (Test-BirthTicksMatch $birth ([long]$Cached.birth_ticks))) { return 'mismatch' }
+        if (-not [string]::Equals([string]$image, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+        return 'match'
+    }
+    $now = Get-ProcessIdentity $ProcessId
+    if (-not $now) { return 'query_failed' }
+    if (-not (Test-BirthTicksMatch ([long]$now.birth_ticks) ([long]$Cached.birth_ticks))) { return 'mismatch' }
+    if (-not [string]::Equals([string]$now.image_path, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+    return 'match'
+}
+
+function Test-CachedProcessIdentity([int]$ProcessId, $Cached) {
+    return ((Get-CachedProcessIdentityState $ProcessId $Cached) -eq 'match')
+}
+
+function Test-ProcessDescendsFrom([int]$ProcessId, [int]$AncestorPid, $AncestorIdentity) {
     if ($ProcessId -le 0 -or $AncestorPid -le 0) { return $false }
     if ($ProcessId -eq $AncestorPid) { return $true }
-    $cursor = $ProcessId
-    for ($i = 0; $i -lt 10; $i++) {
-        try {
-            $p = Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
-            if (-not $p) { return $false }
-            $parent = [int]$p.ParentProcessId
-            if ($parent -le 0) { return $false }
-            if ($parent -eq $AncestorPid) { return $true }
-            if ($parent -eq $cursor) { return $false }
-            $cursor = $parent
-        } catch { return $false }
-    }
-    return $false
+    if ($null -eq $AncestorIdentity) { return $false }
+    if (-not (Initialize-HarnessNative)) { return $false }
+    $birth = Normalize-BirthTicks ([long]$AncestorIdentity.birth_ticks)
+    $status = [HarnessNativeStop]::DescendsFrom($ProcessId, $AncestorPid, $birth, [string]$AncestorIdentity.image_path)
+    return ($status -eq 1)
 }
 
 function Get-ProcessIdentity([int]$ProcessId) {
-    # Identity of one PID: process birth time plus image path. The supervisor
-    # caches the identity when it launches a process and when it first proves a
-    # listener, so a reused PID can never inherit that ownership.
+    # Identity of one PID: process birth FILETIME (100ns since 1601) plus image
+    # path. The fallback also returns FILETIME so it can never disagree with the
+    # native comparison (old .NET ticks differ by 504911232000000000).
     if ($ProcessId -le 0) { return $null }
     if (Initialize-HarnessNative) {
         $birth = 0L
@@ -495,35 +711,12 @@ function Get-ProcessIdentity([int]$ProcessId) {
             try { $path = [string]$p.MainModule.FileName } catch { }
         }
         $birth = 0L
-        try { $birth = [long]$p.StartTime.ToUniversalTime().Ticks } catch { }
+        try { $birth = [long]$p.StartTime.ToUniversalTime().ToFileTimeUtc() } catch { }
         if ($birth -gt 0 -and $path) {
-            return [pscustomobject]@{ pid = $ProcessId; birth_ticks = $birth; image_path = $path }
-        }
-    } catch { }
-    try {
-        $c = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
-        if ($c -and $c.CreationDate -and $c.ExecutablePath) {
-            $birth = ([DateTime]$c.CreationDate).ToUniversalTime().Ticks
-            if ($birth -gt 0) {
-                return [pscustomobject]@{ pid = $ProcessId; birth_ticks = [long]$birth; image_path = [string]$c.ExecutablePath }
-            }
+            return [pscustomobject]@{ pid = $ProcessId; birth_ticks = [long]$birth; image_path = $path }
         }
     } catch { }
     return $null
-}
-
-function Test-CachedProcessIdentity([int]$ProcessId, $Cached) {
-    if ($ProcessId -le 0 -or $null -eq $Cached) { return $false }
-    if ([int]$Cached.pid -ne $ProcessId) { return $false }
-    if ([long]$Cached.birth_ticks -le 0 -or -not $Cached.image_path) { return $false }
-    if (Initialize-HarnessNative) {
-        return [HarnessNativeStop]::IdentityMatches($ProcessId, [long]$Cached.birth_ticks, [string]$Cached.image_path)
-    }
-    $now = Get-ProcessIdentity $ProcessId
-    if (-not $now) { return $false }
-    if ([long]$now.birth_ticks -ne [long]$Cached.birth_ticks) { return $false }
-    if (-not [string]::Equals([string]$now.image_path, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
-    return $true
 }
 
 function Stop-OwnedProcessSafe([int]$ProcessId, $Identity, [int]$TimeoutMs = 1500) {
@@ -534,7 +727,8 @@ function Stop-OwnedProcessSafe([int]$ProcessId, $Identity, [int]$TimeoutMs = 150
     $status = 'query_failed'
     $birth = 0L
     $image = ''
-    $handle = [HarnessNativeStop]::OpenVerified($ProcessId, [long]$Identity.birth_ticks, [string]$Identity.image_path, [ref]$status, [ref]$birth, [ref]$image)
+    $expectedBirth = Normalize-BirthTicks ([long]$Identity.birth_ticks)
+    $handle = [HarnessNativeStop]::OpenVerified($ProcessId, $expectedBirth, [string]$Identity.image_path, [ref]$status, [ref]$birth, [ref]$image)
     if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
         try { return [HarnessNativeStop]::Kill($handle, $TimeoutMs) } finally { [HarnessNativeStop]::Close($handle) }
     }
@@ -552,7 +746,7 @@ function Test-PidOwnedBySupervisor([int]$ProcessId) {
     }
     if ($script:ownedGuiPid -eq $ProcessId) { return $true }
     if ($script:ownedLaunchPid -eq $ProcessId) { return $true }
-    if ($script:ownedLaunchPid -gt 0 -and (Test-ProcessDescendsFrom $ProcessId $script:ownedLaunchPid)) { return $true }
+    if ($script:ownedLaunchPid -gt 0 -and (Test-ProcessDescendsFrom $ProcessId $script:ownedLaunchPid $script:ownedLaunchIdentity)) { return $true }
     return $false
 }
 
@@ -729,9 +923,9 @@ function New-HttpProbe {
 }
 
 function Step-HttpProbe {
-    param($Probe)
+    param($Probe, [switch]$Drain)
     if ($null -eq $Probe -or $Probe.Done) { return $Probe }
-    if ($Probe.Start.ElapsedMilliseconds -ge $Probe.TimeoutMs) {
+    if (-not $Drain -and $Probe.Start.ElapsedMilliseconds -ge $Probe.TimeoutMs) {
         return (Complete-HttpProbe $Probe 'timeout')
     }
     try {
@@ -840,6 +1034,7 @@ function New-VerifyProbe {
             commit = ''
             version = ''
             reason = ''
+            stage = ''
             time = (Get-Date).ToUniversalTime().ToString('o')
         }
     }
@@ -851,6 +1046,7 @@ function Fail-VerifyProbe {
     $Verify.Result.done = $true
     $Verify.Result.healthy = $false
     $Verify.Result.reason = $Reason
+    $Verify.Result.stage = [string]$Verify.Stage
     $Verify.Result.time = (Get-Date).ToUniversalTime().ToString('o')
     try { if ($Verify.Http -and $Verify.Http.Sock) { $Verify.Http.Sock.Close() } } catch { }
     $listener = Get-GuiPid
@@ -864,8 +1060,24 @@ function Step-VerifyProbe {
     if ($Verify.Result.done) { return $Verify.Result }
     $remaining = [int]($Verify.TimeoutMs - $Verify.Started.ElapsedMilliseconds)
     if ($remaining -le 0) {
-        Fail-VerifyProbe $Verify 'timeout'
-        return $Verify.Result
+        # One short bounded grace to drain a response that already arrived while
+        # the supervisor thread was delayed (for example by OS load). A delayed
+        # timer tick must not turn an answered probe into a false timeout.
+        if ($Verify.Http -and -not $Verify.Http.Done) {
+            $grace = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $Verify.Http.Done -and $grace.ElapsedMilliseconds -lt 400) {
+                Step-HttpProbe $Verify.Http -Drain | Out-Null
+                if (-not $Verify.Http.Done) { Start-Sleep -Milliseconds 5 }
+            }
+            if (-not $Verify.Http.Done) {
+                Fail-VerifyProbe $Verify 'timeout'
+                return $Verify.Result
+            }
+        } else {
+            Fail-VerifyProbe $Verify 'timeout'
+            return $Verify.Result
+        }
+        $remaining = 0
     }
     if ($Verify.Stage -eq 'identity') {
         # Prove the listener is our cached process before any HTTP request.
@@ -957,6 +1169,7 @@ function Step-VerifyProbe {
         $Verify.Result.commit = [string]$payload.commit
         $Verify.Result.version = [string]$payload.version
         $Verify.Result.reason = 'verified'
+        $Verify.Result.stage = 'done'
         $Verify.Result.time = (Get-Date).ToUniversalTime().ToString('o')
         $script:guiVerified = $true
         $script:verifiedCommit = [string]$payload.commit
@@ -1103,6 +1316,12 @@ function Get-Snapshot {
     }
 }
 
+if ($ActiveRunStateProbe) {
+    $probeState = Get-ActiveRunState -CurrentPid $ProbeCurrentPid
+    ($probeState | ConvertTo-Json -Depth 5 -Compress)
+    exit 0
+}
+
 if ($SnapshotJson) {
     (Get-Snapshot | ConvertTo-Json -Compress)
     exit 0
@@ -1137,6 +1356,7 @@ if ($EmergencyStop) {
         launch = 'not_checked'
         refused = @()
         query_failed = @()
+        targets = @()
         port_checks = @()
         ports_free = $false
         error = ''
@@ -1166,7 +1386,7 @@ if ($EmergencyStop) {
             if ($mPid -eq $PID) { $checks[$spec.label] = 'self'; continue }
             $birth = 0L
             $birthProp = $stateObj.PSObject.Properties[$spec.birthKey]
-            if ($birthProp -and $birthProp.Value) { try { $birth = [long]$birthProp.Value } catch { $birth = 0L } }
+            if ($birthProp -and $birthProp.Value) { try { $birth = Normalize-BirthTicks ([long]$birthProp.Value) } catch { $birth = 0L } }
             $imageProp = $stateObj.PSObject.Properties[$spec.imageKey]
             $image = if ($imageProp) { [string]$imageProp.Value } else { '' }
             $status = 'query_failed'
@@ -1175,7 +1395,7 @@ if ($EmergencyStop) {
             $handle = [HarnessNativeStop]::OpenVerified($mPid, $birth, $image, [ref]$status, [ref]$actualBirth, [ref]$actualImage)
             if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
                 [void]$openHandles.Add($handle)
-                [void]$roots.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; handle=$handle; birth=$birth; image=$image })
+                [void]$roots.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; handle=$handle; birth=$birth; image=$image; kind='root'; kill_status='not_signalled' })
                 $checks[$spec.label] = 'verified'
             } elseif ($status -eq 'gone') {
                 $checks[$spec.label] = 'gone'
@@ -1206,7 +1426,7 @@ if ($EmergencyStop) {
             foreach ($root in $roots) {
                 $rp = [int]$root.pid
                 $seen[$rp] = $true
-                [void]$targets.Add([pscustomobject]@{ label=$root.label; pid=$rp; handle=$root.handle; birth=[long]$root.birth; kind='root' })
+                [void]$targets.Add([pscustomobject]@{ label=$root.label; pid=$rp; handle=$root.handle; birth=[long]$root.birth; image=[string]$root.image; kind='root'; kill_status='not_signalled' })
                 $queue.Enqueue($rp)
             }
             while ($queue.Count -gt 0) {
@@ -1214,6 +1434,11 @@ if ($EmergencyStop) {
                 if (-not $childMap.ContainsKey($parentPid)) { continue }
                 $parentTarget = $null
                 foreach ($t in $targets) { if ([int]$t.pid -eq [int]$parentPid) { $parentTarget = $t; break } }
+                if ($null -eq $parentTarget) { continue }
+                # Same-generation rule: descend only while the held parent handle
+                # is still the live original process. A dead parent PID could be
+                # reused, so its listed children cannot be claimed.
+                if (-not [HarnessNativeStop]::Alive([IntPtr]$parentTarget.handle)) { continue }
                 foreach ($kid in $childMap[$parentPid]) {
                     $kidPid = [int]$kid
                     if ($kidPid -le 0 -or $kidPid -eq $PID -or $seen.ContainsKey($kidPid)) { continue }
@@ -1228,7 +1453,7 @@ if ($EmergencyStop) {
                             [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='identity_not_after_parent' })
                         } else {
                             [void]$openHandles.Add($kHandle)
-                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$kBirth; kind='descendant' })
+                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$kBirth; image=$kImage; kind='descendant'; kill_status='not_signalled' })
                             $queue.Enqueue($kidPid)
                         }
                     } elseif ($kStatus -eq 'gone') {
@@ -1284,6 +1509,7 @@ if ($EmergencyStop) {
     $result.launch = if ($checks.ContainsKey('launch')) { [string]$checks['launch'] } else { 'not_checked' }
     $result.refused = @($refused)
     $result.query_failed = @($queryFailed)
+    $result.targets = @($targets | ForEach-Object { [pscustomobject]@{ label=[string]$_.label; pid=[int]$_.pid; kind=[string]$_.kind; birth_ticks=[long]$_.birth; image_path=[string]$_.image; kill_status=[string]$_.kill_status } })
     if (-not $result.error) {
         if ($refused.Count -gt 0) { $result.error = 'refused_identity' }
         elseif ($queryFailed.Count -gt 0) { $result.error = ('teardown_failed:' + [string]$queryFailed[0].reason) }
@@ -1367,6 +1593,7 @@ $script:supervisorIdentity = $null
 $script:recycle = $null
 $script:mcpProc = $null
 $script:mcpProcStartedAt = $null
+$script:simulateStallDone = $false
 
 if (Test-Path -LiteralPath $State) {
     try {
@@ -1405,11 +1632,8 @@ if (Test-Path -LiteralPath $State) {
                 image_path = [string]$prev.owned_listen_image_path
             }
             if (Test-CachedProcessIdentity ([int]$prev.owned_listen_pid) $cachedListen) {
-                $cmd = Get-ProcessCommandLine ([int]$prev.owned_listen_pid)
-                if ($cmd -and (-not $Repo -or $cmd -like "*$Repo*")) {
-                    $script:ownedGuiPid = [int]$prev.owned_listen_pid
-                    $script:ownedListenIdentity = $cachedListen
-                }
+                $script:ownedGuiPid = [int]$prev.owned_listen_pid
+                $script:ownedListenIdentity = $cachedListen
             }
         }
         if ($prev.code_first_seen) { $script:codeFirstSeen = [string]$prev.code_first_seen }
@@ -1447,7 +1671,7 @@ function Save-UnifiedState {
     }
     $wsNow = 0
     if ($pidNow -gt 0) {
-        try { $wsNow = [int][math]::Round((Get-Process -Id $pidNow -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+        $wsNow = Get-WorkingSetMb $pidNow
     }
     $b = Get-BoundMb
     $hardRss = Get-HardRssLimit $b.Bound
@@ -1591,6 +1815,13 @@ function Start-HarnessServer([string]$reason) {
 function Stop-HarnessServer([string]$reason) {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $listenerPid = Get-GuiPid
+    if ($SimulateQueryFailure) {
+        # Test-only: simulate an OS query failure. Must fail closed and stay
+        # unresolved, never read the process as gone.
+        $script:lastStopResult = 'query_failed'
+        Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=query_failed owned_pid={2}' -f $listenerPid, $reason, $script:ownedGuiPid)
+        return $false
+    }
     $ownedListener = 0
     if ($listenerPid -gt 0 -and (Get-OwnedListenerIdentity $listenerPid)) { $ownedListener = $listenerPid }
     if ($listenerPid -gt 0 -and $ownedListener -eq 0) {
@@ -1604,8 +1835,14 @@ function Stop-HarnessServer([string]$reason) {
         Write-ServiceLog ('STOP gui pid=0 reason={0} port_up=False result=not_running' -f $reason)
         return $true
     }
-    if ($ownedListener -eq 0 -and $script:ownedLaunchPid -gt 0 -and (Get-Process -Id $script:ownedLaunchPid -ErrorAction SilentlyContinue)) {
-        if (-not (Test-CachedProcessIdentity $script:ownedLaunchPid $script:ownedLaunchIdentity)) {
+    if ($ownedListener -eq 0 -and $script:ownedLaunchPid -gt 0) {
+        $launchState = Get-CachedProcessIdentityState $script:ownedLaunchPid $script:ownedLaunchIdentity
+        if ($launchState -eq 'query_failed') {
+            $script:lastStopResult = 'query_failed'
+            Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=query_failed owned_pid={2}' -f $script:ownedLaunchPid, $reason, $script:ownedGuiPid)
+            return $false
+        }
+        if ($launchState -eq 'mismatch') {
             $script:lastStopResult = 'refused_identity'
             Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=pid_identity_mismatch owned_pid={2}' -f $script:ownedLaunchPid, $reason, $script:ownedGuiPid)
             return $false
@@ -1636,11 +1873,15 @@ function Stop-HarnessServer([string]$reason) {
         }
     }
     # Nonblocking bounded wait: poll process exit, never sleep in a serial loop.
+    # A failed OS query is never proof the process is gone.
+    $queryFailedTargets = $false
     while ($watch.ElapsedMilliseconds -lt $StopDeadlineMs) {
         $alive = $false
         foreach ($target in $targets) {
             $ident = $targetIdentity[[int]$target]
-            if (Test-CachedProcessIdentity $target $ident) { $alive = $true; break }
+            $state = Get-CachedProcessIdentityState $target $ident
+            if ($state -eq 'query_failed') { $queryFailedTargets = $true; $alive = $true; break }
+            if ($state -eq 'match') { $alive = $true; break }
         }
         if (-not $alive) { break }
         Start-Sleep -Milliseconds 30
@@ -1649,9 +1890,16 @@ function Stop-HarnessServer([string]$reason) {
     $portUp = ($nowListener -gt 0)
     $targetsAlive = $false
     foreach ($target in $targets) {
-        if (Test-CachedProcessIdentity $target $targetIdentity[[int]$target]) { $targetsAlive = $true; break }
+        $state = Get-CachedProcessIdentityState $target $targetIdentity[[int]$target]
+        if ($state -eq 'query_failed') { $queryFailedTargets = $true; $targetsAlive = $true; break }
+        if ($state -eq 'match') { $targetsAlive = $true; break }
     }
-    $stopOk = (-not $targetsAlive) -and (-not $portUp)
+    if ($queryFailedTargets) {
+        $script:lastStopResult = 'query_failed'
+        $stopOk = $false
+    } else {
+        $stopOk = (-not $targetsAlive) -and (-not $portUp)
+    }
     if ($stopOk) {
         $script:lastStopResult = 'stopped'
         Remove-DrainSignal
@@ -1673,7 +1921,7 @@ function Stop-HarnessServer([string]$reason) {
         $script:mcpOk = $false
         $script:mcpTools = 0
     } else {
-        $script:lastStopResult = 'stop_failed'
+        if (-not $queryFailedTargets) { $script:lastStopResult = 'stop_failed' }
         $script:guiVerified = $false
         $script:mcpOk = $false
         $script:mcpTools = 0
@@ -1955,13 +2203,13 @@ function Update-GuiHealth {
         if ($wasVerified -and $transient -and $script:verifyFailureStreak -lt $threshold) {
             # A single slow/5xx probe under load is not a health transition.
             $script:guiVerified = $true
-            Write-ServiceLog ('VERIFY transient_failure pid={0} reason={1} streak={2} threshold={3} action=keep_verified ms={4}' -f $res.pid, $res.reason, $script:verifyFailureStreak, $threshold, $elapsedMs)
+            Write-ServiceLog ('VERIFY transient_failure pid={0} reason={1} streak={2} threshold={3} action=keep_verified ms={4} stage={5}' -f $res.pid, $res.reason, $script:verifyFailureStreak, $threshold, $elapsedMs, [string]$res.stage)
             if ($script:lastVerifyResult) { return $script:lastVerifyResult }
             return $res
         }
         $script:lastVerifyResult = $res
         if ($res.reason -ne $script:lastVerifyReason -or $res.healthy -ne $script:lastVerifyHealthy) {
-            Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version)
+            Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4} stage={5} ms={6}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version, [string]$res.stage, $elapsedMs)
             $script:lastVerifyReason = $res.reason
             $script:lastVerifyHealthy = $res.healthy
         }
@@ -1976,6 +2224,11 @@ function Invoke-SupervisorCycle {
     $null = Ensure-ControlEndpoint
     $portUp = Test-GuiAlive
     $vr = Update-GuiHealth -TimeoutMs $ProbeTimeoutMs
+    if ($SimulateStallMs -gt 0 -and -not $script:simulateStallDone) {
+        # Test-only: simulate a delayed timer tick while a probe is in flight.
+        $script:simulateStallDone = $true
+        Start-Sleep -Milliseconds $SimulateStallMs
+    }
     $healthy = [bool]($vr -and $vr.done -and $vr.healthy -and $script:guiVerified)
     $verifiedPid = 0
     if ($healthy) { $verifiedPid = [int]$vr.pid }
@@ -2009,8 +2262,7 @@ function Invoke-SupervisorCycle {
         if ($healthy -and $verifiedPid -gt 0) {
             $script:starts++
             $listenPid = $verifiedPid
-            $wsMb = 0
-            try { $wsMb = [int][math]::Round((Get-Process -Id $listenPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+            $wsMb = Get-WorkingSetMb $listenPid
             Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none verified=true commit={6} version={7}' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf), $vr.commit, $vr.version)
             $script:pendingStartAt = $null
             $script:pendingStartReason = ''
@@ -2067,8 +2319,7 @@ function Invoke-SupervisorCycle {
             $script:mcpTools = 0
             Write-ServiceLog ('BOUND foreign pid={0} port={1} owned=false action=none healthy=false' -f $guiPid, $Port)
         } elseif ($guiPid -gt 0 -and $ownedNow) {
-            $wsMb = 0
-            try { $wsMb = [int][math]::Round((Get-Process -Id $guiPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
+            $wsMb = Get-WorkingSetMb $guiPid
             $b = Get-BoundMb
             $hardRss = Get-HardRssLimit $b.Bound
             $critFree = Get-CriticalFreeLimit
@@ -2078,10 +2329,11 @@ function Invoke-SupervisorCycle {
             $criticalFree = ($b.Free -lt $critFree)
             if ($softOverrun -or $criticalFree) {
                 if ($softOverrun) { $script:overrunStreak++ }
-                $runState = Get-ActiveRunState
+                $runState = Get-ActiveRunState -CurrentPid $guiPid
                 $activeRuns = [int]$runState.Count
                 $activeIds = @($runState.RunIds)
-                if ($script:draining -and $script:drainActiveCount -gt 0 -and $activeRuns -eq 0 -and -not $runState.Fresh) {
+                if ($runState.Unknown) { $activeRuns = 0; $activeIds = @() }
+                if ($script:draining -and $script:drainActiveCount -gt 0 -and $activeRuns -eq 0 -and -not $runState.Fresh -and -not $runState.Unknown) {
                     # Once a drain has seen active runs, a stale heartbeat must not
                     # end the bounded wait early; use the remembered run IDs to the deadline.
                     $activeRuns = [int]$script:drainActiveCount
@@ -2113,6 +2365,14 @@ function Invoke-SupervisorCycle {
                         }
                     }
                     if ($script:draining) {
+                        if ($runState.Unknown) {
+                            # Unknown active-run state is never read as zero: keep
+                            # the server and stay unresolved (fail closed).
+                            $script:lastBoundAction = 'active_runs_unknown'
+                            $script:lastBoundReason = 'active_runs_unknown'
+                            Write-ServiceLog ('BOUND active_runs_unknown pid={0} ws={1}MB bound={2}MB status={3} reason={4} action=keep_server' -f $guiPid, $wsMb, $b.Bound, $runState.Status, $why)
+                            $doRecycle = $false
+                        } else {
                         if ($runState.Fresh -and $activeRuns -gt 0) {
                             $script:drainActiveCount = $activeRuns
                             $script:drainActiveIds = @($activeIds)
@@ -2144,6 +2404,7 @@ function Invoke-SupervisorCycle {
                                 Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} elapsed={4}s action=restart_timeout recorded={5}' -f $guiPid, $wsMb, $b.Bound, $activeRuns, [int](($now - $script:boundDrainSince).TotalSeconds), $script:lastDrainRecorded)
                                 $doRecycle = $true
                             }
+                        }
                         }
                     }
                     if ($doRecycle) {

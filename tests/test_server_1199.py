@@ -214,6 +214,9 @@ class InterruptedRunRecordTests(unittest.TestCase):
             try:
                 record = live.create_run("verify", {"prompt": "long"})
                 first = self._marker()
+                self.assertEqual(first.get("pid"), os.getpid())
+                self.assertTrue(str(first.get("generation", "")).startswith(
+                    str(os.getpid()) + "-"))
                 time.sleep(0.12)
                 live._publish_active_runs()
                 later = self._marker()

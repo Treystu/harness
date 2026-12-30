@@ -1546,7 +1546,10 @@ class UiState:
         try:
             osal.atomic_write_text(
                 os.path.join(directory, ACTIVE_RUNS_FILENAME),
-                json.dumps({"count": len(running), "run_ids": running,
+                json.dumps(                {"count": len(running), "run_ids": running,
+                            "pid": os.getpid(),
+                            "generation": "{}-{:.3f}".format(
+                                os.getpid(), self.started_at),
                             "updated_at": time.time()}), newline=None)
         except OSError:
             pass

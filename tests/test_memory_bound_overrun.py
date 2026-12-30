@@ -25,6 +25,7 @@ import http.server
 import json
 import os
 import socketserver
+import subprocess
 import sys
 import threading
 import time
@@ -49,6 +50,11 @@ marker = os.environ.get("FAKE_DRAIN_MARKER", "")
 watch_drain = os.environ.get("FAKE_WATCH_DRAIN", "0") == "1"
 drain_bad = os.environ.get("FAKE_DRAIN_BAD_COMMIT", "0") == "1"
 auth_log = os.environ.get("FAKE_AUTH_LOG", "")
+active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", "")
+active_runs_stale = os.environ.get("FAKE_ACTIVE_RUNS_STALE", "0") == "1"
+active_runs_stop = os.environ.get("FAKE_ACTIVE_RUNS_STOP_FILE", "")
+generation = "{}-{:.3f}".format(os.getpid(), time.time())
+leak_pidfile = os.environ.get("FAKE_LEAK_CHILD_PIDFILE", "")
 
 
 def watch():
@@ -71,6 +77,40 @@ def watch():
 
 if watch_drain:
     threading.Thread(target=watch, daemon=True).start()
+
+
+def _write_active_runs():
+    if not active_runs_env or not sup:
+        return
+    while True:
+        if active_runs_stop and os.path.exists(active_runs_stop):
+            return
+        try:
+            payload = json.loads(active_runs_env)
+            payload["pid"] = os.getpid()
+            payload["generation"] = generation
+            payload["updated_at"] = time.time() - (90 if active_runs_stale else 0)
+            tmp = os.path.join(sup, "active_runs.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+            os.replace(tmp, os.path.join(sup, "active_runs.json"))
+        except Exception:
+            pass
+        time.sleep(0.1)
+
+
+if active_runs_env:
+    threading.Thread(target=_write_active_runs, daemon=True).start()
+
+if leak_pidfile:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time;time.sleep(180)"],
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        with open(leak_pidfile, "w", encoding="utf-8") as fh:
+            fh.write(str(child.pid))
+    except OSError:
+        pass
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -181,6 +221,30 @@ def _pid_alive(pid):
         return code.value == 259
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def _process_filetime_ticks(pid):
+    import ctypes
+
+    class FILETIME(ctypes.Structure):
+        _fields_ = [("lo", ctypes.c_uint32), ("hi", ctypes.c_uint32)]
+
+    k32 = ctypes.windll.kernel32
+    handle = k32.OpenProcess(0x1000, False, int(pid))
+    if not handle:
+        return None
+    try:
+        created = FILETIME()
+        exited = FILETIME()
+        kernel = FILETIME()
+        user = FILETIME()
+        if not k32.GetProcessTimes(handle, ctypes.byref(created),
+                                   ctypes.byref(exited), ctypes.byref(kernel),
+                                   ctypes.byref(user)):
+            return None
+        return (created.hi << 32) | created.lo
+    finally:
+        k32.CloseHandle(handle)
 
 
 def _wait_for(predicate, timeout=15.0, interval=0.05):
@@ -527,19 +591,16 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_stale_active_marker_before_drain_does_not_block_recycle(self):
         port = _free_port()
-        active_path = self.supervisor / "active_runs.json"
-        active_path.write_text(json.dumps({
-            "count": 1, "run_ids": ["run-stale-before"], "updated_at": time.time() - 90,
-        }), encoding="utf-8")
-        old = time.time() - 90
-        os.utime(active_path, (old, old))
         proc = self._run_supervisor(
-            port, run_for=9,
+            port, run_for=10,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
-                   "-DrainTimeoutSeconds", "90", "-CycleSeconds", "1"])
+                   "-DrainTimeoutSeconds", "90", "-CycleSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
+                "count": 1, "run_ids": ["run-stale-before"]}),
+                "FAKE_ACTIVE_RUNS_STALE": "1"})
         self.assertTrue(_wait_for(lambda: "action=recycled" in self._log() or
-                        "action=recovered" in self._log(), 10),
+                        "action=recovered" in self._log(), 12),
                         "stale active marker before drain blocked recovery")
         self.assertFalse(any(ln.rstrip().endswith("action=wait")
                              for ln in self._log().splitlines()),
@@ -550,24 +611,26 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
         port = _free_port()
-        now = time.time()
         active_path = self.supervisor / "active_runs.json"
-        active_path.write_text(json.dumps({
-            "count": 1, "run_ids": ["run-live-1"], "updated_at": now,
-        }), encoding="utf-8")
+        stop_file = self.base / "active_stop.flag"
         proc = self._run_supervisor(
-            port, run_for=14,
+            port, run_for=16,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
-                   "-DrainTimeoutSeconds", "3", "-CycleSeconds", "1"])
+                   "-DrainTimeoutSeconds", "3", "-CycleSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
+                "count": 1, "run_ids": ["run-live-1"]}),
+                "FAKE_ACTIVE_RUNS_STOP_FILE": str(stop_file)})
         self.assertTrue(_wait_for(lambda: "SUPERVISOR up" in self._log(), 20),
                         "supervisor did not start under suite load")
         self.assertTrue(_wait_for(lambda: "SUPERVISOR up" in self._log() and
                         "action=wait" in self._log(), 10),
                         "active drain did not start waiting")
-        active_path.write_text(json.dumps({
-            "count": 1, "run_ids": ["run-live-1"], "updated_at": time.time() - 90,
-        }), encoding="utf-8")
+        stop_file.write_text("stop", encoding="utf-8")
+        time.sleep(0.25)
+        marker = _read_json(active_path) or {}
+        marker["updated_at"] = time.time() - 90
+        active_path.write_text(json.dumps(marker), encoding="utf-8")
         self.assertTrue(_wait_for(lambda: "action=restart_timeout" in self._log(), 8),
                         "stale active heartbeat ended the drain before its deadline")
         record = _wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 5)
@@ -598,17 +661,15 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_drain_timeout_record_write_failure_retries_until_durable(self):
         port = _free_port()
-        active_path = self.supervisor / "active_runs.json"
-        active_path.write_text(json.dumps({
-            "count": 1, "run_ids": ["run-live-1"], "updated_at": time.time(),
-        }), encoding="utf-8")
         obstacle = self.supervisor / "drain_timeout.json.tmp"
         obstacle.mkdir()
         proc = self._run_supervisor(
             port, run_for=14,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
-                   "-DrainTimeoutSeconds", "1", "-CycleSeconds", "1"])
+                   "-DrainTimeoutSeconds", "1", "-CycleSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
+                "count": 1, "run_ids": ["run-live-1"]})})
         log = _wait_for(lambda: self._log() if "drain_timeout_write_failed" in self._log() else None, 12)
         self.assertTrue(log, "drain timeout record write failure was not reported")
         self.assertNotIn("action=recovered", self._log())
@@ -645,17 +706,15 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def test_inflight_drain_hits_deadline_records_durably_and_recovers(self):
         port = _free_port()
         marker = self.base / "drain_seen.txt"
-        now = time.time()
-        (self.supervisor / "active_runs.json").write_text(json.dumps({
-            "count": 1, "run_ids": ["run-live-1"], "updated_at": now,
-        }), encoding="utf-8")
         proc = self._run_supervisor(
             port, run_for=14,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
                    "-DrainTimeoutSeconds", "1", "-CycleSeconds", "1"],
             env_extra={"FAKE_WATCH_DRAIN": "1",
-                       "FAKE_DRAIN_MARKER": str(marker)})
+                       "FAKE_DRAIN_MARKER": str(marker),
+                       "FAKE_ACTIVE_RUNS": json.dumps({
+                           "count": 1, "run_ids": ["run-live-1"]})})
         self.assertTrue(_wait_for(lambda: "action=freeze_admissions" in self._log(), 10),
                         "drain did not freeze admissions")
         self.assertTrue(_wait_for(lambda: marker.exists(), 5),
@@ -828,7 +887,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotIn("VERIFY healthy=False", self._log())
         proc.communicate(timeout=20)
 
-    def _launch_split_supervisor(self, port):
+    def _launch_split_supervisor(self, port, env_extra=None):
         fake_in_repo = self.repo / "fake_http_server.py"
         fake_in_repo.write_text(FAKE_SERVER, encoding="utf-8")
         launcher = self.repo / "launch_fake.py"
@@ -836,9 +895,12 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "import os, subprocess, sys\n"
             "subprocess.Popen([sys.executable, os.environ['FAKE_SERVER_PATH'], sys.argv[1]]).wait()\n",
             encoding="utf-8")
+        merged = {"FAKE_SERVER_PATH": str(fake_in_repo)}
+        if env_extra:
+            merged.update(env_extra)
         proc = self._run_supervisor(
             port, run_for=60, extra=["-ProbeTimeoutMs", "3000"],
-            env_extra={"FAKE_SERVER_PATH": str(fake_in_repo)},
+            env_extra=merged,
             server_template='"{0}" {{port}}'.format(launcher))
         state = _wait_for(
             lambda: self._state()
@@ -948,6 +1010,293 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertIsNone(innocent.poll(),
                           "emergency stop killed a foreign process with a mismatched identity")
+
+    def _active_state_probe(self, payload, current_pid=43210, raw=None):
+        path = self.supervisor / "active_runs.json"
+        if raw is not None:
+            path.write_text(raw, encoding="utf-8")
+        elif payload is None:
+            if path.exists():
+                path.unlink()
+        else:
+            if "pid" not in payload:
+                payload["pid"] = current_pid
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        completed = subprocess.run(
+            [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(SCRIPT), "-ActiveRunStateProbe",
+             "-SupervisorDir", str(self.supervisor),
+             "-ProbeCurrentPid", str(current_pid)],
+            capture_output=True, text=True, timeout=45)
+        self.assertTrue(completed.stdout.strip(), completed.stderr)
+        return json.loads(completed.stdout)
+
+    def test_active_run_marker_invalid_never_reads_as_zero(self):
+        now = time.time()
+        malformed = self._active_state_probe(None, raw="{not-json")
+        self.assertEqual(malformed.get("Status"), "invalid", malformed)
+        self.assertTrue(malformed.get("Unknown"), malformed)
+        self.assertFalse(malformed.get("Fresh"), malformed)
+        self.assertNotEqual(int(malformed.get("Count")), 0, malformed)
+
+        future = self._active_state_probe({
+            "count": 1, "run_ids": ["run-future"],
+            "updated_at": now + 7200})
+        self.assertEqual(future.get("Status"), "invalid", future)
+        self.assertTrue(future.get("Unknown"), future)
+        self.assertFalse(future.get("Fresh"), future)
+        self.assertEqual(future.get("Reason"), "future_timestamp")
+
+        missing = self._active_state_probe({
+            "count": 1, "run_ids": ["run-missing-ts"]})
+        self.assertEqual(missing.get("Status"), "invalid", missing)
+        self.assertTrue(missing.get("Unknown"), missing)
+        self.assertFalse(missing.get("Fresh"), missing)
+        self.assertEqual(missing.get("Reason"), "missing_timestamp")
+
+        missing_pid = self._active_state_probe({
+            "pid": None, "count": 1, "run_ids": ["run-no-pid"],
+            "updated_at": now})
+        self.assertEqual(missing_pid.get("Status"), "invalid", missing_pid)
+        self.assertTrue(missing_pid.get("Unknown"), missing_pid)
+
+        bad_count = self._active_state_probe({
+            "count": 2, "run_ids": ["run-one"], "updated_at": now})
+        self.assertEqual(bad_count.get("Status"), "invalid", bad_count)
+        self.assertTrue(bad_count.get("Unknown"), bad_count)
+
+    def test_active_run_marker_is_bound_to_current_generation_and_timestamp(self):
+        now = time.time()
+        fresh = self._active_state_probe({
+            "count": 1, "run_ids": ["run-live"], "updated_at": now})
+        self.assertEqual(fresh.get("Status"), "fresh", fresh)
+        self.assertTrue(fresh.get("Fresh"), fresh)
+        self.assertEqual(int(fresh.get("Count")), 1, fresh)
+        self.assertEqual(fresh.get("RunIds"), ["run-live"])
+        self.assertFalse(fresh.get("Unknown"))
+
+        foreign = self._active_state_probe({
+            "pid": 999999, "count": 1, "run_ids": ["run-old"],
+            "updated_at": now})
+        self.assertEqual(foreign.get("Status"), "foreign_generation", foreign)
+        self.assertFalse(foreign.get("Fresh"), foreign)
+        self.assertEqual(int(foreign.get("Count")), 0, foreign)
+
+        bad_gen = self._active_state_probe({
+            "count": 1, "run_ids": ["run-live"], "updated_at": now,
+            "generation": "999999-1.000"})
+        self.assertEqual(bad_gen.get("Status"), "invalid", bad_gen)
+        self.assertTrue(bad_gen.get("Unknown"), bad_gen)
+
+        stale = self._active_state_probe({
+            "count": 1, "run_ids": ["run-old"], "updated_at": now - 90})
+        self.assertEqual(stale.get("Status"), "stale", stale)
+        self.assertFalse(stale.get("Fresh"), stale)
+        self.assertEqual(int(stale.get("Count")), 0, stale)
+        self.assertFalse(stale.get("Unknown"))
+
+    def test_active_run_marker_unknown_blocks_critical_recycle(self):
+        port = _free_port()
+        path = self.supervisor / "active_runs.json"
+        path.write_text("{not-json", encoding="utf-8")
+        proc = self._run_supervisor(
+            port, run_for=7,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"])
+        log = _wait_for(lambda: self._log() if "active_runs_unknown" in self._log() else None, 12)
+        self.assertTrue(log, "unknown active marker was not reported as unknown")
+        time.sleep(1.5)
+        self.assertNotIn("action=recovered", self._log())
+        self.assertNotIn("BOUND hard", self._log())
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "active_runs_unknown" else None, 4)
+        self.assertTrue(state, "supervisor did not record active_runs_unknown")
+        self.assertTrue(_port_open(port))
+        proc.communicate(timeout=25)
+
+    def test_owned_listener_birth_ticks_use_filetime_epoch(self):
+        port = _free_port()
+        proc = self._run_supervisor(port, run_for=7)
+        state = _wait_for(lambda: self._state() if self._state().get("gui_verified") else None, 12)
+        self.assertTrue(state, "supervisor did not verify the listener")
+        pid = int(state["owned_listen_pid"])
+        stored = int(state["owned_listen_birth_ticks"])
+        actual = _process_filetime_ticks(pid)
+        self.assertIsNotNone(actual)
+        self.assertEqual(stored, actual,
+                         "birth ticks were not FILETIME for the live listener")
+        self.assertLess(stored, 504911232000000000,
+                        "birth ticks look like .NET ticks, not FILETIME")
+        proc.communicate(timeout=25)
+
+    def test_legacy_dotnet_birth_ticks_marker_still_names_exact_process(self):
+        port = _free_port()
+        fake = self._start_foreign(port)
+        actual = _process_filetime_ticks(fake.pid)
+        self.assertIsNotNone(actual)
+        legacy = actual + 504911232000000000
+        (self.supervisor / "state.json").write_text(json.dumps({
+            "owned_listen_pid": fake.pid,
+            "owned_listen_birth_ticks": legacy,
+            "owned_listen_image_path": sys.executable,
+            "owned_launch_pid": 0,
+            "served_commit": "abd04bac",
+        }), encoding="utf-8")
+        proc = self._run_supervisor(port, run_for=8)
+        self.assertTrue(_wait_for(lambda: "VERIFY healthy=True" in self._log(), 12),
+                        "legacy .NET-tick identity was not matched to FILETIME")
+        state = _wait_for(lambda: self._state() if self._state().get("gui_verified") else None, 8)
+        self.assertTrue(state, "legacy identity did not restore ownership")
+        self.assertEqual(int(state.get("owned_listen_pid") or 0), fake.pid)
+        self.assertNotIn("not_owned", self._log())
+        proc.communicate(timeout=25)
+
+    def test_emergency_stop_kills_only_owned_tree_under_churn_with_leaked_child(self):
+        port = _free_port()
+        leaked_file = self.base / "leaked_child.pid"
+        persistent = []
+        for _ in range(3):
+            p = subprocess.Popen(
+                [sys.executable, "-c", "import time;time.sleep(120)"],
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            persistent.append(p)
+            self.extra_procs.append(p)
+        stop_file = self.base / "churn.stop"
+        churn = self.base / "churn.py"
+        churn.write_text(
+            "import os, subprocess, sys, time\n"
+            "while not os.path.exists(sys.argv[1]):\n"
+            "    subprocess.Popen([sys.executable, '-c', "
+            "'import time;time.sleep(0.05)'])\n"
+            "    time.sleep(0.005)\n",
+            encoding="utf-8")
+        churn_proc = subprocess.Popen(
+            [sys.executable, str(churn), str(stop_file)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.extra_procs.append(churn_proc)
+        proc, state = self._launch_split_supervisor(
+            port, env_extra={"FAKE_LEAK_CHILD_PIDFILE": str(leaked_file)})
+        self.assertTrue(_wait_for(lambda: leaked_file.exists() and
+                        leaked_file.read_text(encoding="utf-8").strip(), 10),
+                        "owned tree did not spawn the leaked child")
+        leaked_pid = int(leaked_file.read_text(encoding="utf-8").strip())
+        self.assertTrue(_pid_alive(leaked_pid), "leaked child was not alive")
+        result = self._emergency_stop(port)
+        self.assertTrue(result.get("ok"), result)
+        self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+        self.assertIn(result["gui"], ("terminated", "gone"), result)
+        self.assertIn(result["launch"], ("terminated", "gone"), result)
+        self._assert_port_evidence(result, port)
+        targets = result.get("targets") or []
+        target_pids = {int(t["pid"]) for t in targets}
+        owned = {int(state["supervisor_pid"]), int(state["owned_listen_pid"]),
+                 int(state["owned_launch_pid"]), leaked_pid}
+        self.assertTrue(owned.issubset(target_pids), (owned, target_pids))
+        for p in persistent:
+            self.assertNotIn(p.pid, target_pids,
+                             "unrelated process was a teardown target")
+            self.assertIsNone(p.poll(),
+                              "teardown killed an unrelated process")
+        self.assertFalse(_pid_alive(leaked_pid),
+                         "leaked child of the owned tree was left alive")
+        self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+        self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+        self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+        stop_file.write_text("stop", encoding="utf-8")
+
+    def test_stop_query_failure_is_not_gone_and_critical_drain_stays_unresolved(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=8,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1", "-SimulateQueryFailure"])
+        log = _wait_for(lambda: self._log() if "BOUND stop_failed" in self._log() else None, 12)
+        self.assertTrue(log, "stop query failure did not fail closed")
+        self.assertIn("error=query_failed", log)
+        self.assertIn("result=query_failed", log)
+        time.sleep(1.0)
+        log = self._log()
+        self.assertNotIn("result=stopped", log)
+        self.assertNotIn("action=recovered", log)
+        self.assertEqual(log.count("LAUNCH gui"), 1,
+                         "supervisor launched a duplicate after query failure")
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 5)
+        self.assertTrue(state, "stop query failure was reported as resolved")
+        self.assertEqual(state.get("last_stop_result"), "query_failed")
+        self.assertTrue(_port_open(port), "GUI was reported gone after query failure")
+        proc.communicate(timeout=25)
+
+    def test_critical_drain_record_failure_stays_unresolved_until_durable(self):
+        port = _free_port()
+        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle.mkdir()
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-DrainTimeoutSeconds", "1", "-CycleSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
+                "count": 1, "run_ids": ["run-critical-1"]})})
+        log = _wait_for(lambda: self._log() if "drain_timeout_write_failed" in self._log() else None, 14)
+        self.assertTrue(log, "critical drain record failure was not reported")
+        time.sleep(1.0)
+        self.assertNotIn("action=recovered", self._log())
+        state = _wait_for(lambda: self._state() if self._state().get("draining") else None, 4)
+        self.assertTrue(state, "critical drain did not stay active after record failure")
+        self.assertEqual(state.get("last_bound_action"), "drain_timeout_write_failed")
+        self.assertIsNone(_read_json(self.supervisor / "drain_timeout.json"))
+        obstacle.rmdir()
+        self.assertTrue(_wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 8),
+                        "critical drain timeout record was not retried")
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
+                        "critical drain did not resolve after durable record")
+        proc.communicate(timeout=25)
+
+    def test_health_probe_recovers_buffered_response_after_supervisor_stall(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=8,
+            extra=["-ProbeTimeoutMs", "1200", "-SimulateStallMs", "2600"])
+        line = _wait_for(
+            lambda: next((ln for ln in self._log().splitlines()
+                          if "START gui" in ln and "verified=true" in ln), None),
+            14)
+        self.assertTrue(line, "supervisor did not verify after a delayed tick")
+        log = self._log()
+        self.assertNotIn("VERIFY healthy=False", log)
+        self.assertNotIn("reason=timeout", log)
+        state = _wait_for(lambda: self._state() if self._state().get("gui_verified") else None, 4)
+        self.assertTrue(state)
+        proc.communicate(timeout=25)
+
+    def test_recycle_recovers_owner_verified_with_no_duplicate_process(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "2",
+                   "-CycleSeconds", "1"])
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 14),
+                        "recycle did not recover")
+        line = next(ln for ln in self._log().splitlines()
+                    if "action=recovered" in ln)
+        self.assertIn("page=verified", line)
+        self.assertIn("api=ok", line)
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "recycled" else None, 5)
+        self.assertTrue(state)
+        self.assertTrue(state.get("gui_verified"))
+        self.assertEqual(state.get("served_commit"), "abd04bac")
+        log = self._log()
+        launched = {int(m) for m in re.findall(r"LAUNCH gui pid=(\d+)", log)}
+        listened = {int(m) for m in re.findall(r"START gui launch_pid=\d+ listen_pid=(\d+)", log)}
+        alive = {pid for pid in launched | listened if _pid_alive(pid)}
+        live_pid = int(state["owned_listen_pid"])
+        self.assertEqual(alive, {live_pid},
+                         "expected exactly one owned live process, got {}".format(alive))
+        self.assertLessEqual(len(listened), 2)
+        self.assertTrue(_port_open(port))
+        proc.communicate(timeout=25)
 
 
 class DrainAdmissionTests(unittest.TestCase):
