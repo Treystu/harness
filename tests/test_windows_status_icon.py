@@ -351,7 +351,8 @@ class WindowsStatusIconTests(unittest.TestCase):
         open_script = self.base / "fake-open.ps1"
         open_script.write_text(
             "param([string]$Target)\n"
-            f"Add-Content -LiteralPath '{marker}' -Value $Target\n",
+            f"Add-Content -LiteralPath '{marker}' -Value $Target\n"
+            "Start-Sleep -Milliseconds 600\n",
             encoding="utf-8",
         )
         proc = self._start_headless(
@@ -374,9 +375,15 @@ class WindowsStatusIconTests(unittest.TestCase):
         opened = marker.read_text(encoding="utf-8").strip().splitlines()[-1]
         self.assertEqual(os.path.normcase(os.path.abspath(opened)),
                          os.path.normcase(str(shortcut.resolve())))
-        tray_log = (self.supervisor / "tray.log").read_text(encoding="utf-8")
+        # The helper marker is written before the open script returns. Wait for
+        # the supervisor's completion line, which is written only after the
+        # tray log line is appended, before reading the logs.
+        service_log = self._wait_log_contains(
+            self.supervisor / "supervisor.log", "CONTROL open handled")
+        tray_log = self._wait_log_contains(
+            self.supervisor / "tray.log",
+            "OPEN gui shortcut=gui-open.url reason=web_open")
         self.assertIn("OPEN gui shortcut=gui-open.url reason=web_open", tray_log)
-        service_log = (self.supervisor / "supervisor.log").read_text(encoding="utf-8")
         self.assertIn("CONTROL open handled", service_log)
         _out, err = proc.communicate(timeout=25)
         self.assertEqual(proc.returncode, 0, err)
@@ -544,6 +551,21 @@ class WindowsStatusIconTests(unittest.TestCase):
                 return True
             time.sleep(0.2)
         return False
+
+    def _wait_log_contains(self, path, needle, timeout=8.0):
+        deadline = time.time() + timeout
+        text = ""
+        while time.time() < deadline:
+            if path.exists():
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except OSError:
+                    text = ""
+                if needle in text:
+                    return text
+            time.sleep(0.05)
+        self.fail("timed out after {:.1f}s waiting for {!r} in {}; tail={!r}".format(
+            timeout, needle, path.name, text[-400:]))
 
     def _cleanup_process(self, proc, port):
         if proc.poll() is None:
