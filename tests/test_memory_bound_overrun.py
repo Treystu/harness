@@ -5,6 +5,7 @@ directories. They never touch the live install or its ports.
 """
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -45,6 +46,7 @@ sup = os.environ.get("HARNESS_SUPERVISOR_DIR", "")
 marker = os.environ.get("FAKE_DRAIN_MARKER", "")
 watch_drain = os.environ.get("FAKE_WATCH_DRAIN", "0") == "1"
 drain_bad = os.environ.get("FAKE_DRAIN_BAD_COMMIT", "0") == "1"
+auth_log = os.environ.get("FAKE_AUTH_LOG", "")
 
 
 def watch():
@@ -71,6 +73,12 @@ if watch_drain:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if auth_log:
+            has_auth = any(k.lower() == "x-harness-auth" for k in self.headers.keys())
+            with lock:
+                with open(auth_log, "a", encoding="utf-8") as fh:
+                    fh.write("{} AUTH={}\n".format(
+                        self.path.split("?", 1)[0], 1 if has_auth else 0))
         if self.path.split("?", 1)[0] == "/api/status":
             if delay_status:
                 time.sleep(delay_status)
@@ -203,6 +211,35 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def _cleanup_extra(self):
         for proc in self.extra_procs:
             self._kill_tree(proc)
+        # Also stop only PIDs this test's supervisor launched or verified from
+        # its own log/state. Never kill an arbitrary port owner.
+        launched = set()
+        for line in self._log().splitlines():
+            m = re.search(r"LAUNCH gui pid=(\d+)", line)
+            if m:
+                launched.add(int(m.group(1)))
+            m = re.search(r"START gui launch_pid=(\d+) listen_pid=(\d+)", line)
+            if m:
+                launched.add(int(m.group(1)))
+                launched.add(int(m.group(2)))
+        state = self._state()
+        for key in ("owned_launch_pid", "owned_listen_pid"):
+            try:
+                pid = int(state.get(key) or 0)
+            except (TypeError, ValueError):
+                pid = 0
+            if pid > 0:
+                launched.add(pid)
+        for pid in launched:
+            if pid != os.getpid():
+                try:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except Exception:
+                    pass
+        if launched:
+            time.sleep(0.2)
 
     def _start_foreign(self, port, **env_extra):
         env = os.environ.copy()
@@ -242,29 +279,15 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             args.extend(extra)
         proc = subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        self.addCleanup(self._stop_process, proc)
-        self.addCleanup(self._kill_port_owner, port)
+        self.extra_procs.append(proc)
         return proc
 
     def _kill_port_owner(self, port):
-        try:
-            out = subprocess.run(["netstat", "-ano", "-p", "tcp"],
-                                 capture_output=True, text=True, timeout=10).stdout
-        except Exception:
-            return
-        pids = set()
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) >= 5 and parts[0] == "TCP" and parts[3] == "LISTENING":
-                if parts[1].endswith(":" + str(port)):
-                    try:
-                        pids.add(int(parts[4]))
-                    except ValueError:
-                        pass
-        for pid in pids:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=10)
+        # Never scan or kill an arbitrary port owner. This helper and teardown
+        # stop only processes this test started and tracked.
+        for proc in list(self.extra_procs):
+            if proc.poll() is None:
+                self._kill_tree(proc)
 
     def _stop_process(self, proc):
         self._kill_tree(proc)
@@ -364,8 +387,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         port = _free_port()
         foreign = self._start_foreign(port, FAKE_COMMIT="wrong999")
         proc = self._run_supervisor(port, run_for=4)
-        log = _wait_for(lambda: self._log() if "commit_mismatch:wrong999" in self._log() else None, 10)
-        self.assertTrue(log, "wrong listener was not rejected by identity verification")
+        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 10)
+        self.assertTrue(log, "foreign listener was not rejected by identity verification")
         self.assertTrue(_wait_for(lambda: "BOUND foreign" in self._log(), 5))
         self.assertTrue(_wait_for(lambda: "STOP-REFUSED" in self._log(), 8))
         self.assertIn("not_owned_by_supervisor", self._log())
@@ -377,6 +400,174 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(state.get("served_commit"), "")
         proc.communicate(timeout=15)
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
+
+    def test_owned_wrong_commit_is_rejected_after_identity_is_verified(self):
+        port = _free_port()
+        proc = self._run_supervisor(port, run_for=4,
+                                    env_extra={"FAKE_COMMIT": "wrong999"})
+        log = _wait_for(lambda: self._log() if "commit_mismatch:wrong999" in self._log() else None, 10)
+        self.assertTrue(log, "owned wrong-commit listener was not rejected")
+        self.assertNotIn("START gui", self._log())
+        self.assertTrue(_wait_for(lambda: "VERIFY healthy=False" in self._log(), 5))
+        self.assertFalse(self._state().get("gui_verified"))
+        proc.communicate(timeout=20)
+
+    def test_foreign_correct_headers_never_receive_owner_auth(self):
+        port = _free_port()
+        auth_log = self.base / "foreign_auth_seen.log"
+        foreign = self._start_foreign(port, FAKE_AUTH_LOG=str(auth_log))
+        proc = self._run_supervisor(port, run_for=4)
+        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 10)
+        self.assertTrue(log, "foreign listener with forged correct headers was not rejected")
+        time.sleep(0.5)
+        seen = auth_log.read_text(encoding="utf-8") if auth_log.exists() else ""
+        self.assertNotIn("AUTH=1", seen,
+                         "owner auth was sent before listener ownership proof")
+        self.assertIsNone(foreign.poll(), "foreign listener was terminated")
+        state = _wait_for(lambda: self._state() if self._state().get("gui_verified") is False else None, 5)
+        self.assertTrue(state)
+        self.assertEqual(state.get("served_commit"), "")
+        proc.communicate(timeout=15)
+        self.assertIsNone(foreign.poll(), "foreign listener was terminated")
+
+    def test_cached_pid_birth_time_mismatch_is_not_owned_and_gets_no_auth(self):
+        port = _free_port()
+        auth_log = self.base / "birth_auth_seen.log"
+        fake_in_repo = self.repo / "fake_http_server.py"
+        fake_in_repo.write_text(FAKE_SERVER, encoding="utf-8")
+        env = os.environ.copy()
+        env["HARNESS_SUPERVISOR_DIR"] = str(self.supervisor)
+        env["FAKE_AUTH_LOG"] = str(auth_log)
+        foreign = subprocess.Popen(
+            [sys.executable, str(fake_in_repo), str(port)], env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.extra_procs.append(foreign)
+        self.assertTrue(_wait_for(lambda: _port_open(port), timeout=5))
+        (self.supervisor / "state.json").write_text(json.dumps({
+            "owned_listen_pid": foreign.pid,
+            "owned_listen_birth_ticks": 1,
+            "owned_listen_image_path": sys.executable,
+            "owned_launch_pid": 0,
+            "served_commit": "abd04bac",
+        }), encoding="utf-8")
+        proc = self._run_supervisor(port, run_for=4)
+        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 10)
+        self.assertTrue(log, "stale cached PID birth time was trusted as owned")
+        time.sleep(0.5)
+        seen = auth_log.read_text(encoding="utf-8") if auth_log.exists() else ""
+        self.assertNotIn("AUTH=1", seen,
+                         "owner auth was sent to a PID whose birth time did not match the cache")
+        self.assertIsNone(foreign.poll(), "foreign listener was terminated")
+        self.assertFalse(self._state().get("gui_verified"))
+        proc.communicate(timeout=15)
+
+    def test_hard_limit_overrides_cannot_drop_below_safety_floor(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=6,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "1",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1"])
+        self.assertTrue(_wait_for(lambda: "page=200 action=keep_serving" in self._log(), 12),
+                        "soft overrun did not keep serving with limit overrides")
+        state = _wait_for(lambda: self._state() if self._state().get("overruns_total") else None, 8)
+        self.assertTrue(state)
+        self.assertGreaterEqual(int(state.get("hard_rss_mb") or 0), 1536)
+        self.assertGreaterEqual(int(state.get("critical_free_mb") or 0), 256)
+        self.assertNotIn("action=recovered", self._log())
+        self.assertNotIn("STOP gui", self._log())
+        proc.communicate(timeout=20)
+
+    def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
+        port = _free_port()
+        now = time.time()
+        active_path = self.supervisor / "active_runs.json"
+        active_path.write_text(json.dumps({
+            "count": 1, "run_ids": ["run-live-1"], "updated_at": now,
+        }), encoding="utf-8")
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
+                   "-DrainTimeoutSeconds", "3", "-CycleSeconds", "1"])
+        self.assertTrue(_wait_for(lambda: "action=wait" in self._log(), 10),
+                        "active drain did not start waiting")
+        active_path.write_text(json.dumps({
+            "count": 1, "run_ids": ["run-live-1"], "updated_at": time.time() - 90,
+        }), encoding="utf-8")
+        self.assertTrue(_wait_for(lambda: "action=restart_timeout" in self._log(), 8),
+                        "stale active heartbeat ended the drain before its deadline")
+        record = _wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 5)
+        self.assertTrue(record, "drain timeout record missing after stale active heartbeat")
+        self.assertEqual(record.get("run_ids"), ["run-live-1"])
+        self.assertEqual(int(record.get("count")), 1)
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
+                        "drain timeout recycle did not recover")
+        proc.communicate(timeout=25)
+
+    def test_drain_signal_write_failure_blocks_recycle(self):
+        port = _free_port()
+        (self.supervisor / "drain.json.tmp").mkdir()
+        proc = self._run_supervisor(
+            port, run_for=5,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1"])
+        log = _wait_for(lambda: self._log() if "drain_write_failed" in self._log() else None, 12)
+        self.assertTrue(log, "drain signal write failure was not reported")
+        time.sleep(1.5)
+        log = self._log()
+        self.assertNotIn("BOUND hard", log)
+        self.assertNotIn("STOP gui", log)
+        self.assertNotIn("action=recovered", log)
+        self.assertFalse(self._state().get("draining"))
+        proc.communicate(timeout=20)
+
+    def test_drain_timeout_record_write_failure_retries_until_durable(self):
+        port = _free_port()
+        active_path = self.supervisor / "active_runs.json"
+        active_path.write_text(json.dumps({
+            "count": 1, "run_ids": ["run-live-1"], "updated_at": time.time(),
+        }), encoding="utf-8")
+        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle.mkdir()
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
+                   "-DrainTimeoutSeconds", "1", "-CycleSeconds", "1"])
+        log = _wait_for(lambda: self._log() if "drain_timeout_write_failed" in self._log() else None, 12)
+        self.assertTrue(log, "drain timeout record write failure was not reported")
+        self.assertNotIn("action=recovered", self._log())
+        self.assertIsNone(_read_json(self.supervisor / "drain_timeout.json"))
+        obstacle.rmdir()
+        self.assertTrue(_wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 8),
+                        "drain timeout record was not retried after the write failure")
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
+                        "recycle did not resume after the record became durable")
+        proc.communicate(timeout=25)
+
+    def test_test_cleanup_does_not_kill_an_untracked_listener(self):
+        port = _free_port()
+        env = os.environ.copy()
+        env["HARNESS_SUPERVISOR_DIR"] = str(self.supervisor)
+        untracked = subprocess.Popen(
+            [sys.executable, str(self.fake), str(port)], env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            self.assertTrue(_wait_for(lambda: _port_open(port), timeout=5))
+            self._kill_port_owner(port)
+            time.sleep(0.4)
+            self.assertIsNone(untracked.poll(),
+                              "cleanup killed an arbitrary listener it did not start")
+            self.assertTrue(_port_open(port))
+        finally:
+            if untracked.poll() is None:
+                untracked.kill()
+            try:
+                untracked.wait(timeout=5)
+            except Exception:
+                pass
 
     def test_inflight_drain_hits_deadline_records_durably_and_recovers(self):
         port = _free_port()
