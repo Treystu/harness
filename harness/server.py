@@ -33,6 +33,7 @@ import time
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import islice
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse, parse_qs
@@ -110,8 +111,65 @@ SITE_TYPES = {
     ".svg": "image/svg+xml",
 }
 MAX_EVENT_BUFFER = 4000
+#: Hard ceiling on the bytes the event ring may retain, measured as compact
+#: JSON (the bytes a poller receives). The count cap alone bounded nothing:
+#: one event may legally carry a full prompt or answer, so 4000 events of 16
+#: KiB each kept 62.8 MiB resident and returned a silently short stream.
+MAX_EVENT_BYTES = 8 * 1024 * 1024
+#: Hard ceiling on one event. An event above it is truncated, never dropped,
+#: so the client sees that it lost text instead of a silent short read.
+MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
+#: Named marker a truncated event carries back to the client.
+EVENT_TRUNCATION_MARKER = "event_payload_truncated"
+EVENT_SUMMARY_FILENAME = "event_summary.json"
+EVENT_SUMMARY_SCHEMA = "harness-event-summary-v1"
 ACTIVE_RUNS_FILENAME = "active_runs.json"
 UI_RUN_RECORD_MAX_BYTES = 256_000
+
+
+def _compact_event_bytes(event):
+    """The bytes one stored event costs on the wire (compact JSON)."""
+    return len(json.dumps(event, separators=(",", ":"),
+                          default=str).encode("utf-8"))
+
+
+def cap_event_payload(event):
+    """Cap one event at MAX_EVENT_PAYLOAD_BYTES, visibly.
+
+    Returns ``(event, stored_bytes)``. An oversized event is truncated, never
+    dropped: ``truncated``, ``truncation`` (the named marker) and
+    ``original_bytes`` tell the reader what happened, and ``seq``/``ts``/
+    ``type``/``task_id`` always survive so the event can still be ordered and
+    attributed. A payload made only of non-string values keeps the identity
+    and the marker and lists the dropped field names.
+    """
+    original = _compact_event_bytes(event)
+    if original <= MAX_EVENT_PAYLOAD_BYTES:
+        return event, original
+    capped = dict(event)
+    capped["truncated"] = True
+    capped["truncation"] = EVENT_TRUNCATION_MARKER
+    capped["original_bytes"] = original
+    keep = ("seq", "ts", "type", "task_id", "truncation")
+    strings = sorted(((key, value) for key, value in capped.items()
+                      if isinstance(value, str) and key not in keep),
+                     key=lambda item: len(item[1]), reverse=True)
+    for key, value in strings:
+        size = _compact_event_bytes(capped)
+        if size <= MAX_EVENT_PAYLOAD_BYTES:
+            break
+        raw = value.encode("utf-8")
+        room = max(0, len(raw) - (size - MAX_EVENT_PAYLOAD_BYTES))
+        capped[key] = raw[:room].decode("utf-8", "ignore")
+    if _compact_event_bytes(capped) > MAX_EVENT_PAYLOAD_BYTES:
+        capped = {"ts": event.get("ts"), "seq": event.get("seq"),
+                  "type": event.get("type"), "task_id": event.get("task_id"),
+                  "truncated": True, "truncation": EVENT_TRUNCATION_MARKER,
+                  "original_bytes": original,
+                  "dropped_fields": sorted(str(key) for key in event
+                                           if key not in
+                                           ("ts", "seq", "type", "task_id"))}
+    return capped, _compact_event_bytes(capped)
 
 
 def _default_backend_probe():
@@ -1306,7 +1364,17 @@ class UiState:
         # supplied (serve/desktop pass the default; bare test servers do not).
         self._run_store = (Path(history_dir) / "ui_runs"
                            if history_dir is not None else None)
-        self.events = deque(maxlen=MAX_EVENT_BUFFER)
+        #: Bounded by count AND bytes, with the size of each entry kept beside
+        #: it so eviction never re-serialises what it drops.
+        self.events = deque()
+        self._event_sizes = deque()
+        self._event_bytes = 0
+        self._dropped_events = 0
+        #: Exact inclusive dropped sequence ranges, oldest first.
+        self._dropped_ranges = []
+        self._event_summary_path = (
+            Path(history_dir) / EVENT_SUMMARY_FILENAME
+            if history_dir is not None else None)
         self.last_seq = 0
         self.auth_token = auth_token or None
         self.owner_token = owner_token or None
@@ -1401,11 +1469,104 @@ class UiState:
             _events.remove_sink(self._on_event)
             self._event_sink_installed = False
 
+    def _record_dropped_locked(self, event):
+        self._dropped_events += 1
+        seq = event.get("seq") if isinstance(event, dict) else None
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return
+        if self._dropped_ranges:
+            start, end = self._dropped_ranges[-1]
+            if seq <= end:
+                return
+            if seq == end + 1:
+                self._dropped_ranges[-1] = (start, seq)
+                return
+        self._dropped_ranges.append((seq, seq))
+
+    def _summary_payload_locked(self):
+        ranges_obj = [{"start": start, "end": end}
+                      for start, end in self._dropped_ranges]
+        ranges_pairs = [[start, end]
+                        for start, end in self._dropped_ranges]
+        oldest_seq = (self.events[0].get("seq", 0)
+                      if self.events else 0)
+        newest_seq = (self.events[-1].get("seq", 0)
+                      if self.events else 0)
+        summary = {
+            "schema": EVENT_SUMMARY_SCHEMA,
+            "retained_events": len(self.events),
+            "retained_bytes": self._event_bytes,
+            "max_events": MAX_EVENT_BUFFER,
+            "max_bytes": MAX_EVENT_BYTES,
+            "max_event_payload_bytes": MAX_EVENT_PAYLOAD_BYTES,
+            "oldest_seq": oldest_seq,
+            "newest_seq": newest_seq,
+            "last_seq": self.last_seq,
+            "dropped_events": self._dropped_events,
+            "dropped_ranges": ranges_obj,
+            "ranges": ranges_pairs,
+            "dropped_sequence_ranges": ranges_obj,
+            "updated_at": time.time(),
+        }
+        if self._dropped_ranges:
+            summary["first_dropped_seq"] = self._dropped_ranges[0][0]
+            summary["last_dropped_seq"] = self._dropped_ranges[-1][1]
+        return summary
+
+    def _persist_event_summary_locked(self):
+        path = self._event_summary_path
+        if path is None:
+            return
+        tmp = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(
+                f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(
+                json.dumps(self._summary_payload_locked(),
+                           separators=(",", ":"), default=str),
+                encoding="utf-8")
+            os.replace(tmp, path)
+            tmp = None
+        except OSError:
+            pass
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+    def event_summary(self):
+        """The durable event-memory summary, including dropped ranges."""
+        with self.lock:
+            return self._summary_payload_locked()
+
+    @property
+    def dropped_ranges(self):
+        """Inclusive dropped sequence ranges as start/end mappings."""
+        with self.lock:
+            return [{"start": start, "end": end}
+                    for start, end in self._dropped_ranges]
+
+    @property
+    def dropped_event_ranges(self):
+        return self.dropped_ranges
+
     def _on_event(self, event):
         request_id = event.get("request_id")
+        event, size = cap_event_payload(event)
         with self.lock:
             self.events.append(event)
+            self._event_sizes.append(size)
+            self._event_bytes += size
+            while self.events and (len(self.events) > MAX_EVENT_BUFFER
+                                   or self._event_bytes > MAX_EVENT_BYTES):
+                dropped = self.events.popleft()
+                self._event_bytes -= self._event_sizes.popleft()
+                self._record_dropped_locked(dropped)
             self.last_seq = event.get("seq", self.last_seq)
+            self._persist_event_summary_locked()
             if isinstance(request_id, str) and request_id:
                 # Only a request this server is actually running is live:
                 # the id counts while a run in the registry is running, so a
@@ -1420,14 +1581,50 @@ class UiState:
                     self._live_requests.discard(request_id)
 
     def events_after(self, after, task_id=None):
+        """Events newer than ``after``, sliced from an index.
+
+        Returns ``(events, gap)``. ``gap`` is None when the ring still holds
+        everything after the cursor. When eviction passed the cursor it names
+        the exact dropped sequence range(s) (``dropped_ranges``),
+        ``oldest_seq`` still held, the total ``dropped`` count and the
+        ``resume_after`` cursor that asks for everything still held. Events are
+        never lost silently: either the client reads them, or it reads this
+        marker.
+        """
         with self.lock:
-            evs = [e for e in self.events if e.get("seq", 0) > after]
+            start = len(self.events)
+            for index, stored in enumerate(self.events):
+                seq = stored.get("seq", 0)
+                if isinstance(seq, int) and seq > after:
+                    start = index
+                    break
+            evs = list(islice(self.events, start, None))
+            relevant = [(max(begin, after + 1), end)
+                        for begin, end in self._dropped_ranges
+                        if end > after]
+            gap = None
+            if relevant:
+                oldest_seq = (self.events[0].get("seq", 0)
+                              if self.events else 0)
+                ranges_obj = [{"start": begin, "end": end}
+                              for begin, end in relevant]
+                gap = {
+                    "dropped": self._dropped_events,
+                    "oldest_seq": oldest_seq,
+                    "resume_after": (oldest_seq - 1 if self.events
+                                     else after),
+                    "dropped_ranges": ranges_obj,
+                    "ranges": [[begin, end] for begin, end in relevant],
+                    "dropped_sequence_ranges": ranges_obj,
+                    "first_dropped_seq": relevant[0][0],
+                    "last_dropped_seq": relevant[-1][1],
+                }
         if task_id:
             # A run's stream: its own task_id, or (defensive) events that
             # carry none (e.g. the chat-lane reasoning retry) once the run
             # started. Task-scoped is the contract; None events are noise.
             evs = [e for e in evs if e.get("task_id") == task_id]
-        return evs
+        return evs, gap
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
@@ -2536,9 +2733,12 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             after = int((q.get("after") or ["0"])[0] or 0)
         except ValueError:
             raise HarnessError("'after' must be an integer") from None
-        evs = self.ui.events_after(after)
+        evs, gap = self.ui.events_after(after)
         last = evs[-1]["seq"] if evs else after
-        return self._send_json({"events": evs, "last_seq": last})
+        payload = {"events": evs, "last_seq": last}
+        if gap:
+            payload["gap"] = gap
+        return self._send_json(payload)
 
     def _api_run_sub(self, run_id, sub, q):
         with self.ui.lock:
@@ -2567,9 +2767,12 @@ class UiRequestHandler(BaseHTTPRequestHandler):
                 after = int((q.get("after") or ["0"])[0] or 0)
             except ValueError:
                 raise HarnessError("'after' must be an integer") from None
-            evs = self.ui.events_after(after, task_id=record["task_id"])
+            evs, gap = self.ui.events_after(after, task_id=record["task_id"])
             last = evs[-1]["seq"] if evs else after
-            return self._send_json({"events": evs, "last_seq": last})
+            payload = {"events": evs, "last_seq": last}
+            if gap:
+                payload["gap"] = gap
+            return self._send_json(payload)
         return self._error(404, "unknown run subresource")
 
     def _api_cancel(self, run_id):

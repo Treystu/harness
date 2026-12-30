@@ -20,12 +20,27 @@ execution — the caller decides whether that is acceptable; planning may
 degrade, spending may not (no cost semantics live here).
 """
 import os
+import threading
 import uuid
 
 from .errors import HarnessError
 from . import osal
 
 GIT_TIMEOUT = 30
+
+_MERGE_LOCKS = {}
+_MERGE_LOCKS_GUARD = threading.Lock()
+
+
+def _repo_merge_lock(repo):
+    """One in-process merge lock per canonical repository path."""
+    key = os.path.normcase(os.path.abspath(repo))
+    with _MERGE_LOCKS_GUARD:
+        lock = _MERGE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MERGE_LOCKS[key] = lock
+        return lock
 
 
 def _declared_relpaths(declared, *roots):
@@ -109,9 +124,10 @@ class WorktreeIsolation:
         if os.path.exists(path):
             _git(self.repo, "worktree", "remove", "--force", path)
         base = _git(self.repo, "rev-parse", "HEAD").strip()
+        base_tree = _git(self.repo, "rev-parse", f"{base}^{{tree}}").strip()
         _git(self.repo, "worktree", "add", "-b", branch, path)
         return {"node_id": node_id, "path": path, "branch": branch,
-                "base": base}
+                "base": base, "base_tree": base_tree}
 
     def audit(self, handle, declared):
         """Undeclared changes in the worktree (paths relative to the repo
@@ -173,14 +189,79 @@ class WorktreeIsolation:
              "-m", f"harness node {handle.get('node_id', '')} isolated work")
         return True
 
+    def _capture_merge_base(self):
+        """Capture the exact commit id and tree this merge attempt read."""
+        commit = _git(self.repo, "rev-parse", "HEAD").strip()
+        tree = _git(self.repo, "rev-parse", f"{commit}^{{tree}}").strip()
+        return commit, tree
+
     def merge(self, handle, paths=None):
-        """Merge the node's branch into the starting tree, committing the
-        worktree's declared work first (``paths``: the node's target files --
-        see :meth:`commit` for why an uncommitted worktree merges as
-        nothing). Raises HarnessError on conflict (the caller discards;
-        never force-merge)."""
+        """Merge the node's branch into the starting tree by exact CAS.
+
+        The merge tree is computed without touching the repository, a merge
+        commit is built from the captured base commit, and HEAD is advanced
+        only if it still points at that exact commit (``git update-ref``
+        compare-and-swap). If a concurrent commit moved HEAD since the read,
+        the merge is refused with an explicit conflict and never overwrites
+        the concurrent commit. In-process strides serialise per repository so
+        two disjoint branches merge cleanly; an overlapping branch conflicts
+        without leaving a conflicted index or dirty tree.
+        """
         self.commit(handle, paths)
-        _git(self.repo, "merge", "--no-ff", "--no-edit", handle["branch"])
+        branch = handle["branch"]
+        with _repo_merge_lock(self.repo):
+            branch_commit = _git(
+                self.repo, "rev-parse", "--verify",
+                f"refs/heads/{branch}").strip()
+            base_commit, base_tree = self._capture_merge_base()
+            if branch_commit == base_commit:
+                return
+            ancestor = osal.run(
+                ["git", "-C", self.repo, "merge-base", "--is-ancestor",
+                 branch_commit, base_commit], timeout=GIT_TIMEOUT)
+            if ancestor.returncode == 0:
+                return
+            try:
+                merged = _git(
+                    self.repo, "merge-tree", "--write-tree", "--no-messages",
+                    base_commit, branch_commit)
+            except HarnessError as exc:
+                raise HarnessError(
+                    f"merge conflict: branch {branch} overlaps base "
+                    f"{base_commit}: {exc}") from exc
+            lines = [line.strip() for line in merged.splitlines()
+                     if line.strip()]
+            if not lines:
+                raise HarnessError(
+                    f"merge conflict: git merge-tree returned no tree for "
+                    f"{branch}")
+            merged_tree = lines[0].split()[0]
+            merge_commit = _git(
+                self.repo, "-c", "user.name=harness", "-c",
+                "user.email=harness@local", "commit-tree", merged_tree,
+                "-p", base_commit, "-p", branch_commit, "-m",
+                f"Merge branch '{branch}'").strip()
+            updated = osal.run(
+                ["git", "-C", self.repo, "update-ref", "HEAD",
+                 merge_commit, base_commit], timeout=GIT_TIMEOUT)
+            if updated.returncode != 0:
+                try:
+                    current = _git(self.repo, "rev-parse", "HEAD").strip()
+                except HarnessError:
+                    current = "unknown"
+                raise HarnessError(
+                    f"merge conflict: branch moved during merge: HEAD moved "
+                    f"from {base_commit} (tree {base_tree}) to {current}; "
+                    f"refusing to overwrite") from None
+            try:
+                _git(self.repo, "read-tree", "-m", "-u", base_tree,
+                     merged_tree)
+            except HarnessError:
+                # The ref CAS already committed the new head; restore only
+                # if it is still ours, then report the failed tree update.
+                osal.run(["git", "-C", self.repo, "update-ref", "HEAD",
+                          base_commit, merge_commit], timeout=GIT_TIMEOUT)
+                raise
 
     def discard(self, handle):
         """Remove the worktree and its branch (best-effort cleanup)."""
