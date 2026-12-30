@@ -19,8 +19,8 @@ import threading
 
 from . import osal
 from .config import ui_port
-from .server import (acquire_gui_instance_lock, make_server,
-                     release_gui_instance_lock)
+from .server import (acquire_gui_instance_lock, get_default_history_dir,
+                     make_server, release_gui_instance_lock)
 from .ui_auth import load_or_create_ui_token, write_ui_handoff
 
 
@@ -127,7 +127,8 @@ def main(argv=None, *, prog="harness-desktop"):
 
     log_path = opts.log_file or default_log_path()
     httpd = make_server(opts.host, opts.port, auth_token=token,
-                        owner_token=owner_token, log_path=log_path)
+                        owner_token=owner_token, log_path=log_path,
+                        history_dir=get_default_history_dir())
     host, port = httpd.server_address[:2]
     url = f"http://{host}:{port}/"
     _desktop_close.clear()
