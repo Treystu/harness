@@ -3,7 +3,7 @@ param(
     [string]$SupervisorDir = '',
     [string]$Repo = '',
     [int]$Port = 8765,
-    [int]$ProbeTimeoutMs = 3000,
+    [int]$ProbeTimeoutMs = 12000,
     [string]$OpenUrl = '',
     [string]$OpenScript = '',
     [string]$StartScript = '',
