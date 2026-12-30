@@ -1065,6 +1065,22 @@ async function submitPrompt(prompt) {
       }
     }
 
+// A lossy live stream is not a failed run, but cannot be presented as a
+// complete progress transcript. Keep this notice independent of step titles
+// and the final result body so subsequent events cannot erase it.
+function showRunEventLoss(agentMsg, detail) {
+  const notice = agentMsg.eventLossNotice;
+  if (notice) {
+    notice.hidden = false;
+    agentMsg.eventLossReasons = agentMsg.eventLossReasons || [];
+    if (!agentMsg.eventLossReasons.includes(detail) && agentMsg.eventLossReasons.length < 4) {
+      agentMsg.eventLossReasons.push(detail);
+    }
+    notice.textContent = "Live progress incomplete: " + agentMsg.eventLossReasons.join(" ")
+      + " Final result remains separately available.";
+  }
+}
+
 // Poll Execution & Events
 function pollExecution(runId, agentMsg, generation = runGeneration) {
   const pollInterval = 350;
@@ -1082,12 +1098,29 @@ function pollExecution(runId, agentMsg, generation = runGeneration) {
       // 1. Fetch recent events
       const evData = await api(`/api/runs/${runId}/events?after=${eventSeq}`);
       if (!ownsRun()) return;
+      if (evData.gap || evData.recovered) {
+        showRunEventLoss(agentMsg, evData.recovered
+          ? "the old process's progress history is unavailable."
+          : evData.gap.definite === false
+            ? "older task history may have expired from the event buffer."
+            : "older events were evicted from the event buffer.");
+        // A lost completion may leave a stale provider progress indicator.
+        // Rebuild it only from the retained, complete events below.
+        agentMsg.activeRequests = {};
+        agentMsg.activeRequestAt = null;
+      }
       if (evData.events && evData.events.length) {
         for (const ev of evData.events) {
           eventSeq = Math.max(eventSeq, ev.seq);
+          if (ev.event_payload_truncated) {
+            showRunEventLoss(agentMsg, "an oversized or invalid event payload was clipped.");
+            continue;
+          }
           handleLiveEvent(ev, agentMsg);
         }
       }
+      // Gap-only and filtered-empty pages must advance the cursor too.
+      if (Number.isSafeInteger(evData.last_seq)) eventSeq = Math.max(eventSeq, evData.last_seq);
       if (agentMsg.stopRequested) {
         agentMsg.stepperTitleText.textContent = "Stop requested; closing the active request...";
       } else if (Object.keys(agentMsg.activeRequests || {}).length) {
@@ -1097,7 +1130,10 @@ function pollExecution(runId, agentMsg, generation = runGeneration) {
       // 2. Check run status
       const resData = await api(`/api/runs/${runId}/result`);
       if (!ownsRun()) return;
-      if (resData.status !== "running") {
+      // The terminal result may arrive while a bounded event page still has
+      // retained telemetry. Drain the finite remaining tail before ending
+      // the poll, otherwise pagination would silently hide available events.
+      if (resData.status !== "running" && !evData.has_more) {
         stopped = true;
         if (pollTimer !== null) clearTimeout(pollTimer);
         pollTimer = null;
@@ -1836,6 +1872,8 @@ function createAgentMessageCard() {
         <div class="aspect-pipeline-bar" hidden></div>
         <div class="stepper-body"></div>
       </div>
+      <div class="event-loss-note" role="status" aria-live="polite" hidden
+        style="color:var(--yellow); padding:8px 12px;"></div>
       <div class="markdown-body"></div>
       <div class="msg-footer" hidden></div>
     </div>
@@ -1848,6 +1886,7 @@ function createAgentMessageCard() {
     spinner: card.querySelector(".spinner"),
     stepperTitleText: card.querySelector(".stepper-title-text"),
     stepperBody: card.querySelector(".stepper-body"),
+    eventLossNotice: card.querySelector(".event-loss-note"),
     body: card.querySelector(".markdown-body"),
     footer: card.querySelector(".msg-footer"),
     phaseList: null,
@@ -2259,8 +2298,13 @@ function setupDriverNl() {
   let planId = null;
   let pollTimer = null;
   let lastSeq = 0;
+  let liveEventLoss = false;
 
-  const setStatus = (msg) => { statusEl.textContent = msg; };
+  const setStatus = (msg) => {
+    statusEl.textContent = msg + (liveEventLoss
+      ? " Live progress may be incomplete; the final step receipt is separate."
+      : "");
+  };
 
   function renderPlan(payload) {
     planId = payload.plan_id;
@@ -2314,9 +2358,20 @@ function setupDriverNl() {
     try {
       data = await api(`/api/events?after=${lastSeq}`);
     } catch (_e) { return; }
-    lastSeq = data.last_seq || lastSeq;
+    if (Number.isSafeInteger(data.last_seq)) lastSeq = Math.max(lastSeq, data.last_seq);
+    if (data.gap && !liveEventLoss) {
+      liveEventLoss = true;
+      setStatus("Running…");
+    }
     for (const ev of data.events || []) {
       if (!ev || ev.task_id !== planId) continue;
+      if (ev.event_payload_truncated) {
+        if (!liveEventLoss) {
+          liveEventLoss = true;
+          setStatus("Running…");
+        }
+        continue;
+      }
       if (ev.type === "driver_step_complete") {
         markStep(ev.target, ev.ok, ev.reason || ev.detail);
       }
@@ -2341,6 +2396,7 @@ function setupDriverNl() {
       });
       if (payload.status !== "plan") throw new Error("unexpected plan reply");
       lastSeq = 0;
+      liveEventLoss = false;
       renderPlan(payload);
     } catch (e) {
       setStatus(e.message || "Planning failed.");

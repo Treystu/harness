@@ -24,6 +24,7 @@ import atexit
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -31,9 +32,8 @@ import sys
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import islice
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse, parse_qs
@@ -111,65 +111,148 @@ SITE_TYPES = {
     ".svg": "image/svg+xml",
 }
 MAX_EVENT_BUFFER = 4000
-#: Hard ceiling on the bytes the event ring may retain, measured as compact
-#: JSON (the bytes a poller receives). The count cap alone bounded nothing:
-#: one event may legally carry a full prompt or answer, so 4000 events of 16
-#: KiB each kept 62.8 MiB resident and returned a silently short stream.
 MAX_EVENT_BYTES = 8 * 1024 * 1024
-#: Hard ceiling on one event. An event above it is truncated, never dropped,
-#: so the client sees that it lost text instead of a silent short read.
 MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
-#: Named marker a truncated event carries back to the client.
-EVENT_TRUNCATION_MARKER = "event_payload_truncated"
+MAX_EVENT_PAGE_BYTES = 1024 * 1024
+MAX_EVENT_PAGE_COUNT = 512
+MAX_EVENT_LOSS_TASKS = 4000
+_EVENT_IDENTITY = ("seq", "ts", "type", "task_id")
+_EVENT_TRUNCATION = "event_payload_truncated"
+EVENT_TRUNCATION_MARKER = _EVENT_TRUNCATION
 EVENT_SUMMARY_FILENAME = "event_summary.json"
 EVENT_SUMMARY_SCHEMA = "harness-event-summary-v1"
-ACTIVE_RUNS_FILENAME = "active_runs.json"
-UI_RUN_RECORD_MAX_BYTES = 256_000
 
 
 def _compact_event_bytes(event):
-    """The bytes one stored event costs on the wire (compact JSON)."""
-    return len(json.dumps(event, separators=(",", ":"),
-                          default=str).encode("utf-8"))
+    return json.dumps(event, ensure_ascii=True, allow_nan=False,
+                      separators=(",", ":")).encode("ascii")
+
+
+def _bounded_event_projection(event):
+    """Copy only a bounded JSON-shaped projection, never retain caller objects.
+
+    The shared character/node/depth budgets keep even pathological nested
+    values or huge strings from creating an unbounded serialization temporary.
+    Exact compact JSON size is checked separately; escape expansion is not
+    assumed to be one byte per character. No arbitrary repr or default=str.
+    """
+    budget = [MAX_EVENT_PAYLOAD_BYTES, 4096]
+    clipped = False
+
+    def project(value, depth=0):
+        nonlocal clipped
+        budget[1] -= 1
+        if budget[1] < 0 or depth > 24:
+            clipped = True
+            return None
+        if value is None or type(value) is bool:
+            return value
+        if type(value) is int:
+            if value.bit_length() <= 1024:
+                return value
+            clipped = True
+            return None
+        if type(value) is float:
+            if math.isfinite(value):
+                return value
+            clipped = True
+            return None
+        if type(value) is str:
+            take = min(len(value), max(0, budget[0]))
+            budget[0] -= take
+            clipped |= take != len(value)
+            return value[:take]
+        if type(value) is dict:
+            result = {}
+            for key, item in value.items():
+                budget[1] -= 1
+                if budget[0] <= 0 or budget[1] <= 0:
+                    clipped = True
+                    break
+                if type(key) is not str or len(key) > 256 or len(key) > budget[0]:
+                    clipped = True
+                    continue
+                budget[0] -= len(key)
+                result[key] = project(item, depth + 1)
+            return result
+        if type(value) in (list, tuple):
+            result = []
+            for item in value:
+                if budget[0] <= 0 or budget[1] <= 0:
+                    clipped = True
+                    break
+                result.append(project(item, depth + 1))
+            return result
+        clipped = True
+        return None
+
+    return project(event), clipped
 
 
 def cap_event_payload(event):
-    """Cap one event at MAX_EVENT_PAYLOAD_BYTES, visibly.
+    """Return bounded immutable serialized event and its task-filter key.
 
-    Returns ``(event, stored_bytes)``. An oversized event is truncated, never
-    dropped: ``truncated``, ``truncation`` (the named marker) and
-    ``original_bytes`` tell the reader what happened, and ``seq``/``ts``/
-    ``type``/``task_id`` always survive so the event can still be ordered and
-    attributed. A payload made only of non-string values keeps the identity
-    and the marker and lists the dropped field names.
+    Valid bus identity is kept ahead of payload fields. Invalid/pathological
+    identity is explicitly marked rather than retaining unbounded task keys.
+    The marker means telemetry was truncated, never that execution failed.
     """
-    original = _compact_event_bytes(event)
-    if original <= MAX_EVENT_PAYLOAD_BYTES:
-        return event, original
-    capped = dict(event)
-    capped["truncated"] = True
-    capped["truncation"] = EVENT_TRUNCATION_MARKER
-    capped["original_bytes"] = original
-    keep = ("seq", "ts", "type", "task_id", "truncation")
-    strings = sorted(((key, value) for key, value in capped.items()
-                      if isinstance(value, str) and key not in keep),
-                     key=lambda item: len(item[1]), reverse=True)
-    for key, value in strings:
-        size = _compact_event_bytes(capped)
-        if size <= MAX_EVENT_PAYLOAD_BYTES:
-            break
-        raw = value.encode("utf-8")
-        room = max(0, len(raw) - (size - MAX_EVENT_PAYLOAD_BYTES))
-        capped[key] = raw[:room].decode("utf-8", "ignore")
-    if _compact_event_bytes(capped) > MAX_EVENT_PAYLOAD_BYTES:
-        capped = {"ts": event.get("ts"), "seq": event.get("seq"),
-                  "type": event.get("type"), "task_id": event.get("task_id"),
-                  "truncated": True, "truncation": EVENT_TRUNCATION_MARKER,
-                  "original_bytes": original,
-                  "dropped_fields": sorted(str(key) for key in event
-                                           if key not in
-                                           ("ts", "seq", "type", "task_id"))}
-    return capped, _compact_event_bytes(capped)
+    seq = event.get("seq")
+    if type(seq) is not int or seq <= 0 or seq.bit_length() > 64:
+        return None
+    identity = {"seq": seq}
+    identity_clipped = False
+    for key in _EVENT_IDENTITY[1:]:
+        if key not in event:
+            continue
+        value = event[key]
+        if type(value) is str and len(value) <= 256:
+            identity[key] = value
+        elif key == "ts" and type(value) in (int, float) and (
+                (type(value) is int and value.bit_length() <= 64) or
+                (type(value) is float and math.isfinite(value))):
+            identity[key] = value
+        elif value is None:
+            identity[key] = None
+        else:
+            identity[key] = None
+            identity_clipped = True
+    task_id = identity.get("task_id")
+    # Identity fields are always first so payload clipping cannot hide them.
+    projected, clipped = _bounded_event_projection(event)
+    projected.update(identity)
+    if identity_clipped:
+        projected["event_identity_truncated"] = True
+    if clipped or identity_clipped:
+        projected[_EVENT_TRUNCATION] = True
+    encoded = _compact_event_bytes(projected)
+    if len(encoded) > MAX_EVENT_PAYLOAD_BYTES:
+        # Preserve identity plus a small bounded preview of useful scalar
+        # payload fields. A large escaped string or nested object never gets
+        # to keep an entire source tree in the ring. Explicit truncation is
+        # the contract; an exact original byte count is intentionally not
+        # computed from unbounded input.
+        preview = dict(identity)
+        preview[_EVENT_TRUNCATION] = True
+        if identity_clipped:
+            preview["event_identity_truncated"] = True
+        fields = []
+        for key in ("request_id", "status", "model", "reason", "message", "content", "detail", "target"):
+            value = projected.get(key)
+            if isinstance(value, str):
+                preview[key] = value[:2048]
+                fields.append(key)
+            elif type(value) in (bool, int, float) and value is not None:
+                preview[key] = value
+                fields.append(key)
+        preview["event_payload_preview_fields"] = fields
+        encoded = _compact_event_bytes(preview)
+        if len(encoded) > MAX_EVENT_PAYLOAD_BYTES:
+            encoded = _compact_event_bytes({**identity, _EVENT_TRUNCATION: True})
+    return seq, task_id, encoded
+
+
+ACTIVE_RUNS_FILENAME = "active_runs.json"
+UI_RUN_RECORD_MAX_BYTES = 256_000
 
 
 def _default_backend_probe():
@@ -1364,12 +1447,13 @@ class UiState:
         # supplied (serve/desktop pass the default; bare test servers do not).
         self._run_store = (Path(history_dir) / "ui_runs"
                            if history_dir is not None else None)
-        #: Bounded by count AND bytes, with the size of each entry kept beside
-        #: it so eviction never re-serialises what it drops.
+        # Store serialized bytes (not arbitrary retained Python object trees).
         self.events = deque()
-        self._event_sizes = deque()
         self._event_bytes = 0
-        self._dropped_events = 0
+        self._events_dropped = 0
+        self._evicted_through = 0
+        self._task_loss = OrderedDict()
+        self._task_loss_unknown_through = 0
         #: Exact inclusive dropped sequence ranges, oldest first.
         self._dropped_ranges = []
         self._event_summary_path = (
@@ -1469,11 +1553,7 @@ class UiState:
             _events.remove_sink(self._on_event)
             self._event_sink_installed = False
 
-    def _record_dropped_locked(self, event):
-        self._dropped_events += 1
-        seq = event.get("seq") if isinstance(event, dict) else None
-        if not isinstance(seq, int) or isinstance(seq, bool):
-            return
+    def _record_dropped_locked(self, seq):
         if self._dropped_ranges:
             start, end = self._dropped_ranges[-1]
             if seq <= end:
@@ -1486,12 +1566,8 @@ class UiState:
     def _summary_payload_locked(self):
         ranges_obj = [{"start": start, "end": end}
                       for start, end in self._dropped_ranges]
-        ranges_pairs = [[start, end]
-                        for start, end in self._dropped_ranges]
-        oldest_seq = (self.events[0].get("seq", 0)
-                      if self.events else 0)
-        newest_seq = (self.events[-1].get("seq", 0)
-                      if self.events else 0)
+        oldest_seq = self.events[0][0] if self.events else 0
+        newest_seq = self.events[-1][0] if self.events else 0
         summary = {
             "schema": EVENT_SUMMARY_SCHEMA,
             "retained_events": len(self.events),
@@ -1499,14 +1575,15 @@ class UiState:
             "max_events": MAX_EVENT_BUFFER,
             "max_bytes": MAX_EVENT_BYTES,
             "max_event_payload_bytes": MAX_EVENT_PAYLOAD_BYTES,
+            "max_page_bytes": MAX_EVENT_PAGE_BYTES,
+            "max_page_count": MAX_EVENT_PAGE_COUNT,
             "oldest_seq": oldest_seq,
             "newest_seq": newest_seq,
             "last_seq": self.last_seq,
-            "dropped_events": self._dropped_events,
+            "dropped_events": self._events_dropped,
+            "dropped_total": self._events_dropped,
             "dropped_ranges": ranges_obj,
-            "ranges": ranges_pairs,
-            "dropped_sequence_ranges": ranges_obj,
-            "updated_at": time.time(),
+            "ranges": [[start, end] for start, end in self._dropped_ranges],
         }
         if self._dropped_ranges:
             summary["first_dropped_seq"] = self._dropped_ranges[0][0]
@@ -1517,62 +1594,55 @@ class UiState:
         path = self._event_summary_path
         if path is None:
             return
-        tmp = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(
-                f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-            tmp.write_text(
-                json.dumps(self._summary_payload_locked(),
-                           separators=(",", ":"), default=str),
+            temp = path.with_name(path.name + ".tmp")
+            temp.write_text(
+                json.dumps(self._summary_payload_locked(), sort_keys=True,
+                           separators=(",", ":")),
                 encoding="utf-8")
-            os.replace(tmp, path)
-            tmp = None
+            os.replace(temp, path)
         except OSError:
+            # A read-only or removed history directory must not stop telemetry.
             pass
-        finally:
-            if tmp is not None:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
 
     def event_summary(self):
-        """The durable event-memory summary, including dropped ranges."""
         with self.lock:
             return self._summary_payload_locked()
 
-    @property
     def dropped_ranges(self):
-        """Inclusive dropped sequence ranges as start/end mappings."""
         with self.lock:
             return [{"start": start, "end": end}
                     for start, end in self._dropped_ranges]
 
     @property
-    def dropped_event_ranges(self):
-        return self.dropped_ranges
+    def _dropped_events(self):
+        return self._events_dropped
 
     def _on_event(self, event):
         request_id = event.get("request_id")
-        event, size = cap_event_payload(event)
+        entry = cap_event_payload(event)
         with self.lock:
-            self.events.append(event)
-            self._event_sizes.append(size)
-            self._event_bytes += size
-            while self.events and (len(self.events) > MAX_EVENT_BUFFER
-                                   or self._event_bytes > MAX_EVENT_BYTES):
-                dropped = self.events.popleft()
-                self._event_bytes -= self._event_sizes.popleft()
-                self._record_dropped_locked(dropped)
-            self.last_seq = event.get("seq", self.last_seq)
-            self._persist_event_summary_locked()
+            if entry is not None:
+                self.events.append(entry)
+                self._event_bytes += len(entry[2])
+                self.last_seq = max(self.last_seq, entry[0])
+                while self.events and (len(self.events) > MAX_EVENT_BUFFER or
+                                       self._event_bytes > MAX_EVENT_BYTES):
+                    seq, task_id, payload = self.events.popleft()
+                    self._event_bytes -= len(payload)
+                    self._events_dropped += 1
+                    self._evicted_through = max(self._evicted_through, seq)
+                    self._record_dropped_locked(seq)
+                    if task_id is not None:
+                        last, count = self._task_loss.pop(task_id, (0, 0))
+                        self._task_loss[task_id] = (max(last, seq), count + 1)
+                        if len(self._task_loss) > MAX_EVENT_LOSS_TASKS:
+                            _old_task, (last, _count) = self._task_loss.popitem(last=False)
+                            self._task_loss_unknown_through = max(self._task_loss_unknown_through, last)
+                self._persist_event_summary_locked()
             if isinstance(request_id, str) and request_id:
-                # Only a request this server is actually running is live:
-                # the id counts while a run in the registry is running, so a
-                # lifecycle used merely to write a checkpoint (a restart
-                # fixture, an older process's evidence) cannot hide itself
-                # from recovery.
+                # Live-request bookkeeping is independent of lossy telemetry.
                 active = any(run.get("status") == "running"
                              for run in self.runs.values())
                 if event.get("status") == "running" and active:
@@ -1580,51 +1650,62 @@ class UiState:
                 else:
                     self._live_requests.discard(request_id)
 
-    def events_after(self, after, task_id=None):
-        """Events newer than ``after``, sliced from an index.
+    def event_page(self, after, task_id=None, *, paged=True):
+        """Atomically snapshot a bounded tail and explicit eviction evidence.
 
-        Returns ``(events, gap)``. ``gap`` is None when the ring still holds
-        everything after the cursor. When eviction passed the cursor it names
-        the exact dropped sequence range(s) (``dropped_ranges``),
-        ``oldest_seq`` still held, the total ``dropped`` count and the
-        ``resume_after`` cursor that asks for everything still held. Events are
-        never lost silently: either the client reads them, or it reads this
-        marker.
+        Global/known task loss is definite only when the evicted-through seq
+        exceeds the caller's cursor. Task eviction metadata is itself bounded;
+        if that history expired, report possible loss, not a fabricated exact
+        per-task count. `dropped_total` counts all ring evictions, not the
+        number after an arbitrary cursor. A gap advances even an empty page.
         """
         with self.lock:
-            start = len(self.events)
-            for index, stored in enumerate(self.events):
-                seq = stored.get("seq", 0)
-                if isinstance(seq, int) and seq > after:
-                    start = index
-                    break
-            evs = list(islice(self.events, start, None))
-            relevant = [(max(begin, after + 1), end)
-                        for begin, end in self._dropped_ranges
-                        if end > after]
             gap = None
-            if relevant:
-                oldest_seq = (self.events[0].get("seq", 0)
-                              if self.events else 0)
-                ranges_obj = [{"start": begin, "end": end}
-                              for begin, end in relevant]
-                gap = {
-                    "dropped": self._dropped_events,
-                    "oldest_seq": oldest_seq,
-                    "resume_after": (oldest_seq - 1 if self.events
-                                     else after),
-                    "dropped_ranges": ranges_obj,
-                    "ranges": [[begin, end] for begin, end in relevant],
-                    "dropped_sequence_ranges": ranges_obj,
-                    "first_dropped_seq": relevant[0][0],
-                    "last_dropped_seq": relevant[-1][1],
-                }
-        if task_id:
-            # A run's stream: its own task_id, or (defensive) events that
-            # carry none (e.g. the chat-lane reasoning retry) once the run
-            # started. Task-scoped is the contract; None events are noise.
-            evs = [e for e in evs if e.get("task_id") == task_id]
-        return evs, gap
+            floor = self._evicted_through
+            oldest = self.events[0][0] if self.events else self.last_seq + 1
+            if task_id is None:
+                if floor > after:
+                    gap = {"scope": "global", "definite": True}
+            else:
+                last, count = self._task_loss.get(task_id, (0, 0))
+                if last > after:
+                    gap = {"scope": "task", "definite": True,
+                           "task_evicted_through": last, "known_task_dropped_total": count}
+                elif self._task_loss_unknown_through > after:
+                    gap = {"scope": "task_unknown", "definite": False,
+                           "task_history_unknown_through": self._task_loss_unknown_through}
+            if gap is not None:
+                gap.update(dropped_total=self._events_dropped, oldest_seq=oldest,
+                           resume_after=floor)
+            entries = []
+            size = 0
+            more = False
+            for seq, task, payload in self.events:
+                if seq <= after or (task_id is not None and task != task_id):
+                    continue
+                if paged and entries and (len(entries) >= MAX_EVENT_PAGE_COUNT or
+                                          size + len(payload) > MAX_EVENT_PAGE_BYTES):
+                    more = True
+                    break
+                entries.append((seq, payload))
+                size += len(payload)
+            last = max(after, floor if gap is not None else after,
+                       entries[-1][0] if entries else after)
+        # Decode only the selected tail after releasing the lock; an API
+        # caller cannot mutate the retained bytes or block event production.
+        result = {"events": [json.loads(payload) for _seq, payload in entries], "last_seq": last}
+        if gap is not None:
+            result["gap"] = gap
+            result["dropped_ranges"] = [
+                {"start": max(begin, after + 1), "end": end}
+                for begin, end in self._dropped_ranges if end > after]
+        if more:
+            result["has_more"] = True
+        return result
+
+    def events_after(self, after, task_id=None):
+        # Legacy in-process list API. HTTP consumers receive cursor evidence.
+        return self.event_page(after, task_id, paged=False)["events"]
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
@@ -2733,12 +2814,7 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             after = int((q.get("after") or ["0"])[0] or 0)
         except ValueError:
             raise HarnessError("'after' must be an integer") from None
-        evs, gap = self.ui.events_after(after)
-        last = evs[-1]["seq"] if evs else after
-        payload = {"events": evs, "last_seq": last}
-        if gap:
-            payload["gap"] = gap
-        return self._send_json(payload)
+        return self._send_json(self.ui.event_page(after))
 
     def _api_run_sub(self, run_id, sub, q):
         with self.ui.lock:
@@ -2767,12 +2843,7 @@ class UiRequestHandler(BaseHTTPRequestHandler):
                 after = int((q.get("after") or ["0"])[0] or 0)
             except ValueError:
                 raise HarnessError("'after' must be an integer") from None
-            evs, gap = self.ui.events_after(after, task_id=record["task_id"])
-            last = evs[-1]["seq"] if evs else after
-            payload = {"events": evs, "last_seq": last}
-            if gap:
-                payload["gap"] = gap
-            return self._send_json(payload)
+            return self._send_json(self.ui.event_page(after, task_id=record["task_id"]))
         return self._error(404, "unknown run subresource")
 
     def _api_cancel(self, run_id):

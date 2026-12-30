@@ -53,6 +53,21 @@ class EventMemoryBoundTests(unittest.TestCase):
         self.assertEqual(handler.code, 200)
         return handler.sent
 
+    def _drain(self, after, task_id=None):
+        pages = []
+        cursor = after
+        while True:
+            if task_id is None:
+                page = self._route(cursor)
+            else:
+                page = self.ui.event_page(cursor, task_id=task_id)
+            pages.append(page)
+            cursor = page["last_seq"]
+            if not page.get("has_more"):
+                break
+        events = [e for page in pages for e in page["events"]]
+        return pages, events, cursor
+
     def test_5000_events_are_bounded_reported_and_durable(self):
         chunk = "x" * 16384
         first_seq = event_bus._seq + 1
@@ -77,30 +92,32 @@ class EventMemoryBoundTests(unittest.TestCase):
         self.assertLess(peak, 32 * 1024 * 1024)
         self.assertEqual(len(self.ui.events), 5000 - self.ui._dropped_events)
 
-        retained_seqs = [e["seq"] for e in self.ui.events]
+        retained_seqs = [row[0] for row in self.ui.events]
         self.assertEqual(retained_seqs[-1], first_seq + 4999)
         expected_dropped = list(range(first_seq, retained_seqs[0]))
+        expected_range = [(first_seq, retained_seqs[0] - 1)]
 
-        payload = self._route(0)
-        self.assertEqual(len(payload["events"]), len(self.ui.events))
-        returned_seqs = [e["seq"] for e in payload["events"]]
+        pages, returned, cursor = self._drain(0)
+        self.assertGreater(len(pages), 1)
+        returned_seqs = [e["seq"] for e in returned]
         self.assertEqual(returned_seqs, retained_seqs)
         self.assertTrue(set(returned_seqs).isdisjoint(expected_dropped))
-        gap = payload["gap"]
-        self.assertEqual(gap["dropped"], len(expected_dropped))
+        self.assertEqual(cursor, retained_seqs[-1])
+        gap = pages[0]["gap"]
+        self.assertTrue(gap["definite"])
+        self.assertEqual(gap["dropped_total"], len(expected_dropped))
         self.assertEqual(gap["oldest_seq"], retained_seqs[0])
         self.assertEqual(gap["resume_after"], retained_seqs[0] - 1)
-        expected_range = [(first_seq, retained_seqs[0] - 1)]
-        pairs = _range_pairs(gap["dropped_ranges"])
+        pairs = _range_pairs(pages[0]["dropped_ranges"])
         self.assertEqual(pairs, expected_range)
         # The range does not claim any retained sequence was dropped.
         for start, end in pairs:
             self.assertTrue(set(returned_seqs).isdisjoint(range(start, end + 1)))
 
         # A client that resumes from the marker is owed no gap.
-        resumed = self._route(gap["resume_after"])
-        self.assertNotIn("gap", resumed)
-        self.assertEqual([e["seq"] for e in resumed["events"]], retained_seqs)
+        resumed_pages, resumed, _ = self._drain(gap["resume_after"])
+        self.assertTrue(all("gap" not in page for page in resumed_pages))
+        self.assertEqual([e["seq"] for e in resumed], retained_seqs)
 
         # The durable summary is on disk and names the same dropped ranges.
         summary_path = Path(self._tmp.name) / "event_summary.json"
@@ -118,17 +135,14 @@ class EventMemoryBoundTests(unittest.TestCase):
     def test_oversized_event_is_truncated_visibly_not_dropped(self):
         body = "z" * (4 * ui_server.MAX_EVENT_PAYLOAD_BYTES)
         event_bus.emit("big_answer", answer=body)
-        stored = self.ui.events[-1]
-        self.assertTrue(stored["truncated"])
-        self.assertEqual(stored["truncation"],
-                         ui_server.EVENT_TRUNCATION_MARKER)
-        self.assertGreater(stored["original_bytes"],
-                           ui_server.MAX_EVENT_PAYLOAD_BYTES)
-        self.assertLessEqual(ui_server._compact_event_bytes(stored),
-                             ui_server.MAX_EVENT_PAYLOAD_BYTES)
+        seq, task_id, payload = self.ui.events[-1]
+        stored = json.loads(payload)
+        self.assertIs(stored["event_payload_truncated"], True)
+        self.assertLessEqual(len(payload), ui_server.MAX_EVENT_PAYLOAD_BYTES)
         self.assertEqual(stored["type"], "big_answer")
-        self.assertIn("seq", stored)
+        self.assertEqual(stored["seq"], seq)
         self.assertIn("ts", stored)
+        self.assertEqual(len(self.ui.events), 1)
 
 
 if __name__ == "__main__":
