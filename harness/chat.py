@@ -1707,12 +1707,12 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
                     owner.release()
         elif governor is not None:
             if not governor.is_free(model):
-                unknown = ProviderUsageUnknown("Paid provider returned no usable usage")
+                unknown = ProviderUsageUnknown("Paid provider returned no usable usage; refusing to bill blind")
                 _settle_route_exception(owner, unknown)
                 raise unknown
             owner.release()
     elif governor is not None and status == 200 and not governor.is_free(model):
-        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage")
+        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage; refusing to bill blind")
         _settle_route_exception(owner, unknown)
         raise unknown
     elif owner.active():
@@ -1810,13 +1810,13 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
                 else:
                     owner.release()
         elif worst_estimate > 0:
-            unknown = ProviderUsageUnknown("Direct provider returned no usable usage")
+            unknown = ProviderUsageUnknown("Direct provider returned no usable usage; refusing to bill blind")
             _settle_route_exception(owner, unknown)
             raise unknown
         elif owner.active():
             owner.release()
     elif governor is not None and status == 200 and worst_estimate > 0:
-        unknown = ProviderUsageUnknown("Direct provider returned malformed response or usage")
+        unknown = ProviderUsageUnknown("Direct provider returned malformed response or usage; refusing to bill blind")
         _settle_route_exception(owner, unknown)
         raise unknown
     elif governor is not None:
@@ -1919,12 +1919,12 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
                     owner.release()
         elif governor is not None:
             if not governor.is_free(model):
-                unknown = ProviderUsageUnknown("Paid provider returned no usable usage")
+                unknown = ProviderUsageUnknown("Paid provider returned no usable usage; refusing to bill blind")
                 _settle_route_exception(owner, unknown)
                 raise unknown
             owner.release()
     elif governor is not None and status == 200 and not governor.is_free(model):
-        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage")
+        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage; refusing to bill blind")
         _settle_route_exception(owner, unknown)
         raise unknown
     elif owner.active():
