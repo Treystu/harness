@@ -41,8 +41,8 @@ class HermeticEnvScratchTests(unittest.TestCase):
     def test_empty_fixture_does_not_discover_the_repo(self):
         body = (
             'd="$(mktemp -d)"; cd "$d"; '
-            'if git rev-parse --show-toplevel >/tmp/hermetic-top.$$ 2>/dev/null; '
-            'then cat /tmp/hermetic-top.$$; rm -f /tmp/hermetic-top.$$; exit 1; '
+            'if git rev-parse --show-toplevel >/dev/null 2>&1; '
+            'then echo DISCOVERED; exit 1; '
             'else echo NO-REPO; fi; rm -rf "$d"')
         proc = self._run(SCRIPT, body)
         self.assertEqual(proc.returncode, 0,
@@ -51,13 +51,23 @@ class HermeticEnvScratchTests(unittest.TestCase):
         self.assertIn("NO-REPO", proc.stdout)
 
     def test_the_wrapper_keeps_the_ledger_and_home_under_hermetic(self):
-        body = 'printf "%s\\n%s" "$HOME" "$HARNESS_LEDGER"'
+        root = ROOT.replace("\\", "/")
+        body = (
+            f'r="$(cd "{root}" && pwd -P)"; '
+            'h="$(cd "$HOME" 2>/dev/null && pwd -P)"; '
+            'l="$(cd "$(dirname "$HARNESS_LEDGER")" 2>/dev/null && pwd -P)"; '
+            'printf "%s\\n%s\\n%s" "$r" "$h" "$l"')
         proc = self._run(SCRIPT, body)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         lines = proc.stdout.strip().splitlines()
-        hermetic = os.path.join(ROOT, ".hermetic").replace("\\", "/")
-        self.assertTrue(lines[0].replace("\\", "/").startswith(hermetic))
-        self.assertTrue(lines[1].replace("\\", "/").startswith(hermetic))
+        self.assertEqual(len(lines), 3, proc.stdout)
+        real_root, home, ledger_dir = lines
+        self.assertTrue(
+            home.startswith(real_root + "/.hermetic/"),
+            f"HOME {home} not under {real_root}/.hermetic/")
+        self.assertEqual(
+            ledger_dir, real_root + "/.hermetic",
+            f"ledger dir {ledger_dir} is not {real_root}/.hermetic")
 
 
 if __name__ == "__main__":
