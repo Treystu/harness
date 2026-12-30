@@ -66,6 +66,236 @@ $env:HARNESS_UI_PORT = "$Port"
 # folder this script was given (#1192 P2), not the operator default.
 $env:HARNESS_SUPERVISOR_DIR = $SupervisorDir
 
+function Initialize-HarnessNative {
+    if ('HarnessNativeStop' -as [type]) { return $true }
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class HarnessProcessEntry {
+    public int Pid;
+    public int ParentPid;
+}
+
+public static class HarnessNativeStop {
+    const uint PROCESS_TERMINATE = 0x0001;
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const uint SYNCHRONIZE = 0x00100000;
+    const uint TH32CS_SNAPPROCESS = 0x00000002;
+    const uint WAIT_OBJECT_0 = 0;
+    const uint STILL_ACTIVE = 259;
+    const int ERROR_NO_MORE_FILES = 18;
+    const int AF_INET = 2;
+    const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FILETIME { public uint dwLowDateTime; public uint dwHighDateTime; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct PROCESSENTRY32 {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessTimes(IntPtr h, out FILETIME creation, out FILETIME exit, out FILETIME kernel, out FILETIME user);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder name, ref uint size);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool Process32First(IntPtr snap, ref PROCESSENTRY32 entry);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool Process32Next(IntPtr snap, ref PROCESSENTRY32 entry);
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int af, int tableClass, uint reserved);
+
+    static long ReadBirth(IntPtr h, out int error) {
+        FILETIME c, e, k, u;
+        if (!GetProcessTimes(h, out c, out e, out k, out u)) {
+            error = Marshal.GetLastWin32Error();
+            return 0;
+        }
+        error = 0;
+        return ((long)c.dwHighDateTime << 32) | (long)c.dwLowDateTime;
+    }
+
+    static string ReadImage(IntPtr h, out int error) {
+        StringBuilder sb = new StringBuilder(32768);
+        uint size = (uint)sb.Capacity;
+        if (!QueryFullProcessImageName(h, 0, sb, ref size)) {
+            error = Marshal.GetLastWin32Error();
+            return null;
+        }
+        error = 0;
+        return sb.ToString();
+    }
+
+    static IntPtr OpenRaw(int pid, out string status, out long birth, out string image) {
+        status = "query_failed";
+        birth = 0;
+        image = null;
+        if (pid <= 0) { status = "gone"; return IntPtr.Zero; }
+        IntPtr h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, pid);
+        if (h == IntPtr.Zero) {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 87) { status = "gone"; } else { status = "query_failed:" + err.ToString(); }
+            return IntPtr.Zero;
+        }
+        uint code;
+        if (!GetExitCodeProcess(h, out code)) {
+            int err = Marshal.GetLastWin32Error();
+            CloseHandle(h);
+            status = "query_failed:" + err.ToString();
+            return IntPtr.Zero;
+        }
+        if (code != STILL_ACTIVE) { CloseHandle(h); status = "gone"; return IntPtr.Zero; }
+        int terr;
+        long b = ReadBirth(h, out terr);
+        if (b <= 0) { CloseHandle(h); status = "query_failed:" + terr.ToString(); return IntPtr.Zero; }
+        string img = ReadImage(h, out terr);
+        if (img == null) { CloseHandle(h); status = "query_failed:" + terr.ToString(); return IntPtr.Zero; }
+        birth = b;
+        image = img;
+        status = "ok";
+        return h;
+    }
+
+    public static IntPtr OpenVerified(int pid, long expectedBirth, string expectedImage, out string status, out long actualBirth, out string actualImage) {
+        string st; long b; string img;
+        IntPtr h = OpenRaw(pid, out st, out b, out img);
+        status = st; actualBirth = b; actualImage = img;
+        if (h == IntPtr.Zero) { return IntPtr.Zero; }
+        if (expectedBirth <= 0 || string.IsNullOrEmpty(expectedImage) || b != expectedBirth || !string.Equals(img, expectedImage, StringComparison.OrdinalIgnoreCase)) {
+            CloseHandle(h);
+            status = "refused_identity";
+            return IntPtr.Zero;
+        }
+        return h;
+    }
+
+    public static IntPtr OpenFresh(int pid, out string status, out long actualBirth, out string actualImage) {
+        string st; long b; string img;
+        IntPtr h = OpenRaw(pid, out st, out b, out img);
+        status = st; actualBirth = b; actualImage = img;
+        return h;
+    }
+
+    public static void Close(IntPtr handle) {
+        if (handle != IntPtr.Zero) { CloseHandle(handle); }
+    }
+
+    public static string Kill(IntPtr handle, int timeoutMs) {
+        if (handle == IntPtr.Zero) { return "gone"; }
+        uint code;
+        if (!GetExitCodeProcess(handle, out code)) { return "query_failed:" + Marshal.GetLastWin32Error().ToString(); }
+        if (code != STILL_ACTIVE) { return "gone"; }
+        if (!TerminateProcess(handle, 1)) { return "terminate_failed:" + Marshal.GetLastWin32Error().ToString(); }
+        uint waited = WaitForSingleObject(handle, (uint)Math.Max(1, timeoutMs));
+        if (waited != WAIT_OBJECT_0) { return "still_alive:" + waited.ToString(); }
+        return "terminated";
+    }
+
+    public static int InspectIdentity(int pid, out long birth, out string image) {
+        string st; string img; long b;
+        IntPtr h = OpenRaw(pid, out st, out b, out img);
+        birth = b; image = img;
+        if (h != IntPtr.Zero) { CloseHandle(h); return 1; }
+        if (st == "gone") { return 0; }
+        return -1;
+    }
+
+    public static bool IdentityMatches(int pid, long expectedBirth, string expectedImage) {
+        if (pid <= 0 || expectedBirth <= 0 || string.IsNullOrEmpty(expectedImage)) { return false; }
+        string st; string img; long b;
+        IntPtr h = OpenRaw(pid, out st, out b, out img);
+        if (h == IntPtr.Zero) { return false; }
+        CloseHandle(h);
+        return b == expectedBirth && string.Equals(img, expectedImage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static HarnessProcessEntry[] Snapshot(out int error) {
+        error = 0;
+        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == new IntPtr(-1)) { error = Marshal.GetLastWin32Error(); return null; }
+        try {
+            List<HarnessProcessEntry> list = new List<HarnessProcessEntry>();
+            PROCESSENTRY32 pe = new PROCESSENTRY32();
+            pe.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32));
+            if (!Process32First(snap, ref pe)) {
+                int err = Marshal.GetLastWin32Error();
+                if (err != ERROR_NO_MORE_FILES) { error = err; return null; }
+                return list.ToArray();
+            }
+            while (true) {
+                HarnessProcessEntry e = new HarnessProcessEntry();
+                e.Pid = (int)pe.th32ProcessID;
+                e.ParentPid = (int)pe.th32ParentProcessID;
+                list.Add(e);
+                if (!Process32Next(snap, ref pe)) {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == ERROR_NO_MORE_FILES) { break; }
+                    error = err;
+                    return null;
+                }
+            }
+            return list.ToArray();
+        } finally {
+            CloseHandle(snap);
+        }
+    }
+
+    public static int ListenerPid(int port, out int error) {
+        error = 0;
+        int size = 0;
+        uint res = GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (res != 0 && res != 122) { error = (int)res; return 0; }
+        if (size <= 0) { return 0; }
+        IntPtr buf = Marshal.AllocHGlobal(size);
+        try {
+            res = GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            if (res != 0) { error = (int)res; return 0; }
+            int count = Marshal.ReadInt32(buf);
+            for (int i = 0; i < count; i++) {
+                IntPtr row = new IntPtr(buf.ToInt64() + 4 + (i * 24));
+                uint localPort = (uint)Marshal.ReadInt32(row, 8);
+                int p = ((int)(localPort & 0xFF) << 8) | (int)((localPort >> 8) & 0xFF);
+                if (p == port) { return Marshal.ReadInt32(row, 20); }
+            }
+            return 0;
+        } finally {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+}
+'@ -ErrorAction Stop
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Write-ServiceLog([string]$msg) {
     $line = ('{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $msg)
     try {
@@ -124,8 +354,28 @@ function Get-ActiveRunState {
         $result.Fresh = ($age -le 30)
         $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
         if (-not $data) { return $result }
-        $result.Count = [int]$data.count
-        if ($null -ne $data.run_ids) { $result.RunIds = @($data.run_ids | ForEach-Object { [string]$_ }) }
+        $stamp = 0.0
+        $stampProp = $data.PSObject.Properties['updated_at']
+        if ($stampProp -and $null -ne $stampProp.Value) {
+            $rawStamp = $stampProp.Value
+            try {
+                if ($rawStamp -is [datetime]) {
+                    $stamp = ([DateTime]$rawStamp).ToUniversalTime().Subtract([datetime]'1970-01-01T00:00:00Z').TotalSeconds
+                } elseif ([string]$rawStamp -match '^\d+(\.\d+)?$') {
+                    $stamp = [double]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)
+                } else {
+                    $stamp = ([DateTimeOffset]::Parse([string]$rawStamp)).ToUnixTimeSeconds()
+                }
+            } catch { $stamp = 0.0 }
+        }
+        if ($stamp -gt 0) {
+            $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $result.Fresh = (($nowEpoch - $stamp) -le 30)
+        }
+        if ($result.Fresh) {
+            $result.Count = [int]$data.count
+            if ($null -ne $data.run_ids) { $result.RunIds = @($data.run_ids | ForEach-Object { [string]$_ }) }
+        }
     } catch { }
     return $result
 }
@@ -166,8 +416,12 @@ function Test-GuiPort {
 }
 
 function Get-GuiPid {
-    # netstat is much faster than Get-NetTCPConnection on Windows and keeps
-    # read/stop deadlines in the expected sub-second range.
+    # Native TCP table lookup: no child process spawn in the health path.
+    if (Initialize-HarnessNative) {
+        $nativeErr = 0
+        $nativePid = [HarnessNativeStop]::ListenerPid($Port, [ref]$nativeErr)
+        if ($nativeErr -eq 0) { return [int]$nativePid }
+    }
     try {
         $lines = & netstat.exe -ano -p tcp 2>$null
         foreach ($line in $lines) {
@@ -224,6 +478,15 @@ function Get-ProcessIdentity([int]$ProcessId) {
     # caches the identity when it launches a process and when it first proves a
     # listener, so a reused PID can never inherit that ownership.
     if ($ProcessId -le 0) { return $null }
+    if (Initialize-HarnessNative) {
+        $birth = 0L
+        $image = ''
+        $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
+        if ($status -eq 1 -and $birth -gt 0 -and $image) {
+            return [pscustomobject]@{ pid = $ProcessId; birth_ticks = [long]$birth; image_path = [string]$image }
+        }
+        return $null
+    }
     try {
         $p = Get-Process -Id $ProcessId -ErrorAction Stop
         $path = ''
@@ -253,11 +516,29 @@ function Test-CachedProcessIdentity([int]$ProcessId, $Cached) {
     if ($ProcessId -le 0 -or $null -eq $Cached) { return $false }
     if ([int]$Cached.pid -ne $ProcessId) { return $false }
     if ([long]$Cached.birth_ticks -le 0 -or -not $Cached.image_path) { return $false }
+    if (Initialize-HarnessNative) {
+        return [HarnessNativeStop]::IdentityMatches($ProcessId, [long]$Cached.birth_ticks, [string]$Cached.image_path)
+    }
     $now = Get-ProcessIdentity $ProcessId
     if (-not $now) { return $false }
     if ([long]$now.birth_ticks -ne [long]$Cached.birth_ticks) { return $false }
     if (-not [string]::Equals([string]$now.image_path, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
     return $true
+}
+
+function Stop-OwnedProcessSafe([int]$ProcessId, $Identity, [int]$TimeoutMs = 1500) {
+    # Every signal goes through one native handle opened, identity-verified and
+    # terminated on the same process object. A PID alone never authorises a kill.
+    if (-not (Initialize-HarnessNative)) { return 'native_unavailable' }
+    if ($null -eq $Identity) { return 'refused_identity' }
+    $status = 'query_failed'
+    $birth = 0L
+    $image = ''
+    $handle = [HarnessNativeStop]::OpenVerified($ProcessId, [long]$Identity.birth_ticks, [string]$Identity.image_path, [ref]$status, [ref]$birth, [ref]$image)
+    if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
+        try { return [HarnessNativeStop]::Kill($handle, $TimeoutMs) } finally { [HarnessNativeStop]::Close($handle) }
+    }
+    return $status
 }
 
 function Test-PidOwnedBySupervisor([int]$ProcessId) {
@@ -845,145 +1126,180 @@ if ($StopAction) {
 }
 
 if ($EmergencyStop) {
-    # Emergency teardown: end the supervisor, its GUI listener and the owned
-    # launch even when the state marker is stale or a recorded PID has already
-    # been reused. Ownership is never guessed from the marker PID alone.
+    # Exact teardown: every signal is bound to a native process handle opened
+    # at the start and verified against the recorded birth time plus image path.
+    # No substring search, no CIM, no PID-only kill; a query error or identity
+    # mismatch fails closed and signals nothing. After stop, report port probes.
     $result = [pscustomobject]@{
         ok = $false
-        supervisor = @()
-        gui = @()
-        launch = @()
-        skipped = @()
+        supervisor = 'not_checked'
+        gui = 'not_checked'
+        launch = 'not_checked'
+        refused = @()
+        query_failed = @()
+        port_checks = @()
+        ports_free = $false
         error = ''
     }
+    $openHandles = New-Object System.Collections.ArrayList
+    $checks = @{}
+    $refused = New-Object System.Collections.ArrayList
+    $queryFailed = New-Object System.Collections.ArrayList
+    $targets = New-Object System.Collections.ArrayList
     try {
+        if (-not (Initialize-HarnessNative)) { throw 'native_process_query_unavailable' }
+        if (-not (Test-Path -LiteralPath $State -PathType Leaf)) { throw 'ownership_marker_missing' }
         $stateObj = $null
-        if (Test-Path -LiteralPath $State -PathType Leaf) {
-            try { $stateObj = Get-Content -LiteralPath $State -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
-        }
-        $normSup = [System.IO.Path]::GetFullPath($SupervisorDir).Replace('/', '\').TrimEnd('\')
-        $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        $supIds = New-Object System.Collections.Generic.List[int]
-        $guiIds = New-Object System.Collections.Generic.List[int]
-        $launchIds = New-Object System.Collections.Generic.List[int]
-        $skippedIds = New-Object System.Collections.Generic.List[int]
-        foreach ($p in $allProcs) {
-            $procId = [int]$p.ProcessId
-            if ($procId -eq $PID) { continue }
-            $cmd = [string]$p.CommandLine
-            if (-not $cmd) { continue }
-            if ($cmd -notmatch 'windows_harness_service\.ps1') { continue }
-            if ($cmd.IndexOf($normSup, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
-            if ($cmd -match '(?i)-EmergencyStop') { continue }
-            if (-not $supIds.Contains($procId)) { $supIds.Add($procId) }
-        }
-        if ($stateObj) {
-            if ($stateObj.owned_listen_pid) {
-                $mPid = [int]$stateObj.owned_listen_pid
-                $cached = [pscustomobject]@{
-                    pid = $mPid
-                    birth_ticks = if ($stateObj.owned_listen_birth_ticks) { [long]$stateObj.owned_listen_birth_ticks } else { 0 }
-                    image_path = [string]$stateObj.owned_listen_image_path
-                }
-                if ($mPid -gt 0 -and (Test-CachedProcessIdentity $mPid $cached)) {
-                    if (-not $guiIds.Contains($mPid)) { $guiIds.Add($mPid) }
-                } elseif ($mPid -gt 0 -and -not $skippedIds.Contains($mPid)) {
-                    $skippedIds.Add($mPid)
-                }
+        try { $stateObj = Get-Content -LiteralPath $State -Raw -ErrorAction Stop | ConvertFrom-Json } catch { throw 'ownership_marker_unreadable' }
+        if (-not $stateObj) { throw 'ownership_marker_invalid' }
+        $specs = @(
+            @{ label = 'supervisor'; pidKey = 'supervisor_pid'; birthKey = 'supervisor_birth_ticks'; imageKey = 'supervisor_image_path' },
+            @{ label = 'gui'; pidKey = 'owned_listen_pid'; birthKey = 'owned_listen_birth_ticks'; imageKey = 'owned_listen_image_path' },
+            @{ label = 'launch'; pidKey = 'owned_launch_pid'; birthKey = 'owned_launch_birth_ticks'; imageKey = 'owned_launch_image_path' }
+        )
+        $roots = New-Object System.Collections.ArrayList
+        foreach ($spec in $specs) {
+            $pidProp = $stateObj.PSObject.Properties[$spec.pidKey]
+            $mPid = 0
+            if ($pidProp -and $pidProp.Value) { try { $mPid = [int]$pidProp.Value } catch { $mPid = 0 } }
+            if ($mPid -le 0) { $checks[$spec.label] = 'not_recorded'; continue }
+            if ($mPid -eq $PID) { $checks[$spec.label] = 'self'; continue }
+            $birth = 0L
+            $birthProp = $stateObj.PSObject.Properties[$spec.birthKey]
+            if ($birthProp -and $birthProp.Value) { try { $birth = [long]$birthProp.Value } catch { $birth = 0L } }
+            $imageProp = $stateObj.PSObject.Properties[$spec.imageKey]
+            $image = if ($imageProp) { [string]$imageProp.Value } else { '' }
+            $status = 'query_failed'
+            $actualBirth = 0L
+            $actualImage = ''
+            $handle = [HarnessNativeStop]::OpenVerified($mPid, $birth, $image, [ref]$status, [ref]$actualBirth, [ref]$actualImage)
+            if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
+                [void]$openHandles.Add($handle)
+                [void]$roots.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; handle=$handle; birth=$birth; image=$image })
+                $checks[$spec.label] = 'verified'
+            } elseif ($status -eq 'gone') {
+                $checks[$spec.label] = 'gone'
+            } elseif ($status -eq 'refused_identity') {
+                $checks[$spec.label] = 'refused_identity'
+                [void]$refused.Add([pscustomobject]@{
+                    label=$spec.label; pid=$mPid; signalled=$false; reason='identity_mismatch'
+                    expected_birth_ticks=$birth; expected_image=$image
+                    actual_birth_ticks=$actualBirth; actual_image=$actualImage
+                })
+            } else {
+                $checks[$spec.label] = $status
+                [void]$queryFailed.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; reason=$status; signalled=$false })
             }
-            if ($stateObj.owned_launch_pid) {
-                $mPid = [int]$stateObj.owned_launch_pid
-                $cached = [pscustomobject]@{
-                    pid = $mPid
-                    birth_ticks = if ($stateObj.owned_launch_birth_ticks) { [long]$stateObj.owned_launch_birth_ticks } else { 0 }
-                    image_path = [string]$stateObj.owned_launch_image_path
-                }
-                if ($mPid -gt 0 -and (Test-CachedProcessIdentity $mPid $cached)) {
-                    if (-not $launchIds.Contains($mPid)) { $launchIds.Add($mPid) }
-                } elseif ($mPid -gt 0 -and -not $skippedIds.Contains($mPid)) {
-                    $skippedIds.Add($mPid)
-                }
+        }
+        if ($refused.Count -eq 0 -and $queryFailed.Count -eq 0) {
+            $snapErr = 0
+            $snap = [HarnessNativeStop]::Snapshot([ref]$snapErr)
+            if ($null -eq $snap -or $snapErr -ne 0) { throw ('process_snapshot_failed:' + $snapErr) }
+            $childMap = @{}
+            foreach ($entry in $snap) {
+                $pp = [int]$entry.ParentPid
+                if (-not $childMap.ContainsKey($pp)) { $childMap[$pp] = New-Object System.Collections.ArrayList }
+                [void]$childMap[$pp].Add([int]$entry.Pid)
             }
-            if ($stateObj.supervisor_pid) {
-                $mSup = [int]$stateObj.supervisor_pid
-                if ($mSup -gt 0 -and $mSup -ne $PID -and -not $supIds.Contains($mSup)) {
-                    $okSup = $false
-                    if ($stateObj.supervisor_birth_ticks -and $stateObj.supervisor_image_path) {
-                        $cached = [pscustomobject]@{
-                            pid = $mSup
-                            birth_ticks = [long]$stateObj.supervisor_birth_ticks
-                            image_path = [string]$stateObj.supervisor_image_path
+            $seen = @{}
+            $queue = New-Object System.Collections.Generic.Queue[int]
+            foreach ($root in $roots) {
+                $rp = [int]$root.pid
+                $seen[$rp] = $true
+                [void]$targets.Add([pscustomobject]@{ label=$root.label; pid=$rp; handle=$root.handle; birth=[long]$root.birth; kind='root' })
+                $queue.Enqueue($rp)
+            }
+            while ($queue.Count -gt 0) {
+                $parentPid = $queue.Dequeue()
+                if (-not $childMap.ContainsKey($parentPid)) { continue }
+                $parentTarget = $null
+                foreach ($t in $targets) { if ([int]$t.pid -eq [int]$parentPid) { $parentTarget = $t; break } }
+                foreach ($kid in $childMap[$parentPid]) {
+                    $kidPid = [int]$kid
+                    if ($kidPid -le 0 -or $kidPid -eq $PID -or $seen.ContainsKey($kidPid)) { continue }
+                    $seen[$kidPid] = $true
+                    $kStatus = 'query_failed'
+                    $kBirth = 0L
+                    $kImage = ''
+                    $kHandle = [HarnessNativeStop]::OpenFresh($kidPid, [ref]$kStatus, [ref]$kBirth, [ref]$kImage)
+                    if ($kStatus -eq 'ok' -and $kHandle -ne [IntPtr]::Zero) {
+                        if ($null -eq $parentTarget -or $kBirth -lt [long]$parentTarget.birth) {
+                            [HarnessNativeStop]::Close($kHandle)
+                            [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='identity_not_after_parent' })
+                        } else {
+                            [void]$openHandles.Add($kHandle)
+                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$kBirth; kind='descendant' })
+                            $queue.Enqueue($kidPid)
                         }
-                        $okSup = Test-CachedProcessIdentity $mSup $cached
+                    } elseif ($kStatus -eq 'gone') {
+                        continue
+                    } else {
+                        [void]$queryFailed.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; reason=$kStatus; signalled=$false })
                     }
-                    if ($okSup) { $supIds.Add($mSup) }
-                    elseif (-not $skippedIds.Contains($mSup)) { $skippedIds.Add($mSup) }
                 }
             }
-        }
-        # Every process actually descended from the located supervisor or a
-        # validated owned PID belongs to this service, even if the marker PID
-        # was reused. Build the parent map once and walk it iteratively.
-        $children = @{}
-        foreach ($p in $allProcs) {
-            $ppid = [int]$p.ParentProcessId
-            if (-not $children.ContainsKey($ppid)) {
-                $children[$ppid] = New-Object System.Collections.ArrayList
-            }
-            [void]$children[$ppid].Add([int]$p.ProcessId)
-        }
-        $allTargets = New-Object System.Collections.Generic.List[int]
-        $queue = New-Object System.Collections.Generic.Queue[int]
-        foreach ($id in @($supIds) + @($guiIds) + @($launchIds)) {
-            if ($id -gt 0 -and $id -ne $PID -and -not $allTargets.Contains($id)) {
-                $allTargets.Add($id)
-                $queue.Enqueue($id)
-            }
-        }
-        while ($queue.Count -gt 0) {
-            $parent = $queue.Dequeue()
-            if ($children.ContainsKey($parent)) {
-                foreach ($kid in $children[$parent]) {
-                    if ($kid -gt 0 -and $kid -ne $PID -and -not $allTargets.Contains($kid)) {
-                        $allTargets.Add($kid)
-                        $queue.Enqueue($kid)
+            if ($refused.Count -eq 0 -and $queryFailed.Count -eq 0) {
+                foreach ($target in $targets) {
+                    if ($target.kind -eq 'descendant') {
+                        $killStatus = [HarnessNativeStop]::Kill($target.handle, 3000)
+                        $target | Add-Member -NotePropertyName kill_status -NotePropertyValue $killStatus -Force
+                    }
+                }
+                foreach ($target in $targets) {
+                    if ($target.kind -eq 'root') {
+                        $killStatus = [HarnessNativeStop]::Kill($target.handle, 3000)
+                        $target | Add-Member -NotePropertyName kill_status -NotePropertyValue $killStatus -Force
+                    }
+                }
+                foreach ($target in $targets) {
+                    $killStatus = [string]$target.kill_status
+                    if ($killStatus -eq 'terminated' -or $killStatus -eq 'gone') {
+                        if ($target.kind -eq 'root') { $checks[[string]$target.label] = $killStatus }
+                    } else {
+                        [void]$queryFailed.Add([pscustomobject]@{ label=$target.label; pid=$target.pid; reason=$killStatus; signalled=$true })
                     }
                 }
             }
         }
-        $supervisorSet = @($supIds)
-        foreach ($target in @($allTargets)) {
-            if ($supervisorSet -notcontains $target) {
-                try { Stop-Process -Id $target -Force -ErrorAction SilentlyContinue } catch { }
-            }
+        $portsToCheck = @($Port)
+        if ($ControlPort -gt 0 -and $ControlPort -ne $Port) { $portsToCheck += $ControlPort }
+        $portChecks = New-Object System.Collections.ArrayList
+        $allFree = $true
+        foreach ($cp in $portsToCheck) {
+            $up = $true
+            try { $up = Test-TcpPort -TargetPort ([int]$cp) -TimeoutMs 300 } catch { $up = $true }
+            $isFree = -not $up
+            if (-not $isFree) { $allFree = $false }
+            [void]$portChecks.Add([pscustomobject]@{ port=[int]$cp; free=$isFree; checked_by='tcp_connect' })
         }
-        foreach ($target in $supervisorSet) {
-            try { Stop-Process -Id $target -Force -ErrorAction SilentlyContinue } catch { }
-        }
-        $deadline = (Get-Date).AddSeconds(4)
-        while ((Get-Date) -lt $deadline) {
-            $aliveNow = $false
-            foreach ($target in $allTargets) {
-                if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $aliveNow = $true; break }
-            }
-            if (-not $aliveNow) { break }
-            Start-Sleep -Milliseconds 50
-        }
-        $alive = @()
-        foreach ($target in $allTargets) {
-            if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $alive += $target }
-        }
-        $result.supervisor = @($supIds)
-        $result.gui = @($guiIds)
-        $result.launch = @($launchIds)
-        $result.skipped = @($skippedIds)
-        $result.ok = ($alive.Count -eq 0)
-        if ($alive.Count -gt 0) { $result.error = ('still_alive:' + ($alive -join ',')) }
+        $result.port_checks = @($portChecks)
+        $result.ports_free = $allFree
     } catch {
-        $result.ok = $false
-        $result.error = $_.Exception.Message
+        $result.error = [string]$_.Exception.Message
+    } finally {
+        foreach ($h in $openHandles) { try { [HarnessNativeStop]::Close([IntPtr]$h) } catch { } }
     }
-    ($result | ConvertTo-Json -Compress)
+    $result.supervisor = if ($checks.ContainsKey('supervisor')) { [string]$checks['supervisor'] } else { 'not_checked' }
+    $result.gui = if ($checks.ContainsKey('gui')) { [string]$checks['gui'] } else { 'not_checked' }
+    $result.launch = if ($checks.ContainsKey('launch')) { [string]$checks['launch'] } else { 'not_checked' }
+    $result.refused = @($refused)
+    $result.query_failed = @($queryFailed)
+    if (-not $result.error) {
+        if ($refused.Count -gt 0) { $result.error = 'refused_identity' }
+        elseif ($queryFailed.Count -gt 0) { $result.error = ('teardown_failed:' + [string]$queryFailed[0].reason) }
+        else {
+            foreach ($role in @('supervisor', 'gui', 'launch')) {
+                $st = [string]$result.$role
+                if ($st -ne 'gone' -and $st -ne 'terminated') {
+                    $result.error = ('role_not_gone:' + $role + ':' + $st)
+                    break
+                }
+            }
+            if (-not $result.error -and -not $result.ports_free) { $result.error = 'ports_not_free' }
+        }
+    }
+    $result.ok = (-not $result.error)
+    ($result | ConvertTo-Json -Depth 6 -Compress)
     if ($result.ok) { exit 0 } else { exit 1 }
 }
 
@@ -1308,20 +1624,23 @@ function Stop-HarnessServer([string]$reason) {
     if ($script:serverProcess -and $script:serverProcess.Id -gt 0 -and ($targets -notcontains $script:serverProcess.Id)) {
         if (Test-CachedProcessIdentity $script:serverProcess.Id $script:ownedLaunchIdentity) { $targets += $script:serverProcess.Id }
     }
+    $targetIdentity = @{}
+    if ($ownedListener -gt 0) { $targetIdentity[[int]$ownedListener] = $script:ownedListenIdentity }
+    if ($script:ownedLaunchPid -gt 0) { $targetIdentity[[int]$script:ownedLaunchPid] = $script:ownedLaunchIdentity }
+    if ($script:serverProcess -and $script:serverProcess.Id -gt 0) { $targetIdentity[[int]$script:serverProcess.Id] = $script:ownedLaunchIdentity }
     foreach ($target in $targets) {
-        try {
-            if (Get-Process -Id $target -ErrorAction SilentlyContinue) {
-                Stop-Process -Id $target -Force -ErrorAction Stop
-            }
-        } catch {
-            Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error={2}' -f $target, $reason, $_.Exception.Message)
+        $ident = $targetIdentity[[int]$target]
+        $killStatus = Stop-OwnedProcessSafe $target $ident
+        if ($killStatus -ne 'terminated' -and $killStatus -ne 'gone') {
+            Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error={2}' -f $target, $reason, $killStatus)
         }
     }
     # Nonblocking bounded wait: poll process exit, never sleep in a serial loop.
     while ($watch.ElapsedMilliseconds -lt $StopDeadlineMs) {
         $alive = $false
         foreach ($target in $targets) {
-            if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $alive = $true; break }
+            $ident = $targetIdentity[[int]$target]
+            if (Test-CachedProcessIdentity $target $ident) { $alive = $true; break }
         }
         if (-not $alive) { break }
         Start-Sleep -Milliseconds 30
@@ -1330,7 +1649,7 @@ function Stop-HarnessServer([string]$reason) {
     $portUp = ($nowListener -gt 0)
     $targetsAlive = $false
     foreach ($target in $targets) {
-        if (Get-Process -Id $target -ErrorAction SilentlyContinue) { $targetsAlive = $true; break }
+        if (Test-CachedProcessIdentity $target $targetIdentity[[int]$target]) { $targetsAlive = $true; break }
     }
     $stopOk = (-not $targetsAlive) -and (-not $portUp)
     if ($stopOk) {
@@ -1618,12 +1937,13 @@ function Update-GuiHealth {
     $wasVerified = [bool]$script:guiVerified
     $res = Step-VerifyProbe $script:verifyProbe
     if ($res -and $res.done) {
+        $elapsedMs = [int]$script:verifyProbe.Started.ElapsedMilliseconds
         $script:verifyProbe = $null
         if ($res.healthy) {
             $script:verifyFailureStreak = 0
             $script:lastVerifyResult = $res
             if ($res.reason -ne $script:lastVerifyReason -or $res.healthy -ne $script:lastVerifyHealthy) {
-                Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version)
+                Write-ServiceLog ('VERIFY healthy={0} pid={1} reason={2} commit={3} version={4} ms={5}' -f $res.healthy, $res.pid, $res.reason, $res.commit, $res.version, $elapsedMs)
                 $script:lastVerifyReason = $res.reason
                 $script:lastVerifyHealthy = $res.healthy
             }
@@ -1635,7 +1955,7 @@ function Update-GuiHealth {
         if ($wasVerified -and $transient -and $script:verifyFailureStreak -lt $threshold) {
             # A single slow/5xx probe under load is not a health transition.
             $script:guiVerified = $true
-            Write-ServiceLog ('VERIFY transient_failure pid={0} reason={1} streak={2} threshold={3} action=keep_verified' -f $res.pid, $res.reason, $script:verifyFailureStreak, $threshold)
+            Write-ServiceLog ('VERIFY transient_failure pid={0} reason={1} streak={2} threshold={3} action=keep_verified ms={4}' -f $res.pid, $res.reason, $script:verifyFailureStreak, $threshold, $elapsedMs)
             if ($script:lastVerifyResult) { return $script:lastVerifyResult }
             return $res
         }
@@ -1754,8 +2074,10 @@ function Invoke-SupervisorCycle {
             $critFree = Get-CriticalFreeLimit
             $script:hardRssLimitMb = $hardRss
             $script:criticalFreeLimitMb = $critFree
-            if ($wsMb -gt $b.Bound) {
-                $script:overrunStreak++
+            $softOverrun = ($wsMb -gt $b.Bound)
+            $criticalFree = ($b.Free -lt $critFree)
+            if ($softOverrun -or $criticalFree) {
+                if ($softOverrun) { $script:overrunStreak++ }
                 $runState = Get-ActiveRunState
                 $activeRuns = [int]$runState.Count
                 $activeIds = @($runState.RunIds)
@@ -1767,8 +2089,8 @@ function Invoke-SupervisorCycle {
                 }
                 $hardReasons = @()
                 if ($wsMb -ge $hardRss) { $hardReasons += 'rss_ceiling' }
-                if ($b.Free -lt $critFree) { $hardReasons += 'critical_free' }
-                if ($SustainedOverrunCycles -gt 0 -and $script:overrunStreak -ge $SustainedOverrunCycles) { $hardReasons += 'sustained_overrun' }
+                if ($criticalFree) { $hardReasons += 'critical_free' }
+                if ($softOverrun -and $SustainedOverrunCycles -gt 0 -and $script:overrunStreak -ge $SustainedOverrunCycles) { $hardReasons += 'sustained_overrun' }
                 $pageOk = [bool]$healthy
                 $forced = ($hardReasons.Count -gt 0 -or -not $pageOk)
                 if ($forced) {

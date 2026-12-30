@@ -408,6 +408,28 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotEqual(int(state.get("owned_listen_pid") or 0), 0)
         proc.communicate(timeout=25)
 
+    def test_critical_low_memory_recycles_when_rss_is_below_soft_bound(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=10,
+            extra=["-MemoryBoundMb", "10000", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+                   "-CycleSeconds", "1"])
+        self.assertTrue(_wait_for(lambda: "reason=critical_free" in self._log(), 10),
+                        "critical low memory did not force a recycle with low RSS")
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 10),
+                        "low-RSS critical recycle did not recover")
+        recovered = [ln for ln in self._log().splitlines() if "action=recovered" in ln]
+        self.assertIn("page=verified", recovered[0])
+        self.assertIn("api=ok", recovered[0])
+        hard = [ln for ln in self._log().splitlines() if "BOUND hard" in ln]
+        self.assertTrue(hard, "hard recycle was not logged")
+        self.assertIn("reason=critical_free", hard[0])
+        state = _wait_for(lambda: self._state() if self._state().get("gui_verified") else None, 5)
+        self.assertEqual(state.get("served_commit"), "abd04bac")
+        self.assertNotEqual(int(state.get("owned_listen_pid") or 0), 0)
+        proc.communicate(timeout=25)
+
     def test_wrong_listener_200_is_not_healthy_and_is_not_killed(self):
         port = _free_port()
         foreign = self._start_foreign(port, FAKE_COMMIT="wrong999")
@@ -502,6 +524,29 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotIn("action=recovered", self._log())
         self.assertNotIn("STOP gui", self._log())
         proc.communicate(timeout=20)
+
+    def test_stale_active_marker_before_drain_does_not_block_recycle(self):
+        port = _free_port()
+        active_path = self.supervisor / "active_runs.json"
+        active_path.write_text(json.dumps({
+            "count": 1, "run_ids": ["run-stale-before"], "updated_at": time.time() - 90,
+        }), encoding="utf-8")
+        old = time.time() - 90
+        os.utime(active_path, (old, old))
+        proc = self._run_supervisor(
+            port, run_for=9,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
+                   "-DrainTimeoutSeconds", "90", "-CycleSeconds", "1"])
+        self.assertTrue(_wait_for(lambda: "action=recycled" in self._log() or
+                        "action=recovered" in self._log(), 10),
+                        "stale active marker before drain blocked recovery")
+        self.assertFalse(any(ln.rstrip().endswith("action=wait")
+                             for ln in self._log().splitlines()),
+                         "stale active marker before drain was treated as active")
+        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
+                        "recycle after stale marker did not recover")
+        proc.communicate(timeout=25)
 
     def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
         port = _free_port()
@@ -747,6 +792,39 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(state.get("served_commit"), "abd04bac")
         proc.communicate(timeout=20)
 
+    def test_health_probe_latency_does_not_spawn_netstat_under_load(self):
+        port = _free_port()
+        csc = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
+        self.assertTrue(csc.exists(), "csc.exe missing for slow netstat stand-in")
+        bin_dir = self.base / "slowbin"
+        bin_dir.mkdir()
+        src = bin_dir / "slow_netstat.cs"
+        src.write_text(
+            "using System; using System.Threading;"
+            "public class P { public static int Main() {"
+            "Thread.Sleep(900);"
+            "Console.WriteLine(\"TCP 127.0.0.1:1 0.0.0.0:0 LISTENING 4\"); return 0; } }",
+            encoding="utf-8")
+        exe = bin_dir / "netstat.exe"
+        built = subprocess.run(
+            [str(csc), "/nologo", "/out:" + str(exe), str(src)],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+        path = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+        proc = self._run_supervisor(
+            port, run_for=8, extra=["-ProbeTimeoutMs", "4000"],
+            env_extra={"PATH": path})
+        line = _wait_for(
+            lambda: next((ln for ln in self._log().splitlines() if "VERIFY healthy=True" in ln), None),
+            12)
+        self.assertTrue(line, "health probe did not verify with a slow netstat on PATH")
+        m = re.search(r"\bms=(\d+)", line)
+        self.assertIsNotNone(m, line)
+        self.assertLess(int(m.group(1)), 3000,
+                        "health probe latency included external process lookup: " + line)
+        self.assertNotIn("VERIFY healthy=False", self._log())
+        proc.communicate(timeout=20)
+
     def _launch_split_supervisor(self, port):
         fake_in_repo = self.repo / "fake_http_server.py"
         fake_in_repo.write_text(FAKE_SERVER, encoding="utf-8")
@@ -768,15 +846,29 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotEqual(int(state["owned_launch_pid"]), int(state["owned_listen_pid"]))
         return proc, state
 
-    def _emergency_stop(self, port):
+    def _emergency_stop(self, port, expect_ok=True):
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT), "-EmergencyStop",
              "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
              "-ConfigDir", str(self.config), "-Port", str(port)],
-            capture_output=True, text=True, timeout=30)
-        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
-        return json.loads(completed.stdout)
+            capture_output=True, text=True, timeout=45)
+        self.assertTrue(completed.stdout.strip(), completed.stderr)
+        result = json.loads(completed.stdout)
+        if expect_ok:
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            self.assertTrue(result.get("ok"), result)
+        else:
+            self.assertNotEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            self.assertFalse(result.get("ok"), result)
+        return result
+
+    def _assert_port_evidence(self, result, port):
+        self.assertTrue(result.get("ports_free"), result)
+        checks = result.get("port_checks") or []
+        self.assertTrue(any(int(c.get("port") or 0) == port and c.get("free")
+                            for c in checks), checks)
+        self.assertTrue(checks and all(c.get("free") for c in checks), checks)
 
     def test_emergency_stop_ends_supervisor_gui_and_launch_with_stale_marker(self):
         port = _free_port()
@@ -785,38 +877,74 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         marker["updated_at"] = "2000-01-01T00:00:00.0000000Z"
         (self.supervisor / "state.json").write_text(json.dumps(marker), encoding="utf-8")
         result = self._emergency_stop(port)
-        self.assertTrue(result["ok"], result)
+        self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+        self.assertIn(result["gui"], ("terminated", "gone"), result)
+        self.assertIn(result["launch"], ("terminated", "gone"), result)
+        self._assert_port_evidence(result, port)
         self.assertTrue(_wait_for(lambda: proc.poll() is not None, 8),
                         "stale marker stop left the supervisor alive")
+        self.assertFalse(_pid_alive(int(state["supervisor_pid"])),
+                         "stale marker stop left the supervisor alive")
         self.assertFalse(_pid_alive(int(state["owned_launch_pid"])),
                          "stale marker stop left the owned launch alive")
         self.assertFalse(_pid_alive(int(state["owned_listen_pid"])),
                          "stale marker stop left the GUI listener alive")
+        self.assertFalse(_port_open(port), "stale marker stop left the GUI port open")
 
-    def test_emergency_stop_ignores_reused_marker_pid_and_still_ends_owned_tree(self):
+    def test_emergency_stop_ends_remaining_tree_when_recorded_pid_is_dead(self):
         port = _free_port()
         proc, state = self._launch_split_supervisor(port)
-        innocent = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"],
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
-        self.extra_procs.append(innocent)
-        marker = self._state()
-        marker["owned_launch_pid"] = innocent.pid
-        marker["owned_launch_birth_ticks"] = 1
-        marker["owned_launch_image_path"] = sys.executable
-        marker["owned_listen_pid"] = innocent.pid
-        marker["owned_listen_birth_ticks"] = 1
-        marker["owned_listen_image_path"] = sys.executable
-        (self.supervisor / "state.json").write_text(json.dumps(marker), encoding="utf-8")
+        proc.kill()
+        proc.wait(timeout=5)
+        time.sleep(0.3)
         result = self._emergency_stop(port)
-        self.assertTrue(result["ok"], result)
-        self.assertTrue(_wait_for(lambda: proc.poll() is not None, 8),
-                        "reused-PID stop left the supervisor alive")
+        self.assertEqual(result["supervisor"], "gone", result)
+        self.assertIn(result["gui"], ("terminated", "gone"), result)
+        self.assertIn(result["launch"], ("terminated", "gone"), result)
+        self._assert_port_evidence(result, port)
+        self.assertFalse(_pid_alive(int(state["supervisor_pid"])),
+                         "dead-PID stop left the supervisor alive")
         self.assertFalse(_pid_alive(int(state["owned_launch_pid"])),
-                         "reused-PID stop left the owned launch alive")
+                         "dead-PID stop left the owned launch alive")
         self.assertFalse(_pid_alive(int(state["owned_listen_pid"])),
-                         "reused-PID stop left the GUI listener alive")
+                         "dead-PID stop left the GUI listener alive")
+        self.assertFalse(_port_open(port), "dead-PID stop left the GUI port open")
+
+    def test_emergency_stop_fails_closed_on_missing_or_corrupt_marker(self):
+        port = _free_port()
+        result = self._emergency_stop(port, expect_ok=False)
+        self.assertEqual(result.get("error"), "ownership_marker_missing", result)
+        (self.supervisor / "state.json").write_text("{not-json", encoding="utf-8")
+        result = self._emergency_stop(port, expect_ok=False)
+        self.assertEqual(result.get("error"), "ownership_marker_unreadable", result)
+
+    def test_emergency_stop_refuses_mismatched_foreign_identity_and_signals_nothing(self):
+        port = _free_port()
+        innocent = subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(60)"],
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        self.extra_procs.append(innocent)
+        marker = {
+            "updated_at": "2000-01-01T00:00:00.0000000Z",
+            "supervisor_pid": innocent.pid, "supervisor_birth_ticks": 1,
+            "supervisor_image_path": sys.executable,
+            "owned_listen_pid": innocent.pid, "owned_listen_birth_ticks": 1,
+            "owned_listen_image_path": sys.executable,
+            "owned_launch_pid": innocent.pid, "owned_launch_birth_ticks": 1,
+            "owned_launch_image_path": sys.executable,
+        }
+        (self.supervisor / "state.json").write_text(json.dumps(marker), encoding="utf-8")
+        result = self._emergency_stop(port, expect_ok=False)
+        self.assertEqual(result.get("error"), "refused_identity", result)
+        refused = result.get("refused") or []
+        self.assertTrue(refused, result)
+        self.assertFalse(any(r.get("signalled") for r in refused), refused)
+        self.assertTrue(all(r.get("reason") == "identity_mismatch" for r in refused), refused)
         self.assertIsNone(innocent.poll(),
-                          "emergency stop killed a PID that no longer belongs to us")
+                          "emergency stop killed a foreign process with a mismatched identity")
+        time.sleep(0.3)
+        self.assertIsNone(innocent.poll(),
+                          "emergency stop killed a foreign process with a mismatched identity")
 
 
 class DrainAdmissionTests(unittest.TestCase):
