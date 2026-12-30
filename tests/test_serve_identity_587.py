@@ -100,15 +100,20 @@ class ServeIdentityTests(unittest.TestCase):
     def test_a_repository_that_does_not_track_the_package_is_unknown(self):
         # #683 finding 19: a wheel inside another project's checkout resolved
         # to that project's repository, so its commit was reported for code it
-        # does not contain.
+        # does not contain. The fake top level must contain the package path,
+        # or the outside-toplevel refusal returns before the ls-files check;
+        # use the package's real repo root so the result is the same from any
+        # working directory.
+        root = Path(__file__).resolve().parent.parent
         with mock.patch.object(server_module.osal, "run",
                                side_effect=[
                                    mock.Mock(returncode=0,
-                                             stdout=str(Path.cwd()) + "\n"),
+                                             stdout=str(root) + "\n"),
                                    mock.Mock(returncode=1, stdout=""),
                                ]) as run:
-            self.assertEqual(_git_describe(Path(".")), "unknown")
+            self.assertEqual(_git_describe(root), "unknown")
         self.assertEqual(len(run.call_args_list), 2)
+        self.assertIn("ls-files", run.call_args_list[1].args[0])
 
     def test_a_failed_toplevel_lookup_is_unknown(self):
         with mock.patch.object(server_module.osal, "run",
