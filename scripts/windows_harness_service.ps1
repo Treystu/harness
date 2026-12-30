@@ -93,6 +93,24 @@ function Get-BoundMb {
     return [pscustomobject]@{ Bound = $bound; Free = $m.Free; Total = $m.Total }
 }
 
+function Get-ActiveRunCount {
+    # #1199: the web server publishes active_runs.json while UI runs are in
+    # flight. A fresh non-zero count means a memory-bound restart must drain
+    # the run instead of killing it mid-flight. A stale or unreadable file
+    # reads as zero so a dead server never blocks recovery.
+    try {
+        $path = Join-Path $SupervisorDir 'active_runs.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 0 }
+        $age = ((Get-Date).ToUniversalTime() - (Get-Item -LiteralPath $path).LastWriteTimeUtc).TotalSeconds
+        if ($age -gt 30) { return 0 }
+        $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
+        if (-not $data) { return 0 }
+        return [int]$data.count
+    } catch {
+        return 0
+    }
+}
+
 function Test-TcpPort {
     param([int]$TargetPort, [int]$TimeoutMs = 0)
     if ($TimeoutMs -le 0) { $TimeoutMs = $ProbeTimeoutMs }
@@ -122,6 +140,16 @@ function Get-GuiPid {
         Select-Object -First 1
     if ($conn) { return [int]$conn.OwningProcess }
     return 0
+}
+
+function Test-GuiAlive {
+    # #1200: one 400 ms TCP miss is not proof the GUI is down. Confirm with
+    # the listener PID and a second probe so a transient miss never reports
+    # running=False while 8765 is up or launches a duplicate server.
+    if (Test-GuiPort -TimeoutMs 400) { return $true }
+    if ((Get-GuiPid) -gt 0) { return $true }
+    if (Test-GuiPort -TimeoutMs 800) { return $true }
+    return $false
 }
 
 function Get-ServedCommit {
@@ -332,6 +360,8 @@ $script:mcpOk = $null
 $script:mcpTools = $null
 $script:mcpAt = ''
 $script:lastMcpProbeAt = [DateTime]::MinValue
+$script:boundDrainSince = [DateTime]::MinValue
+$script:boundDrainMaxSeconds = 120
 $script:mcpProc = $null
 $script:mcpProcStartedAt = $null
 
@@ -367,7 +397,7 @@ if (Test-Path -LiteralPath $ControlFile) {
 }
 
 function Save-UnifiedState {
-    $portUp = Test-GuiPort -TimeoutMs 400
+    $portUp = Test-GuiAlive
     $pidNow = 0
     if ($portUp) { $pidNow = Get-GuiPid }
     $wsNow = 0
@@ -425,6 +455,11 @@ function Save-UnifiedState {
 
 function Start-HarnessServer([string]$reason) {
     if ($script:pendingStartAt) { return $false }
+    # #1200: never launch a second server while the port is already owned.
+    if ((Get-GuiPid) -gt 0 -or (Test-GuiPort -TimeoutMs 400)) {
+        Write-ServiceLog ('LAUNCH skip reason={0} note=port_{1}_already_listening' -f $reason, $Port)
+        return $false
+    }
     try {
         # Start-Process -WindowStyle Hidden is not enough on Adam: with Windows
         # Terminal as the default terminal, a hidden console app still gets a
@@ -725,7 +760,7 @@ function Complete-McpProbeIfDone {
 function Invoke-SupervisorCycle {
     $now = Get-Date
     $null = Ensure-ControlEndpoint
-    $portUp = Test-GuiPort -TimeoutMs 400
+    $portUp = Test-GuiAlive
 
     if ($script:pendingStartAt) {
         if ($portUp) {
@@ -738,6 +773,7 @@ function Invoke-SupervisorCycle {
             Write-ServiceLog ('START gui launch_pid={0} listen_pid={1} port={2} ws={3}MB reason={4} log={5} window=none' -f $script:launchPid, $listenPid, $Port, $wsMb, $script:pendingStartReason, (Split-Path $ServeLog -Leaf))
             $script:pendingStartAt = $null
             $script:pendingStartReason = ''
+            $script:lastAutoStartAttempt = Get-Date
             $script:lastMcpProbeAt = [DateTime]::MinValue
             $script:lastSupervisorCycle = [DateTime]::MinValue
             Save-UnifiedState
@@ -781,12 +817,27 @@ function Invoke-SupervisorCycle {
             try { $wsMb = [int][math]::Round((Get-Process -Id $guiPid -ErrorAction Stop).WorkingSet64 / 1MB) } catch { }
             $b = Get-BoundMb
             if ($wsMb -gt $b.Bound) {
-                $script:boundBreaches++
-                Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
-                Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
-                if ($script:desiredRunning) {
-                    Start-HarnessServer 'memory_bound' | Out-Null
+                $activeRuns = Get-ActiveRunCount
+                if ($activeRuns -gt 0 -and ($script:boundDrainSince -eq [DateTime]::MinValue -or (($now - $script:boundDrainSince).TotalSeconds -lt $script:boundDrainMaxSeconds))) {
+                    # #1199: a chat run in flight is allowed to finish (or fail)
+                    # instead of being killed by a memory-bound restart. The
+                    # wait is bounded by boundDrainMaxSeconds.
+                    if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = $now }
+                    Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} action=wait' -f $guiPid, $wsMb, $b.Bound, $activeRuns)
+                } else {
+                    if ($activeRuns -gt 0) {
+                        Write-ServiceLog ('BOUND drain pid={0} ws={1}MB bound={2}MB active_runs={3} elapsed={4}s action=restart_timeout' -f $guiPid, $wsMb, $b.Bound, $activeRuns, [int](($now - $script:boundDrainSince).TotalSeconds))
+                    }
+                    $script:boundDrainSince = [DateTime]::MinValue
+                    $script:boundBreaches++
+                    Write-ServiceLog ('BOUND breach pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB action=restart' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total)
+                    Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB' -f $wsMb, $b.Bound)
+                    if ($script:desiredRunning) {
+                        Start-HarnessServer 'memory_bound' | Out-Null
+                    }
                 }
+            } else {
+                $script:boundDrainSince = [DateTime]::MinValue
             }
         }
         if ($portUp) {

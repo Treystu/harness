@@ -44,6 +44,9 @@ CONTROLS = ("status",) + ACTIONS
 SHUTDOWN_DELAY_SECONDS = 0.25
 GUI_SHORTCUT_FILENAME = "gui-open.url"
 RELAUNCH_WAIT_SECONDS = 30.0
+REPLACE_RETRY_SECONDS = 5.0
+REPLACE_RETRY_INITIAL_DELAY = 0.01
+REPLACE_RETRY_MAX_DELAY = 0.25
 
 
 class ServiceControlError(RuntimeError):
@@ -255,6 +258,28 @@ def _control_file_lock(path, timeout=5.0):
                 pass
 
 
+def _replace_control_file(tmp, path):
+    """Replace *path* with *tmp*, retrying while a reader holds it open.
+
+    On Windows ``os.replace`` fails with PermissionError (WinError 5) when the
+    supervisor is reading control.json at the same moment (D-R7-1, #1198).
+    The supervisor's read is short, so a bounded backoff retry succeeds; the
+    temp file stays in place until the deadline, then the last error raises.
+    """
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    delay = REPLACE_RETRY_INITIAL_DELAY
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, REPLACE_RETRY_MAX_DELAY)
+
+
 def write_control_request(action, *, source="web", control_file=None, seq=None):
     """Write one supervisor control request atomically; returns the payload."""
     if action not in ACTIONS:
@@ -277,7 +302,7 @@ def write_control_request(action, *, source="web", control_file=None, seq=None):
                 json.dump(payload, handle, sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(tmp, path)
+            _replace_control_file(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)

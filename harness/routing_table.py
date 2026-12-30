@@ -44,7 +44,6 @@ _BOOTSTRAP_TIER_MODELS: Dict[str, List[str]] = {
     TIER_1: [
         "deepseek/deepseek-v4.1-flash",
         "deepseek/deepseek-v4-flash",
-        "inclusionai/ling-3.0-flash",
         "openai/gpt-4o-mini",
     ],
     TIER_2: [
@@ -73,6 +72,16 @@ _BOOTSTRAP_TASK_CLASSES: Dict[str, str] = {
 }
 
 
+def _snapshot_tier_ids(tiers_raw: Any, tier: str) -> List[str]:
+    """The tier list from a snapshot, or the bootstrap only when the key is
+    absent. An empty list is a real value (every id in it was retired) and
+    must not fall back to the bootstrap literal."""
+    ids = tiers_raw.get(tier) if isinstance(tiers_raw, dict) else None
+    if isinstance(ids, list):
+        return [str(m) for m in ids]
+    return list(_BOOTSTRAP_TIER_MODELS[tier])
+
+
 def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
     """Load ``packs/tiers.snapshot.json`` with a safe bootstrap fallback."""
     target = path or TIERS_SNAPSHOT_PATH
@@ -83,7 +92,7 @@ def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
             raise ValueError("snapshot root must be a JSON object")
         tiers_raw = raw.get("tiers") or {}
         tiers = {
-            t: list(tiers_raw.get(t) or _BOOTSTRAP_TIER_MODELS[t])
+            t: _snapshot_tier_ids(tiers_raw, t)
             for t in TIER_ORDER
         }
         task_classes = dict(_BOOTSTRAP_TASK_CLASSES)
@@ -100,6 +109,8 @@ def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
             "tiers": tiers,
             "task_classes": task_classes,
             "price_table": price_table,
+            "retired": (dict(raw.get("retired"))
+                        if isinstance(raw.get("retired"), dict) else {}),
             "source": "snapshot",
         }
     except (OSError, ValueError, TypeError):
@@ -110,6 +121,7 @@ def load_tier_snapshot(path: Optional[str] = None) -> Dict[str, Any]:
             "tiers": {t: list(v) for t, v in _BOOTSTRAP_TIER_MODELS.items()},
             "task_classes": dict(_BOOTSTRAP_TASK_CLASSES),
             "price_table": {},
+            "retired": {},
             "source": "bootstrap",
         }
 
@@ -308,6 +320,7 @@ def refresh_tier_snapshot(
     *,
     path: Optional[str] = None,
     now: Optional[datetime] = None,
+    retire: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Rewrite ``packs/tiers.snapshot.json`` from a live catalog read (EV-5).
 
@@ -324,16 +337,23 @@ def refresh_tier_snapshot(
     * the catalog read must be non-empty;
     * **every** id named by a tier must still be offered by the catalog -- a
       catalog gap is a refusal, never a silent drop, matching
-      ``capabilities --check-shipped``;
+      ``capabilities --check-shipped`` -- unless the caller explicitly retires
+      it through ``retire`` (CLI ``--retire-model ID=REASON``). A retired id
+      is dropped from its tier and the price table and recorded, with its
+      reason and last rate, under ``retired`` in the snapshot; it stays
+      retired on later refreshes without repeating the flag. Retiring an id
+      the live catalog still offers, or one the snapshot never listed, is a
+      refusal;
     * every id already priced in ``price_table`` must still be catalogued and
-      still publish both per-token rates, and no published rate may be
-      negative.
+      still publish both per-token rates (unless explicitly retired above),
+      and no published rate may be negative.
 
     What it rewrites: ``captured_at`` (now), ``price_table`` values to the
-    catalog's published rates, and each price entry's ``tier`` to the tier that
-    actually lists it. Tier membership, ``task_classes``, ``schema`` and
-    ``max_age_days`` are carried over unchanged, so the diff is a single
-    reviewable JSON file and no routing decision moves. Free (``:free``) ids are
+    catalog's published rates, each price entry's ``tier`` to the tier that
+    actually lists it, and the ``retired`` record. Tier membership (except
+    explicitly retired ids), ``task_classes``, ``schema`` and ``max_age_days``
+    are carried over unchanged, so the diff is a single reviewable JSON file
+    and no routing decision moves. Free (``:free``) ids are
     deliberately not added to ``price_table``: they are zero by definition and
     adding keys would change the savings math in ``ledger_analytics`` -- that is
     a rotation decision, not a currency refresh.
@@ -357,30 +377,101 @@ def refresh_tier_snapshot(
             "the catalog read returned no usable prices; refusing to stamp a "
             "currency claim on data that was never checked")
 
+    retire_in: Dict[str, str] = {}
+    for key, reason in (retire or {}).items():
+        model_id = str(key or "").strip()
+        text = str(reason or "").strip()
+        if not model_id or not text:
+            raise SnapshotRefreshError(
+                "a retirement needs both a model id and a reason "
+                "(--retire-model ID=REASON)")
+        retire_in[model_id] = text
+    # Membership is the catalog's id list, independent of whether a row
+    # carries usable rates: a live id with an incomplete pricing block is
+    # still live and must refuse, never read as a delisting (Codex review,
+    # PR #1202).
+    catalog_ids = {
+        entry["id"] for entry in (catalog or ())
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        and entry.get("id")
+    }
+    still_live = sorted(m for m in retire_in if m in catalog_ids)
+    if still_live:
+        raise SnapshotRefreshError(
+            "cannot retire ids the live catalog still offers: "
+            + ", ".join(still_live))
+
     tiers_raw = raw["tiers"]
+    current_pt = raw.get("price_table")
+    current_pt = current_pt if isinstance(current_pt, dict) else {}
+    snapshot_ids = set()
+    for tier in TIER_ORDER:
+        snapshot_ids.update(_snapshot_tier_ids(tiers_raw, tier))
+    snapshot_ids.update(current_pt)
+    unknown_retire = sorted(m for m in retire_in if m not in snapshot_ids)
+    if unknown_retire:
+        raise SnapshotRefreshError(
+            "cannot retire ids the snapshot does not list: "
+            + ", ".join(unknown_retire))
+
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    retired_at = ref_now.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    previous_retired = raw.get("retired")
+    previous_retired = previous_retired if isinstance(previous_retired, dict) else {}
+    retired_out: Dict[str, Dict[str, Any]] = {
+        str(k): dict(v) if isinstance(v, dict) else {"reason": str(v)}
+        for k, v in previous_retired.items()
+    }
+
+    def _record_retired(model_id: str, tier: str, last_price: Any) -> None:
+        entry = dict(retired_out.get(model_id) or {})
+        if model_id in retire_in:
+            entry["reason"] = retire_in[model_id]
+            entry["retired_at"] = retired_at
+            if isinstance(last_price, dict):
+                entry["last_price"] = {
+                    "prompt_per_token": last_price.get("prompt_per_token"),
+                    "completion_per_token": last_price.get("completion_per_token"),
+                }
+        entry.setdefault("tier", tier or "")
+        entry.setdefault("retired_at", retired_at)
+        retired_out[model_id] = entry
+
     tiers_out: Dict[str, List[str]] = {}
     listed_in: Dict[str, str] = {}
     missing: List[str] = []
     for tier in TIER_ORDER:
-        ids = list(tiers_raw.get(tier) or _BOOTSTRAP_TIER_MODELS[tier])
-        tiers_out[tier] = ids
-        for model_id in ids:
-            listed_in.setdefault(model_id, tier)
-            if model_id not in prices:
+        kept: List[str] = []
+        for model_id in _snapshot_tier_ids(tiers_raw, tier):
+            if model_id in prices:
+                kept.append(model_id)
+                listed_in.setdefault(model_id, tier)
+            elif ((model_id in retire_in or model_id in retired_out)
+                  and model_id not in catalog_ids):
+                _record_retired(model_id, tier, current_pt.get(model_id))
+            else:
                 missing.append(model_id)
+        tiers_out[tier] = kept
     if missing:
         raise SnapshotRefreshError(
-            "these tier ids are absent from the live catalog (no silent drop): "
+            "these tier ids are absent from the live catalog or publish no "
+            "usable per-token rate (no silent drop; name an explicit "
+            "retirement with --retire-model ID=REASON): "
             + ", ".join(sorted(missing)))
 
-    current_pt = raw.get("price_table")
-    current_pt = current_pt if isinstance(current_pt, dict) else {}
     price_table: Dict[str, Dict[str, Any]] = {}
     unpriced: List[str] = []
     negative: List[str] = []
     for model_id in sorted(current_pt):
         rates = prices.get(model_id)
         if rates is None:
+            if ((model_id in retire_in or model_id in retired_out)
+                    and model_id not in catalog_ids):
+                _record_retired(model_id, listed_in.get(model_id) or "",
+                                current_pt.get(model_id))
+                continue
             unpriced.append(model_id)
             continue
         if rates["prompt_per_token"] < 0 or rates["completion_per_token"] < 0:
@@ -395,14 +486,12 @@ def refresh_tier_snapshot(
     if unpriced:
         raise SnapshotRefreshError(
             "these priced ids are absent from the live catalog or publish no "
-            "per-token rate: " + ", ".join(sorted(unpriced)))
+            "per-token rate (no silent drop; name an explicit retirement with "
+            "--retire-model ID=REASON): " + ", ".join(sorted(unpriced)))
     if negative:
         raise SnapshotRefreshError(
             "the catalog publishes a negative rate for: " + ", ".join(sorted(negative)))
 
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
     captured_at = ref_now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {
         "schema": int(raw.get("schema") or 1),
@@ -412,6 +501,8 @@ def refresh_tier_snapshot(
         "task_classes": dict(raw.get("task_classes") or _BOOTSTRAP_TASK_CLASSES),
         "price_table": price_table,
     }
+    if retired_out:
+        payload["retired"] = retired_out
 
     previous = str(raw.get("captured_at") or "")
     changed = sorted(
@@ -446,6 +537,7 @@ def refresh_tier_snapshot(
         "catalog_size": len(prices),
         "tier_ids_validated": len(listed_in),
         "price_table_entries": len(price_table),
+        "retired_ids": sorted(retired_out),
         "changed_fields": changed,
     }
 
