@@ -584,7 +584,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         state = _wait_for(lambda: self._state() if self._state().get("overruns_total") else None, 8)
         self.assertTrue(state)
         self.assertGreaterEqual(int(state.get("hard_rss_mb") or 0), 1536)
-        self.assertGreaterEqual(int(state.get("critical_free_mb") or 0), 256)
+        self.assertGreaterEqual(int(state.get("critical_free_ram_mb") or 0), 256)
         self.assertNotIn("action=recovered", self._log())
         self.assertNotIn("STOP gui", self._log())
         proc.communicate(timeout=20)

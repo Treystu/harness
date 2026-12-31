@@ -435,6 +435,8 @@ function Write-TrayLog([string]$msg) {
 }
 
 function Get-FreeMb {
+    # RAM free/total in MB, used only for the memory bound. Never publish these
+    # values in a disk-named state field; disk uses Get-FreeDiskMb.
     # Native GlobalMemoryStatusEx: no CIM/WMI query on the supervisor timer path.
     if (Initialize-HarnessNative) {
         $freeMb = 0
@@ -448,6 +450,18 @@ function Get-FreeMb {
         Free  = [int][math]::Round($os.FreePhysicalMemory / 1024)
         Total = [int][math]::Round($os.TotalVisibleMemorySize / 1024)
     }
+}
+
+function Get-FreeDiskMb([string]$Path) {
+    # Real free space in MB on the drive that holds the Harness work path.
+    # Returns $null when the path or drive is unavailable; never a RAM value.
+    try {
+        $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Path))
+        if (-not $root) { return $null }
+        $drive = New-Object System.IO.DriveInfo -ArgumentList $root
+        if (-not $drive.IsReady) { return $null }
+        return [int][math]::Floor($drive.AvailableFreeSpace / 1MB)
+    } catch { return $null }
 }
 
 function Get-WorkingSetMb([int]$ProcessId) {
@@ -1674,6 +1688,7 @@ function Save-UnifiedState {
         $wsNow = Get-WorkingSetMb $pidNow
     }
     $b = Get-BoundMb
+    $diskFree = Get-FreeDiskMb $Repo
     $hardRss = Get-HardRssLimit $b.Bound
     $critFree = Get-CriticalFreeLimit
     $script:hardRssLimitMb = $hardRss
@@ -1720,10 +1735,11 @@ function Save-UnifiedState {
         gui_ws_mb = $wsNow
         bound_mb = $b.Bound
         hard_rss_mb = $hardRss
-        critical_free_mb = $critFree
+        critical_free_ram_mb = $critFree
         sustained_overrun_cycles = $SustainedOverrunCycles
-        free_mb = $b.Free
-        total_mb = $b.Total
+        free_ram_mb = $b.Free
+        total_ram_mb = $b.Total
+        free_disk_mb = $diskFree
         starts_total = $script:starts
         restarts_total = [math]::Max(0, $script:starts - 1)
         bound_breaches_total = $script:boundBreaches
