@@ -189,23 +189,43 @@ class WorktreeIsolation:
              "-m", f"harness node {handle.get('node_id', '')} isolated work")
         return True
 
-    def _capture_merge_base(self):
-        """Capture the exact commit id and tree this merge attempt read."""
+    def _head_identity(self):
+        """Exact checked-out identity: symbolic ref target or detached HEAD."""
+        result = osal.run(["git", "-C", self.repo, "symbolic-ref", "-q",
+                           "HEAD"], timeout=GIT_TIMEOUT)
+        if result.returncode == 0:
+            return ("ref", result.stdout.strip())
+        return ("detached", None)
+
+    def _head_snapshot(self):
         commit = _git(self.repo, "rev-parse", "HEAD").strip()
         tree = _git(self.repo, "rev-parse", f"{commit}^{{tree}}").strip()
-        return commit, tree
+        return commit, tree, self._head_identity()
+
+    def _capture_merge_base(self):
+        """Capture exact commit id, tree, and checked-out ref identity."""
+        commit, tree, identity = self._head_snapshot()
+        return commit, tree, identity
+
+    def _index_tree(self):
+        return _git(self.repo, "write-tree").strip()
+
+    def _tracked_clean(self):
+        return osal.run(["git", "-C", self.repo, "diff", "--quiet"],
+                        timeout=GIT_TIMEOUT).returncode == 0
 
     def merge(self, handle, paths=None):
         """Merge the node's branch into the starting tree by exact CAS.
 
         The merge tree is computed without touching the repository, a merge
-        commit is built from the captured base commit, and HEAD is advanced
-        only if it still points at that exact commit (``git update-ref``
-        compare-and-swap). If a concurrent commit moved HEAD since the read,
-        the merge is refused with an explicit conflict and never overwrites
-        the concurrent commit. In-process strides serialise per repository so
-        two disjoint branches merge cleanly; an overlapping branch conflicts
-        without leaving a conflicted index or dirty tree.
+        commit is built from the captured base commit, and the checked-out
+        destination ref is advanced only if its exact full symbolic target
+        (or detached identity) still resolves to the captured commit. If an
+        external writer switches branches at the same base, moves HEAD, or
+        changes the index/worktree during the attempt, the merge is refused
+        with an explicit conflict; external state is never overwritten.
+        After updating the ref the index and worktree are reconciled and the
+        final actual HEAD, index tree and worktree are verified.
         """
         self.commit(handle, paths)
         branch = handle["branch"]
@@ -213,7 +233,7 @@ class WorktreeIsolation:
             branch_commit = _git(
                 self.repo, "rev-parse", "--verify",
                 f"refs/heads/{branch}").strip()
-            base_commit, base_tree = self._capture_merge_base()
+            base_commit, base_tree, identity = self._capture_merge_base()
             if branch_commit == base_commit:
                 return
             ancestor = osal.run(
@@ -241,8 +261,28 @@ class WorktreeIsolation:
                 "user.email=harness@local", "commit-tree", merged_tree,
                 "-p", base_commit, "-p", branch_commit, "-m",
                 f"Merge branch '{branch}'").strip()
+
+            # Refuse any destination drift before touching the checked-out
+            # ref: same-base branch switches change the symbolic target even
+            # though the oid CAS alone would still succeed.
+            current_commit, current_tree, current_identity = \
+                self._head_snapshot()
+            if (current_commit != base_commit or current_tree != base_tree
+                    or current_identity != identity):
+                raise HarnessError(
+                    f"merge conflict: HEAD moved from {base_commit} "
+                    f"(tree {base_tree}, {identity[0]}) to {current_commit} "
+                    f"(tree {current_tree}, {current_identity[0]}); "
+                    f"refusing to overwrite")
+            if self._index_tree() != base_tree or not self._tracked_clean():
+                raise HarnessError(
+                    f"merge conflict: index or worktree changed from "
+                    f"captured base {base_commit} (tree {base_tree}); "
+                    f"refusing to overwrite")
+
+            destination = identity[1] if identity[0] == "ref" else "HEAD"
             updated = osal.run(
-                ["git", "-C", self.repo, "update-ref", "HEAD",
+                ["git", "-C", self.repo, "update-ref", destination,
                  merge_commit, base_commit], timeout=GIT_TIMEOUT)
             if updated.returncode != 0:
                 try:
@@ -259,9 +299,49 @@ class WorktreeIsolation:
             except HarnessError:
                 # The ref CAS already committed the new head; restore only
                 # if it is still ours, then report the failed tree update.
-                osal.run(["git", "-C", self.repo, "update-ref", "HEAD",
-                          base_commit, merge_commit], timeout=GIT_TIMEOUT)
+                now_commit, _, now_identity = self._head_snapshot()
+                if (now_commit == merge_commit and now_identity == identity):
+                    osal.run(["git", "-C", self.repo, "update-ref",
+                              destination, base_commit, merge_commit],
+                             timeout=GIT_TIMEOUT)
                 raise
+
+            # Verify the final actual ref, index and worktree. An external
+            # commit/update-ref in the ref-to-read-tree window must not turn
+            # into a false success or get overwritten.
+            by_commit, by_tree, by_identity = self._head_snapshot()
+            ours = by_commit == merge_commit and by_identity == identity
+            if not ours:
+                # Put our own staged/read-tree result back to the external
+                # head's tree only if the index and worktree are still ours;
+                # never overwrite an external writer's edits.
+                try:
+                    if (self._index_tree() == merged_tree
+                            and self._tracked_clean()):
+                        _git(self.repo, "read-tree", "-m", "-u",
+                             merged_tree, by_tree)
+                except HarnessError:
+                    pass
+                raise HarnessError(
+                    f"merge conflict: HEAD moved after ref update from "
+                    f"{base_commit} (tree {base_tree}) to {by_commit} "
+                    f"(tree {by_tree}, {by_identity[0]}); refusing to "
+                    f"overwrite")
+            if (by_tree != merged_tree or self._index_tree() != merged_tree
+                    or not self._tracked_clean()
+                    or _git(self.repo, "ls-files", "-u").strip()):
+                # If an external writer touched index/worktree, leave its
+                # edits alone and only release our ref if still ours.
+                if self._index_tree() == merged_tree and self._tracked_clean():
+                    osal.run(["git", "-C", self.repo, "update-ref",
+                              destination, base_commit, merge_commit],
+                             timeout=GIT_TIMEOUT)
+                    osal.run(["git", "-C", self.repo, "read-tree", "-m",
+                              "-u", merged_tree, base_tree],
+                             timeout=GIT_TIMEOUT)
+                raise HarnessError(
+                    f"merge conflict: index or worktree changed during "
+                    f"merge at HEAD {merge_commit}; refusing to overwrite")
 
     def discard(self, handle):
         """Remove the worktree and its branch (best-effort cleanup)."""

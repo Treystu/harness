@@ -36,6 +36,7 @@ vacuous success). Adds the sovereignty layer and free-tier iteration:
 """
 import os
 import uuid
+from dataclasses import replace
 
 from .apply_state import ApplyRequest
 from .apply_policy import ApplyEngineMixin
@@ -200,7 +201,21 @@ class ApplyEngine(ApplyEngineMixin):
         (already capability-ordered by the caller, or ordered here when the
         caller passes the raw pool) -- the router is never mutated.
         """
-        return self._apply_edit(self._prepare(kwargs))
+        req = self._prepare(kwargs)
+        # Real governor scopes are context-local and inherited by the existing
+        # submit_with_context workers; no session governor is forked.
+        from .spend import SpendGovernor
+        if not isinstance(self.governor, SpendGovernor):
+            return self._apply_edit(req)
+        with self.governor.task_scope(req.task_max_cost, label=req.task_id, allow_zero=True) as scope:
+            scoped = replace(req, task_scope=scope)
+            result = self._apply_edit(scoped)
+            if isinstance(result, dict):
+                snapshot = self.governor.scope_snapshot(scope)
+                result["cost"] = snapshot["spent"]
+                if snapshot["unknown_liability"]:
+                    result["unknown_liability"] = snapshot["unknown_liability"]
+            return result
 
     # ---------------- request preparation (argument policy, one place) ----
 

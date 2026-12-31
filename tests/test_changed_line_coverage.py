@@ -4,6 +4,7 @@ These cover the changed harness lines introduced by the #1244 billing owner
 and the #1245 event-memory bound without weakening any rule. All calls use
 hermetic stubs or local fakes; no provider or network is contacted.
 """
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,11 +29,24 @@ from tests._fake import FakeTransport
 class StubGov:
     """Minimal non-SpendGovernor double for _RouteBilling branches."""
 
-    def __init__(self, *, pricing=(1.0, 2.0), preflight=("ok",),
-                 reserve_ok=True, release_error=False, reconcile_error=False,
-                 record_error=False, fetch_error=False, remaining_error=False,
-                 max_cost_error=False, max_cost=5.0, remaining=1.0,
-                 reclassify="ok", has_reconcile=True, has_reclassify=True):
+    def __init__(
+        self,
+        *,
+        pricing=(1.0, 2.0),
+        preflight=("ok",),
+        reserve_ok=True,
+        release_error=False,
+        reconcile_error=False,
+        record_error=False,
+        fetch_error=False,
+        remaining_error=False,
+        max_cost_error=False,
+        max_cost=5.0,
+        remaining=1.0,
+        reclassify="ok",
+        has_reconcile=True,
+        has_reclassify=True,
+    ):
         self.pricing = pricing
         self.preflight_result = preflight
         self.reserve_ok = reserve_ok
@@ -215,19 +229,16 @@ class UnknownBoundTests(unittest.TestCase):
         owner = owner_for(gov)
         self.assertEqual(owner._unknown_bound(fallback=2.5), 2.5)
 
-        estimate = owner._unknown_bound(fallback="bad", prompt_text="hello",
-                                        max_tokens=10)
+        estimate = owner._unknown_bound(fallback="bad", prompt_text="hello", max_tokens=10)
         self.assertGreater(estimate, 0.0)
 
         zero_rate = owner_for(StubGov(pricing=(0.0, 0.0)))
         self.assertEqual(zero_rate._unknown_bound(fallback="bad"), 5.0)
 
-        failing = owner_for(StubGov(fetch_error=True, max_cost=4.0,
-                                    remaining=1.0))
+        failing = owner_for(StubGov(fetch_error=True, max_cost=4.0, remaining=1.0))
         self.assertEqual(failing._unknown_bound(), 4.0)
 
-        no_remaining = owner_for(StubGov(fetch_error=True,
-                                         remaining_error=True, max_cost=4.0))
+        no_remaining = owner_for(StubGov(fetch_error=True, remaining_error=True, max_cost=4.0))
         self.assertEqual(no_remaining._unknown_bound(), 4.0)
 
         bad_max = owner_for(BadMaxGov(fetch_error=True, remaining_error=True))
@@ -342,8 +353,7 @@ class RoutePostTests(unittest.TestCase):
     def test_unknown_after_prior_cost_adds_known_cost(self):
         exc = ProviderUsageUnknown("lost")
         with self.assertRaises(ProviderUsageUnknown) as caught:
-            _route_post(None, self.Transport(exc), "url", "key", {},
-                        prior_cost=1.0)
+            _route_post(None, self.Transport(exc), "url", "key", {}, prior_cost=1.0)
         self.assertEqual(caught.exception.known_cost, 1.0)
 
     def test_spend_limit_with_owner_and_prior_cost_books(self):
@@ -353,51 +363,69 @@ class RoutePostTests(unittest.TestCase):
         with mock.patch("harness.events.mark_provider_spend_limit"):
             exc = ProviderSpendLimitError("limit", known_cost=0.1)
         with self.assertRaises(ProviderSpendLimitError):
-            _route_post(owner, self.Transport(exc), "url", "key", {},
-                        prior_cost=0.2)
+            _route_post(owner, self.Transport(exc), "url", "key", {}, prior_cost=0.2)
         self.assertAlmostEqual(gov.recorded[0][0], 0.3)
         self.assertEqual(gov.recorded[0][1], "fixture/model")
 
     def test_unexpected_transport_failure_without_owner_propagates(self):
         with self.assertRaises(ValueError):
-            _route_post(None, self.Transport(ValueError("boom")),
-                        "url", "key", {})
+            _route_post(None, self.Transport(ValueError("boom")), "url", "key", {})
 
 
 class RouteBranchTests(unittest.TestCase):
     def setUp(self):
-        for name, value in [("resolve_meta_key", "fixture-meta"),
-                            ("resolve_fireworks_key", "fixture-fw"),
-                            ("reasoning_param_rejected", True)]:
+        for name, value in [
+            ("resolve_meta_key", "fixture-meta"),
+            ("resolve_fireworks_key", "fixture-fw"),
+            ("reasoning_param_rejected", True),
+        ]:
             patcher = mock.patch("harness.chat." + name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def gov(self, model):
-        return (SpendGovernor(FakeTransport(), "fixture", max_cost=10,
-                              meta_budget_usd=10, fireworks_budget_usd=10),
-                0.001)
+        return (
+            SpendGovernor(
+                FakeTransport(), "fixture", max_cost=10, meta_budget_usd=10, fireworks_budget_usd=10
+            ),
+            0.001,
+        )
 
     def body(self, cost, **extra):
         usage = {"cost": cost, "prompt_tokens": 51, "completion_tokens": 90}
         usage.update(extra)
-        return {"choices": [{"message": {"content": "ok"},
-                             "finish_reason": "stop"}], "usage": usage}
+        return {
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": usage,
+        }
 
     def test_openrouter_error_with_reported_cost_and_free_missing_usage(self):
         from harness.chat import chat
+
         gov, _ = self.gov("vendor/paid-pro")
         fake = FakeTransport(posts=[(502, {"usage": {"cost": 0.0005}})])
-        status, _ = chat(fake, "or-key", "vendor/paid-pro",
-                         [{"role": "user", "content": "hi"}], 100,
-                         governor=gov, reasoning_effort="none")
+        status, _ = chat(
+            fake,
+            "or-key",
+            "vendor/paid-pro",
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=gov,
+            reasoning_effort="none",
+        )
         self.assertEqual(status, 502)
         self.assertAlmostEqual(gov.spent, 0.0005)
 
         fake = FakeTransport(posts=[{"choices": [{"message": {"content": "ok"}}]}])
-        status, _ = chat(fake, "or-key", "vendor/paid-pro",
-                         [{"role": "user", "content": "hi"}], 100,
-                         governor=None, reasoning_effort="none")
+        status, _ = chat(
+            fake,
+            "or-key",
+            "vendor/paid-pro",
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=None,
+            reasoning_effort="none",
+        )
         self.assertEqual(status, 200)
 
     def test_unknown_usage_record_overrun_and_cancelled_overrun(self):
@@ -414,20 +442,31 @@ class RouteBranchTests(unittest.TestCase):
         gov = SpendGovernor(FakeTransport(), "fixture", max_cost=10)
         with mock.patch.object(gov, "record_actual", side_effect=HarnessError("cap")):
             with self.assertRaises(ProviderUsageUnknown):
-                chat(Lost(ProviderUsageUnknown("lost", known_cost=0.001)),
-                     "or-key", "vendor/paid-pro",
-                     [{"role": "user", "content": "hi"}], 100,
-                     governor=gov, bill_to_governor=False,
-                     reasoning_effort="none")
+                chat(
+                    Lost(ProviderUsageUnknown("lost", known_cost=0.001)),
+                    "or-key",
+                    "vendor/paid-pro",
+                    [{"role": "user", "content": "hi"}],
+                    100,
+                    governor=gov,
+                    bill_to_governor=False,
+                    reasoning_effort="none",
+                )
         self.assertEqual(gov.overruns, 1)
 
         gov = SpendGovernor(FakeTransport(), "fixture", max_cost=10)
         with mock.patch.object(gov, "record_actual", side_effect=HarnessError("cap")):
             with self.assertRaises(ToolCancelled):
-                chat(Lost(ToolCancelled(known_cost=0.001)), "or-key",
-                     "vendor/paid-pro", [{"role": "user", "content": "hi"}], 100,
-                     governor=gov, bill_to_governor=False,
-                     reasoning_effort="none")
+                chat(
+                    Lost(ToolCancelled(known_cost=0.001)),
+                    "or-key",
+                    "vendor/paid-pro",
+                    [{"role": "user", "content": "hi"}],
+                    100,
+                    governor=gov,
+                    bill_to_governor=False,
+                    reasoning_effort="none",
+                )
         self.assertEqual(gov.overruns, 1)
 
     def test_client_blocked_zero_and_overrun_paths(self):
@@ -444,16 +483,28 @@ class RouteBranchTests(unittest.TestCase):
 
         gov, cap = self.gov("vendor/paid-pro")
         with self.assertRaises(ProviderClientBlocked):
-            chat(Blocked(True), "or-key", "vendor/paid-pro",
-                 [{"role": "user", "content": "hi"}], 100,
-                 governor=gov, reasoning_effort="none")
+            chat(
+                Blocked(True),
+                "or-key",
+                "vendor/paid-pro",
+                [{"role": "user", "content": "hi"}],
+                100,
+                governor=gov,
+                reasoning_effort="none",
+            )
 
         gov, cap = self.gov("vendor/paid-pro")
         with mock.patch.object(gov, "record_overrun"):
             with self.assertRaises(ProviderClientBlocked):
-                chat(Blocked(False), "or-key", "vendor/paid-pro",
-                     [{"role": "user", "content": "hi"}], 100,
-                     governor=gov, reasoning_effort="none")
+                chat(
+                    Blocked(False),
+                    "or-key",
+                    "vendor/paid-pro",
+                    [{"role": "user", "content": "hi"}],
+                    100,
+                    governor=gov,
+                    reasoning_effort="none",
+                )
 
     def test_provider_spend_limit_settle_failure_is_swallowed(self):
         from harness.chat import chat
@@ -465,63 +516,100 @@ class RouteBranchTests(unittest.TestCase):
         gov, cap = self.gov("vendor/paid-pro")
         with mock.patch("harness.events.mark_provider_spend_limit"):
             with self.assertRaises(ProviderSpendLimitError):
-                chat(Limit(), "or-key", "vendor/paid-pro",
-                     [{"role": "user", "content": "hi"}], 100,
-                     governor=gov, reasoning_effort="none")
+                chat(
+                    Limit(),
+                    "or-key",
+                    "vendor/paid-pro",
+                    [{"role": "user", "content": "hi"}],
+                    100,
+                    governor=gov,
+                    reasoning_effort="none",
+                )
 
     def test_fireworks_byok_and_error_cost_branches(self):
         from harness.chat import chat
+
         model = "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
         gov, cap = self.gov(model)
         fake = FakeTransport(posts=[self.body(cap / 2, is_byok=True)])
-        status, _ = chat(fake, "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100,
-                         governor=gov)
+        status, _ = chat(
+            fake, "fixture", model, [{"role": "user", "content": "hi"}], 100, governor=gov
+        )
         self.assertEqual(status, 200)
         self.assertEqual(gov.outstanding, 0)
 
         gov, cap = self.gov(model)
         fake = FakeTransport(posts=[(502, {"usage": {"cost": cap / 2}})])
-        status, _ = chat(fake, "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100,
-                         governor=gov)
+        status, _ = chat(
+            fake, "fixture", model, [{"role": "user", "content": "hi"}], 100, governor=gov
+        )
         self.assertEqual(status, 502)
         self.assertAlmostEqual(gov.spent, cap / 2)
 
     def test_meta_byok_zero_cost_malformed_and_error_branches(self):
         from harness.chat import chat
+
         model = "muse-spark-1.3"
         gov, cap = self.gov(model)
-        status, _ = chat(FakeTransport(posts=[self.body(cap / 2, is_byok=True)]),
-                         "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100, governor=gov)
+        status, _ = chat(
+            FakeTransport(posts=[self.body(cap / 2, is_byok=True)]),
+            "fixture",
+            model,
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=gov,
+        )
         self.assertEqual(status, 200)
         self.assertEqual(gov.outstanding, 0)
 
         gov, cap = self.gov(model)
-        status, _ = chat(FakeTransport(posts=[self.body(0.0)]), "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100, governor=gov)
+        status, _ = chat(
+            FakeTransport(posts=[self.body(0.0)]),
+            "fixture",
+            model,
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=gov,
+        )
         self.assertEqual(status, 200)
         self.assertEqual(gov.outstanding, 0)
 
         gov, cap = self.gov(model)
         with self.assertRaises(ProviderUsageUnknown):
-            chat(FakeTransport(posts=["not-a-dict"]), "fixture", model,
-                 [{"role": "user", "content": "hi"}], 100, governor=gov)
+            chat(
+                FakeTransport(posts=["not-a-dict"]),
+                "fixture",
+                model,
+                [{"role": "user", "content": "hi"}],
+                100,
+                governor=gov,
+            )
 
         gov, cap = self.gov(model)
-        status, _ = chat(FakeTransport(posts=[(502, {"usage": {"cost": cap / 2}})]),
-                         "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100, governor=gov)
+        status, _ = chat(
+            FakeTransport(posts=[(502, {"usage": {"cost": cap / 2}})]),
+            "fixture",
+            model,
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=gov,
+        )
         self.assertEqual(status, 502)
         self.assertAlmostEqual(gov.spent, cap / 2)
 
         gov, cap = self.gov(model)
-        status, _ = chat(FakeTransport(posts=[(502, {"error": {"message": "x"}})]),
-                         "fixture", model,
-                         [{"role": "user", "content": "hi"}], 100, governor=gov)
+        status, _ = chat(
+            FakeTransport(posts=[(502, {"error": {"message": "x"}})]),
+            "fixture",
+            model,
+            [{"role": "user", "content": "hi"}],
+            100,
+            governor=gov,
+        )
         self.assertEqual(status, 502)
-        self.assertEqual(gov.outstanding, 0)
+        # Ambiguous 502 retains the pre-dispatch reservation as unknown.
+        self.assertGreater(gov.outstanding, 0)
+        self.assertGreater(gov.snapshot().get("unknown_liability", 0.0), 0.0)
 
 
 class EventProjectionTests(unittest.TestCase):
@@ -546,16 +634,15 @@ class EventProjectionTests(unittest.TestCase):
         self.assertLessEqual(len(entry[2]), ui.MAX_EVENT_PAYLOAD_BYTES)
 
         with mock.patch.object(ui, "MAX_EVENT_PAYLOAD_BYTES", 300):
-            entry = ui.cap_event_payload({"seq": 4, "task_id": 123,
-                                          "status": 7, "detail": "ok",
-                                          "junk": "z" * 5000})
+            entry = ui.cap_event_payload(
+                {"seq": 4, "task_id": 123, "status": 7, "detail": "ok", "junk": "z" * 5000}
+            )
             decoded = ui.json.loads(entry[2])
             self.assertTrue(decoded["event_identity_truncated"])
             self.assertEqual(decoded.get("status"), 7)
 
         with mock.patch.object(ui, "MAX_EVENT_PAYLOAD_BYTES", 80):
-            entry = ui.cap_event_payload({"seq": 5, "task_id": "t" * 200,
-                                          "content": "y" * 200})
+            entry = ui.cap_event_payload({"seq": 5, "task_id": "t" * 200, "content": "y" * 200})
             self.assertEqual(entry[0], 5)
             self.assertTrue(ui.json.loads(entry[2])["event_payload_truncated"])
 
@@ -565,7 +652,7 @@ class EventUiStateTests(unittest.TestCase):
         state = ui.UiState()
         state._record_dropped_locked(5)
         state._record_dropped_locked(5)
-        self.assertEqual(state._dropped_ranges, [(5, 5)])
+        self.assertEqual(list(state._dropped_ranges), [(5, 5)])
 
         state = ui.UiState()
         with mock.patch.object(ui, "MAX_EVENT_BUFFER", 1):
@@ -585,8 +672,9 @@ class EventUiStateTests(unittest.TestCase):
 class SpendBranchTests(unittest.TestCase):
     def test_learned_blocked_ignores_snapshot_error(self):
         gov = SpendGovernor(FakeTransport(), "fixture", max_cost=1.0)
-        with mock.patch("harness.routing_table.snapshot_price_per_token",
-                        side_effect=RuntimeError("missing")):
+        with mock.patch(
+            "harness.routing_table.snapshot_price_per_token", side_effect=RuntimeError("missing")
+        ):
             self.assertFalse(gov.learned_blocked("vendor/paid-pro"))
 
     def test_release_and_settle_unknown_token_raise(self):
@@ -599,20 +687,148 @@ class SpendBranchTests(unittest.TestCase):
     def test_settle_billed_zero_preset_and_local_cap_overrun(self):
         gov = SpendGovernor(FakeTransport(), "fixture", max_cost=10.0)
         token = gov.reserve(1.0, "vendor/m")
-        with mock.patch("harness.config.free_preset_active", return_value=True), \
-                mock.patch("harness.config.stealth_preset_active", return_value=False):
+        with (
+            mock.patch("harness.config.free_preset_active", return_value=True),
+            mock.patch("harness.config.stealth_preset_active", return_value=False),
+        ):
             with self.assertRaises(HarnessError) as caught:
                 gov.settle_billed_reservation(token, 0.5)
         self.assertTrue(caught.exception.cost_accounted)
         self.assertEqual(gov.overruns, 1)
 
-        gov = SpendGovernor(FakeTransport(), "fixture", max_cost=10.0,
-                            meta_budget_usd=0.0001)
+        gov = SpendGovernor(FakeTransport(), "fixture", max_cost=10.0, meta_budget_usd=0.0001)
         token = gov.reserve(0.00005, "muse-spark-1.3")
         with self.assertRaises(HarnessError) as caught:
             gov.settle_billed_reservation(token, 0.5)
         self.assertTrue(caught.exception.cost_accounted)
         self.assertEqual(gov.overruns, 1)
+
+    def test_real_governor_unknown_without_live_token_books_known(self):
+        gov = SpendGovernor(FakeTransport(), "fixture", max_cost=1.0)
+        owner = _RouteBilling(
+            gov, model="paid/x", messages=[{"role": "user", "content": "hi"}], max_tokens=64
+        )
+        exc = ProviderUsageUnknown("lost", known_cost=0.01)
+        with mock.patch.object(gov, "fetch_pricing", return_value={"paid/x": (1e-6, 2e-6)}):
+            self.assertTrue(_settle_route_exception(owner, exc))
+        self.assertTrue(exc.cost_accounted)
+        self.assertAlmostEqual(gov.spent, 0.01)
+        self.assertGreater(gov.snapshot()["unknown_liability"], 0.0)
+
+    def test_route_post_oserror_without_owner_keeps_prior_cost(self):
+        class Lost:
+            def post(self, url, key, payload, timeout=45):
+                raise OSError("connection lost")
+
+        with self.assertRaises(ProviderUsageUnknown) as caught:
+            _route_post(None, Lost(), "url", "key", {}, prior_cost=0.01)
+        self.assertEqual(caught.exception.known_cost, 0.01)
+
+    def test_route_post_legacy_owner_spend_limit_settles_and_releases(self):
+        gov = StubGov(preflight=1.0)
+        owner = owner_for(gov)
+        owner.begin()
+        owner.exception_governor = None
+        with mock.patch("harness.events.mark_provider_spend_limit"):
+            exc = ProviderSpendLimitError("limit", known_cost=0.1)
+        with self.assertRaises(ProviderSpendLimitError):
+            _route_post(owner, RoutePostTests.Transport(exc), "url", "key", {})
+        self.assertTrue(exc.cost_accounted)
+
+        gov = StubGov(preflight=1.0)
+        owner = owner_for(gov)
+        owner.begin()
+        owner.exception_governor = None
+        with mock.patch("harness.events.mark_provider_spend_limit"):
+            exc = ProviderSpendLimitError("limit", known_cost=0.0)
+        with self.assertRaises(ProviderSpendLimitError):
+            _route_post(owner, RoutePostTests.Transport(exc), "url", "key", {})
+        self.assertEqual(len(gov.released), 1)
+
+
+class RoundScopeAndRouteSlotTests(unittest.TestCase):
+    def test_record_lane_actual_overrun_marks_accounted(self):
+        from harness.chat import record_lane_actual
+
+        gov = StubGov(record_error=True)
+        exc = HarnessError("cap")
+        gov.record_actual = mock.Mock(side_effect=exc)
+        gov.record_overrun = mock.Mock()
+        with self.assertRaises(HarnessError):
+            record_lane_actual(gov, {}, 0.5, "fixture/model")
+        gov.record_overrun.assert_called_once_with(0.5, "fixture/model")
+        self.assertTrue(exc.cost_accounted)
+        self.assertEqual(exc.known_cost, 0.5)
+
+    def test_begin_with_stub_preflight_error_returns_self(self):
+        gov = StubGov()
+        gov.preflight = mock.Mock(side_effect=RuntimeError("no pricing"))
+        owner = owner_for(gov)
+        self.assertIs(owner.begin(), owner)
+
+    def test_windows_active_run_generation_success_and_fallback(self):
+        import sys
+        import types
+
+        state = ui.UiState()
+
+        class FILETIME:
+            def __init__(self):
+                self.dwHighDateTime = 0
+                self.dwLowDateTime = 42
+
+        class K32:
+            def __init__(self, ok):
+                self.GetCurrentProcess = lambda: 1
+                self.GetProcessTimes = lambda *args: ok
+                self.GetCurrentProcess.restype = None
+                self.GetProcessTimes.argtypes = []
+                self.GetProcessTimes.restype = None
+
+        fake = types.ModuleType("ctypes")
+        fake.wintypes = types.SimpleNamespace(HANDLE=int, BOOL=int, FILETIME=FILETIME)
+        fake.POINTER = lambda t: lambda x: x
+        fake.byref = lambda x: x
+        fake.WinDLL = lambda *a, **k: K32(True)
+        old = sys.modules.get("ctypes")
+        sys.modules["ctypes"] = fake
+        try:
+            with mock.patch.object(ui.osal, "IS_WINDOWS", True):
+                self.assertTrue(state._active_run_generation().endswith("-42"))
+        finally:
+            if old is not None:
+                sys.modules["ctypes"] = old
+            else:
+                sys.modules.pop("ctypes", None)
+
+        fake.WinDLL = mock.Mock(side_effect=OSError("no WinDLL"))
+        sys.modules["ctypes"] = fake
+        try:
+            with mock.patch.object(ui.osal, "IS_WINDOWS", True):
+                self.assertEqual(state._active_run_generation(), "")
+        finally:
+            if old is not None:
+                sys.modules["ctypes"] = old
+            else:
+                sys.modules.pop("ctypes", None)
+
+    def test_scope_snapshot_requires_an_open_scope(self):
+        gov = SpendGovernor(FakeTransport(), "fixture", max_cost=1.0)
+        with self.assertRaises(HarnessError):
+            gov.scope_snapshot(None)
+
+    def test_route_reservation_slots_meta_and_rejected_fireworks(self):
+        from harness import chat as c
+
+        with mock.patch.object(c, "is_meta_model_id", return_value=True):
+            self.assertEqual(c.route_reservation_slots("muse-spark-1.3"), 1)
+        with (
+            mock.patch.object(c, "is_meta_model_id", return_value=False),
+            mock.patch.object(c, "is_direct_compat_id", return_value=False),
+            mock.patch.object(c, "is_fireworks_model_path", return_value=True),
+            mock.patch.object(c, "reasoning_param_rejected", return_value=True),
+        ):
+            self.assertEqual(c.route_reservation_slots("accounts/fireworks/models/x"), 1)
 
 
 if __name__ == "__main__":

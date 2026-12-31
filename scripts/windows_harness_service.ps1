@@ -32,6 +32,7 @@ param(
     [int]$HealthFailureThreshold = 2,
     [switch]$ActiveRunStateProbe,
     [int]$ProbeCurrentPid = 0,
+    [long]$ProbeCurrentBirthTicks = 0,
     [int]$SimulateStallMs = 0,
     [switch]$SimulateQueryFailure
 )
@@ -309,6 +310,39 @@ public static class HarnessNativeStop {
         }
     }
 
+    // Exact IPv4 loopback/wildcard listeners eligible to serve 127.0.0.1.
+    // Different PIDs on the same port are ambiguous, never a ready proof.
+    public static int LoopbackListenerPid(int port, out int error) {
+        error = 0;
+        int size = 0;
+        uint res = GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (res != 0 && res != 122) { error = (int)res; return 0; }
+        if (size <= 0) { return 0; }
+        IntPtr buf = Marshal.AllocHGlobal(size);
+        try {
+            res = GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            if (res != 0) { error = (int)res; return 0; }
+            int count = Marshal.ReadInt32(buf);
+            int found = 0;
+            for (int i = 0; i < count; i++) {
+                IntPtr row = new IntPtr(buf.ToInt64() + 4 + (i * 24));
+                uint localPort = (uint)Marshal.ReadInt32(row, 8);
+                int p = ((int)(localPort & 0xFF) << 8) | (int)((localPort >> 8) & 0xFF);
+                if (p != port) { continue; }
+                bool eligible = (Marshal.ReadByte(row,4) == 127 &&
+                                 Marshal.ReadByte(row,5) == 0 &&
+                                 Marshal.ReadByte(row,6) == 0 &&
+                                 Marshal.ReadByte(row,7) == 1)
+                                || Marshal.ReadInt32(row,4) == 0;
+                if (!eligible) { continue; }
+                int pid = Marshal.ReadInt32(row,20);
+                if (found != 0 && found != pid) { error = -2; return 0; }
+                found = pid;
+            }
+            return found;
+        } finally { Marshal.FreeHGlobal(buf); }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct MEMORYSTATUSEX {
         public uint dwLength;
@@ -489,97 +523,78 @@ function Get-BoundMb {
 }
 
 function Get-ActiveRunState {
-    param([int]$CurrentPid = 0)
-    # #1199: active_runs.json is written by the current GUI server while UI runs
-    # are in flight. Every field is validated: a malformed, future-dated or
-    # generation-mismatched marker is never read as "zero active runs". Only a
-    # fresh marker bound to the current server PID with valid run ids reports a
-    # count; a stale marker of the current generation reads zero before drain.
+    param([int]$CurrentPid = 0, [long]$CurrentBirthTicks = 0)
+    # A count is actionable only for a fresh, strictly typed marker from
+    # the exact owned process birth. A missing/stale/foreign marker is not zero.
     $result = [pscustomobject]@{
-        Count = 0; RunIds = @(); Fresh = $false; Exists = $false
-        Status = 'absent'; Unknown = $false; Stamp = 0.0; Generation = ''
+        Count = -1; RunIds = @(); Fresh = $false; Exists = $false
+        Status = 'absent'; Unknown = $true; Stamp = 0.0; Generation = ''
+        Reason = 'missing_marker'
     }
     $path = Join-Path $SupervisorDir 'active_runs.json'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $result }
     $result.Exists = $true
     $invalid = {
-        param($why)
-        $result.Status = 'invalid'
+        param($why, $status = 'invalid')
+        $result.Status = $status
         $result.Unknown = $true
         $result.Fresh = $false
         $result.Count = -1
         $result.RunIds = @()
-        $result | Add-Member -NotePropertyName Reason -NotePropertyValue ([string]$why) -Force
+        $result.Reason = [string]$why
         return $result
     }
     $data = $null
-    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return (& $invalid 'malformed_json') }
+    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return (& $invalid 'malformed_json') }
     if (-not $data -or $data -isnot [pscustomobject]) { return (& $invalid 'not_object') }
-    $stamp = 0.0
     $stampProp = $data.PSObject.Properties['updated_at']
     if (-not $stampProp -or $null -eq $stampProp.Value) { return (& $invalid 'missing_timestamp') }
     $rawStamp = $stampProp.Value
-    try {
-        if ($rawStamp -is [datetime]) {
-            $stamp = ([DateTime]$rawStamp).ToUniversalTime().Subtract([datetime]'1970-01-01T00:00:00Z').TotalSeconds
-        } elseif ($rawStamp -is [double] -or $rawStamp -is [int] -or $rawStamp -is [long] -or $rawStamp -is [decimal]) {
-            $stamp = [double]$rawStamp
-        } elseif ([string]$rawStamp -match '^\d+(\.\d+)?$') {
-            $stamp = [double]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)
-        } else {
-            $stamp = ([DateTimeOffset]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeSeconds()
-        }
-    } catch { return (& $invalid 'bad_timestamp') }
-    if ($stamp -le 0) { return (& $invalid 'bad_timestamp') }
-    $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    if ($rawStamp -isnot [double] -and $rawStamp -isnot [int] -and $rawStamp -isnot [long] -and $rawStamp -isnot [decimal]) { return (& $invalid 'bad_timestamp') }
+    $stamp = [double]$rawStamp
+    if ([double]::IsNaN($stamp) -or [double]::IsInfinity($stamp) -or $stamp -le 0) { return (& $invalid 'bad_timestamp') }
+    $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
     $result.Stamp = $stamp
-    if (($stamp - $nowEpoch) -gt 30) { return (& $invalid 'future_timestamp') }
+    if ($stamp -gt ($nowEpoch + 0.001)) { return (& $invalid 'future_timestamp') }
     $pidProp = $data.PSObject.Properties['pid']
-    $markerPid = 0
-    if (-not $pidProp -or -not $pidProp.Value) { return (& $invalid 'missing_pid') }
-    try { $markerPid = [int]$pidProp.Value } catch { return (& $invalid 'bad_pid') }
-    if ($markerPid -le 0) { return (& $invalid 'bad_pid') }
+    if (-not $pidProp -or $null -eq $pidProp.Value) { return (& $invalid 'missing_pid') }
+    if ($pidProp.Value -isnot [int] -and $pidProp.Value -isnot [long]) { return (& $invalid 'bad_pid') }
+    if ($pidProp.Value -le 0 -or $pidProp.Value -gt [int]::MaxValue) { return (& $invalid 'bad_pid') }
+    $markerPid = [int]$pidProp.Value
     $genProp = $data.PSObject.Properties['generation']
-    $generation = if ($genProp -and $genProp.Value) { [string]$genProp.Value } else { '' }
-    if ($generation -and ($generation -notmatch ('^' + [string]$markerPid + '-'))) { return (& $invalid 'bad_generation') }
+    if (-not $genProp -or $genProp.Value -isnot [string] -or $genProp.Value -notmatch ('^' + [string]$markerPid + '-[1-9][0-9]{15,18}$')) { return (& $invalid 'bad_generation') }
+    $generation = [string]$genProp.Value
     $result.Generation = $generation
-    $countProp = $data.PSObject.Properties['count']
-    $count = -1
-    if ($countProp -and $null -ne $countProp.Value) {
-        try { $count = [int]$countProp.Value } catch { return (& $invalid 'bad_count') }
+    if ($CurrentPid -le 0) { return (& $invalid 'current_identity_unavailable') }
+    if ($markerPid -ne $CurrentPid) { return (& $invalid 'pid_mismatch' 'foreign_generation') }
+    if ($CurrentBirthTicks -le 0) {
+        $current = Get-OwnedListenerIdentity $CurrentPid
+        if ($null -eq $current) { return (& $invalid 'current_identity_unavailable') }
+        $CurrentBirthTicks = Normalize-BirthTicks ([long]$current.birth_ticks)
     }
-    if ($count -lt 0) { return (& $invalid 'bad_count') }
-    $ids = @()
+    $expectedGeneration = ('{0}-{1}' -f $CurrentPid, $CurrentBirthTicks)
+    if ($generation -cne $expectedGeneration) { return (& $invalid 'birth_mismatch' 'foreign_generation') }
+    $birthEpoch = ($CurrentBirthTicks - 116444736000000000L) / 10000000.0
+    if ($birthEpoch -le 0 -or $stamp -lt $birthEpoch) { return (& $invalid 'timestamp_before_birth') }
+    $countProp = $data.PSObject.Properties['count']
+    if (-not $countProp -or ($countProp.Value -isnot [int] -and $countProp.Value -isnot [long]) -or $countProp.Value -lt 0 -or $countProp.Value -gt [int]::MaxValue) { return (& $invalid 'bad_count') }
+    $count = [int]$countProp.Value
     $idsProp = $data.PSObject.Properties['run_ids']
-    if ($idsProp -and $null -ne $idsProp.Value) {
-        foreach ($item in @($idsProp.Value)) {
-            if ($null -eq $item) { return (& $invalid 'bad_run_id') }
-            $text = [string]$item
-            if (-not $text -or $text.Length -gt 128 -or $text -notmatch '^[A-Za-z0-9._:-]+$') { return (& $invalid 'bad_run_id') }
-            $ids += $text
-        }
+    if (-not $idsProp -or $idsProp.Value -isnot [array]) { return (& $invalid 'bad_run_ids') }
+    $ids = @()
+    foreach ($item in @($idsProp.Value)) {
+        if ($item -isnot [string] -or -not $item -or $item.Length -gt 128 -or $item -notmatch '^[A-Za-z0-9._:-]+$') { return (& $invalid 'bad_run_id') }
+        $ids += $item
     }
     if ($ids.Count -ne $count) { return (& $invalid 'count_mismatch') }
-    $unique = @($ids | Select-Object -Unique)
-    if ($unique.Count -ne $ids.Count) { return (& $invalid 'duplicate_run_id') }
-    if ($CurrentPid -gt 0 -and $markerPid -ne $CurrentPid) {
-        $result.Status = 'foreign_generation'
-        $result.Fresh = $false
-        $result.Count = 0
-        $result.RunIds = @()
-        return $result
-    }
-    if (($nowEpoch - $stamp) -gt 30) {
-        $result.Status = 'stale'
-        $result.Fresh = $false
-        $result.Count = 0
-        $result.RunIds = @()
-        return $result
-    }
+    if (@($ids | Select-Object -Unique).Count -ne $ids.Count) { return (& $invalid 'duplicate_run_id') }
+    if (($nowEpoch - $stamp) -gt 30) { return (& $invalid 'heartbeat_stale' 'stale') }
     $result.Status = 'fresh'
     $result.Fresh = $true
+    $result.Unknown = $false
     $result.Count = $count
     $result.RunIds = @($ids)
+    $result.Reason = ''
     return $result
 }
 
@@ -817,22 +832,55 @@ function Get-CriticalFreeLimit {
     return [int][math]::Max($configured, 256)
 }
 
+function Write-AtomicJsonFile([string]$Path, $Value, [int]$Depth = 6) {
+    $json = $null
+    try { $json = $Value | ConvertTo-Json -Depth $Depth -ErrorAction Stop } catch {
+        return [pscustomobject]@{ ok = $false; error = $_.Exception.Message }
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+    $errorText = ''
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
+        $tmp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        $stream = $null
+        try {
+            if ([IO.Directory]::Exists($Path)) { throw 'destination is directory' }
+            $stream = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+            $stream.Dispose()
+            $stream = $null
+            if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) }
+            else { [IO.File]::Move($tmp, $Path) }
+            # Test that this exact snapshot, not a moved-into-directory temp or
+            # stale prior generation, is readable at the canonical filename.
+            $actual = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+            if (-not [string]::Equals($actual, $json, [System.StringComparison]::Ordinal)) { throw 'snapshot readback mismatch' }
+            return [pscustomobject]@{ ok = $true; error = '' }
+        } catch {
+            $errorText = $_.Exception.Message
+        } finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+            try { [IO.File]::Delete($tmp) } catch { }
+        }
+        if ($attempt -lt 3) { Start-Sleep -Milliseconds 25 }
+    }
+    return [pscustomobject]@{ ok = $false; error = $errorText }
+}
+
 function Write-DrainSignal([int]$TargetPid, [string]$Reason) {
     try {
         $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $deadline = $nowEpoch + [math]::Max(5, $script:boundDrainMaxSeconds + 5)
         $path = Join-Path $SupervisorDir 'drain.json'
-        $tmp = $path + '.tmp'
         $obj = [pscustomobject]@{
             target_pid = $TargetPid
             reason = $Reason
             requested_at = $nowEpoch
             deadline_at = $deadline
         }
-        $obj | ConvertTo-Json | Set-Content -LiteralPath $tmp -Encoding utf8 -ErrorAction Stop
-        Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
-        $script:drainSignalError = ''
-        return $true
+        $written = Write-AtomicJsonFile $path $obj
+        $script:drainSignalError = $written.error
+        return [bool]$written.ok
     } catch {
         $script:drainSignalError = $_.Exception.Message
         return $false
@@ -846,7 +894,6 @@ function Remove-DrainSignal {
 function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunIds, [string]$Reason) {
     try {
         $path = Join-Path $SupervisorDir 'drain_timeout.json'
-        $tmp = $path + '.tmp'
         $obj = [pscustomobject]@{
             target_pid = $TargetPid
             count = $Count
@@ -855,10 +902,9 @@ function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunId
             durable = $true
             recorded_at = (Get-Date).ToUniversalTime().ToString('o')
         }
-        $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $tmp -Encoding utf8 -ErrorAction Stop
-        Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
-        $script:drainRecordError = ''
-        return $true
+        $written = Write-AtomicJsonFile $path $obj 4
+        $script:drainRecordError = $written.error
+        return [bool]$written.ok
     } catch {
         $script:drainRecordError = $_.Exception.Message
         return $false
@@ -1331,7 +1377,7 @@ function Get-Snapshot {
 }
 
 if ($ActiveRunStateProbe) {
-    $probeState = Get-ActiveRunState -CurrentPid $ProbeCurrentPid
+    $probeState = Get-ActiveRunState -CurrentPid $ProbeCurrentPid -CurrentBirthTicks $ProbeCurrentBirthTicks
     ($probeState | ConvertTo-Json -Depth 5 -Compress)
     exit 0
 }
@@ -1558,6 +1604,7 @@ $script:lastAutoStartAttempt = [DateTime]::MinValue
 $script:cycle = 0
 $script:lastSupervisorCycle = [DateTime]::MinValue
 $script:lastStateSave = [DateTime]::MinValue
+$script:lastStateAttempt = [DateTime]::MinValue
 $script:starts = 0
 $script:boundBreaches = 0
 $script:lastCommit = ''
@@ -1585,6 +1632,7 @@ $script:lastDrainAt = ''
 $script:lastDrainMs = 0
 $script:lastDrainRecorded = 0
 $script:drainActiveCount = 0
+$script:drainGeneration = ''
 $script:drainActiveIds = @()
 $script:drainSignalError = ''
 $script:drainRecordError = ''
@@ -1663,6 +1711,8 @@ $ControlFile = Join-Path $SupervisorDir 'control.json'
 $script:lastControlSeq = 0
 $script:controlBusy = $false
 $script:controlProc = $null
+$script:controlLaunchIdentity = $null
+$script:controlListenIdentity = $null
 $script:controlEndpointUp = $false
 $script:lastControlStartAttempt = [DateTime]::MinValue
 $script:exitRequested = $false
@@ -1701,15 +1751,10 @@ function Save-UnifiedState {
         if ($null -ne $script:mcpTools) { $toolsOut = [int]$script:mcpTools }
     }
     $controlPortOut = $null
-    $controlUp = $false
-    if ($script:controlEndpointUp -and $script:controlProc) {
-        try { $controlUp = (-not $script:controlProc.HasExited) } catch { $controlUp = $false }
-    }
-    if ($controlUp -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 100)) {
-        $controlPortOut = $ControlPort
-    } else {
-        $script:controlEndpointUp = $false
-    }
+    $controlOwner = Get-ControlOwnership
+    $controlUp = ($controlOwner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 100))
+    $script:controlEndpointUp = $controlUp
+    if ($controlUp) { $controlPortOut = $ControlPort }
     $servedCommit = ''
     if ($healthy) { $servedCommit = [string]$script:verifiedCommit }
     if ($null -eq $script:supervisorIdentity) { $script:supervisorIdentity = Get-ProcessIdentity $PID }
@@ -1767,24 +1812,21 @@ function Save-UnifiedState {
         mcp_checked_at = $script:mcpAt
         control_seq = $script:lastControlSeq
         control_port = $controlPortOut
+        control_listener_pid = if ($controlUp) { [int]$controlOwner.Pid } else { 0 }
+        control_listener_birth_ticks = if ($controlUp) { [long]$controlOwner.Identity.birth_ticks } else { 0L }
+        control_status = if ($controlUp) { 'owned' } elseif ($controlOwner.State -eq 'owned') { 'owned_unreachable' } else { $controlOwner.State }
         port = $Port
         canonical_path = $Repo
         task = $TaskName
     }
-    # Atomic replace with bounded retries: a concurrent reader must never make
-    # the state write vanish or leave a truncated marker.
-    $json = $null
-    try { $json = $obj | ConvertTo-Json -Depth 6 } catch { return }
-    $tmpState = $State + '.tmp'
-    for ($attempt = 0; $attempt -lt 4; $attempt++) {
-        try {
-            Set-Content -LiteralPath $tmpState -Value $json -Encoding utf8 -ErrorAction Stop
-            Move-Item -Force -LiteralPath $tmpState -Destination $State -ErrorAction Stop
-            break
-        } catch {
-            Start-Sleep -Milliseconds 25
-        }
+    $script:lastStateAttempt = Get-Date
+    $written = Write-AtomicJsonFile $State $obj
+    if ($written.ok) {
+        $script:lastStateSave = Get-Date
+        return $true
     }
+    Write-ServiceLog ('STATE write_failed error={0} last_success={1}' -f $written.error, $script:lastStateSave.ToUniversalTime().ToString('o'))
+    return $false
 }
 
 function Start-HarnessServer([string]$reason) {
@@ -2017,18 +2059,105 @@ function Invoke-ControlRequest {
                 Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
             }
         }
-        Save-UnifiedState
+        $null = Save-UnifiedState
     } finally {
         $script:controlBusy = $false
         $script:lastKey = ''
     }
 }
 
+function Get-ControlListenerPid {
+    # -1 = query failed; 0 = a successful query found no listener.
+    if (Initialize-HarnessNative) {
+        $nativeErr = 0
+        $nativePid = [HarnessNativeStop]::LoopbackListenerPid($ControlPort, [ref]$nativeErr)
+        if ($nativeErr -eq 0) { return [int]$nativePid }
+        if ($nativeErr -eq -2) { return -1 }
+    }
+    try {
+        $lines = & netstat.exe -ano -p tcp 2>$null
+        if ($LASTEXITCODE -ne 0) { return -1 }
+        $found = @()
+        foreach ($line in $lines) {
+            if ($line -match '^\s*TCP\s+(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):' + $ControlPort + '\s+\S+\s+LISTENING\s+(\d+)\s*$') {
+                $found += [int]$Matches[1]
+            }
+        }
+        $unique = @($found | Sort-Object -Unique)
+        if ($unique.Count -eq 0) { return 0 }
+        if ($unique.Count -eq 1) { return [int]$unique[0] }
+    } catch { }
+    return -1
+}
+
+function Get-ControlOwnership {
+    $listenPid = Get-ControlListenerPid
+    if ($listenPid -lt 0) { return [pscustomobject]@{ State='unknown'; Pid=0; Identity=$null } }
+    if ($listenPid -eq 0) { return [pscustomobject]@{ State='absent'; Pid=0; Identity=$null } }
+    $identity = Get-ProcessIdentity $listenPid
+    if (-not $identity) { return [pscustomobject]@{ State='unknown'; Pid=$listenPid; Identity=$null } }
+    if ($null -ne $script:controlListenIdentity) {
+        # Once ownership is proved, a surviving listener can outlive its
+        # launcher; never require the old launcher PID to stay alive.
+        $match = Get-CachedProcessIdentityState $listenPid $script:controlListenIdentity
+        if ($match -eq 'match') {
+            return [pscustomobject]@{ State='owned'; Pid=$listenPid; Identity=$identity }
+        }
+        if ($match -eq 'query_failed') { return [pscustomobject]@{ State='unknown'; Pid=$listenPid; Identity=$null } }
+        return [pscustomobject]@{ State='foreign'; Pid=$listenPid; Identity=$null }
+    }
+    $launch = $script:controlLaunchIdentity
+    if ($null -ne $launch -and (Test-CachedProcessIdentity ([int]$launch.pid) $launch)) {
+        if ($listenPid -eq [int]$launch.pid -or (Test-ProcessDescendsFrom $listenPid ([int]$launch.pid) $launch)) {
+            $script:controlListenIdentity = $identity
+            return [pscustomobject]@{ State='owned'; Pid=$listenPid; Identity=$identity }
+        }
+    }
+    return [pscustomobject]@{ State='foreign'; Pid=$listenPid; Identity=$null }
+}
+
 function Start-ControlEndpoint {
-    # Always-on control endpoint (#1192): a separate loopback process that
-    # serves /api/service/* for the web GUI while the managed server is stopped,
-    # so a web Stop keeps a reachable Start (parity with the tray icon).
-    # Retries and proves the port is listening before state advertises it.
+    $owner = Get-ControlOwnership
+    if ($owner.State -eq 'owned') {
+        $script:controlEndpointUp = (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)
+        if ($script:controlEndpointUp) { Write-ServiceLog ('CONTROL endpoint already owned listener={0}' -f $owner.Pid) }
+        return $script:controlEndpointUp
+    }
+    if ($owner.State -ne 'absent') {
+        $script:controlEndpointUp = $false
+        $script:lastControlStartAttempt = Get-Date
+        Write-ServiceLog ('CONTROL endpoint start refused: listener={0} ownership={1}' -f $owner.Pid, $owner.State)
+        return $false
+    }
+    # An old launch could still bind later. Do not launch a second process
+    # while the original identity is alive or cannot be queried.
+    if ($script:controlLaunchIdentity) {
+        $launchState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
+        if ($launchState -in @('match','query_failed')) {
+            $script:lastControlStartAttempt = Get-Date
+            $script:controlEndpointUp = $false
+            Write-ServiceLog ('CONTROL endpoint awaiting owned launch; identity={0}' -f $launchState)
+            return $false
+        }
+    }
+    if ($script:controlProc -and -not $script:controlLaunchIdentity) {
+        # The launch succeeded but we could not prove its identity. Preserve
+        # the process object and don't start another while it may be alive.
+        $gone = $false
+        try { $gone = $script:controlProc.HasExited } catch { }
+        if (-not $gone) {
+            $script:lastControlStartAttempt = Get-Date
+            $script:controlEndpointUp = $false
+            Write-ServiceLog 'CONTROL endpoint launch identity unresolved; duplicate refused'
+            return $false
+        }
+    }
+    if ($script:controlProc) {
+        try { $script:controlProc.Dispose() } catch { }
+        $script:controlProc = $null
+    }
+    $script:controlLaunchIdentity = $null
+    $script:controlListenIdentity = $null
     $exe = $ControlExe
     if (-not $exe) { $exe = $PyExe }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
@@ -2036,62 +2165,94 @@ function Start-ControlEndpoint {
         $script:controlEndpointUp = $false
         return $false
     }
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $script:lastControlStartAttempt = Get-Date
-        try {
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $exe
-            $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
-            $psi.WorkingDirectory = $ControlRepo
-            $psi.UseShellExecute = $false
-            $psi.CreateNoWindow = $true
-            $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
-            $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
-            $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
-            $p = New-Object System.Diagnostics.Process
-            $p.StartInfo = $psi
-            if (-not $p.Start()) { throw 'process did not start' }
-            $ready = $false
-            for ($i = 0; $i -lt 30; $i++) {
-                if ($p.HasExited) { break }
-                if (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200) { $ready = $true; break }
-                Start-Sleep -Milliseconds 100
-            }
-            if ($ready) {
-                $script:controlProc = $p
+    $script:lastControlStartAttempt = Get-Date
+    $p = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
+        $psi.WorkingDirectory = $ControlRepo
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
+        $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
+        $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        if (-not $p.Start()) { throw 'process did not start' }
+        $script:controlProc = $p
+        $birth = [long]$p.StartTime.ToUniversalTime().ToFileTimeUtc()
+        $launch = Get-ProcessIdentity $p.Id
+        if (-not $launch -or -not (Test-BirthTicksMatch ([long]$launch.birth_ticks) $birth)) {
+            throw 'new control launch identity unavailable'
+        }
+        $script:controlLaunchIdentity = $launch
+        for ($i = 0; $i -lt 30; $i++) {
+            $owner = Get-ControlOwnership
+            if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
                 $script:controlEndpointUp = $true
-                Write-ServiceLog ('CONTROL endpoint up pid={0} port={1} attempt={2}' -f $p.Id, $ControlPort, $attempt)
+                Write-ServiceLog ('CONTROL endpoint up launcher={0} listener={1} birth={2} port={3}' -f $p.Id, $owner.Pid, $owner.Identity.birth_ticks, $ControlPort)
                 return $true
             }
-            Write-ServiceLog ('CONTROL endpoint attempt={0} failed port={1} ready=false' -f $attempt, $ControlPort)
-            try { if (-not $p.HasExited) { $p.Kill() } } catch { }
-            try { $p.Dispose() } catch { }
-        } catch {
-            Write-ServiceLog ('CONTROL endpoint attempt={0} failed: {1}' -f $attempt, $_.Exception.Message)
+            if ($owner.State -eq 'foreign' -or $p.HasExited) { break }
+            Start-Sleep -Milliseconds 100
         }
-        if ($attempt -lt 3) { Start-Sleep -Milliseconds 250 }
+        Write-ServiceLog ('CONTROL endpoint unverified; ownership={0}; no foreign stop' -f $owner.State)
+        # Stop only the exact launch if a foreign listener is present, not
+        # the listener. For absent/unknown leave the launch discoverable.
+        if ($owner.State -eq 'foreign' -and $script:controlLaunchIdentity) {
+            $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
+            Write-ServiceLog ('CONTROL launch stop result={0}' -f $result)
+        }
+    } catch {
+        Write-ServiceLog ('CONTROL endpoint start failed: {0}' -f $_.Exception.Message)
     }
     $script:controlEndpointUp = $false
-    Write-ServiceLog 'CONTROL endpoint unavailable after 3 attempts'
     return $false
 }
 
 function Ensure-ControlEndpoint {
-    if ($script:controlEndpointUp) { return $true }
+    $owner = Get-ControlOwnership
+    if ($owner.State -eq 'owned') {
+        $script:controlEndpointUp = (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)
+        return $script:controlEndpointUp
+    }
+    $script:controlEndpointUp = $false
     if (((Get-Date) - $script:lastControlStartAttempt).TotalSeconds -lt 30) { return $false }
     return (Start-ControlEndpoint)
 }
 
 function Stop-ControlEndpoint {
     $script:controlEndpointUp = $false
-    if ($script:controlProc) {
-        try {
-            if (-not $script:controlProc.HasExited) {
-                Stop-Process -Id $script:controlProc.Id -Force -ErrorAction SilentlyContinue
-            }
-        } catch { }
-        try { $script:controlProc.Dispose() } catch { }
-        $script:controlProc = $null
+    $owner = Get-ControlOwnership
+    $launch = $script:controlLaunchIdentity
+    if ($owner.State -eq 'owned') {
+        $result = Stop-OwnedProcessSafe $owner.Pid $owner.Identity
+        Write-ServiceLog ('CONTROL listener stop pid={0} result={1}' -f $owner.Pid, $result)
+    } elseif ($owner.State -ne 'absent') {
+        Write-ServiceLog ('CONTROL listener stop refused ownership={0} pid={1}' -f $owner.State, $owner.Pid)
+    }
+    if ($launch -and ($owner.State -ne 'owned' -or $owner.Pid -ne [int]$launch.pid)) {
+        if (Test-CachedProcessIdentity ([int]$launch.pid) $launch) {
+            $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
+            Write-ServiceLog ('CONTROL launcher stop pid={0} result={1}' -f $launch.pid, $result)
+        }
+    }
+    $after = Get-ControlOwnership
+    Write-ServiceLog ('CONTROL listener after stop: ownership={0} pid={1}' -f $after.State, $after.Pid)
+    if ($after.State -eq 'absent') { $script:controlListenIdentity = $null }
+    $launchGone = $false
+    if ($launch) {
+        $launchGone = ((Get-CachedProcessIdentityState ([int]$launch.pid) $launch) -in @('gone','mismatch'))
+    } elseif ($script:controlProc) {
+        try { $launchGone = $script:controlProc.HasExited } catch { }
+    } else { $launchGone = $true }
+    if ($launchGone) {
+        $script:controlLaunchIdentity = $null
+        if ($script:controlProc) {
+            try { $script:controlProc.Dispose() } catch { }
+            $script:controlProc = $null
+        }
     }
 }
 
@@ -2103,7 +2264,7 @@ function Invoke-ExitHarness {
     $script:exitReason = $Reason
     $script:exitRequested = $true
     try { Stop-HarnessServer $Reason } catch { }
-    try { Save-UnifiedState } catch { }
+    try { $null = Save-UnifiedState } catch { }
     if ($script:tray) {
         try { $script:tray.Visible = $false } catch { }
         try { $script:tray.Dispose() } catch { }
@@ -2273,8 +2434,7 @@ function Invoke-SupervisorCycle {
             $script:drainActiveCount = 0
             $script:drainActiveIds = @()
             Remove-DrainSignal
-            Save-UnifiedState
-            $script:lastStateSave = Get-Date
+            $null = Save-UnifiedState
         } elseif ($script:recycle.Watch.ElapsedMilliseconds -ge $script:recycle.DeadlineMs) {
             $script:recycle.Watch.Stop()
             Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=unverified reason={4} action=recovery_timeout' -f $script:recycle.OldPid, $verifiedPid, $Port, [int]$script:recycle.Watch.ElapsedMilliseconds, [string]$vr.reason)
@@ -2298,8 +2458,7 @@ function Invoke-SupervisorCycle {
             $script:lastAutoStartAttempt = Get-Date
             $script:lastMcpProbeAt = [DateTime]::MinValue
             $script:lastSupervisorCycle = [DateTime]::MinValue
-            Save-UnifiedState
-            $script:lastStateSave = Get-Date
+            $null = Save-UnifiedState
         } else {
             $elapsed = ($now - $script:pendingStartAt).TotalSeconds
             $exited = $false
@@ -2362,11 +2521,12 @@ function Invoke-SupervisorCycle {
                 $activeRuns = [int]$runState.Count
                 $activeIds = @($runState.RunIds)
                 if ($runState.Unknown) { $activeRuns = 0; $activeIds = @() }
-                if ($script:draining -and $script:drainActiveCount -gt 0 -and $activeRuns -eq 0 -and -not $runState.Fresh -and -not $runState.Unknown) {
+                if ($script:draining -and $script:drainPid -eq $guiPid -and $script:drainActiveCount -gt 0 -and $runState.Status -eq 'stale' -and $runState.Generation -ceq $script:drainGeneration) {
                     # Once a drain has seen active runs, a stale heartbeat must not
                     # end the bounded wait early; use the remembered run IDs to the deadline.
                     $activeRuns = [int]$script:drainActiveCount
                     $activeIds = @($script:drainActiveIds)
+                    $runState.Unknown = $false
                 }
                 $hardReasons = @()
                 if ($wsMb -ge $hardRss) { $hardReasons += 'rss_ceiling' }
@@ -2386,7 +2546,8 @@ function Invoke-SupervisorCycle {
                         } else {
                             $script:draining = $true
                             $script:drainPid = $guiPid
-                            $script:boundDrainSince = $now
+                            $script:drainGeneration = $runState.Generation
+                            $script:boundDrainSince = Get-Date
                             $script:lastDrainAt = $now.ToUniversalTime().ToString('o')
                             $script:drainActiveCount = $activeRuns
                             $script:drainActiveIds = @($activeIds)
@@ -2394,6 +2555,12 @@ function Invoke-SupervisorCycle {
                         }
                     }
                     if ($script:draining) {
+                        $drainEpoch = ([DateTimeOffset]$script:boundDrainSince).ToUnixTimeMilliseconds() / 1000.0
+                        if ($runState.Fresh -and $activeRuns -eq 0 -and $runState.Stamp -le $drainEpoch) {
+                            # A zero printed before admissions froze is not proof.
+                            $runState.Unknown = $true
+                            $runState.Reason = 'awaiting_post_drain_marker'
+                        }
                         if ($runState.Unknown) {
                             # Unknown active-run state is never read as zero: keep
                             # the server and stay unresolved (fail closed).
@@ -2403,6 +2570,7 @@ function Invoke-SupervisorCycle {
                             $doRecycle = $false
                         } else {
                         if ($runState.Fresh -and $activeRuns -gt 0) {
+                            $script:drainGeneration = $runState.Generation
                             $script:drainActiveCount = $activeRuns
                             $script:drainActiveIds = @($activeIds)
                         }
@@ -2415,7 +2583,7 @@ function Invoke-SupervisorCycle {
                                 $doRecycle = $true
                             }
                         } else {
-                            $runIds = if ($activeIds.Count -gt 0) { $activeIds } else { Get-ActiveRunIds }
+                            $runIds = if ($activeIds.Count -gt 0) { $activeIds } else { Get-ActiveRunIds -CurrentPid $guiPid }
                             if ($activeRuns -gt 0) {
                                 $recordedOk = Write-DrainTimeoutRecord $guiPid $activeRuns $runIds $why
                                 if (-not $recordedOk) {
@@ -2501,8 +2669,7 @@ function Invoke-SupervisorCycle {
                     $script:lastBoundReason = 'soft_bound'
                     $script:lastBoundAction = 'keep_serving'
                     Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB page=200 action=keep_serving overruns={5} streak={6}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns, $script:overrunStreak)
-                    Save-UnifiedState
-                    $script:lastStateSave = Get-Date
+                    $null = Save-UnifiedState
                 }
             } else {
                 $script:overrunStreak = 0
@@ -2541,9 +2708,8 @@ function Invoke-SupervisorCycle {
     Complete-McpProbeIfDone
 
     $lastSave = $script:lastStateSave
-    if (($now - $lastSave).TotalSeconds -ge 5) {
-        Save-UnifiedState
-        $script:lastStateSave = Get-Date
+    if (($now - $lastSave).TotalSeconds -ge 5 -and ($now - $script:lastStateAttempt).TotalSeconds -ge 1) {
+        $null = Save-UnifiedState
     }
 }
 
@@ -2568,7 +2734,7 @@ if ($RunForSeconds -gt 0) {
     Stop-ControlEndpoint
     if (-not $script:exitRequested) {
         Stop-HarnessServer $exitReason
-        Save-UnifiedState
+        $null = Save-UnifiedState
     }
     Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $exitReason)
     exit 0
@@ -2678,7 +2844,7 @@ $itemStart.add_Click({
         if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
             $started = Start-HarnessServer 'menu_start'
         }
-        Save-UnifiedState
+        $null = Save-UnifiedState
         Write-TrayLog ('START action ok=true requested=menu_start launched={0}' -f [bool]$started)
     } finally {
         $itemStart.Text = 'Start Harness'
@@ -2697,7 +2863,7 @@ $itemStop.add_Click({
         $script:desiredRunning = $false
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         $ok = Stop-HarnessServer 'menu_stop'
-        Save-UnifiedState
+        $null = Save-UnifiedState
         $watch.Stop()
         Write-TrayLog ('STOP action ok={0} ms={1} reason=menu_stop result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
     } finally {
@@ -2719,7 +2885,7 @@ $itemRestart.add_Click({
         $ok = Stop-HarnessServer 'menu_restart'
         $script:lastAutoStartAttempt = [DateTime]::MinValue
         if ($ok) { Start-HarnessServer 'menu_restart' | Out-Null }
-        Save-UnifiedState
+        $null = Save-UnifiedState
         $watch.Stop()
         Write-TrayLog ('RESTART action ok={0} ms={1} reason=menu_restart result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
     } finally {
@@ -2756,8 +2922,7 @@ $timer.Start()
 Start-ControlEndpoint | Out-Null
 Start-HarnessServer 'startup' | Out-Null
 Invoke-SupervisorCycle
-Save-UnifiedState
-$script:lastStateSave = Get-Date
+$null = Save-UnifiedState
 Write-TrayLog ('TRAY up pid={0} port={1} repo={2} unified=true' -f $PID, $Port, $Repo)
 $tray.Text = 'Harness: starting'
 $tray.Visible = $true
@@ -2768,5 +2933,5 @@ Stop-ControlEndpoint
 if ($script:exitRequested) {
     Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $script:exitReason)
     try { Stop-HarnessServer $script:exitReason } catch { }
-    try { Save-UnifiedState } catch { }
+    try { $null = Save-UnifiedState } catch { }
 }

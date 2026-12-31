@@ -12,7 +12,7 @@ plans from apply output (apply returns file content, not judge JSON).
 """
 from . import events as _events
 from .chat import (_chat_reservation_slots, chat_routed, extract_content_and_cost,
-                   assess_output)
+                   assess_output, record_lane_actual, _reported_cost)
 from .config import effective_lane_policy
 from .errors import HarnessError
 from .output import eprint
@@ -224,7 +224,7 @@ class EscalationDriver:
     def __init__(self, router, transport, api_key, governor, ledger, task_id,
                  reasoning_token_budget=0.4, max_tokens=4096,
                  task_start_spent=None, task_max_cost=None, reasoning_effort=None,
-                 trace=None):
+                 trace=None, task_scope=None):
         self.router = router
         self.transport = transport
         self.api_key = api_key
@@ -245,14 +245,21 @@ class EscalationDriver:
             reasoning_effort=reasoning_effort)
         self.task_start_spent = task_start_spent
         self.task_max_cost = task_max_cost
+        self.task_scope = task_scope
         self.escalation_history = []
+
+    def _task_committed(self):
+        if self.task_scope is not None:
+            return self.governor.scope_snapshot(self.task_scope)["committed"]
+        if self.task_start_spent is None:
+            return 0.0
+        return float(getattr(self.governor, "spent", 0.0) or 0.0) - float(self.task_start_spent)
 
     def _within_task_budget(self):
         """True when another escalation call still fits under --task-max-cost."""
-        if self.task_max_cost is None or self.task_start_spent is None:
+        if self.task_max_cost is None or (self.task_scope is None and self.task_start_spent is None):
             return True
-        spent_now = float(getattr(self.governor, "spent", 0.0) or 0.0)
-        return (spent_now - float(self.task_start_spent)) < float(self.task_max_cost)
+        return self._task_committed() < float(self.task_max_cost)
 
     def run_with_escalation(self, req, state, base_prompt_fn, finish_fn):
         """Try each escalation rung until a gated success or the ladder ends.
@@ -340,19 +347,19 @@ class EscalationDriver:
                                 [{"role": "user", "content": prompt}],
                                 self.max_tokens, self.reasoning_effort,
                                 self.reasoning_token_budget, self.governor,
-                                bill_to_governor=False)  # lane owns billing (#1086)
+                                bill_to_governor=True)  # route reserves and settles; lane records evidence
 
             if status != 200:
                 error_cost = 0.0
                 error = str(resp)
                 try:
                     if isinstance(resp, dict):
-                        error_cost = float(resp.get("error", {}).get("cost", 0) or 0)
+                        error_cost = _reported_cost(resp) or float(resp.get("error", {}).get("cost", 0) or 0)
                         error = str(resp.get("error", {}).get("message", resp))
                 except (TypeError, ValueError):
                     pass
                 if error_cost:
-                    self.governor.record_actual(error_cost, model)
+                    record_lane_actual(self.governor, resp, error_cost, model)
                 eprint(f"[escalation] rung {rung} model {model}: HTTP {status}; {error}")
                 state.rounds.append({
                     "phase": "escalation", "rung": rung, "model": model,
@@ -388,9 +395,9 @@ class EscalationDriver:
                                      reason="paid BYOK route")
                 continue
 
-            self.governor.record_actual(cost, model)
-            if self.task_max_cost is not None and self.task_start_spent is not None:
-                if (float(getattr(self.governor, "spent", 0.0) or 0.0) - float(self.task_start_spent)) > float(self.task_max_cost):
+            record_lane_actual(self.governor, resp, cost, model)
+            if self.task_max_cost is not None and (self.task_scope is not None or self.task_start_spent is not None):
+                if self._task_committed() > float(self.task_max_cost):
                     # #683 row 58: this rung already called the provider and
                     # incurred cost, so it is an attempt that realized no pass
                     # -- not a preflight refusal. Record it before the raise or

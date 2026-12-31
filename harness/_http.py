@@ -12,9 +12,68 @@ import time
 import uuid
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from . import osal
 from .errors import ProviderUsageUnknown, ToolCancelled
+
+
+# A chat route with a real governor reserves one logical provider attempt.
+# The transport must not add another possibly billable wire dispatch before
+# returning the first outcome to that reservation owner.
+_route_wire_budget = ContextVar("harness_route_wire_budget", default=False)
+
+
+@contextmanager
+def route_wire_budget_context(enabled):
+    token = _route_wire_budget.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _route_wire_budget.reset(token)
+
+
+def ambiguous_provider_status(status):
+    return type(status) is int and (status == 408 or 500 <= status <= 599)
+
+
+def authoritative_usage_cost(parsed):
+    """Full reported cost, including carried prior charges, or None.
+
+    A retry_cost alone is only a partial receipt. String/bool/nan costs and
+    a total smaller than the stated prior charges are not authoritative.
+    """
+    usage = parsed.get("usage") if isinstance(parsed, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    cost = usage.get("cost")
+    prior = usage.get("retry_cost", 0.0)
+    try:
+        if (type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0 or
+                type(prior) not in (int, float) or not math.isfinite(prior) or prior < 0 or cost < prior):
+            return None
+        return float(cost)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _route_retry_has_no_charge(status, parsed, dropped):
+    if not _route_wire_budget.get():
+        return True
+    if dropped:
+        return False
+    full = authoritative_usage_cost(parsed)
+    if full is not None:
+        return full == 0
+    usage = parsed.get("usage") if isinstance(parsed, dict) else None
+    # Existing explicit door-refusal contract (#1144): a pure HTTP429 with
+    # neither cost field nor carried charge does not generate a response.
+    # Do not extend that exception to 408/5xx or an unusable cost field.
+    return status == 429 and (usage is None or
+        isinstance(usage, dict) and "cost" not in usage and
+        type(usage.get("retry_cost", 0.0)) in (int, float) and
+        usage.get("retry_cost", 0.0) == 0.0)
 
 
 def default_user_agent():
@@ -459,12 +518,16 @@ class HttpTransport(Transport):
                     parsed = {"error": {"message": body}}
                 progress("response", attempt, http_status=status,
                          duration_s=round(time.monotonic() - request_started, 2))
+                if (_route_wire_budget.get() and ambiguous_provider_status(status)
+                        and authoritative_usage_cost(parsed) is None):
+                    return status, self._carry_retry_cost(parsed, dropped)
                 from .provider_errors import raise_for_provider_spend_limit
                 raise_for_provider_spend_limit(
                     status, parsed,
                     known_cost=dropped + self._retry_cost_of(parsed),
                     model=backend)
-                if self._transient(status) and attempt < self.MAX_RETRIES:
+                if (self._transient(status) and attempt < self.MAX_RETRIES
+                        and _route_retry_has_no_charge(status, parsed, dropped)):
                     dropped += self._retry_cost_of(parsed)
                     delay = self._retry_delay(attempt, retry_after)
                     reason = "rate_limited" if status == 429 else "server_error"
@@ -483,12 +546,16 @@ class HttpTransport(Transport):
                     parsed = {"error": {"message": body}}
                 progress("response", attempt, http_status=e.code,
                          duration_s=round(time.monotonic() - request_started, 2))
+                if (_route_wire_budget.get() and ambiguous_provider_status(e.code)
+                        and authoritative_usage_cost(parsed) is None):
+                    return e.code, self._carry_retry_cost(parsed, dropped)
                 from .provider_errors import raise_for_provider_spend_limit
                 raise_for_provider_spend_limit(
                     e.code, parsed,
                     known_cost=dropped + self._retry_cost_of(parsed),
                     model=backend)
-                if self._transient(e.code) and attempt < self.MAX_RETRIES:
+                if (self._transient(e.code) and attempt < self.MAX_RETRIES
+                        and _route_retry_has_no_charge(e.code, parsed, dropped)):
                     dropped += self._retry_cost_of(parsed)
                     delay = self._retry_delay(
                         attempt, e.headers.get("Retry-After") if e.headers else None)

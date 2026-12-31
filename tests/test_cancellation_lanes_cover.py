@@ -158,31 +158,45 @@ class TestChatAccountingCover(unittest.TestCase):
 
     def test_accounting_overrun_and_pricing_fallbacks(self):
         governor = _paid_gov()
+        transport = _RaisingTransport(ProviderUsageUnknown("lost", known_cost=0.01))
         with mock.patch.object(governor, "record_actual",
                                side_effect=HarnessError("ceiling")), \
                 mock.patch.object(governor, "fetch_pricing",
                                   return_value={"paid/x": (1e-6, 2e-6)}), \
                 mock.patch.object(governor, "remaining",
                                   return_value=0.02):
-            with self.assertRaises(ProviderUsageUnknown):
-                chat(_RaisingTransport(
-                    ProviderUsageUnknown("lost", known_cost=0.01)),
-                    "k", "paid/x", self._msgs(), 64, governor=governor)
+            with self.assertRaises(ProviderUsageUnknown) as cm:
+                # Explicit outer ownership models a failure after an admitted
+                # legacy dispatch, not a failed real preflight.
+                chat(transport, "k", "paid/x", self._msgs(), 64,
+                     governor=governor, bill_to_governor=False)
+        self.assertEqual(transport.calls, 1)
+        self.assertTrue(cm.exception.cost_accounted)
+        self.assertAlmostEqual(cm.exception.known_cost, 0.01)
+        self.assertAlmostEqual(governor.spent, 0.01)
+        self.assertEqual(governor.overruns, 1)
         self.assertGreater(governor.snapshot().get("unknown_liability",
                                                    0.0), 0.0)
 
     def test_accounting_budget_fallback(self):
         governor = _paid_gov()
+        transport = _RaisingTransport(ProviderUsageUnknown("lost", known_cost=0.01))
         with mock.patch.object(governor, "record_actual",
                                side_effect=HarnessError("ceiling")), \
                 mock.patch.object(governor, "fetch_pricing",
                                   return_value={"paid/x": (1e-6, 2e-6)}), \
                 mock.patch.object(governor, "remaining",
                                   side_effect=RuntimeError("no budget")):
-            with self.assertRaises(ProviderUsageUnknown):
-                chat(_RaisingTransport(
-                    ProviderUsageUnknown("lost", known_cost=0.01)),
-                    "k", "paid/x", self._msgs(), 64, governor=governor)
+            with self.assertRaises(ProviderUsageUnknown) as cm:
+                # Explicit outer ownership models a failure after an admitted
+                # legacy dispatch, not a failed real preflight.
+                chat(transport, "k", "paid/x", self._msgs(), 64,
+                     governor=governor, bill_to_governor=False)
+        self.assertEqual(transport.calls, 1)
+        self.assertTrue(cm.exception.cost_accounted)
+        self.assertAlmostEqual(cm.exception.known_cost, 0.01)
+        self.assertAlmostEqual(governor.spent, 0.01)
+        self.assertEqual(governor.overruns, 1)
         self.assertGreater(governor.snapshot().get("unknown_liability",
                                                    0.0), 0.0)
 

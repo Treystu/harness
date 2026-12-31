@@ -85,10 +85,17 @@ class ProbeByokTests(unittest.TestCase):
         # an error; the preflight capture is what matters here.
         probe_json_reliability("t", "k", Gov(), ["m1"], max_tokens=16,
                                profiles=profiles)
-        self.assertEqual(len(captured), 5, "each question is preflighted")
-        for calls in captured:
-            self.assertEqual(len(calls), 2,
-                             "reasoning probe reserves the fallback retry")
+        self.assertEqual(len(captured), 10,
+                         "each question has lane and atomic route preflights")
+        for lane, route in zip(captured[::2], captured[1::2]):
+            self.assertEqual(len(lane), 2,
+                             "reasoning probe budgets the fallback retry")
+            self.assertEqual(len(route), 2,
+                             "route rechecks both wire attempts at dispatch")
+            self.assertTrue(all(label.startswith("probe m1") for label, *_ in lane))
+            self.assertEqual([call[1:] for call in lane],
+                             [call[1:] for call in route],
+                             "route cannot silently shrink model/token/retry quote")
 
 
 if __name__ == "__main__":

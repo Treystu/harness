@@ -1,42 +1,14 @@
-"""Merge-path check: a merge executes only against a live, head-bound gate receipt.
+"""Fail-closed merge admission and evidence reporting (issues #969/#1194).
 
-The defect this closes (harness issue #995, GAP 3): PR #958 merged at head
-0afd9404 during the owner's full stop, after its authorization had been
-voided twice (issue #295 comments 7362639270 and 7363027609) -- and the
-voids never reached the executing lane's surface. The authorization lived
-on one surface, the merge executed from another, and nothing at the merge
-path itself re-checked either the head or the authorization. A head move
-voided the receipt in fact but not at the path, so the merge went through
-on a dead authorization.
-
-The rule, stated once here:
-
-* **The check runs at the path, at merge time.** :func:`verify_merge`
-  re-reads, through injected readers, (a) the PR's *current* head and
-  (b) the authorization comment's *current* body, at the moment the merge
-  is attempted. Nothing is trusted from the merging caller's memory: not
-  the head it saw when it was authorized, not the receipt text it was
-  handed.
-* **The receipt is bound twice.** The authorization comment body must
-  carry a merge-receipt block naming the PR and the exact head it
-  authorizes; and the SHA-256 of the comment's body as re-read must equal
-  the body hash the caller presents (the M5 binding). A receipt edited
-  after issue, a receipt for another head, a receipt for another PR, or
-  no receipt at all each refuse the merge by name.
-* **Refusal is the default.** Every failure to establish the binding --
-  unreadable PR, unreadable authorization, malformed receipt block,
-  mismatched hash, moved head -- returns a named refusal verdict and the
-  merge does not execute. :func:`guarded_merge` calls the injected merge
-  function only on the single pass verdict.
-* **One home for the verdicts.** The verdict strings below are the named
-  outcomes every surface reports; a refusal is a complete result, not an
-  exception, so the merging lane can file it verbatim.
-
-Readers and the merge itself are injected, so the module stays
-self-contained (no network, no GitHub client) and hermetically testable;
-the wiring that binds it to a live repository lives with the caller.
+No GitHub client or external writes live here. The caller must supply trusted,
+repository-bound readers, an owner-authorized shared exclusive lease and a
+merge adapter passing the checked head as GitHub's expected SHA. Required CI
+contexts and expected owner identity come from trusted policy, not a receipt.
+Two fresh reads narrow TOCTOU but cannot make GitHub and the owner-control
+surface atomic. Enforce strict required status checks/no bypass on the platform
+and serialize every writer/owner-stop through the same authority mechanism.
+Without that integration this helper alone is NOT enforcement evidence.
 """
-
 from __future__ import annotations
 
 import hashlib
@@ -46,178 +18,262 @@ import re
 VERDICT_AUTHORIZED = "merge_authorized"
 VERDICT_NO_RECEIPT = "merge_refused_no_receipt"
 VERDICT_HEAD_MOVED = "merge_refused_head_moved"
+VERDICT_BASE_MOVED = "merge_refused_base_moved"
 VERDICT_BODY_HASH_MISMATCH = "merge_refused_body_hash_mismatch"
 VERDICT_RECEIPT_MALFORMED = "merge_refused_receipt_malformed"
 VERDICT_UNREADABLE = "merge_refused_unreadable"
 VERDICT_STOP_IN_FORCE = "merge_refused_stop_in_force"
 VERDICT_PR_NOT_OPEN = "merge_refused_pr_not_open"
+VERDICT_AUTHORITY = "merge_refused_authority"
+VERDICT_CI = "merge_refused_ci"
+VERDICT_LEASE = "merge_refused_lease"
+VERDICT_FAILED = "merge_attempt_failed"
+VERDICT_UNCONFIRMED = "merge_attempt_unconfirmed"
 
 _RECEIPT_BEGIN = "MERGE-RECEIPT"
 _RECEIPT_END = "END-MERGE-RECEIPT"
-_RECEIPT_LINE = re.compile(r"^([a-z_]+):\s*(\S+)\s*$")
+_RECEIPT_LINE = re.compile(r"([a-z_]+):\s*(\S+)")
+_SHA = re.compile(r"[0-9a-f]{40}")
+_HASH = re.compile(r"[0-9a-f]{64}")
+_REQUIRED = {"repository", "comment", "owner", "pr", "head", "base", "verdict"}
+
+
+def _match(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
 def body_hash(body: str) -> str:
-    """The M5 binding hash: SHA-256 over the authorization body as read."""
-    return hashlib.sha256(str(body).encode("utf-8")).hexdigest()
+    """SHA-256 over exact authorization body, not a coerced value."""
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 def parse_receipt(body: str) -> dict | None:
-    """Extract the merge-receipt block from an authorization comment body.
-
-    The block is a fenced region delimited by MERGE-RECEIPT /
-    END-MERGE-RECEIPT lines carrying ``key: value`` pairs. Returns the
-    fields dict, or None when no complete block is present.
-    """
+    """Exactly one complete block, no duplicate/unknown/invalid fields."""
     if not isinstance(body, str):
         return None
-    lines = body.splitlines()
-    try:
-        start = next(i for i, ln in enumerate(lines)
-                     if ln.strip() == _RECEIPT_BEGIN)
-        end = next(i for i, ln in enumerate(lines)
-                   if ln.strip() == _RECEIPT_END and i > start)
-    except StopIteration:
+    lines = [line.strip() for line in body.splitlines()]
+    starts = [i for i, line in enumerate(lines) if line == _RECEIPT_BEGIN]
+    ends = [i for i, line in enumerate(lines) if line == _RECEIPT_END]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
         return None
-    fields: dict = {}
-    for ln in lines[start + 1:end]:
-        match = _RECEIPT_LINE.match(ln.strip())
-        if match:
-            fields[match.group(1)] = match.group(2)
-    return fields or None
+    fields = {}
+    for line in lines[starts[0]+1:ends[0]]:
+        match = _RECEIPT_LINE.fullmatch(line)
+        if match is None or match[1] in fields or match[1] not in _REQUIRED | {"gate"}:
+            return None
+        fields[match[1]] = match[2]
+    if not _REQUIRED <= fields.keys() or fields["verdict"] != "proceed":
+        return None
+    if "gate" in fields and fields["gate"].split("/", 1)[0] != "proceed":
+        return None
+    if not all(_match(_SHA, fields[k]) for k in ("head", "base")):
+        return None
+    return fields
 
 
 def _refusal(verdict: str, **detail) -> dict:
-    return {"verdict": verdict, "authorized": False, **detail}
+    return {"verdict": verdict, "authorized": False, "merge_attempted": False,
+            "merged": False, **detail}
 
 
 def verify_merge(*, pr_number: int, expected_body_hash: str,
                  read_pr_head, read_authorization_body,
-                 read_stop_state=None, read_pr_state=None) -> dict:
-    """Re-read the head and the authorization at merge time; rule on them.
+                 read_stop_state=None, read_pr_state=None, read_pr_base=None,
+                 read_authority=None, read_ci=None, repository=None,
+                 comment_id=None, owner_id=None, required_contexts=()) -> dict:
+    """Read exact current evidence. Unknown/missing evidence is not approval.
 
-    ``read_pr_head(pr_number)`` returns the PR's current head SHA (or
-    raises / returns falsy when unreadable). ``read_authorization_body()``
-    returns the authorization comment's current body text. The merge is
-    authorized only when the re-read body hashes to ``expected_body_hash``
-    AND its receipt block names this PR and the PR's current head.
-
-    Two further legs run when their readers are injected (spec Part A, in
-    its order): the stop leg -- ``read_stop_state()`` returns a truthy
-    value when a stop is in force, and a stop in force refuses the merge
-    before anything else is read; and the PR-state leg --
-    ``read_pr_state(pr_number)`` returns the PR's state, and anything
-    other than ``"open"`` (already merged, closed) refuses.
+    `read_stop_state` returns literal False for an explicitly absent STOP.
+    `read_authority` returns the current trusted owner authority for this exact
+    operation, including repository, pr, comment, owner, body_hash, head, base,
+    authorized=True, reserved=False or owner_approved=True. It must incorporate
+    current withdrawal/revocation, authentic comment author/id and reservation
+    policy. `read_ci(pr, head, base)` returns a complete current snapshot bound
+    to repository/pr/head/base, up_to_date=True and contexts mapping each
+    policy-required context to literal 'success'. No absent policy or contexts.
+    Readers must not infer success from cache, a previous head, or caller text.
     """
-    if read_stop_state is not None:
-        try:
-            stop = read_stop_state()
-        except Exception as exc:  # the path refuses what it cannot read
-            return _refusal(VERDICT_UNREADABLE, pr=pr_number,
-                            error=f"{type(exc).__name__}: {exc}")
-        if stop:
-            return _refusal(VERDICT_STOP_IN_FORCE, pr=pr_number,
-                            stop_state=stop)
-    if read_pr_state is not None:
-        try:
-            state = read_pr_state(pr_number)
-        except Exception as exc:
-            return _refusal(VERDICT_UNREADABLE, pr=pr_number,
-                            error=f"{type(exc).__name__}: {exc}")
+    readers = (read_pr_head, read_authorization_body, read_stop_state,
+               read_pr_state, read_pr_base, read_authority, read_ci)
+    if not all(callable(reader) for reader in readers):
+        return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="mandatory reader absent")
+    if (type(pr_number) is not int or pr_number <= 0 or
+            not isinstance(repository, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repository) or
+            type(comment_id) is not int or comment_id <= 0 or
+            type(owner_id) is not int or owner_id <= 0 or
+            not _match(_HASH, expected_body_hash) or
+            not isinstance(required_contexts, (tuple, list, set, frozenset)) or
+            not required_contexts or any(not isinstance(c, str) or not c for c in required_contexts)):
+        return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="missing trusted policy or exact hash")
+    leg = "stop"
+    try:
+        stop = read_stop_state()
+        if stop is True:
+            return _refusal(VERDICT_STOP_IN_FORCE, pr=pr_number)
+        if stop is not False:
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="STOP state unknown")
+        leg = "pr_state"
+        state = read_pr_state(pr_number)
+        if state not in ("open", "closed", "merged"):
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="PR state unknown")
         if state != "open":
-            return _refusal(VERDICT_PR_NOT_OPEN, pr=pr_number,
-                            pr_state=state)
-    try:
-        current_head = read_pr_head(pr_number)
-    except Exception as exc:  # the path refuses what it cannot read
-        return _refusal(VERDICT_UNREADABLE, pr=pr_number,
-                        error=f"{type(exc).__name__}: {exc}")
-    if not current_head:
-        return _refusal(VERDICT_UNREADABLE, pr=pr_number,
-                        error="pr head read returned nothing")
-    try:
+            return _refusal(VERDICT_PR_NOT_OPEN, pr=pr_number, pr_state=state)
+        leg = "head/base"
+        head, base = read_pr_head(pr_number), read_pr_base(pr_number)
+        if not _match(_SHA, head) or not _match(_SHA, base):
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="head/base unreadable")
+        leg = "authorization_body"
         body = read_authorization_body()
+        if not isinstance(body, str):
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="authorization body unreadable")
+        if not body:
+            return _refusal(VERDICT_NO_RECEIPT, pr=pr_number, head=head)
+        actual_hash = body_hash(body)
+        if actual_hash != expected_body_hash:
+            return _refusal(VERDICT_BODY_HASH_MISMATCH, pr=pr_number, head=head,
+                            expected=expected_body_hash, actual=actual_hash)
+        receipt = parse_receipt(body)
+        if receipt is None:
+            verdict = VERDICT_RECEIPT_MALFORMED if _RECEIPT_BEGIN in body or _RECEIPT_END in body else VERDICT_NO_RECEIPT
+            return _refusal(verdict, pr=pr_number, head=head)
+        if any(receipt[key] != value for key, value in {
+                "repository": repository, "pr": str(pr_number),
+                "comment": str(comment_id), "owner": str(owner_id)}.items()):
+            return _refusal(VERDICT_RECEIPT_MALFORMED, pr=pr_number, head=head)
+        if receipt["head"] != head:
+            return _refusal(VERDICT_HEAD_MOVED, pr=pr_number, head=head, authorized_head=receipt["head"])
+        if receipt["base"] != base:
+            return _refusal(VERDICT_BASE_MOVED, pr=pr_number, head=head, base=base, authorized_base=receipt["base"])
+        leg = "owner_authority"
+        authority = read_authority(pr_number)
+        bindings = {"repository": repository, "pr": pr_number, "head": head,
+                    "base": base, "comment": comment_id, "owner": owner_id,
+                    "body_hash": actual_hash}
+        if (not isinstance(authority, dict) or any(type(authority.get(k)) is not type(v) or authority[k] != v for k,v in bindings.items()) or
+                authority.get("authorized") is not True or
+                (authority.get("reserved") is not False and not (
+                    authority.get("reserved") is True and authority.get("owner_approved") is True))):
+            return _refusal(VERDICT_AUTHORITY, pr=pr_number, head=head)
+        leg = "required_ci"
+        ci = read_ci(pr_number, head, base)
+        ci_binding = {k: bindings[k] for k in ("repository", "pr", "head", "base")}
+        if (not isinstance(ci, dict) or any(type(ci.get(k)) is not type(v) or ci[k] != v for k,v in ci_binding.items()) or
+                ci.get("complete") is not True or ci.get("up_to_date") is not True or
+                not isinstance(ci.get("contexts"), dict) or
+                any(ci["contexts"].get(c) != "success" for c in required_contexts)):
+            return _refusal(VERDICT_CI, pr=pr_number, head=head, base=base)
+        leg = "final_stop"
+        stop = read_stop_state()
+        if stop is True:
+            return _refusal(VERDICT_STOP_IN_FORCE, pr=pr_number, head=head)
+        if stop is not False:
+            return _refusal(VERDICT_UNREADABLE, pr=pr_number, error="final STOP state unknown")
     except Exception as exc:
-        return _refusal(VERDICT_UNREADABLE, pr=pr_number,
-                        error=f"{type(exc).__name__}: {exc}")
-    if not body:
-        return _refusal(VERDICT_NO_RECEIPT, pr=pr_number,
-                        head=current_head)
-    actual_hash = body_hash(body)
-    if expected_body_hash and actual_hash != expected_body_hash:
-        return _refusal(VERDICT_BODY_HASH_MISMATCH, pr=pr_number,
-                        head=current_head, expected=expected_body_hash,
-                        actual=actual_hash)
-    receipt = parse_receipt(body)
-    if receipt is None:
-        return _refusal(VERDICT_NO_RECEIPT, pr=pr_number,
-                        head=current_head)
-    if receipt.get("pr") != str(pr_number) or not receipt.get("head") \
-            or not receipt.get("verdict"):
-        return _refusal(VERDICT_RECEIPT_MALFORMED, pr=pr_number,
-                        head=current_head, receipt=receipt)
-    if receipt["head"] != current_head:
-        return _refusal(VERDICT_HEAD_MOVED, pr=pr_number,
-                        head=current_head, authorized_head=receipt["head"])
-    return {"verdict": VERDICT_AUTHORIZED, "authorized": True,
-            "pr": pr_number, "head": current_head,
-            "body_hash": actual_hash, "receipt": receipt}
+        return _refusal(VERDICT_UNREADABLE, pr=pr_number, leg=leg, error=type(exc).__name__)
+    return {"verdict": VERDICT_AUTHORIZED, "authorized": True, "pr": pr_number,
+            "head": head, "base": base, "body_hash": actual_hash, "receipt": receipt}
 
 
-def guarded_merge(*, pr_number: int, expected_body_hash: str,
-                  read_pr_head, read_authorization_body, merge,
-                  read_stop_state=None, read_pr_state=None) -> dict:
-    """Run the merge-path check; call ``merge`` only on the pass verdict.
+def _bounded_body(body):
+    if isinstance(body, str):
+        return body[:4096]
+    if isinstance(body, dict):
+        return json.dumps(body, ensure_ascii=True, default=str)[:4096]
+    return None
 
-    ``merge(pr_number, head)`` performs the actual merge (its return value
-    is carried into the result). On any refusal the merge function is
-    never invoked and the refusal verdict is the result.
+
+def guarded_merge(*, merge, acquire_lease=None, read_merge_state=None, **evidence) -> dict:
+    """Acquire caller's cross-writer lease, verify twice, submit exactly once.
+
+    `acquire_lease()` is a context manager yielding literal True only when
+    acquired; it must serialize writers and authority changes across processes.
+    `merge(pr, head)` uses head as server CAS and returns (HTTP status, body).
+    `read_merge_state(pr)` is independent API readback returning repository,
+    pr, merged bool, head, base (the authorized base at execution, if provable)
+    and merge_sha. A GitHub API adapter must establish these from actual
+    readback, never copy expected inputs. If base cannot be proven, return None.
+    An HTTP/transport failure is never retried here. A readback conflict or
+    uncertain result remains unconfirmed, not a success or safe-to-retry claim.
     """
-    ruling = verify_merge(pr_number=pr_number,
-                          expected_body_hash=expected_body_hash,
-                          read_pr_head=read_pr_head,
-                          read_authorization_body=read_authorization_body,
-                          read_stop_state=read_stop_state,
-                          read_pr_state=read_pr_state)
-    if not ruling["authorized"]:
-        return ruling
-    outcome = merge(pr_number, ruling["head"])
-    return {**ruling, "merged": True, "merge_result": outcome}
+    pr = evidence.get("pr_number")
+    if not all(callable(x) for x in (merge, acquire_lease, read_merge_state)):
+        return _refusal(VERDICT_UNREADABLE, pr=pr, error="merge/lease/readback adapter absent")
+    attempted = False
+    result = None
+    try:
+        with acquire_lease() as acquired:
+            if acquired is not True:
+                return _refusal(VERDICT_LEASE, pr=pr)
+            for _ in range(2):
+                ruling = verify_merge(**evidence)
+                if not ruling["authorized"]:
+                    return ruling
+            target = f"/repos/{evidence['repository']}/pulls/{pr}/merge"
+            status, body, error = None, None, None
+            attempted = True
+            try:
+                status, body = merge(pr, ruling["head"])
+                if type(status) is not int or not 100 <= status <= 599:
+                    status = None
+            except Exception as exc:
+                error = type(exc).__name__
+                supplied = getattr(exc, "status", None)
+                status = supplied if type(supplied) is int and 100 <= supplied <= 599 else None
+                body = getattr(exc, "body", None)
+            try:
+                observed = read_merge_state(pr)
+            except Exception as exc:
+                observed = None
+                error = error or type(exc).__name__
+            same = (isinstance(observed, dict) and observed.get("repository") == evidence['repository'] and
+                    type(observed.get("pr")) is int and observed["pr"] == pr and
+                    observed.get("head") == ruling["head"] and observed.get("base") == ruling["base"])
+            sha = body.get("sha") if isinstance(body, dict) else None
+            confirmed = (status == 200 and isinstance(body, dict) and body.get("merged") is True and
+                         _match(_SHA, sha) and same and observed.get("merged") is True and observed.get("merge_sha") == sha)
+            not_merged = (same and observed.get("merged") is False and
+                          (status in (400, 401, 403, 404, 405, 409, 422) or
+                           (status == 200 and isinstance(body, dict) and body.get("merged") is False)) and
+                          not (isinstance(body, dict) and body.get("merged") is True))
+            verdict = VERDICT_AUTHORIZED if confirmed else VERDICT_FAILED if not_merged else VERDICT_UNCONFIRMED
+            result = {**ruling, "verdict": verdict, "merge_attempted": True,
+                      "merged": True if confirmed else False if not_merged else None,
+                      "http_status": status, "response_body": _bounded_body(body),
+                      "request_target": target, "readback": observed, "error": error}
+    except Exception as exc:
+        if not attempted:
+            return _refusal(VERDICT_LEASE, pr=pr, error=type(exc).__name__)
+        # Lease release failure must not imply the PUT did not happen.
+        return {**(result or {"pr": pr}), "verdict": VERDICT_UNCONFIRMED,
+                "merge_attempted": True, "merged": None, "lease_error": type(exc).__name__}
+    if result is None:
+        if attempted:
+            return {"pr": pr, "verdict": VERDICT_UNCONFIRMED, "merge_attempted": True, "merged": None}
+        return _refusal(VERDICT_LEASE, pr=pr, error="lease suppressed outcome")
+    return result
 
 
-def receipt_block(*, pr_number: int, head: str, gate: str = "",
-                  verdict: str = "proceed") -> str:
-    """Render the receipt block an authorization comment carries.
-
-    The authorizing surface embeds this block in its comment; the body
-    hash the merging lane presents is :func:`body_hash` over the whole
-    comment body including this block. The block carries the gate's
-    verdict explicitly; the receipt's comment id stays caller-presented
-    (the merging lane names the comment it read).
-    """
-    lines = [_RECEIPT_BEGIN, f"pr: {pr_number}", f"head: {head}",
-             f"verdict: {verdict}"]
+def receipt_block(*, pr_number: int, head: str, base: str, repository: str,
+                  comment_id: int, owner_id: int, gate: str = "", verdict: str = "proceed") -> str:
+    lines = [_RECEIPT_BEGIN, f"repository: {repository}", f"comment: {comment_id}",
+             f"owner: {owner_id}", f"pr: {pr_number}", f"head: {head}",
+             f"base: {base}", f"verdict: {verdict}"]
     if gate:
         lines.append(f"gate: {gate}")
-    lines.append(_RECEIPT_END)
-    return "\n".join(lines)
+    return "\n".join(lines + [_RECEIPT_END])
 
 
 def refusal_filing(ruling: dict) -> str:
-    """The refusal comment the merging caller files on the PR.
-
-    Filing a refusal is the caller's contract duty (the guard itself has
-    no network); this renders its text so every surface files the same
-    shape, naming {pr, live_head, receipt_head or "none", failing_leg}.
-    """
-    receipt_head = ruling.get("authorized_head") or "none"
-    live_head = ruling.get("head") or "unread"
-    return (f"MERGE REFUSED at the merge path: pr {ruling.get('pr')}, "
-            f"live_head {live_head}, receipt_head {receipt_head}, "
-            f"failing_leg {ruling.get('verdict')}. "
-            f"The merge call was not made.")
+    """Render a truthful refusal or post-attempt fault; never imply no PUT after one."""
+    prefix = (f"MERGE {'ATTEMPT' if ruling.get('merge_attempted') else 'REFUSED'} at the merge path: "
+              f"pr {ruling.get('pr')}, live_head {ruling.get('head') or 'unread'}, "
+              f"receipt_head {ruling.get('authorized_head') or 'none'}, failing_leg {ruling.get('verdict')}.")
+    if ruling.get("merge_attempted"):
+        return (f"{prefix} PUT {ruling.get('request_target') or 'unknown'} returned HTTP "
+                f"{ruling.get('http_status') or 'unknown'}, body {ruling.get('response_body')!r}; "
+                f"readback {ruling.get('readback')!r}; confirmed merged {ruling.get('merged')!r}. No retry.")
+    return prefix + " The merge call was not made."
 
 
 def canonical_json(obj) -> str:
-    """Canonical JSON for any record a caller files from a ruling."""
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))

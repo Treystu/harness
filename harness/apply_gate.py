@@ -9,6 +9,7 @@ import hashlib
 import os
 from typing import Optional, Sequence, Dict, Any, List
 
+from .apply_state import request_cost
 from . import events as _events
 from . import attest as attest_policy
 from . import judge_backends
@@ -232,7 +233,7 @@ class GatePolicy:
                     judge_backend=judge_backend)
                 return _terminal_result(
                     "jev_unverified", task_id=req.task_id, rounds=state.rounds,
-                    cost=self.governor.spent, rotations=state.rotations,
+                    cost=request_cost(req, self.governor), rotations=state.rotations,
                     backend=req.backend, structural=structural,
                     file=req.file_path,
                     fallback_reason=jev_result.fallback_reason,
@@ -279,7 +280,7 @@ class GatePolicy:
                                       "status": "jev_refused"})
                 return _terminal_result(
                     "jev_failed", task_id=req.task_id, rounds=state.rounds,
-                    cost=self.governor.spent, rotations=state.rotations,
+                    cost=request_cost(req, self.governor), rotations=state.rotations,
                     backend=req.backend, structural=structural,
                     file=req.file_path,
                     judge_backend=judge_backend,
@@ -303,7 +304,7 @@ class GatePolicy:
                            note="verify-only; proposal not written")
         return _terminal_result(
             "preview", task_id=req.task_id, rounds=state.rounds,
-            cost=self.governor.spent, rotations=state.rotations,
+            cost=request_cost(req, self.governor), rotations=state.rotations,
             backend=req.backend, verify_only=True, changed=changed,
             proposed_content=new_content, backup=None,
             judge_backend=getattr(state, "judge_backend", None),
@@ -329,13 +330,13 @@ class GatePolicy:
                 rotations=state.rotations)
             result = _terminal_result(
                 "ok", task_id=req.task_id, rounds=state.rounds,
-                cost=self.governor.spent, rotations=state.rotations,
+                cost=request_cost(req, self.governor), rotations=state.rotations,
                 backend=req.backend, changed=changed, backup=state.backup,
                 note="no verification gate supplied",
                 file=req.file_path, diff=_content_diff(req.original,
                                                        state.current_content))
             _events.emit("terminal", task_id=req.task_id, status="ok",
-                         cost=self.governor.spent, rounds=round_no,
+                         cost=request_cost(req, self.governor), rounds=round_no,
                          note="no verification gate")
             return result
 
@@ -367,14 +368,14 @@ class GatePolicy:
                 rounds=round_no, status="ok", rotations=state.rotations)
             result = _terminal_result(
                 "ok", task_id=req.task_id, rounds=state.rounds,
-                cost=self.governor.spent, rotations=state.rotations,
+                cost=request_cost(req, self.governor), rotations=state.rotations,
                 backend=req.backend, changed=True, backup=state.backup,
                 verify={"command": req.verify_cmd, "passed": True},
                 judge_backend=getattr(state, "judge_backend", None),
                 file=req.file_path, diff=_content_diff(req.original,
                                                        state.current_content))
             _events.emit("terminal", task_id=req.task_id, status="ok",
-                         cost=self.governor.spent, rounds=round_no, passed=True)
+                         cost=request_cost(req, self.governor), rounds=round_no, passed=True)
             return result
         state.rounds.append(_round_entry(
             round_no, outcome.model_used, "verify_failed", changed=changed,
@@ -404,7 +405,7 @@ class GatePolicy:
                 verify_passed=True, cost=cost, verify_output=""))
             result = _terminal_result(
                 "ok", task_id=req.task_id, rounds=state.rounds,
-                cost=self.governor.spent, rotations=state.rotations,
+                cost=request_cost(req, self.governor), rotations=state.rotations,
                 backend=req.backend, changed=True, backup=state.backup,
                 verify={"command": req.verify_cmd, "passed": True},
                 judge_backend=getattr(state, "judge_backend", None),
@@ -412,7 +413,7 @@ class GatePolicy:
                 file=req.file_path, diff=_content_diff(req.original,
                                                        new_content))
             _events.emit("terminal", task_id=req.task_id, status="ok",
-                         cost=self.governor.spent, escalated=True, passed=True)
+                         cost=request_cost(req, self.governor), escalated=True, passed=True)
             return result
         state.rounds.append(_round_entry(
             "escalation", model, "verify_failed", changed=changed,
@@ -472,13 +473,13 @@ class GatePolicy:
         }
         result = _terminal_result(
             terminal_status, task_id=req.task_id, rounds=state.rounds,
-            cost=self.governor.spent, rotations=state.rotations,
+            cost=request_cost(req, self.governor), rotations=state.rotations,
             backend=req.backend, verify_only=req.verify_only,
             judge_backend=getattr(state, "judge_backend", None),
             backup=state.backup, verify_cmd=req.verify_cmd,
             verify=verify_block, gate_ran=gate_ran,
             continuation=continuation)
         _events.emit("terminal", task_id=req.task_id, status=terminal_status,
-                     cost=self.governor.spent, rounds=state.round_no,
+                     cost=request_cost(req, self.governor), rounds=state.round_no,
                      gate_ran=gate_ran, passed=verify_block.get("passed"))
         return result

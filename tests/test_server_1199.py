@@ -230,6 +230,49 @@ class InterruptedRunRecordTests(unittest.TestCase):
         self.assertTrue(os.path.exists(
             self.history / "ui_runs" / (record["id"] + ".json")))
 
+    def test_managed_idle_heartbeat_is_fresh_until_close(self):
+        live = UiState(history_dir=self.history)
+        with mock.patch.object(UiState, "ACTIVE_RUNS_HEARTBEAT_SECONDS", 0.03):
+            try:
+                live.start_active_runs_heartbeat()
+                first = self._marker()
+                self.assertEqual(first["count"], 0)
+                self.assertTrue(_wait(lambda: self._marker()["updated_at"] > first["updated_at"]))
+                self.assertEqual(self._marker()["count"], 0)
+            finally:
+                live.stop_active_runs_heartbeat()
+        self.assertFalse(live._active_runs_heartbeat.is_alive())
+
+    def test_admission_and_publication_serialize_under_same_lock(self):
+        live = UiState(history_dir=self.history)
+        entered = threading.Event()
+        release = threading.Event()
+        seen = []
+        def fake_write(running):
+            seen.append(list(running))
+            if len(seen) == 1:
+                entered.set()
+                release.wait(2)
+        with mock.patch.object(live, "_write_active_runs", side_effect=fake_write), \
+             mock.patch.dict(ui_server.RUNNERS, {"verify": lambda *a: {"status":"ok"}}):
+            writer = threading.Thread(target=live._publish_active_runs)
+            writer.start()
+            self.assertTrue(entered.wait(2))
+            admitted = []
+            worker = threading.Thread(target=lambda: admitted.append(live.create_run("verify", {"prompt":"test"})))
+            worker.start()
+            try:
+                time.sleep(0.05)
+                self.assertEqual(admitted, [])
+                self.assertEqual(live.runs, {})
+            finally:
+                release.set()
+                writer.join(2)
+                worker.join(2)
+            self.assertEqual(len(admitted), 1)
+            self.assertTrue(any(admitted[0]["id"] in row for row in seen))
+        live.stop_active_runs_heartbeat()
+
     def test_supervisor_drains_active_runs_before_memory_bound_restart(self):
         script = (Path(__file__).resolve().parents[1] / "scripts"
                   / "windows_harness_service.ps1").read_text(encoding="utf-8")

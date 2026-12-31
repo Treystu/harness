@@ -50,10 +50,18 @@ marker = os.environ.get("FAKE_DRAIN_MARKER", "")
 watch_drain = os.environ.get("FAKE_WATCH_DRAIN", "0") == "1"
 drain_bad = os.environ.get("FAKE_DRAIN_BAD_COMMIT", "0") == "1"
 auth_log = os.environ.get("FAKE_AUTH_LOG", "")
-active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", "")
+active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", '{"count":0,"run_ids":[]}')
 active_runs_stale = os.environ.get("FAKE_ACTIVE_RUNS_STALE", "0") == "1"
 active_runs_stop = os.environ.get("FAKE_ACTIVE_RUNS_STOP_FILE", "")
-generation = "{}-{:.3f}".format(os.getpid(), time.time())
+import ctypes
+from ctypes import wintypes
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.GetCurrentProcess.restype = wintypes.HANDLE
+k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+k32.GetProcessTimes.restype = wintypes.BOOL
+created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+assert k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user))
+generation = "{}-{}".format(os.getpid(), (created.dwHighDateTime << 32) | created.dwLowDateTime)
 leak_pidfile = os.environ.get("FAKE_LEAK_CHILD_PIDFILE", "")
 
 
@@ -589,7 +597,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotIn("STOP gui", self._log())
         proc.communicate(timeout=20)
 
-    def test_stale_active_marker_before_drain_does_not_block_recycle(self):
+    def test_prebirth_or_stale_marker_before_drain_is_unknown(self):
         port = _free_port()
         proc = self._run_supervisor(
             port, run_for=10,
@@ -599,19 +607,13 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
                 "count": 1, "run_ids": ["run-stale-before"]}),
                 "FAKE_ACTIVE_RUNS_STALE": "1"})
-        self.assertTrue(_wait_for(lambda: "action=recycled" in self._log() or
-                        "action=recovered" in self._log(), 12),
-                        "stale active marker before drain blocked recovery")
-        self.assertFalse(any(ln.rstrip().endswith("action=wait")
-                             for ln in self._log().splitlines()),
-                         "stale active marker before drain was treated as active")
-        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
-                        "recycle after stale marker did not recover")
+        self.assertTrue(_wait_for(lambda: "active_runs_unknown" in self._log(), 12),
+                        "stale/prebirth marker was not reported unknown")
+        self.assertNotIn("action=recovered", self._log())
         proc.communicate(timeout=25)
 
-    def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
+    def test_active_drain_timeout_preserves_last_known_ids(self):
         port = _free_port()
-        active_path = self.supervisor / "active_runs.json"
         stop_file = self.base / "active_stop.flag"
         proc = self._run_supervisor(
             port, run_for=16,
@@ -628,9 +630,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                         "active drain did not start waiting")
         stop_file.write_text("stop", encoding="utf-8")
         time.sleep(0.25)
-        marker = _read_json(active_path) or {}
-        marker["updated_at"] = time.time() - 90
-        active_path.write_text(json.dumps(marker), encoding="utf-8")
+        # Keep the last actual same-birth positive heartbeat; the drain deadline
+        # is shorter than its freshness window. No impossible pre-birth timestamp.
         self.assertTrue(_wait_for(lambda: "action=restart_timeout" in self._log(), 8),
                         "stale active heartbeat ended the drain before its deadline")
         record = _wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 5)
@@ -643,7 +644,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_drain_signal_write_failure_blocks_recycle(self):
         port = _free_port()
-        (self.supervisor / "drain.json.tmp").mkdir()
+        (self.supervisor / "drain.json").mkdir()
         proc = self._run_supervisor(
             port, run_for=5,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
@@ -661,7 +662,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_drain_timeout_record_write_failure_retries_until_durable(self):
         port = _free_port()
-        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle = self.supervisor / "drain_timeout.json"
         obstacle.mkdir()
         proc = self._run_supervisor(
             port, run_for=14,
@@ -812,7 +813,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_low_memory_persistent_write_failure_survives_and_reports_both(self):
         port = _free_port()
-        (self.supervisor / "drain.json.tmp").mkdir()
+        (self.supervisor / "drain.json").mkdir()
         (self.supervisor / "state.json").mkdir()
         proc = self._run_supervisor(
             port, run_for=7,
@@ -1012,6 +1013,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                           "emergency stop killed a foreign process with a mismatched identity")
 
     def _active_state_probe(self, payload, current_pid=43210, raw=None):
+        birth_ticks = int((time.time() - 3600) * 10_000_000) + 116444736000000000
         path = self.supervisor / "active_runs.json"
         if raw is not None:
             path.write_text(raw, encoding="utf-8")
@@ -1021,12 +1023,14 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         else:
             if "pid" not in payload:
                 payload["pid"] = current_pid
+            if "generation" not in payload and payload["pid"]:
+                payload["generation"] = "{}-{}".format(payload["pid"], birth_ticks)
             path.write_text(json.dumps(payload), encoding="utf-8")
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT), "-ActiveRunStateProbe",
              "-SupervisorDir", str(self.supervisor),
-             "-ProbeCurrentPid", str(current_pid)],
+             "-ProbeCurrentPid", str(current_pid), "-ProbeCurrentBirthTicks", str(birth_ticks)],
             capture_output=True, text=True, timeout=45)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         return json.loads(completed.stdout)
@@ -1080,7 +1084,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "updated_at": now})
         self.assertEqual(foreign.get("Status"), "foreign_generation", foreign)
         self.assertFalse(foreign.get("Fresh"), foreign)
-        self.assertEqual(int(foreign.get("Count")), 0, foreign)
+        self.assertLess(int(foreign.get("Count")), 0, foreign)
+        self.assertTrue(foreign.get("Unknown"), foreign)
 
         bad_gen = self._active_state_probe({
             "count": 1, "run_ids": ["run-live"], "updated_at": now,
@@ -1092,8 +1097,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "count": 1, "run_ids": ["run-old"], "updated_at": now - 90})
         self.assertEqual(stale.get("Status"), "stale", stale)
         self.assertFalse(stale.get("Fresh"), stale)
-        self.assertEqual(int(stale.get("Count")), 0, stale)
-        self.assertFalse(stale.get("Unknown"))
+        self.assertLess(int(stale.get("Count")), 0, stale)
+        self.assertTrue(stale.get("Unknown"))
 
     def test_active_run_marker_unknown_blocks_critical_recycle(self):
         port = _free_port()
@@ -1103,7 +1108,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             port, run_for=7,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
-                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"])
+                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": ""})
         log = _wait_for(lambda: self._log() if "active_runs_unknown" in self._log() else None, 12)
         self.assertTrue(log, "unknown active marker was not reported as unknown")
         time.sleep(1.5)
@@ -1229,7 +1235,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_critical_drain_record_failure_stays_unresolved_until_durable(self):
         port = _free_port()
-        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle = self.supervisor / "drain_timeout.json"
         obstacle.mkdir()
         proc = self._run_supervisor(
             port, run_for=14,

@@ -116,6 +116,8 @@ MAX_EVENT_PAYLOAD_BYTES = 256 * 1024
 MAX_EVENT_PAGE_BYTES = 1024 * 1024
 MAX_EVENT_PAGE_COUNT = 512
 MAX_EVENT_LOSS_TASKS = 4000
+MAX_EVENT_SUMMARY_RANGES = 128
+EVENT_SUMMARY_WRITE_INTERVAL_SEC = 1.0
 _EVENT_IDENTITY = ("seq", "ts", "type", "task_id")
 _EVENT_TRUNCATION = "event_payload_truncated"
 EVENT_TRUNCATION_MARKER = _EVENT_TRUNCATION
@@ -752,7 +754,7 @@ def _script_refusal_text(receipt):
     if receipt.get("goal"):
         lines.append(f"goal: {receipt['goal']}")
     if receipt.get("script_sha256"):
-        lines.append(f"sha256 `{receipt['script_sha256']}` · not run")
+        lines.append(f"sha256 `{receipt['script_sha256']}` Â· not run")
     else:
         lines.append("Nothing ran.")
     return "\n".join(lines)
@@ -796,7 +798,7 @@ def _script_receipt_text(receipt):
     if receipt.get("goal"):
         lines.append(f"goal: {receipt['goal']}")
     lines.append(
-        f"sha256 `{receipt['script_sha256']}` · `{receipt['script_path']}`")
+        f"sha256 `{receipt['script_sha256']}` Â· `{receipt['script_path']}`")
     alignment = receipt.get("alignment") or {}
     if alignment.get("available"):
         sufficient = alignment.get("sufficient")
@@ -1455,7 +1457,15 @@ class UiState:
         self._task_loss = OrderedDict()
         self._task_loss_unknown_through = 0
         #: Exact inclusive dropped sequence ranges, oldest first.
-        self._dropped_ranges = []
+        self._dropped_ranges = deque()
+        self._first_dropped_seq = None
+        self._range_detail_expired_through = 0
+        self._range_detail_expired_count = 0
+        self._event_summary_generation = uuid.uuid4().hex
+        self._event_summary_write_attempt = None
+        self._event_summary_persisted_seq = None
+        self._event_summary_dirty = False
+        self._event_summary_write_error = False
         self._event_summary_path = (
             Path(history_dir) / EVENT_SUMMARY_FILENAME
             if history_dir is not None else None)
@@ -1467,6 +1477,9 @@ class UiState:
         self._pair_attempts = deque()
         self.started_at = time.time()
         self._event_sink_installed = False
+        self._active_runs_continuous = False
+        self._active_runs_closed = threading.Event()
+        self._active_runs_worker_live = False
         self._api_cache = {}
         #: Request ids this process is executing right now, learned from the
         #: lifecycle events it emits. Their checkpoints live in the same
@@ -1552,8 +1565,12 @@ class UiState:
         if self._event_sink_installed:
             _events.remove_sink(self._on_event)
             self._event_sink_installed = False
+        with self.lock:
+            self._persist_event_summary_locked(force=True)
 
     def _record_dropped_locked(self, seq):
+        if self._first_dropped_seq is None:
+            self._first_dropped_seq = seq
         if self._dropped_ranges:
             start, end = self._dropped_ranges[-1]
             if seq <= end:
@@ -1561,6 +1578,11 @@ class UiState:
             if seq == end + 1:
                 self._dropped_ranges[-1] = (start, seq)
                 return
+        if len(self._dropped_ranges) >= MAX_EVENT_SUMMARY_RANGES:
+            start, end = self._dropped_ranges.popleft()
+            self._range_detail_expired_through = max(
+                self._range_detail_expired_through, end)
+            self._range_detail_expired_count += end - start + 1
         self._dropped_ranges.append((seq, seq))
 
     def _summary_payload_locked(self):
@@ -1570,6 +1592,13 @@ class UiState:
         newest_seq = self.events[-1][0] if self.events else 0
         summary = {
             "schema": EVENT_SUMMARY_SCHEMA,
+            "generation": self._event_summary_generation,
+            "as_of_unix": time.time(),
+            "range_detail_expired_through": self._range_detail_expired_through,
+            "range_detail_expired_count": self._range_detail_expired_count,
+            "range_detail_complete": not self._range_detail_expired_through,
+            "durable_summary_persisted_seq": self._event_summary_persisted_seq,
+            "durable_summary_write_error": self._event_summary_write_error,
             "retained_events": len(self.events),
             "retained_bytes": self._event_bytes,
             "max_events": MAX_EVENT_BUFFER,
@@ -1586,28 +1615,49 @@ class UiState:
             "ranges": [[start, end] for start, end in self._dropped_ranges],
         }
         if self._dropped_ranges:
-            summary["first_dropped_seq"] = self._dropped_ranges[0][0]
+            summary["first_dropped_seq"] = self._first_dropped_seq
             summary["last_dropped_seq"] = self._dropped_ranges[-1][1]
         return summary
 
-    def _persist_event_summary_locked(self):
+    def _persist_event_summary_locked(self, *, force=False):
+        """A bounded checkpoint, not a promise that telemetry survives a crash."""
         path = self._event_summary_path
-        if path is None:
+        if path is None or not self._event_summary_dirty:
             return
+        now = time.monotonic()
+        if (not force and self._event_summary_write_attempt is not None and
+                now - self._event_summary_write_attempt <
+                EVENT_SUMMARY_WRITE_INTERVAL_SEC):
+            return
+        self._event_summary_write_attempt = now
+        temp = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            temp = path.with_name(path.name + ".tmp")
-            temp.write_text(
-                json.dumps(self._summary_payload_locked(), sort_keys=True,
-                           separators=(",", ":")),
-                encoding="utf-8")
+            temp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+            summary = self._summary_payload_locked()
+            summary["durable_summary_persisted_seq"] = self.last_seq
+            summary["durable_summary_write_error"] = False
+            data = json.dumps(summary, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            temp.write_bytes(data)
             os.replace(temp, path)
+            temp = None
+            if path.read_bytes() != data:
+                raise OSError("event summary readback changed")
+            self._event_summary_persisted_seq = self.last_seq
+            self._event_summary_write_error = False
+            self._event_summary_dirty = False
         except OSError:
-            # A read-only or removed history directory must not stop telemetry.
-            pass
+            self._event_summary_write_error = True
+        finally:
+            if temp is not None:
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
 
     def event_summary(self):
         with self.lock:
+            self._persist_event_summary_locked(force=True)
             return self._summary_payload_locked()
 
     def dropped_ranges(self):
@@ -1640,6 +1690,7 @@ class UiState:
                         if len(self._task_loss) > MAX_EVENT_LOSS_TASKS:
                             _old_task, (last, _count) = self._task_loss.popitem(last=False)
                             self._task_loss_unknown_through = max(self._task_loss_unknown_through, last)
+                self._event_summary_dirty = True
                 self._persist_event_summary_locked()
             if isinstance(request_id, str) and request_id:
                 # Live-request bookkeeping is independent of lossy telemetry.
@@ -1674,11 +1725,21 @@ class UiState:
                 elif self._task_loss_unknown_through > after:
                     gap = {"scope": "task_unknown", "definite": False,
                            "task_history_unknown_through": self._task_loss_unknown_through}
+            ranges = []
             if gap is not None:
                 gap.update(dropped_total=self._events_dropped, oldest_seq=oldest,
                            resume_after=floor)
+                if self._range_detail_expired_through > after:
+                    gap["global_range_detail_expired_through"] = self._range_detail_expired_through
+                    gap["global_range_detail_complete"] = False
+                ranges = [{"start": max(begin, after + 1), "end": end}
+                          for begin, end in self._dropped_ranges if end > after]
+            # Snapshot range metadata under the same lock as the page.
+            self._persist_event_summary_locked(force=True)
             entries = []
-            size = 0
+            size = (len(_compact_event_bytes({"gap": gap, "dropped_ranges": ranges,
+                                             "dropped_ranges_scope": "global"}))
+                    if gap is not None else 0)
             more = False
             for seq, task, payload in self.events:
                 if seq <= after or (task_id is not None and task != task_id):
@@ -1696,9 +1757,8 @@ class UiState:
         result = {"events": [json.loads(payload) for _seq, payload in entries], "last_seq": last}
         if gap is not None:
             result["gap"] = gap
-            result["dropped_ranges"] = [
-                {"start": max(begin, after + 1), "end": end}
-                for begin, end in self._dropped_ranges if end > after]
+            result["dropped_ranges"] = ranges
+            result["dropped_ranges_scope"] = "global"
         if more:
             result["has_more"] = True
         return result
@@ -1711,10 +1771,6 @@ class UiState:
     def create_run(self, kind, args):
         from .service_control import read_drain_request
 
-        drain = read_drain_request(pid=os.getpid())
-        if drain is not None:
-            raise HarnessError(
-                "Harness is draining for a restart; new work is paused.")
         run_id = uuid.uuid4().hex[:12]
         task_id = f"ui/{run_id}"
         record = {
@@ -1725,6 +1781,12 @@ class UiState:
         cancel_flag = threading.Event()
         record["_cancel"] = cancel_flag
         with self.lock:
+            # Admission and marker snapshots share the mutex. A fresh marker
+            # after the drain signal cannot omit a previously admitted run.
+            drain = read_drain_request(pid=os.getpid())
+            if drain is not None:
+                raise HarnessError(
+                    "Harness is draining for a restart; new work is paused.")
             self.runs[run_id] = record
         self._save_run_record(record)
         self._publish_active_runs()
@@ -1805,15 +1867,38 @@ class UiState:
             pass
 
     def _publish_active_runs(self):
-        """Tell the supervisor how many UI runs are in flight (#1199 drain)."""
+        """Publish a serialized snapshot; older writers cannot erase a new run."""
         if self._run_store is None:
             return
         with self.lock:
             running = [rid for rid, rec in self.runs.items()
                        if rec.get("status") == "running"]
-        self._write_active_runs(running)
-        if running:
+            self._write_active_runs(running)
+        if running or self._active_runs_continuous:
             self._ensure_active_heartbeat()
+
+    def _active_run_generation(self):
+        # Windows supervisor compares the exact process FILETIME, not just PID
+        # or a loosely parsed wall-clock suffix (PID reuse is possible).
+        if not osal.IS_WINDOWS:
+            return "{}-{:.3f}".format(os.getpid(), self.started_at)
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+            k32.GetProcessTimes.restype = wintypes.BOOL
+            created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+            if k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created),
+                                   ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
+                birth = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                if birth > 0:
+                    return "{}-{}".format(os.getpid(), birth)
+        except (OSError, AttributeError, ValueError):
+            pass
+        # No unverifiable current generation may stand for fresh zero.
+        return ""
 
     def _write_active_runs(self, running):
         from .service_control import supervisor_dir
@@ -1826,33 +1911,49 @@ class UiState:
                 os.path.join(directory, ACTIVE_RUNS_FILENAME),
                 json.dumps({"count": len(running), "run_ids": running,
                             "pid": os.getpid(),
-                            "generation": "{}-{:.3f}".format(
-                                os.getpid(), self.started_at),
+                            "generation": self._active_run_generation(),
                             "updated_at": time.time()}), newline=None)
         except OSError:
             pass
 
+    def start_active_runs_heartbeat(self):
+        # Only the explicitly managed server owns the continuous idle marker.
+        if os.environ.get("HARNESS_SUPERVISOR_DIR") and self._run_store is not None:
+            self._active_runs_continuous = True
+            self._publish_active_runs()
+
+    def stop_active_runs_heartbeat(self):
+        self._active_runs_continuous = False
+        self._active_runs_closed.set()
+        thread = getattr(self, "_active_runs_heartbeat", None)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1)
+
     def _ensure_active_heartbeat(self):
-        """Keep active_runs.json fresh while a run outlives the stale window."""
         with self.lock:
-            thread = getattr(self, "_active_runs_heartbeat", None)
-            if thread is not None and thread.is_alive():
+            if self._active_runs_closed.is_set():
                 return
+            thread = getattr(self, "_active_runs_heartbeat", None)
+            if self._active_runs_worker_live:
+                return
+            self._active_runs_worker_live = True
             thread = threading.Thread(target=self._active_heartbeat_loop,
                                       name="harness-active-runs-heartbeat",
                                       daemon=True)
             self._active_runs_heartbeat = thread
-        thread.start()
+            thread.start()
 
     def _active_heartbeat_loop(self):
-        while True:
-            time.sleep(self.ACTIVE_RUNS_HEARTBEAT_SECONDS)
+        while not self._active_runs_closed.wait(self.ACTIVE_RUNS_HEARTBEAT_SECONDS):
             with self.lock:
                 running = [rid for rid, rec in self.runs.items()
                            if rec.get("status") == "running"]
-            self._write_active_runs(running)
-            if not running:
-                return
+                self._write_active_runs(running)
+                if not running and not self._active_runs_continuous:
+                    # Clear under the same lock as admission: a new run cannot
+                    # mistake this exiting worker for a live heartbeat owner.
+                    self._active_runs_worker_live = False
+                    return
 
     def recovered_ui_runs(self):
         """Prior-process UI runs that were still running when it died (#1199)."""
@@ -2930,13 +3031,13 @@ class UiRequestHandler(BaseHTTPRequestHandler):
     def _api_site_snapshot(self):
         """SITE local mode: aggregate snapshot over THIS operator's ledger
         (export logic reused, not re-derived; no consent required to READ
-        your own aggregated view — consent gates only public release)."""
+        your own aggregated view â€” consent gates only public release)."""
         settings = load_settings()
         # Every call used to re-read the ledger, re-verify its hash chain and
         # recompute the metrics (~3.5 s on an operator-sized ledger), and the
         # Proof pane blocked its first paint on exactly that (#599). The
         # result is cached under a fingerprint of every file the ledger
-        # verifies — the active file AND its retained segments — so a write or
+        # verifies â€” the active file AND its retained segments â€” so a write or
         # a tampered segment changes the key and re-verifies before anything
         # is served again; repeats inside the TTL cost nothing (#683 finding
         # 15). Fingerprinting only the active file let a broken retained chain
@@ -3326,6 +3427,7 @@ class UiServer(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if hasattr(self, "ui") and self.ui:
+            self.ui.stop_active_runs_heartbeat()
             self.ui.uninstall_event_sink()
         if self.serve_log is not None:
             self.serve_log.close()
@@ -3389,6 +3491,7 @@ def make_server(host="127.0.0.1", port=None,
         httpd.serve_log = open_serve_log(log_path,
                                          port=httpd.server_address[1])
     ui.install_event_sink()
+    ui.start_active_runs_heartbeat()
     return httpd
 
 

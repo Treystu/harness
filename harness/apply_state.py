@@ -6,6 +6,23 @@ its request, attempt, and gate phases.
 from dataclasses import dataclass, field
 
 
+def request_committed(req, governor):
+    """The request's attributed spend plus outstanding unknown/in-flight cost."""
+    scope = getattr(req, "task_scope", None)
+    if scope is not None:
+        return governor.scope_snapshot(scope)["committed"]
+    return float(governor.spent) - float(req.task_start_spent)
+
+
+def request_cost(req, governor):
+    """Report this request's actual settled charge, not a sibling's charge."""
+    scope = getattr(req, "task_scope", None)
+    if scope is not None:
+        return governor.scope_snapshot(scope)["spent"]
+    # Direct internal phase/fixture callers retain the historical shape.
+    return governor.spent
+
+
 @dataclass(frozen=True)
 class ApplyRequest:
     """Validated, immutable inputs for one apply operation."""
@@ -62,6 +79,9 @@ class ApplyRequest:
     # write, diff authorization, the file's own verification gate -- is
     # identical to the edit path.
     create: bool = False
+    # Bound by the public engine after request validation; legacy direct
+    # phase tests can still construct requests without a live scope.
+    task_scope: object = None
 
 
 @dataclass

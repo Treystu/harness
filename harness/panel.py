@@ -16,7 +16,7 @@ import time
 
 from .chat import (_chat_reservation_slots, _extract_json, _reported_cost,
                    assess_output, chat_routed, extract_content_and_cost,
-                   looks_truncated, REASONING_FALLBACK_PREFIX)
+                   looks_truncated, record_lane_actual, route_unknown_evidence, REASONING_FALLBACK_PREFIX)
 from ._http import interruptible_sleep
 from .capability import ordered_pool
 from .config import DEFAULT_MAX_TOKENS, PanelLanePolicy
@@ -117,7 +117,7 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
                                    [{"role": "user", "content": judge_prompt}],
                                    judge_reserve_tokens, reasoning_effort,
                                    reasoning_token_budget, governor,
-                                   bill_to_governor=False)  # lane owns billing (#1086)
+                                   bill_to_governor=True)  # route reserves and settles; lane records evidence
     except ProviderSpendLimitError as exc:
         # #538: another judge seat may still serve. Return a named status so
         # the existing fallback rotation runs instead of aborting the panel.
@@ -132,6 +132,7 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
                           json_ok=False, status="error", error=str(exc))
         return "provider_unavailable", None, 0.0
     cost = _reported_cost(resp)
+    unresolved = route_unknown_evidence(resp, governor)
     err = (resp.get("error", {}).get("message", str(resp))
            if isinstance(resp, dict) else str(resp))
     note = f"http_{status}" if status != 200 else "unparseable"
@@ -151,20 +152,22 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
                     else ("truncated" if looks_truncated(content)
                           else "unparseable"))
     if cost and not paid_byok:
-        governor.record_actual(cost, model)
+        record_lane_actual(governor, resp, cost, model)
     if ledger and task_id:
         fields = dict(event_note="judge", model=model, task_type=task_type,
                       json_expected=True, json_ok=note == "parseable",
                       status="ok" if note == "parseable" else "error",
                       cost=0.0 if paid_byok else cost,
                       synthesis_status=note)
+        fields.update(unresolved)
         if retry:
             fields["retry"] = True
         _append_model_result(ledger, governor, task_id, "judge", **fields)
-    eprint(f"[judge] {model}: {note}" + (f" ({err})" if status != 200 else ""))
+    eprint(f"[judge] {model}: {note}" + (f" ({err})" if status != 200 else "")
+           + (f"; usage unknown, retained ${unresolved['reserved_cost']:.6f}" if unresolved else ""))
     _events.emit("judge_result", task_id=task_id, model=model,
                  status=note, cost=cost,
-                 **({"error": err} if status != 200 else {}))
+                 **({"error": err} if status != 200 else {}), **unresolved)
     return note, content, cost
 
 
@@ -372,7 +375,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
                     [{"role": "user", "content": prompt}],
                     policy.vote.tokens, policy.vote.effort,
                     reasoning_token_budget, governor,
-                    bill_to_governor=False)  # lane owns billing (#1086)
+                    bill_to_governor=True)  # route reserves and settles; lane records evidence
             except ProviderSpendLimitError as exc:
                 # #538: a refusal on this seat is an availability outcome, not
                 # the end of the panel. Record it and let the caller rotate in
@@ -400,13 +403,13 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
             if cancel_check and cancel_check():
                 from .errors import ToolCancelled
                 if response_cost:
-                    governor.record_actual(response_cost, model)
+                    record_lane_actual(governor, resp, response_cost, model)
                 raise ToolCancelled()
             response_cost_recorded = False
             if status != 429 or retry_count >= MAX_429_RETRIES:
                 break
             if response_cost:
-                governor.record_actual(response_cost, f"{model} (429 retry)")
+                record_lane_actual(governor, resp, response_cost, f"{model} (429 retry)")
             response_cost_recorded = True
             if ledger and task_id:
                 _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
@@ -424,22 +427,23 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
         if status != 200:
             err = resp.get("error", {}).get("message", str(resp)) if isinstance(resp, dict) else str(resp)
             cost = response_cost
+            unresolved = route_unknown_evidence(resp, governor)
             if cost and not response_cost_recorded:
-                governor.record_actual(cost, model)
+                record_lane_actual(governor, resp, cost, model)
             panel_failures.append({"model": model, "reason": err,
                                    "status": status, "cost": cost,
-                                    "retries": retry_count})
+                                    "retries": retry_count, **unresolved})
             if ledger and task_id:
                 _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
                               model=model,
                               task_type="structured" if run_convergence else "panel",
                               json_expected=run_convergence,
                               json_ok=False if run_convergence else None,
-                              status="error", cost=cost, retries=retry_count)
+                              status="error", cost=cost, retries=retry_count, **unresolved)
             eprint(f"[panel] {model} FAILED ({status}): {err} -- rotating to next model.")
             _events.emit("rotation", task_id=task_id, model=model,
-                         reason="http_error", http_status=status, error=err,
-                         retries=retry_count)
+                         reason="http_error", error=err,
+                         retries=retry_count, **({"http_status": status} if not unresolved else unresolved))
             return None
         content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
         paid_byok = bool(is_byok and not governor.is_free(model))
@@ -463,7 +467,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
             # judge never sees them and convergence cannot count them as
             # participation. (Truncation is tolerated in prose mode with a
             # warning below; structured mode rejects it via valid_claims.)
-            governor.record_actual(cost, model)
+            record_lane_actual(governor, resp, cost, model)
             panel_failures.append({"model": model, "reason": unusable,
                                     "status": "invalid_output", "cost": cost,
                                     "retries": retry_count})
@@ -478,7 +482,7 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
             _events.emit("rotation", task_id=task_id, model=model,
                          reason="unusable_output", detail=unusable)
             return None
-        governor.record_actual(cost, model)
+        record_lane_actual(governor, resp, cost, model)
         eprint(f"[panel] {model}: cost=${cost:.6f}, finish_reason={finish_reason}, {elapsed:.1f}s")
         _events.emit("panel_vote", task_id=task_id, model=model, cost=cost,
                      finish_reason=finish_reason, elapsed_s=round(elapsed, 3),

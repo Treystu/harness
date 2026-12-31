@@ -16,6 +16,7 @@ which delegates the formula here — no second governor.
 """
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 import time
@@ -198,7 +199,7 @@ class SpendGovernor:
         self._phase = PHASE_ATTEMPT
         # Nested per-task scopes; each carries its own spent/outstanding/
         # unknown ledger, and the stack narrows enforcement min-over-stack.
-        self._task_scopes = []
+        self._task_scopes = ContextVar("harness_task_scopes", default=())
         self.spent = 0.0
         self.overruns = 0  # billed calls booked past the ceiling
         self._outstanding = 0.0
@@ -328,57 +329,40 @@ class SpendGovernor:
             return max(0.0, float(self.max_cost) - float(self.terminal_reserve))
 
     def _resolve_scope(self, scope):
-        """Bound a spend to one request's own ledger.
+        """Resolve this execution context's innermost scope, not a sibling's.
 
-        An explicit scope wins; otherwise the innermost open scope, if any.
-        No-lock helper: call with ``_spend_lock`` held. Anything else is a
-        caller bug, so it fails closed instead of attributing nowhere.
+        Explicit tokens may be used by another worker on this same governor;
+        their immutable ancestry still determines which ledgers own spend.
+        No-lock helper: call with ``_spend_lock`` held.
         """
         if scope is None:
-            if not self._task_scopes:
-                return None
-            return self._task_scopes[-1]
-        if not isinstance(scope, _TaskScope):
+            scopes = self._task_scopes.get()
+            return scopes[-1] if scopes else None
+        if not isinstance(scope, _TaskScope) or scope.governor is not self:
             raise HarnessError(
-                f"scope must be a task scope, got {scope!r}. Refusing.")
+                "scope must be a task scope belonging to this governor. Refusing.")
         return scope
 
     def _scope_targets(self, bound):
-        """Scopes whose own ledgers share a spend attributed to ``bound``.
+        """A task and its actual lexical parents; not overlapping siblings.
 
-        No-lock helper: call with ``_spend_lock`` held. The bound scope plus
-        every open scope outside it: spend happening now happens inside all
-        of them, so each one's own allowance must cover it and nested bounds
-        hold min-over-stack.
-
-        This reconstructs from the CURRENT stack, so it is only correct for
-        fresh attribution (a scope that is open now). Settling an in-flight
-        token must instead use :meth:`_token_targets`, which replays the
-        snapshot taken at :meth:`reserve` time: when the bound scope already
-        exited, reconstructing here would charge the actual to whatever
-        unrelated scopes happen to be open now (and subtract the released
-        liability from them too). The snapshot keeps the exited scope's own
-        ledger true and leaves unrelated scopes alone; this reconstruction
-        survives only as the fallback for tokens that predate snapshots.
+        Reservation tokens also snapshot these targets, so a late settlement
+        cannot be charged to a different task after the origin's scope exits.
         """
         if bound is None:
             return []
-        position = None
-        for index, open_scope in enumerate(self._task_scopes):
-            if open_scope is bound:
-                position = index
-                break
-        if position is None:
-            enclosing = list(self._task_scopes)
-        else:
-            enclosing = self._task_scopes[:position]
-        targets = [bound]
-        seen = {id(bound)}
-        for open_scope in enclosing:
-            if id(open_scope) not in seen:
-                seen.add(id(open_scope))
-                targets.append(open_scope)
-        return targets
+        return [bound, *bound.parents]
+
+    def scope_snapshot(self, scope):
+        """Synchronized reporting of one explicitly attributed task's ledger."""
+        with self._spend_lock:
+            bound = self._resolve_scope(scope)
+            if bound is None:
+                raise HarnessError("task scope is required for scoped spend reporting")
+            return {"spent": bound.spent, "outstanding": bound.outstanding,
+                    "unknown_liability": bound.unknown,
+                    "committed": bound.spent - bound.exempt_spent + bound.outstanding,
+                    "max_cost": bound.max_cost}
 
     @staticmethod
     def _token_targets(token, current):
@@ -472,14 +456,14 @@ class SpendGovernor:
         reconcile check.
         """
         for target in targets:
-            committed = target.spent
+            committed = target.spent - target.exempt_spent
             if count_outstanding:
                 committed += target.outstanding
             if committed + amount > target.max_cost:
                 reason = (
                     f"{what} ${amount:.6f} would exceed task-scope "
                     f"'{target.label}' allowance ${target.max_cost:.6f} "
-                    f"(scope spent=${target.spent:.6f}, "
+                    f"(scope counted spent=${target.spent - target.exempt_spent:.6f}, "
                     f"outstanding=${target.outstanding:.6f}). {ending}")
                 # #683 row 71: the rejecting scope's own numbers, not only
                 # the global governor's envelope. #683 row 70: a settlement
@@ -491,7 +475,7 @@ class SpendGovernor:
                              else REFUSAL_OUTCOME),
                     scope_envelope={
                         "allowance": float(target.max_cost),
-                        "spent": float(target.spent),
+                        "spent": float(target.spent - target.exempt_spent),
                         "outstanding": float(target.outstanding),
                         "committed": float(committed),
                         "remaining": float(target.max_cost - committed),
@@ -499,7 +483,8 @@ class SpendGovernor:
                 raise HarnessError(reason)
 
     @staticmethod
-    def _scope_settle(targets, *, spent=0.0, outstanding=0.0, unknown=0.0):
+    def _scope_settle(targets, *, spent=0.0, outstanding=0.0, unknown=0.0,
+                      exempt_spent=0.0):
         """Ledger-only settle onto scope ledgers: no checks, no refusal.
 
         The checks already ran fail-closed in the caller; this only moves
@@ -509,6 +494,8 @@ class SpendGovernor:
         for target in targets:
             if spent:
                 object.__setattr__(target, "spent", target.spent + spent)
+            if exempt_spent:
+                object.__setattr__(target, "exempt_spent", target.exempt_spent + exempt_spent)
             if outstanding:
                 object.__setattr__(target, "outstanding",
                                    max(0.0, target.outstanding + outstanding))
@@ -516,7 +503,7 @@ class SpendGovernor:
                 object.__setattr__(target, "unknown", target.unknown + unknown)
 
     @contextmanager
-    def task_scope(self, task_max_cost, label="task"):
+    def task_scope(self, task_max_cost, label="task", *, allow_zero=False):
         """Bound this block of work to its own per-task ceiling.
 
         The dual-budget contract is "extend the one governor, not fork it", so
@@ -533,17 +520,16 @@ class SpendGovernor:
         counters, and in-flight tokens still settle against it.
         """
         cap = finite_number(task_max_cost, "task_max_cost", 0.0)
-        if cap <= 0.0:
+        if cap <= 0.0 and not allow_zero:
             raise HarnessError("task_max_cost must be greater than zero")
-        scope = _TaskScope(self, cap, label)
+        parents = self._task_scopes.get()
         with self._spend_lock:
-            self._task_scopes.append(scope)
+            scope = _TaskScope(self, cap, label, parents=parents)
+        token = self._task_scopes.set((*parents, scope))
         try:
             yield scope
         finally:
-            with self._spend_lock:
-                if scope in self._task_scopes:
-                    self._task_scopes.remove(scope)
+            self._task_scopes.reset(token)
 
     def snapshot(self):
         """Return the synchronized spend state for result envelopes.
@@ -1334,8 +1320,8 @@ class SpendGovernor:
         with self._spend_lock:
             ceiling = self._phase_ceiling()
             headroom = ceiling - (self.spent + self._outstanding)
-            for scope in self._task_scopes:
-                scope_room = scope.max_cost - scope.spent - scope.outstanding
+            for scope in self._task_scopes.get():
+                scope_room = scope.max_cost - (scope.spent - scope.exempt_spent) - scope.outstanding
                 if scope_room < headroom:
                     headroom = scope_room
             return max(0.0, headroom)
@@ -1449,7 +1435,11 @@ class SpendGovernor:
                                         f"actual running cost (after '{label}')",
                                         ending="Aborting.", dispatched=True)
             self.spent += actual
-            self._scope_settle(targets, spent=actual)
+            # Existing zero-spend preset explicitly exempts verifier charges
+            # from model-budget admission. Keep those actual bills visible in
+            # scope.spent without letting them consume its zero model ceiling.
+            self._scope_settle(targets, spent=actual,
+                               exempt_spent=actual if _preset_zero else 0.0)
             self._cost_by_model[label] = (self._cost_by_model.get(label, 0.0) + actual)
             lane_key = str(lane or "apply")
             self._cost_by_lane[lane_key] = (
@@ -1458,7 +1448,7 @@ class SpendGovernor:
 
 # ------------------------- live discovery -------------------------
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _TaskScope:
     """The record a :meth:`SpendGovernor.task_scope` block carries.
 
@@ -1481,6 +1471,11 @@ class _TaskScope:
     spent: float = dataclass_field(default=0.0)
     outstanding: float = dataclass_field(default=0.0)
     unknown: float = dataclass_field(default=0.0)
+    exempt_spent: float = dataclass_field(default=0.0)
+    # Context-bound ancestry is fixed when the scope opens, even if a sibling
+    # opens or closes concurrently. Identity equality distinguishes same-name
+    # same-budget independent tasks and their reservation tokens.
+    parents: tuple = dataclass_field(default=(), repr=False)
 
     def __post_init__(self):
         if self.baseline == 0.0 and self.governor is not None:

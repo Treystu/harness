@@ -10,6 +10,7 @@ per-round flow. Prompt text stays in :mod:`harness.prompts`; filesystem
 and gate-execution policy stays in :mod:`harness.filesafety` and
 :mod:`harness.apply_gate`.
 """
+from .apply_state import request_cost, request_committed
 from .apply_state import AttemptOutcome, RunState
 from .prompts import (
     CAPABILITY_MARKER,
@@ -21,6 +22,7 @@ from .results import (_defer_result, _http_error, _round_entry,
 from .chat import (
     chat_routed, extract_content_and_cost, _extract_json,
     REASONING_FALLBACK_PREFIX, _reported_cost, _chat_reservation_slots,
+    record_lane_actual, route_unknown_evidence,
 )
 from . import events as _events
 from .consent import probe_consent, consent_renew
@@ -153,7 +155,8 @@ class ApplyEngineMixin:
             return {}
         return fields if isinstance(fields, dict) else {}
 
-    def _record_billable(self, req, model_id, amount, status, **fields):
+    def _record_billable(self, req, model_id, amount, status, *, response=None,
+                         already_accounted=False, enforce_task_limit=True, **fields):
         """Record every billable apply attempt, including rotated failures."""
         try:
             amount = float(amount or 0.0)
@@ -165,6 +168,7 @@ class ApplyEngineMixin:
             "tracked_cost": amount, "backend": req.backend,
         }
         event_fields.update(fields)
+        event_fields.update(route_unknown_evidence(response, self.governor))
         # #1108: every automatic dispatch's row carries its receipt
         # fields; the ledger stamps the receipt id (its own chain hash).
         # Escalation attempts billed through this funnel are the
@@ -172,15 +176,17 @@ class ApplyEngineMixin:
         event_fields.update(self._receipt_fields(
             model_id, "escalation" if fields.get("escalation") else "apply"))
         try:
-            self.governor.record_actual(amount, model_id)
-        except HarnessError:
-            # Preserve an auditable attempted charge without claiming it was
-            # tracked. The governor remains authoritative for the hard key
-            # ceiling, so the ledger's tracked total still equals spent.
+            if not already_accounted:
+                record_lane_actual(self.governor, response, amount, model_id)
+        except HarnessError as exc:
+            # A provider charge is real even if it broke the ceiling. Match
+            # the ledger tracked amount to the governor's explicit receipt;
+            # never call a rejected charge free or book it twice.
+            tracked = amount if getattr(exc, "cost_accounted", False) else 0.0
             rejected = dict(event_fields)
             rejected["status"] = "rejected"
-            rejected["cost"] = 0.0
-            rejected["tracked_cost"] = 0.0
+            rejected["cost"] = tracked
+            rejected["tracked_cost"] = tracked
             rejected["reported_cost"] = amount
             self.ledger.append("model_result", task_id=req.task_id,
                                stamp_receipt=True,
@@ -190,9 +196,28 @@ class ApplyEngineMixin:
                            stamp_receipt=True,
                            event_note="apply", **event_fields)
         self._record_attempt(req, model_id, status, fields)
-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
+        if enforce_task_limit and request_committed(req, self.governor) > req.task_max_cost:
             raise HarnessError(
                 f"actual task cost would exceed --task-max-cost ${req.task_max_cost:.6f}; refusing")
+
+    def _record_route_fault(self, req, model, exc, *, escalation=False):
+        """File a billed/ambiguous route fault without replaying its spend."""
+        if not getattr(exc, "cost_accounted", False):
+            return
+        known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+        unknown = bool(getattr(exc, "usage_unknown", False))
+        reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
+        # ProviderSpendLimitError may already own a stamped cost receipt.
+        # Preserve only new liability evidence here if that charge is filed.
+        already_filed = bool(getattr(exc, "ledger_recorded", False))
+        if (not known or already_filed) and not unknown:
+            return
+        self._record_billable(req, model, 0.0 if already_filed else known,
+                              "error" if unknown else "rejected",
+                              already_accounted=True, enforce_task_limit=False,
+                              escalation=escalation, error=str(exc),
+                              reported_cost=known,
+                              **({"usage_unknown": True, "reserved_cost": reserved} if unknown else {}))
 
     # ---------------- spend admission -------------------------------------
 
@@ -221,7 +246,7 @@ class ApplyEngineMixin:
         rejected estimate, its Jev component, and the balance it was tested
         against.
         """
-        remaining = float(self.governor.spent) - float(req.task_start_spent)
+        remaining = request_committed(req, self.governor)
         worst_case = remaining + float(estimate) + float(jev_component)
         record = {
             "model": model_id,
@@ -261,7 +286,7 @@ class ApplyEngineMixin:
         tested = "; ".join(
             f"{record['model']} worst-case ${record['worst_case']:.6f}"
             for record in exclusions)
-        spent = float(self.governor.spent) - float(req.task_start_spent)
+        spent = request_committed(req, self.governor)
         return HarnessError(
             f"SPEND-BLOCKED: every affordable candidate's worst case exceeds "
             f"--task-max-cost ${float(req.task_max_cost):.6f} "
@@ -375,19 +400,19 @@ class ApplyEngineMixin:
                              round=state.round_no)
                 next_model = self._next_candidate(state)
                 if next_model is None:
-                    return self._refusal_terminal(state, result)
+                    return self._refusal_terminal(req, state, result)
                 state.round_ctx = state.jev_refusals[-1]["feedback"]
                 outcome = self._attempt_round(req, state, next_model)
                 if outcome.model_used is None:
                     empty = self._empty_outcome_result(req, state, outcome)
                     if empty is not None:
                         return empty
-                    return self._refusal_terminal(state, result)
+                    return self._refusal_terminal(req, state, result)
 
         result = self._escalate(req, state) or self.gate.terminal_failure(req, state)
         return self._attach_envelopes(result, state)
 
-    def _refusal_terminal(self, state, result):
+    def _refusal_terminal(self, req, state, result):
         """Return the gate's saved Jev-refusal terminal with its scalar
         accounting refreshed from the live governor / run state. The
         gate built the result at the (first) refusal; a rotated walk
@@ -396,7 +421,7 @@ class ApplyEngineMixin:
         rounds list is already current. Refreshing at return keeps
         the terminal's cost/rotations equal to what the run actually
         spent (Codex P2 on PR #1152)."""
-        result["cost"] = self.governor.spent
+        result["cost"] = request_cost(req, self.governor)
         result["rotations"] = state.rotations
         return self._attach_envelopes(result, state)
 
@@ -441,7 +466,7 @@ class ApplyEngineMixin:
             min_confidence=req.min_confidence,
             assignment_context=req.assignment_context,
             token_budget=req.consent_token_budget or req.token_budget)
-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
+        if request_committed(req, self.governor) > req.task_max_cost:
             raise HarnessError(
                 f"consent cost exceeded task ceiling ${req.task_max_cost:.6f}; refusing to dispatch")
         return consent
@@ -472,7 +497,7 @@ class ApplyEngineMixin:
             assignment_context=req.assignment_context,
             token_budget=req.consent_token_budget or req.token_budget,
             staleness_reason=stale_reason)
-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
+        if request_committed(req, self.governor) > req.task_max_cost:
             raise HarnessError(
                 f"consent renewal exceeded task ceiling ${req.task_max_cost:.6f}; refusing to continue")
         if cr["decision"] != "accept":
@@ -482,7 +507,7 @@ class ApplyEngineMixin:
             return _defer_result(
                 task_id=req.task_id, file_path=req.file_path, category="consent",
                 reason=cr["reason"], remaining_scope=req.instruction,
-                rounds=state.rounds, history=state.history, cost=self.governor.spent,
+                rounds=state.rounds, history=state.history, cost=request_cost(req, self.governor),
                 backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
                 edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd)
         return None
@@ -602,7 +627,7 @@ class ApplyEngineMixin:
                 from .jev import jev_cost
                 from .jev_policy import JEV_MAX_INPUT_TOKENS
                 jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
-            if (self.governor.spent - req.task_start_spent
+            if (request_committed(req, self.governor)
                     + per_call_estimate
                     + _counted_jev_component(
                         jev_worst,
@@ -641,11 +666,14 @@ class ApplyEngineMixin:
                 status, resp = chat_routed(self.transport, self.api_key, attempt_model,
                                     [{"role": "user", "content": prompt}], req.max_tokens,
                                     req.reasoning, self.reasoning_token_budget, self.governor,
-                                    bill_to_governor=False)  # lane owns billing (#1086)
-            except Exception:
-                if token_allowance is not None:
-                    req.token_budget.settle(token_allowance,
-                                            source=USAGE_UNAVAILABLE)
+                                    bill_to_governor=True)  # route atomically reserves and settles
+            except Exception as exc:
+                try:
+                    if token_allowance is not None:
+                        req.token_budget.settle(token_allowance,
+                                                source=USAGE_UNAVAILABLE)
+                finally:
+                    self._record_route_fault(req, attempt_model, exc)
                 raise
             if token_allowance is not None:
                 usage = resp.get("usage") if isinstance(resp, dict) else None
@@ -689,7 +717,7 @@ class ApplyEngineMixin:
                                 0.0, float(usage.get("retry_cost") or 0.0))
                         except (TypeError, ValueError):
                             _retry_cost = 0.0
-                    if _retry_cost > 0.0:
+                    if _retry_cost > 0.0 or _reported_cost(resp) > 0.0:
                         req.token_budget.settle(
                             token_allowance, source=USAGE_UNAVAILABLE)
                     else:
@@ -701,7 +729,7 @@ class ApplyEngineMixin:
             if status != 200:
                 err = _http_error(status, resp)
                 outcome.last_error = err
-                self._record_billable(req, attempt_model, _reported_cost(resp), "error",
+                self._record_billable(req, attempt_model, _reported_cost(resp), "error", response=resp,
                                       error=err, http_status=status,
                                       retryable=status == 429)
                 state.failed_models.add(attempt_model)
@@ -746,7 +774,7 @@ class ApplyEngineMixin:
                 elif not content or content.startswith(REASONING_FALLBACK_PREFIX):
                     # No usable output: a reasoning-only response must NOT be
                     # treated as file content (it would corrupt the target).
-                    self._record_billable(req, attempt_model, cost, "error",
+                    self._record_billable(req, attempt_model, cost, "error", response=resp,
                                           reason="no usable content")
                     outcome.last_error = ("model returned a reasoning-only response "
                                           "(no usable content)")
@@ -759,7 +787,7 @@ class ApplyEngineMixin:
                 else:
                     ready, ready_reason, content = _parse_ready(content)
                     if ready == "defer":
-                        self._record_billable(req, attempt_model, cost, "deferred",
+                        self._record_billable(req, attempt_model, cost, "deferred", response=resp,
                                               readiness="defer",
                                               reason=ready_reason or "model declared not ready")
                         self.ledger.append("readiness", task_id=req.task_id,
@@ -782,7 +810,7 @@ class ApplyEngineMixin:
                             file_path=req.file_path, ready=ready)
                         if screen_reason is not None:
                             self._record_billable(
-                                req, attempt_model, cost, "error",
+                                req, attempt_model, cost, "error", response=resp,
                                 readiness=ready,
                                 reason=f"no usable content ({screen_reason})")
                             outcome.last_error = (
@@ -803,7 +831,7 @@ class ApplyEngineMixin:
                             # at intake without claiming status="ok" or
                             # healthy model credit until downstream gates pass.
                             self._record_billable(req, attempt_model, cost,
-                                                  "unverified", readiness=ready)
+                                                  "unverified", response=resp, readiness=ready)
                             eprint(f"[apply] {attempt_model} did not emit HARNESS_READY; "
                                    f"treating as confident (verify + DEFER still guard).")
                             _events.emit("readiness", task_id=req.task_id,
@@ -814,7 +842,7 @@ class ApplyEngineMixin:
                             outcome.ready = ready
                             break
                         else:
-                            self._record_billable(req, attempt_model, cost, "ok",
+                            self._record_billable(req, attempt_model, cost, "ok", response=resp,
                                                   readiness=ready)
                             _events.emit("readiness", task_id=req.task_id,
                                          model=attempt_model, round=state.round_no,
@@ -852,7 +880,7 @@ class ApplyEngineMixin:
         return _defer_result(
             task_id=req.task_id, file_path=req.file_path, category="readiness",
             reason=reason, remaining_scope=req.instruction,
-            rounds=state.rounds, history=state.history, cost=self.governor.spent,
+            rounds=state.rounds, history=state.history, cost=request_cost(req, self.governor),
             backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
             edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd)
 
@@ -886,7 +914,7 @@ class ApplyEngineMixin:
         return _defer_result(
             task_id=req.task_id, file_path=req.file_path, category="capability",
             reason=reason, remaining_scope=remaining, rounds=state.rounds,
-            history=state.history, cost=self.governor.spent,
+            history=state.history, cost=request_cost(req, self.governor),
             backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
             edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd,
             partial_content=deferred_partial)
@@ -1019,6 +1047,7 @@ class ApplyEngineMixin:
             reasoning_effort=req.reasoning,
             task_start_spent=req.task_start_spent,
             task_max_cost=req.task_max_cost,
+            task_scope=getattr(req, "task_scope", None),
         )
         return driver.run_with_escalation(req, state, base_prompt_fn, finish_fn)
 
@@ -1051,7 +1080,7 @@ class ApplyEngineMixin:
             from .jev import jev_cost
             from .jev_policy import JEV_MAX_INPUT_TOKENS
             jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
-        if (self.governor.spent - req.task_start_spent
+        if (request_committed(req, self.governor)
                 + esc_estimate
                 + _counted_jev_component(
                     jev_worst, getattr(self.jev_policy, "settings", None))
@@ -1072,13 +1101,17 @@ class ApplyEngineMixin:
             [(f"escalation attempt {i + 1}/{esc_slots}", esc["model"], req.max_tokens, 0)
              for i in range(esc_slots)],
         )
-        status, resp = chat_routed(self.transport, self.api_key, esc["model"],
-                            [{"role": "user", "content": prompt}], req.max_tokens,
-                            "high", self.reasoning_token_budget, self.governor,
-                            bill_to_governor=False)  # lane owns billing (#1086)
+        try:
+            status, resp = chat_routed(self.transport, self.api_key, esc["model"],
+                                [{"role": "user", "content": prompt}], req.max_tokens,
+                                "high", self.reasoning_token_budget, self.governor,
+                                bill_to_governor=True)  # route atomically reserves and settles
+        except Exception as exc:
+            self._record_route_fault(req, esc["model"], exc, escalation=True)
+            raise
         if status != 200:
             err = _http_error(status, resp)
-            self._record_billable(req, esc["model"], _reported_cost(resp), "error",
+            self._record_billable(req, esc["model"], _reported_cost(resp), "error", response=resp,
                                   escalation=True, error=err, http_status=status)
             state.rounds.append(_round_entry("escalation", esc["model"], "api_error",
                                              cost=_reported_cost(resp), verify_output="",
@@ -1100,7 +1133,7 @@ class ApplyEngineMixin:
         else:
             usable = bool(content and not content.startswith(REASONING_FALLBACK_PREFIX))
             self._record_billable(req, esc["model"], cost,
-                                  "ok" if usable else "error", escalation=True)
+                                  "ok" if usable else "error", response=resp, escalation=True)
             if not usable:
                 content = None
         new_content = _extract_file_content(content) if content else state.current_content
