@@ -258,7 +258,7 @@
         "label": "full suite green hermetically",
         "score": 1.0,
         "status": "pass",
-        "evidence": "unittest: Ran 10711 tests in 448.718s\n\nOK (env clean; empty home)"
+        "evidence": "unittest: Ran 10715 tests in 502.247s\n\nOK (env clean; empty home)"
       },
       {
         "id": "R14",
@@ -409,7 +409,7 @@
         "label": "changed lines suite-executed (coverage)",
         "score": 1.0,
         "status": "pass",
-        "evidence": "changed harness lines are suite-executed (changed-line coverage 1300/1363 = 95% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_46169bd_final.json; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:65,69,73,551; apply.py:217; apply_policy.py:185,188,189,206,214,673,1110,1111...; attest.py:311,312,319; capability.py:700; chat.py:754,839,876,881,918,1515,1519,1862...; convergence.py:472; conversation_lifecycle.py:619,629,630,631,632,633; escalation.py:255,362; hourglass_lifecycle.py:695,696,697,698,776,1762,2054,2055; panel.py:470; server.py:145,1645,1656,1935; worktree.py:198,243,255,324)"
+        "evidence": "changed harness lines are suite-executed (changed-line coverage 1299/1362 = 95% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_46169bd_final.json; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:65,69,73,551; apply.py:217; apply_policy.py:185,188,189,206,214,673,1110,1111...; attest.py:311,312,319; capability.py:700; chat.py:754,839,876,881,918,1515,1519,1862...; convergence.py:472; conversation_lifecycle.py:619,629,630,631,632,633; escalation.py:255,362; hourglass_lifecycle.py:695,696,697,698,776,1762,2054,2055; panel.py:470; server.py:145,1645,1656,1935; worktree.py:198,243,255,324)"
       },
       {
         "id": "D13",

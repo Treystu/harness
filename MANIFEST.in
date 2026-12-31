@@ -5,6 +5,7 @@ include LICENSE
 include README.md
 recursive-include docs *.md
 recursive-include packs *.json
+include harness/data/windows_harness_service.ps1
 
 # Operator-lane handoffs contain absolute local paths and machine-specific
 # launch recipes. They stay in git for the maintainers but must not ship in a

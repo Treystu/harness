@@ -5,8 +5,15 @@ only show up after upload -- relative links that 404 on the PyPI page,
 operator paths in the sdist, and runtime data missing from the wheel -- plus
 the version/changelog state a release commit must have.
 """
+import importlib.util
+import os
 import re
+import subprocess
+import sys
+import tarfile
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,6 +67,40 @@ class PyPIPackagingTests(unittest.TestCase):
         self.assertIsNotNone(version)
         self.assertIsNotNone(fallback)
         self.assertEqual(fallback.group(1), version.group(1))
+
+    def test_built_wheel_and_sdist_include_windows_service_wrapper(self):
+        source = ROOT / "scripts" / "windows_harness_service.ps1"
+        expected = source.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dist"
+            cmd = [sys.executable, "-m", "build", "--wheel", "--sdist",
+                   "--outdir", str(out)]
+            if (importlib.util.find_spec("setuptools") is not None
+                    and importlib.util.find_spec("wheel") is not None):
+                cmd.insert(3, "--no-isolation")
+            env = dict(os.environ)
+            result = subprocess.run(
+                cmd, cwd=str(ROOT), env=env, capture_output=True, text=True,
+                timeout=300)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            wheels = list(out.glob("*.whl"))
+            sdists = list(out.glob("*.tar.gz"))
+            self.assertEqual(len(wheels), 1, wheels)
+            self.assertEqual(len(sdists), 1, sdists)
+            member_path = "harness/data/windows_harness_service.ps1"
+            with zipfile.ZipFile(wheels[0]) as wheel:
+                self.assertIn(member_path, wheel.namelist())
+                self.assertEqual(wheel.read(member_path), expected)
+            with tarfile.open(sdists[0], "r:gz") as sdist:
+                matches = [member for member in sdist.getmembers()
+                           if member.name.endswith("/" + member_path)]
+                self.assertEqual(len(matches), 1,
+                                 [member.name for member in sdist.getmembers()
+                                  if "windows_harness_service" in member.name])
+                stream = sdist.extractfile(matches[0])
+                self.assertIsNotNone(stream)
+                self.assertEqual(stream.read(), expected)
 
     def test_unreleased_section_is_flattened(self):
         version = re.search(

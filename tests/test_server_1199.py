@@ -248,30 +248,98 @@ class InterruptedRunRecordTests(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
         seen = []
+        writer = None
+        worker = None
+        record = None
+
         def fake_write(running):
             seen.append(list(running))
             if len(seen) == 1:
                 entered.set()
-                release.wait(2)
-        with mock.patch.object(live, "_write_active_runs", side_effect=fake_write), \
-             mock.patch.dict(ui_server.RUNNERS, {"verify": lambda *a: {"status":"ok"}}):
-            writer = threading.Thread(target=live._publish_active_runs)
-            writer.start()
-            self.assertTrue(entered.wait(2))
-            admitted = []
-            worker = threading.Thread(target=lambda: admitted.append(live.create_run("verify", {"prompt":"test"})))
-            worker.start()
-            try:
-                time.sleep(0.05)
-                self.assertEqual(admitted, [])
-                self.assertEqual(live.runs, {})
-            finally:
-                release.set()
-                writer.join(2)
-                worker.join(2)
-            self.assertEqual(len(admitted), 1)
-            self.assertTrue(any(admitted[0]["id"] in row for row in seen))
-        live.stop_active_runs_heartbeat()
+                release.wait(5)
+
+        try:
+            with mock.patch.object(live, "_write_active_runs", side_effect=fake_write), \
+                 mock.patch.dict(ui_server.RUNNERS, {"verify": lambda *a: {"status":"ok"}}):
+                writer = threading.Thread(target=live._publish_active_runs)
+                writer.start()
+                self.assertTrue(entered.wait(2))
+                admitted = []
+                worker = threading.Thread(
+                    target=lambda: admitted.append(
+                        live.create_run("verify", {"prompt": "test"})))
+                worker.start()
+                try:
+                    time.sleep(0.05)
+                    self.assertEqual(admitted, [])
+                    self.assertEqual(live.runs, {})
+                finally:
+                    release.set()
+                    writer.join(5)
+                    worker.join(5)
+                self.assertFalse(writer.is_alive())
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(admitted), 1)
+                record = admitted[0]
+                self.assertTrue(any(record["id"] in row for row in seen))
+                run_thread = record["thread"]
+                run_thread.join(5)
+                self.assertFalse(run_thread.is_alive())
+                self.assertEqual(record["status"], "ok")
+                self.assertIsNotNone(record["finished_at"])
+                saved = json.loads(
+                    (self.history / "ui_runs" /
+                     (record["id"] + ".json")).read_text(encoding="utf-8"))
+                self.assertEqual(saved["status"], "ok")
+                self.assertIsNotNone(saved.get("finished_at"))
+                self.assertIsNotNone(saved.get("result"))
+        finally:
+            release.set()
+            if writer is not None and writer.is_alive():
+                writer.join(5)
+            if worker is not None and worker.is_alive():
+                worker.join(5)
+            if record is not None:
+                thread = record.get("thread")
+                if isinstance(thread, threading.Thread) and thread.is_alive():
+                    thread.join(5)
+            live.stop_active_runs_heartbeat()
+
+    def test_terminal_record_persists_through_real_drain_and_restart(self):
+        from harness.errors import HarnessError
+
+        live = UiState(history_dir=self.history)
+        live.start_active_runs_heartbeat()
+        try:
+            with mock.patch.dict(
+                    ui_server.RUNNERS,
+                    {"verify": lambda *a: {"status": "ok", "answer": "done"}}):
+                record = live.create_run("verify", {"prompt": "native drain"})
+                record["thread"].join(5)
+                self.assertFalse(record["thread"].is_alive())
+                self.assertEqual(record["status"], "ok")
+                run_id = record["id"]
+                path = self.history / "ui_runs" / (run_id + ".json")
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["status"], "ok")
+                self.assertEqual(saved["result"]["answer"], "done")
+            now = time.time()
+            (self.supervisor / "drain.json").write_text(json.dumps({
+                "target_pid": os.getpid(), "reason": "sustained_overrun",
+                "requested_at": now, "deadline_at": now + 30,
+            }), encoding="utf-8")
+            with self.assertRaises(HarnessError):
+                live.create_run("verify", {"prompt": "blocked during drain"})
+            restarted = UiState(history_dir=self.history)
+            self.assertEqual(restarted.recovered_ui_runs(), [])
+            self.assertNotIn(
+                run_id,
+                [item["id"] for item in restarted.recovered_requests()])
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "ok")
+            self.assertEqual(saved["result"]["answer"], "done")
+        finally:
+            live.stop_active_runs_heartbeat()
 
     def test_supervisor_drains_active_runs_before_memory_bound_restart(self):
         script = (Path(__file__).resolve().parents[1] / "scripts"

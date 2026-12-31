@@ -10,8 +10,10 @@ the exact commit and tree captured for this merge attempt.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 
 from harness import worktree
@@ -335,6 +337,75 @@ class MergeCompareAndSwapTests(unittest.TestCase):
         self.assertIn("index or worktree changed", str(caught.exception).lower())
         self.assertEqual(_git(self.repo, "rev-parse", "HEAD").strip(), base)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "cas.txt")))
+
+    def test_second_process_ref_drift_is_refused_and_preserved(self):
+        handle = self._branch_with_change(
+            "task_second_process", "branch.txt", "branch\n")
+        base = _git(self.repo, "rev-parse", "HEAD").strip()
+        control = os.path.join(self.repo, ".harness", "second_process")
+        os.makedirs(control, exist_ok=True)
+        go = os.path.join(control, "go")
+        done = os.path.join(control, "done")
+        script = (
+            "import os, subprocess, sys, time\n"
+            "repo, go, done = sys.argv[1:4]\n"
+            "deadline = time.time() + 15\n"
+            "while not os.path.exists(go):\n"
+            "    if time.time() > deadline:\n"
+            "        raise SystemExit(2)\n"
+            "    time.sleep(0.01)\n"
+            "with open(os.path.join(repo, 'external.txt'), 'w',\n"
+            "          encoding='utf-8') as fh:\n"
+            "    fh.write('second process\\n')\n"
+            "subprocess.run(['git', '-C', repo, 'add', 'external.txt'],\n"
+            "               check=True)\n"
+            "subprocess.run(['git', '-C', repo, '-c', 'user.name=outside',\n"
+            "                '-c', 'user.email=outside@local', 'commit',\n"
+            "                '-q', '-m', 'external process commit'], check=True)\n"
+            "with open(done, 'w', encoding='utf-8') as fh:\n"
+            "    fh.write('done')\n"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", script, self.repo, go, done],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        original = worktree._git
+        injected = []
+
+        def racing_git(repo, *args):
+            if (not injected and repo == self.repo and args
+                    and args[0] == "merge-tree"):
+                injected.append(True)
+                with open(go, "w", encoding="utf-8") as fh:
+                    fh.write("go")
+                deadline = time.time() + 15
+                while not os.path.exists(done):
+                    if proc.poll() is not None or time.time() > deadline:
+                        break
+                    time.sleep(0.01)
+                out, err = proc.communicate(timeout=15)
+                self.assertEqual(proc.returncode, 0, out + err)
+            return original(repo, *args)
+
+        worktree._git = racing_git
+        try:
+            with self.assertRaises(HarnessError) as caught:
+                self.iso.merge(handle)
+        finally:
+            worktree._git = original
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.assertTrue(injected)
+        text = str(caught.exception).lower()
+        self.assertIn("conflict", text)
+        self.assertIn("moved", text)
+        with open(os.path.join(self.repo, "external.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "second process\n")
+        self.assertNotEqual(
+            _git(self.repo, "rev-parse", "HEAD").strip(), base)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "branch.txt")))
+        self.assertEqual(_git(self.repo, "status", "--porcelain").strip(),
+                         "?? .harness/")
 
 
 if __name__ == "__main__":

@@ -754,7 +754,7 @@ def _script_refusal_text(receipt):
     if receipt.get("goal"):
         lines.append(f"goal: {receipt['goal']}")
     if receipt.get("script_sha256"):
-        lines.append(f"sha256 `{receipt['script_sha256']}` Â· not run")
+        lines.append(f"sha256 `{receipt['script_sha256']}` · not run")
     else:
         lines.append("Nothing ran.")
     return "\n".join(lines)
@@ -798,7 +798,7 @@ def _script_receipt_text(receipt):
     if receipt.get("goal"):
         lines.append(f"goal: {receipt['goal']}")
     lines.append(
-        f"sha256 `{receipt['script_sha256']}` Â· `{receipt['script_path']}`")
+        f"sha256 `{receipt['script_sha256']}` · `{receipt['script_path']}`")
     alignment = receipt.get("alignment") or {}
     if alignment.get("available"):
         sufficient = alignment.get("sufficient")
@@ -3031,13 +3031,13 @@ class UiRequestHandler(BaseHTTPRequestHandler):
     def _api_site_snapshot(self):
         """SITE local mode: aggregate snapshot over THIS operator's ledger
         (export logic reused, not re-derived; no consent required to READ
-        your own aggregated view â€” consent gates only public release)."""
+        your own aggregated view — consent gates only public release)."""
         settings = load_settings()
         # Every call used to re-read the ledger, re-verify its hash chain and
         # recompute the metrics (~3.5 s on an operator-sized ledger), and the
         # Proof pane blocked its first paint on exactly that (#599). The
         # result is cached under a fingerprint of every file the ledger
-        # verifies â€” the active file AND its retained segments â€” so a write or
+        # verifies — the active file AND its retained segments — so a write or
         # a tampered segment changes the key and re-verifies before anything
         # is served again; repeats inside the TTL cost nothing (#683 finding
         # 15). Fingerprinting only the active file let a broken retained chain

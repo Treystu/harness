@@ -220,12 +220,12 @@ class WorktreeIsolation:
         The merge tree is computed without touching the repository, a merge
         commit is built from the captured base commit, and the checked-out
         destination ref is advanced only if its exact full symbolic target
-        (or detached identity) still resolves to the captured commit. If an
-        external writer switches branches at the same base, moves HEAD, or
-        changes the index/worktree during the attempt, the merge is refused
-        with an explicit conflict; external state is never overwritten.
-        After updating the ref the index and worktree are reconciled and the
-        final actual HEAD, index tree and worktree are verified.
+        (or detached identity) still resolves to the captured commit. If a
+        detected external writer switches branches, moves HEAD, or changes
+        the index/worktree, the merge is refused; detected external state is
+        not overwritten. The lock is in-process only and the ref, index and
+        worktree steps are not one transaction, so an uncoordinated writer can
+        still race (docs/architecture.md); final actual HEAD/tree/worktree verified.
         """
         self.commit(handle, paths)
         branch = handle["branch"]
