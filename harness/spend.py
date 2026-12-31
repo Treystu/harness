@@ -1073,6 +1073,29 @@ class SpendGovernor:
             self._reservations.append(token)
             return token
 
+    def _assert_route_local_capacity(self, amount, label):
+        """Under the spend lock, include every outstanding same-provider token.
+
+        Unknown reservations carry a suffixed model label, still classified by
+        provider prefix. Count these once, not also via Meta's mirror counter.
+        """
+        if is_meta_model_id(label):
+            predicate, budget, spent, name = is_meta_model_id, self.meta_budget_usd, self.meta_spent(), "Meta"
+        elif is_fireworks_model_path(label):
+            predicate, budget, spent, name = is_fireworks_model_path, self.fireworks_budget_usd, self.fireworks_spent(), "Fireworks"
+        else:
+            return
+        held = sum(token[1] for token in self._reservations if predicate(token[0]))
+        if spent + held + amount > budget:
+            raise HarnessError(f"{name} spend ${spent+held+amount:.6f} includes in-flight or unknown liability and exceeds local budget ${budget:.6f}")
+
+    def reserve_route(self, amount, label, scope=None):
+        """Reserve a chat route atomically against shared and provider-local caps."""
+        amount = finite_number(amount, "reservation", 0.0)
+        with self._spend_lock:
+            self._assert_route_local_capacity(amount, label)
+            return self.reserve(amount, label, scope=scope)
+
     def retain_unknown(self, amount, label, scope=None):
         """Keep conservative liability after dispatch loses its usage reply.
 
@@ -1220,6 +1243,54 @@ class SpendGovernor:
             lane_key = str(lane or "apply")
             self._cost_by_lane[lane_key] = (
                 self._cost_by_lane.get(lane_key, 0.0) + actual_f)
+
+    def settle_billed_reservation(self, token, actual, lane="apply"):
+        """Atomically settle a chat route's reserved and already billed usage.
+
+        Unlike reconcile's general contract, retain a provider charge even
+        when it exceeds its cap, and report that overrun to the caller.
+        The reservation's original scope snapshot owns the settlement.
+        """
+        actual = finite_number(actual, "reported cost", 0.0)
+        with self._spend_lock:
+            if token not in self._reservations:
+                raise HarnessError("settlement of an unknown reservation token")
+            label = token[0]
+            bound = token[2] if len(token) > 2 else None
+            targets = self._token_targets(token, self._scope_targets(bound))
+            # Hold the outer lock while releasing the reservation and booking
+            # the charge, so another worker cannot spend the released budget
+            # before the actual charge replaces it.
+            self.reconcile(token, 0.0, lane=lane)
+            breach = None
+            if actual > 0.0:
+                from .config import free_preset_active, stealth_preset_active
+                if free_preset_active() or stealth_preset_active():
+                    breach = HarnessError("provider charged a zero-spend request")
+                elif self.spent + self._outstanding + actual > self._phase_ceiling():
+                    breach = HarnessError(
+                        f"billed route cost ${actual:.6f} exceeds the remaining ceiling")
+                else:
+                    try:
+                        self._assert_route_local_capacity(actual, label)
+                        self._refuse_over_scope(
+                            targets, actual, "billed route cost",
+                            ending="Aborting.", dispatched=True)
+                    except HarnessError as exc:
+                        breach = exc
+            self.spent += actual
+            self._scope_settle(targets, spent=actual)
+            self._cost_by_model[label] = self._cost_by_model.get(label, 0.0) + actual
+            lane_key = str(lane or "apply")
+            self._cost_by_lane[lane_key] = self._cost_by_lane.get(lane_key, 0.0) + actual
+            if breach is not None:
+                self.overruns += 1
+                breach.known_cost = actual
+                breach.cost_accounted = True
+                self._record_refusal(site="direct_settlement", reason=str(breach),
+                                     requested=actual, label=label,
+                                     outcome=OVERRUN_OUTCOME)
+                raise breach
 
     def record_overrun(self, cost, label, lane="apply"):
         """Book a billed amount that no longer fits the ceiling.

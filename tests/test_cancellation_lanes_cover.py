@@ -161,7 +161,7 @@ class TestChatAccountingCover(unittest.TestCase):
         with mock.patch.object(governor, "record_actual",
                                side_effect=HarnessError("ceiling")), \
                 mock.patch.object(governor, "fetch_pricing",
-                                  side_effect=RuntimeError("no pricing")), \
+                                  return_value={"paid/x": (1e-6, 2e-6)}), \
                 mock.patch.object(governor, "remaining",
                                   return_value=0.02):
             with self.assertRaises(ProviderUsageUnknown):
@@ -176,7 +176,7 @@ class TestChatAccountingCover(unittest.TestCase):
         with mock.patch.object(governor, "record_actual",
                                side_effect=HarnessError("ceiling")), \
                 mock.patch.object(governor, "fetch_pricing",
-                                  side_effect=RuntimeError("no pricing")), \
+                                  return_value={"paid/x": (1e-6, 2e-6)}), \
                 mock.patch.object(governor, "remaining",
                                   side_effect=RuntimeError("no budget")):
             with self.assertRaises(ProviderUsageUnknown):
@@ -185,6 +185,19 @@ class TestChatAccountingCover(unittest.TestCase):
                     "k", "paid/x", self._msgs(), 64, governor=governor)
         self.assertGreater(governor.snapshot().get("unknown_liability",
                                                    0.0), 0.0)
+
+
+    def test_real_pricing_exception_refuses_before_dispatch(self):
+        governor = _paid_gov()
+        transport = _RaisingTransport(ProviderUsageUnknown("must not run"))
+        with mock.patch.object(governor, "fetch_pricing",
+                               side_effect=RuntimeError("no pricing")):
+            with self.assertRaises(RuntimeError):
+                chat(transport, "k", "paid/x", self._msgs(), 64,
+                     governor=governor)
+        self.assertEqual(transport.calls, 0)
+        self.assertEqual(
+            governor.snapshot().get("unknown_liability", 0.0), 0.0)
 
 
 class TestJevCover(unittest.TestCase):
