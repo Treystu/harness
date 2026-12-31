@@ -3,15 +3,15 @@
     "A": 10.0,
     "R": 10.0,
     "SM": 10.0,
-    "SD": 9.23
+    "SD": 10.0
   },
   "jev_scores": {
     "A": 10.0,
     "R": 10.0,
     "SM": 10.0,
-    "SD": 9.23
+    "SD": 10.0
   },
-  "jev_gate_pass": false,
+  "jev_gate_pass": true,
   "jev_eval": {
     "dimensions": {
       "A": {
@@ -43,10 +43,10 @@
       },
       "SD": {
         "name": "Documentation & release integrity",
-        "level_index": 2,
-        "level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "score": 9.23,
-        "bar_met": false,
+        "level_index": 4,
+        "level": "exemplary \u2014 100% defect-free across all checks (10.0)",
+        "score": 10.0,
+        "bar_met": true,
         "evaluated": true,
         "source": "heuristic"
       }
@@ -55,10 +55,10 @@
       "A": 10.0,
       "R": 10.0,
       "SM": 10.0,
-      "SD": 9.23
+      "SD": 10.0
     },
-    "bar_95_pass": false,
-    "min_score": 9.23,
+    "bar_95_pass": true,
+    "min_score": 10.0,
     "is_fallback": true,
     "reasons": [
       "unkeyed"
@@ -258,7 +258,7 @@
         "label": "full suite green hermetically",
         "score": 1.0,
         "status": "pass",
-        "evidence": "unittest: Ran 10697 tests in 412.796s\n\nOK (env clean; empty home)"
+        "evidence": "unittest: Ran 10711 tests in 448.718s\n\nOK (env clean; empty home)"
       },
       {
         "id": "R14",
@@ -407,9 +407,9 @@
       {
         "id": "D12",
         "label": "changed lines suite-executed (coverage)",
-        "score": 0.0,
-        "status": "FAIL",
-        "evidence": "changed-line coverage 973/1363 = 71% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_plus.json; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:25,34,49,50,52,53,55,56...; apply.py:39,204,208,209,210,216,217,218; apply_policy.py:171,179,180,185,188,212,213,214...; apply_state.py:84; capability.py:700; chat.py:17,144,441,442,443,444,489,496...; chat_lifecycle.py:98; convergence.py:472; conversation_lifecycle.py:519,520,556,603,618,628,629,630...; escalation.py:256,260,262; hourglass_lifecycle.py:567,568,569,604,650,711,773,775...; lifecycle.py:390,471,476,482; panel.py:162,470; server.py:124,125,129,141,188,191,216,220...; spend.py:354,358,359,360,361,362,498,523...; worktree.py:197,201,202,203,207,208,236,237..."
+        "score": 1.0,
+        "status": "pass",
+        "evidence": "changed harness lines are suite-executed (changed-line coverage 1300/1363 = 95% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_46169bd_final.json; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:65,69,73,551; apply.py:217; apply_policy.py:185,188,189,206,214,673,1110,1111...; attest.py:311,312,319; capability.py:700; chat.py:754,839,876,881,918,1515,1519,1862...; convergence.py:472; conversation_lifecycle.py:619,629,630,631,632,633; escalation.py:255,362; hourglass_lifecycle.py:695,696,697,698,776,1762,2054,2055; panel.py:470; server.py:145,1645,1656,1935; worktree.py:198,243,255,324)"
       },
       {
         "id": "D13",

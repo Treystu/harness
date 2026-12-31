@@ -1,0 +1,148 @@
+diff --git a/harness/chat.py b/harness/chat.py
+index 75e861a..46d9eae 100644
+--- a/harness/chat.py
++++ b/harness/chat.py
+@@ -14,6 +14,7 @@ import re
+ import os
+ import time
+ import uuid
++from dataclasses import dataclass
+ 
+ from .config import (
+     CEREBRAS_PROVIDER,
+@@ -471,22 +472,28 @@ def _ensure_accounted(governor, model, resp, usage):
+     usage["cost_estimated"] = True
+ 
+ 
++@dataclass(frozen=True, init=False, eq=False, repr=False)
+ class _RouteBilledResponse(dict):
+     """In-process receipt; never a provider-supplied JSON field.
+ 
+     The governor object and exact amount bind the normal response's already
+     booked cost to the same owner. JSON serialization preserves the original
+-    response shape, not this private receipt.
++    response shape, not this private immutable receipt. Dict equality/repr
++    remain the ordinary response semantics; the authority fields are frozen.
+     """
+-    __slots__ = ("governor", "booked_cost", "unknown_liability", "unknown_status", "raw_usage")
++    governor: object
++    booked_cost: float
++    unknown_liability: object
++    unknown_status: object
++    raw_usage: object
+ 
+     def __init__(self, response, governor, cost, unknown_liability=None, unknown_status=None, raw_usage=None):
+         super().__init__(response)
+-        self.governor = governor
+-        self.booked_cost = cost
+-        self.unknown_liability = unknown_liability
+-        self.unknown_status = unknown_status
+-        self.raw_usage = raw_usage
++        object.__setattr__(self, "governor", governor)
++        object.__setattr__(self, "booked_cost", cost)
++        object.__setattr__(self, "unknown_liability", unknown_liability)
++        object.__setattr__(self, "unknown_status", unknown_status)
++        object.__setattr__(self, "raw_usage", raw_usage)
+ 
+ 
+ def route_unknown_evidence(response, governor):
+@@ -1844,12 +1851,12 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
+                     owner.release()
+         elif governor is not None:
+             if not governor.is_free(model):
+-                unknown = ProviderUsageUnknown("Paid provider returned no usable usage")
++                unknown = ProviderUsageUnknown("Paid provider returned no usable usage; refusing to bill blind")
+                 _settle_route_exception(owner, unknown)
+                 raise unknown
+             owner.release()
+     elif governor is not None and status == 200 and not governor.is_free(model):
+-        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage")
++        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage; refusing to bill blind")
+         _settle_route_exception(owner, unknown)
+         raise unknown
+     elif owner.active():
+@@ -1949,13 +1956,13 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
+                 else:
+                     owner.release()
+         elif worst_estimate > 0:
+-            unknown = ProviderUsageUnknown("Direct provider returned no usable usage")
++            unknown = ProviderUsageUnknown("Direct provider returned no usable usage; refusing to bill blind")
+             _settle_route_exception(owner, unknown)
+             raise unknown
+         elif owner.active():
+             owner.release()
+     elif governor is not None and status == 200 and worst_estimate > 0:
+-        unknown = ProviderUsageUnknown("Direct provider returned malformed response or usage")
++        unknown = ProviderUsageUnknown("Direct provider returned malformed response or usage; refusing to bill blind")
+         _settle_route_exception(owner, unknown)
+         raise unknown
+     elif governor is not None:
+@@ -2062,12 +2069,12 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
+                     owner.release()
+         elif governor is not None:
+             if not governor.is_free(model):
+-                unknown = ProviderUsageUnknown("Paid provider returned no usable usage")
++                unknown = ProviderUsageUnknown("Paid provider returned no usable usage; refusing to bill blind")
+                 _settle_route_exception(owner, unknown)
+                 raise unknown
+             owner.release()
+     elif governor is not None and status == 200 and not governor.is_free(model):
+-        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage")
++        unknown = ProviderUsageUnknown("Paid provider returned malformed response or usage; refusing to bill blind")
+         _settle_route_exception(owner, unknown)
+         raise unknown
+     elif owner.active():
+diff --git a/tests/test_dot_lane_reservation.py b/tests/test_dot_lane_reservation.py
+index 31b41de..09e55a4 100644
+--- a/tests/test_dot_lane_reservation.py
++++ b/tests/test_dot_lane_reservation.py
+@@ -1,5 +1,6 @@
+ """Actual panel/judge lane reservation, immutable receipt and no double billing."""
+ import threading
++import json
+ import unittest
+ from unittest.mock import patch
+ from harness.chat import record_lane_actual,chat_routed
+@@ -52,6 +53,16 @@ class LaneReservationTests(unittest.TestCase):
+         _,resp=chat_routed(fake,'fixture',M,MSG,100,governor=gov)
+         record_lane_actual(gov,resp,.0008,M);self.assertAlmostEqual(gov.spent,.0008)
+         with self.assertRaises(HarnessError):record_lane_actual(gov,resp,.0007,M)
++        with self.assertRaises(AttributeError):resp.booked_cost=.0007
++        with self.assertRaises(AttributeError):resp.governor=object()
++        with self.assertRaises(AttributeError):resp.unknown_status=500
++        self.assertEqual(json.loads(json.dumps(resp)),body())
++        self.assertEqual(resp,body())
++        # A sticky provider key cannot change the private booked amount.
++        resp['booked_cost']=.0007
++        with self.assertRaises(HarnessError):record_lane_actual(gov,resp,.0007,M)
++        record_lane_actual(gov,resp,.0008,M)
++        self.assertAlmostEqual(gov.spent,.0008)
+ 
+     def test_plain_mocked_lane_response_still_booked(self):
+         fake=FakeTransport();gov=SpendGovernor(fake,'fixture',max_cost=.01)
+diff --git a/tests/test_probe.py b/tests/test_probe.py
+index 6af5eb6..7e0182e 100644
+--- a/tests/test_probe.py
++++ b/tests/test_probe.py
+@@ -85,10 +85,17 @@ class ProbeByokTests(unittest.TestCase):
+         # an error; the preflight capture is what matters here.
+         probe_json_reliability("t", "k", Gov(), ["m1"], max_tokens=16,
+                                profiles=profiles)
+-        self.assertEqual(len(captured), 5, "each question is preflighted")
+-        for calls in captured:
+-            self.assertEqual(len(calls), 2,
+-                             "reasoning probe reserves the fallback retry")
++        self.assertEqual(len(captured), 10,
++                         "each question has lane and atomic route preflights")
++        for lane, route in zip(captured[::2], captured[1::2]):
++            self.assertEqual(len(lane), 2,
++                             "reasoning probe budgets the fallback retry")
++            self.assertEqual(len(route), 2,
++                             "route rechecks both wire attempts at dispatch")
++            self.assertTrue(all(label.startswith("probe m1") for label, *_ in lane))
++            self.assertEqual([call[1:] for call in lane],
++                             [call[1:] for call in route],
++                             "route cannot silently shrink model/token/retry quote")
+ 
+ 
+ if __name__ == "__main__":

@@ -1,0 +1,750 @@
+diff --git a/harness/spend.py b/harness/spend.py
+index 3476391..e8301bc 100644
+--- a/harness/spend.py
++++ b/harness/spend.py
+@@ -16,6 +16,7 @@ which delegates the formula here — no second governor.
+ """
+ import threading
+ from contextlib import contextmanager
++from contextvars import ContextVar
+ from dataclasses import dataclass
+ from dataclasses import field as dataclass_field
+ import time
+@@ -198,7 +199,7 @@ class SpendGovernor:
+         self._phase = PHASE_ATTEMPT
+         # Nested per-task scopes; each carries its own spent/outstanding/
+         # unknown ledger, and the stack narrows enforcement min-over-stack.
+-        self._task_scopes = []
++        self._task_scopes = ContextVar("harness_task_scopes", default=())
+         self.spent = 0.0
+         self.overruns = 0  # billed calls booked past the ceiling
+         self._outstanding = 0.0
+@@ -328,57 +329,40 @@ class SpendGovernor:
+             return max(0.0, float(self.max_cost) - float(self.terminal_reserve))
+ 
+     def _resolve_scope(self, scope):
+-        """Bound a spend to one request's own ledger.
++        """Resolve this execution context's innermost scope, not a sibling's.
+ 
+-        An explicit scope wins; otherwise the innermost open scope, if any.
+-        No-lock helper: call with ``_spend_lock`` held. Anything else is a
+-        caller bug, so it fails closed instead of attributing nowhere.
++        Explicit tokens may be used by another worker on this same governor;
++        their immutable ancestry still determines which ledgers own spend.
++        No-lock helper: call with ``_spend_lock`` held.
+         """
+         if scope is None:
+-            if not self._task_scopes:
+-                return None
+-            return self._task_scopes[-1]
+-        if not isinstance(scope, _TaskScope):
++            scopes = self._task_scopes.get()
++            return scopes[-1] if scopes else None
++        if not isinstance(scope, _TaskScope) or scope.governor is not self:
+             raise HarnessError(
+-                f"scope must be a task scope, got {scope!r}. Refusing.")
++                "scope must be a task scope belonging to this governor. Refusing.")
+         return scope
+ 
+     def _scope_targets(self, bound):
+-        """Scopes whose own ledgers share a spend attributed to ``bound``.
+-
+-        No-lock helper: call with ``_spend_lock`` held. The bound scope plus
+-        every open scope outside it: spend happening now happens inside all
+-        of them, so each one's own allowance must cover it and nested bounds
+-        hold min-over-stack.
+-
+-        This reconstructs from the CURRENT stack, so it is only correct for
+-        fresh attribution (a scope that is open now). Settling an in-flight
+-        token must instead use :meth:`_token_targets`, which replays the
+-        snapshot taken at :meth:`reserve` time: when the bound scope already
+-        exited, reconstructing here would charge the actual to whatever
+-        unrelated scopes happen to be open now (and subtract the released
+-        liability from them too). The snapshot keeps the exited scope's own
+-        ledger true and leaves unrelated scopes alone; this reconstruction
+-        survives only as the fallback for tokens that predate snapshots.
++        """A task and its actual lexical parents; not overlapping siblings.
++
++        Reservation tokens also snapshot these targets, so a late settlement
++        cannot be charged to a different task after the origin's scope exits.
+         """
+         if bound is None:
+             return []
+-        position = None
+-        for index, open_scope in enumerate(self._task_scopes):
+-            if open_scope is bound:
+-                position = index
+-                break
+-        if position is None:
+-            enclosing = list(self._task_scopes)
+-        else:
+-            enclosing = self._task_scopes[:position]
+-        targets = [bound]
+-        seen = {id(bound)}
+-        for open_scope in enclosing:
+-            if id(open_scope) not in seen:
+-                seen.add(id(open_scope))
+-                targets.append(open_scope)
+-        return targets
++        return [bound, *bound.parents]
++
++    def scope_snapshot(self, scope):
++        """Synchronized reporting of one explicitly attributed task's ledger."""
++        with self._spend_lock:
++            bound = self._resolve_scope(scope)
++            if bound is None:
++                raise HarnessError("task scope is required for scoped spend reporting")
++            return {"spent": bound.spent, "outstanding": bound.outstanding,
++                    "unknown_liability": bound.unknown,
++                    "committed": bound.spent - bound.exempt_spent + bound.outstanding,
++                    "max_cost": bound.max_cost}
+ 
+     @staticmethod
+     def _token_targets(token, current):
+@@ -472,14 +456,14 @@ class SpendGovernor:
+         reconcile check.
+         """
+         for target in targets:
+-            committed = target.spent
++            committed = target.spent - target.exempt_spent
+             if count_outstanding:
+                 committed += target.outstanding
+             if committed + amount > target.max_cost:
+                 reason = (
+                     f"{what} ${amount:.6f} would exceed task-scope "
+                     f"'{target.label}' allowance ${target.max_cost:.6f} "
+-                    f"(scope spent=${target.spent:.6f}, "
++                    f"(scope counted spent=${target.spent - target.exempt_spent:.6f}, "
+                     f"outstanding=${target.outstanding:.6f}). {ending}")
+                 # #683 row 71: the rejecting scope's own numbers, not only
+                 # the global governor's envelope. #683 row 70: a settlement
+@@ -491,7 +475,7 @@ class SpendGovernor:
+                              else REFUSAL_OUTCOME),
+                     scope_envelope={
+                         "allowance": float(target.max_cost),
+-                        "spent": float(target.spent),
++                        "spent": float(target.spent - target.exempt_spent),
+                         "outstanding": float(target.outstanding),
+                         "committed": float(committed),
+                         "remaining": float(target.max_cost - committed),
+@@ -499,7 +483,8 @@ class SpendGovernor:
+                 raise HarnessError(reason)
+ 
+     @staticmethod
+-    def _scope_settle(targets, *, spent=0.0, outstanding=0.0, unknown=0.0):
++    def _scope_settle(targets, *, spent=0.0, outstanding=0.0, unknown=0.0,
++                      exempt_spent=0.0):
+         """Ledger-only settle onto scope ledgers: no checks, no refusal.
+ 
+         The checks already ran fail-closed in the caller; this only moves
+@@ -509,6 +494,8 @@ class SpendGovernor:
+         for target in targets:
+             if spent:
+                 object.__setattr__(target, "spent", target.spent + spent)
++            if exempt_spent:
++                object.__setattr__(target, "exempt_spent", target.exempt_spent + exempt_spent)
+             if outstanding:
+                 object.__setattr__(target, "outstanding",
+                                    max(0.0, target.outstanding + outstanding))
+@@ -516,7 +503,7 @@ class SpendGovernor:
+                 object.__setattr__(target, "unknown", target.unknown + unknown)
+ 
+     @contextmanager
+-    def task_scope(self, task_max_cost, label="task"):
++    def task_scope(self, task_max_cost, label="task", *, allow_zero=False):
+         """Bound this block of work to its own per-task ceiling.
+ 
+         The dual-budget contract is "extend the one governor, not fork it", so
+@@ -533,17 +520,16 @@ class SpendGovernor:
+         counters, and in-flight tokens still settle against it.
+         """
+         cap = finite_number(task_max_cost, "task_max_cost", 0.0)
+-        if cap <= 0.0:
++        if cap <= 0.0 and not allow_zero:
+             raise HarnessError("task_max_cost must be greater than zero")
+-        scope = _TaskScope(self, cap, label)
++        parents = self._task_scopes.get()
+         with self._spend_lock:
+-            self._task_scopes.append(scope)
++            scope = _TaskScope(self, cap, label, parents=parents)
++        token = self._task_scopes.set((*parents, scope))
+         try:
+             yield scope
+         finally:
+-            with self._spend_lock:
+-                if scope in self._task_scopes:
+-                    self._task_scopes.remove(scope)
++            self._task_scopes.reset(token)
+ 
+     def snapshot(self):
+         """Return the synchronized spend state for result envelopes.
+@@ -1334,8 +1320,8 @@ class SpendGovernor:
+         with self._spend_lock:
+             ceiling = self._phase_ceiling()
+             headroom = ceiling - (self.spent + self._outstanding)
+-            for scope in self._task_scopes:
+-                scope_room = scope.max_cost - scope.spent - scope.outstanding
++            for scope in self._task_scopes.get():
++                scope_room = scope.max_cost - (scope.spent - scope.exempt_spent) - scope.outstanding
+                 if scope_room < headroom:
+                     headroom = scope_room
+             return max(0.0, headroom)
+@@ -1449,7 +1435,11 @@ class SpendGovernor:
+                                         f"actual running cost (after '{label}')",
+                                         ending="Aborting.", dispatched=True)
+             self.spent += actual
+-            self._scope_settle(targets, spent=actual)
++            # Existing zero-spend preset explicitly exempts verifier charges
++            # from model-budget admission. Keep those actual bills visible in
++            # scope.spent without letting them consume its zero model ceiling.
++            self._scope_settle(targets, spent=actual,
++                               exempt_spent=actual if _preset_zero else 0.0)
+             self._cost_by_model[label] = (self._cost_by_model.get(label, 0.0) + actual)
+             lane_key = str(lane or "apply")
+             self._cost_by_lane[lane_key] = (
+@@ -1458,7 +1448,7 @@ class SpendGovernor:
+ 
+ # ------------------------- live discovery -------------------------
+ 
+-@dataclass(frozen=True)
++@dataclass(frozen=True, eq=False)
+ class _TaskScope:
+     """The record a :meth:`SpendGovernor.task_scope` block carries.
+ 
+@@ -1481,6 +1471,11 @@ class _TaskScope:
+     spent: float = dataclass_field(default=0.0)
+     outstanding: float = dataclass_field(default=0.0)
+     unknown: float = dataclass_field(default=0.0)
++    exempt_spent: float = dataclass_field(default=0.0)
++    # Context-bound ancestry is fixed when the scope opens, even if a sibling
++    # opens or closes concurrently. Identity equality distinguishes same-name
++    # same-budget independent tasks and their reservation tokens.
++    parents: tuple = dataclass_field(default=(), repr=False)
+ 
+     def __post_init__(self):
+         if self.baseline == 0.0 and self.governor is not None:
+diff --git a/harness/apply.py b/harness/apply.py
+index 0cb67e4..fac1f50 100644
+--- a/harness/apply.py
++++ b/harness/apply.py
+@@ -36,6 +36,7 @@ vacuous success). Adds the sovereignty layer and free-tier iteration:
+ """
+ import os
+ import uuid
++from dataclasses import replace
+ 
+ from .apply_state import ApplyRequest
+ from .apply_policy import ApplyEngineMixin
+@@ -200,7 +201,21 @@ class ApplyEngine(ApplyEngineMixin):
+         (already capability-ordered by the caller, or ordered here when the
+         caller passes the raw pool) -- the router is never mutated.
+         """
+-        return self._apply_edit(self._prepare(kwargs))
++        req = self._prepare(kwargs)
++        # Real governor scopes are context-local and inherited by the existing
++        # submit_with_context workers; no session governor is forked.
++        from .spend import SpendGovernor
++        if not isinstance(self.governor, SpendGovernor):
++            return self._apply_edit(req)
++        with self.governor.task_scope(req.task_max_cost, label=req.task_id, allow_zero=True) as scope:
++            scoped = replace(req, task_scope=scope)
++            result = self._apply_edit(scoped)
++            if isinstance(result, dict):
++                snapshot = self.governor.scope_snapshot(scope)
++                result["cost"] = snapshot["spent"]
++                if snapshot["unknown_liability"]:
++                    result["unknown_liability"] = snapshot["unknown_liability"]
++            return result
+ 
+     # ---------------- request preparation (argument policy, one place) ----
+ 
+diff --git a/harness/apply_state.py b/harness/apply_state.py
+index 932bfd9..b09d8fe 100644
+--- a/harness/apply_state.py
++++ b/harness/apply_state.py
+@@ -6,6 +6,23 @@ its request, attempt, and gate phases.
+ from dataclasses import dataclass, field
+ 
+ 
++def request_committed(req, governor):
++    """The request's attributed spend plus outstanding unknown/in-flight cost."""
++    scope = getattr(req, "task_scope", None)
++    if scope is not None:
++        return governor.scope_snapshot(scope)["committed"]
++    return float(governor.spent) - float(req.task_start_spent)
++
++
++def request_cost(req, governor):
++    """Report this request's actual settled charge, not a sibling's charge."""
++    scope = getattr(req, "task_scope", None)
++    if scope is not None:
++        return governor.scope_snapshot(scope)["spent"]
++    # Direct internal phase/fixture callers retain the historical shape.
++    return governor.spent
++
++
+ @dataclass(frozen=True)
+ class ApplyRequest:
+     """Validated, immutable inputs for one apply operation."""
+@@ -62,6 +79,9 @@ class ApplyRequest:
+     # write, diff authorization, the file's own verification gate -- is
+     # identical to the edit path.
+     create: bool = False
++    # Bound by the public engine after request validation; legacy direct
++    # phase tests can still construct requests without a live scope.
++    task_scope: object = None
+ 
+ 
+ @dataclass
+diff --git a/harness/apply_policy.py b/harness/apply_policy.py
+index d6a6229..de9b8fc 100644
+--- a/harness/apply_policy.py
++++ b/harness/apply_policy.py
+@@ -10,6 +10,7 @@ per-round flow. Prompt text stays in :mod:`harness.prompts`; filesystem
+ and gate-execution policy stays in :mod:`harness.filesafety` and
+ :mod:`harness.apply_gate`.
+ """
++from .apply_state import request_cost, request_committed
+ from .apply_state import AttemptOutcome, RunState
+ from .prompts import (
+     CAPABILITY_MARKER,
+@@ -195,7 +196,7 @@ class ApplyEngineMixin:
+                            stamp_receipt=True,
+                            event_note="apply", **event_fields)
+         self._record_attempt(req, model_id, status, fields)
+-        if enforce_task_limit and self.governor.spent - req.task_start_spent > req.task_max_cost:
++        if enforce_task_limit and request_committed(req, self.governor) > req.task_max_cost:
+             raise HarnessError(
+                 f"actual task cost would exceed --task-max-cost ${req.task_max_cost:.6f}; refusing")
+ 
+@@ -245,7 +246,7 @@ class ApplyEngineMixin:
+         rejected estimate, its Jev component, and the balance it was tested
+         against.
+         """
+-        remaining = float(self.governor.spent) - float(req.task_start_spent)
++        remaining = request_committed(req, self.governor)
+         worst_case = remaining + float(estimate) + float(jev_component)
+         record = {
+             "model": model_id,
+@@ -285,7 +286,7 @@ class ApplyEngineMixin:
+         tested = "; ".join(
+             f"{record['model']} worst-case ${record['worst_case']:.6f}"
+             for record in exclusions)
+-        spent = float(self.governor.spent) - float(req.task_start_spent)
++        spent = request_committed(req, self.governor)
+         return HarnessError(
+             f"SPEND-BLOCKED: every affordable candidate's worst case exceeds "
+             f"--task-max-cost ${float(req.task_max_cost):.6f} "
+@@ -399,19 +400,19 @@ class ApplyEngineMixin:
+                              round=state.round_no)
+                 next_model = self._next_candidate(state)
+                 if next_model is None:
+-                    return self._refusal_terminal(state, result)
++                    return self._refusal_terminal(req, state, result)
+                 state.round_ctx = state.jev_refusals[-1]["feedback"]
+                 outcome = self._attempt_round(req, state, next_model)
+                 if outcome.model_used is None:
+                     empty = self._empty_outcome_result(req, state, outcome)
+                     if empty is not None:
+                         return empty
+-                    return self._refusal_terminal(state, result)
++                    return self._refusal_terminal(req, state, result)
+ 
+         result = self._escalate(req, state) or self.gate.terminal_failure(req, state)
+         return self._attach_envelopes(result, state)
+ 
+-    def _refusal_terminal(self, state, result):
++    def _refusal_terminal(self, req, state, result):
+         """Return the gate's saved Jev-refusal terminal with its scalar
+         accounting refreshed from the live governor / run state. The
+         gate built the result at the (first) refusal; a rotated walk
+@@ -420,7 +421,7 @@ class ApplyEngineMixin:
+         rounds list is already current. Refreshing at return keeps
+         the terminal's cost/rotations equal to what the run actually
+         spent (Codex P2 on PR #1152)."""
+-        result["cost"] = self.governor.spent
++        result["cost"] = request_cost(req, self.governor)
+         result["rotations"] = state.rotations
+         return self._attach_envelopes(result, state)
+ 
+@@ -465,7 +466,7 @@ class ApplyEngineMixin:
+             min_confidence=req.min_confidence,
+             assignment_context=req.assignment_context,
+             token_budget=req.consent_token_budget or req.token_budget)
+-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
++        if request_committed(req, self.governor) > req.task_max_cost:
+             raise HarnessError(
+                 f"consent cost exceeded task ceiling ${req.task_max_cost:.6f}; refusing to dispatch")
+         return consent
+@@ -496,7 +497,7 @@ class ApplyEngineMixin:
+             assignment_context=req.assignment_context,
+             token_budget=req.consent_token_budget or req.token_budget,
+             staleness_reason=stale_reason)
+-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
++        if request_committed(req, self.governor) > req.task_max_cost:
+             raise HarnessError(
+                 f"consent renewal exceeded task ceiling ${req.task_max_cost:.6f}; refusing to continue")
+         if cr["decision"] != "accept":
+@@ -506,7 +507,7 @@ class ApplyEngineMixin:
+             return _defer_result(
+                 task_id=req.task_id, file_path=req.file_path, category="consent",
+                 reason=cr["reason"], remaining_scope=req.instruction,
+-                rounds=state.rounds, history=state.history, cost=self.governor.spent,
++                rounds=state.rounds, history=state.history, cost=request_cost(req, self.governor),
+                 backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
+                 edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd)
+         return None
+@@ -626,7 +627,7 @@ class ApplyEngineMixin:
+                 from .jev import jev_cost
+                 from .jev_policy import JEV_MAX_INPUT_TOKENS
+                 jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
+-            if (self.governor.spent - req.task_start_spent
++            if (request_committed(req, self.governor)
+                     + per_call_estimate
+                     + _counted_jev_component(
+                         jev_worst,
+@@ -879,7 +880,7 @@ class ApplyEngineMixin:
+         return _defer_result(
+             task_id=req.task_id, file_path=req.file_path, category="readiness",
+             reason=reason, remaining_scope=req.instruction,
+-            rounds=state.rounds, history=state.history, cost=self.governor.spent,
++            rounds=state.rounds, history=state.history, cost=request_cost(req, self.governor),
+             backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
+             edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd)
+ 
+@@ -913,7 +914,7 @@ class ApplyEngineMixin:
+         return _defer_result(
+             task_id=req.task_id, file_path=req.file_path, category="capability",
+             reason=reason, remaining_scope=remaining, rounds=state.rounds,
+-            history=state.history, cost=self.governor.spent,
++            history=state.history, cost=request_cost(req, self.governor),
+             backend=req.backend, verify_only=req.verify_only, max_lines=req.max_lines,
+             edit_snippet=req.edit_snippet, verify_cmd=req.verify_cmd,
+             partial_content=deferred_partial)
+@@ -1046,6 +1047,7 @@ class ApplyEngineMixin:
+             reasoning_effort=req.reasoning,
+             task_start_spent=req.task_start_spent,
+             task_max_cost=req.task_max_cost,
++            task_scope=getattr(req, "task_scope", None),
+         )
+         return driver.run_with_escalation(req, state, base_prompt_fn, finish_fn)
+ 
+@@ -1078,7 +1080,7 @@ class ApplyEngineMixin:
+             from .jev import jev_cost
+             from .jev_policy import JEV_MAX_INPUT_TOKENS
+             jev_worst = jev_cost(JEV_MAX_INPUT_TOKENS)
+-        if (self.governor.spent - req.task_start_spent
++        if (request_committed(req, self.governor)
+                 + esc_estimate
+                 + _counted_jev_component(
+                     jev_worst, getattr(self.jev_policy, "settings", None))
+diff --git a/harness/apply_gate.py b/harness/apply_gate.py
+index 0936f42..3f3e1f2 100644
+--- a/harness/apply_gate.py
++++ b/harness/apply_gate.py
+@@ -9,6 +9,7 @@ import hashlib
+ import os
+ from typing import Optional, Sequence, Dict, Any, List
+ 
++from .apply_state import request_cost
+ from . import events as _events
+ from . import attest as attest_policy
+ from . import judge_backends
+@@ -232,7 +233,7 @@ class GatePolicy:
+                     judge_backend=judge_backend)
+                 return _terminal_result(
+                     "jev_unverified", task_id=req.task_id, rounds=state.rounds,
+-                    cost=self.governor.spent, rotations=state.rotations,
++                    cost=request_cost(req, self.governor), rotations=state.rotations,
+                     backend=req.backend, structural=structural,
+                     file=req.file_path,
+                     fallback_reason=jev_result.fallback_reason,
+@@ -279,7 +280,7 @@ class GatePolicy:
+                                       "status": "jev_refused"})
+                 return _terminal_result(
+                     "jev_failed", task_id=req.task_id, rounds=state.rounds,
+-                    cost=self.governor.spent, rotations=state.rotations,
++                    cost=request_cost(req, self.governor), rotations=state.rotations,
+                     backend=req.backend, structural=structural,
+                     file=req.file_path,
+                     judge_backend=judge_backend,
+@@ -303,7 +304,7 @@ class GatePolicy:
+                            note="verify-only; proposal not written")
+         return _terminal_result(
+             "preview", task_id=req.task_id, rounds=state.rounds,
+-            cost=self.governor.spent, rotations=state.rotations,
++            cost=request_cost(req, self.governor), rotations=state.rotations,
+             backend=req.backend, verify_only=True, changed=changed,
+             proposed_content=new_content, backup=None,
+             judge_backend=getattr(state, "judge_backend", None),
+@@ -329,13 +330,13 @@ class GatePolicy:
+                 rotations=state.rotations)
+             result = _terminal_result(
+                 "ok", task_id=req.task_id, rounds=state.rounds,
+-                cost=self.governor.spent, rotations=state.rotations,
++                cost=request_cost(req, self.governor), rotations=state.rotations,
+                 backend=req.backend, changed=changed, backup=state.backup,
+                 note="no verification gate supplied",
+                 file=req.file_path, diff=_content_diff(req.original,
+                                                        state.current_content))
+             _events.emit("terminal", task_id=req.task_id, status="ok",
+-                         cost=self.governor.spent, rounds=round_no,
++                         cost=request_cost(req, self.governor), rounds=round_no,
+                          note="no verification gate")
+             return result
+ 
+@@ -367,14 +368,14 @@ class GatePolicy:
+                 rounds=round_no, status="ok", rotations=state.rotations)
+             result = _terminal_result(
+                 "ok", task_id=req.task_id, rounds=state.rounds,
+-                cost=self.governor.spent, rotations=state.rotations,
++                cost=request_cost(req, self.governor), rotations=state.rotations,
+                 backend=req.backend, changed=True, backup=state.backup,
+                 verify={"command": req.verify_cmd, "passed": True},
+                 judge_backend=getattr(state, "judge_backend", None),
+                 file=req.file_path, diff=_content_diff(req.original,
+                                                        state.current_content))
+             _events.emit("terminal", task_id=req.task_id, status="ok",
+-                         cost=self.governor.spent, rounds=round_no, passed=True)
++                         cost=request_cost(req, self.governor), rounds=round_no, passed=True)
+             return result
+         state.rounds.append(_round_entry(
+             round_no, outcome.model_used, "verify_failed", changed=changed,
+@@ -404,7 +405,7 @@ class GatePolicy:
+                 verify_passed=True, cost=cost, verify_output=""))
+             result = _terminal_result(
+                 "ok", task_id=req.task_id, rounds=state.rounds,
+-                cost=self.governor.spent, rotations=state.rotations,
++                cost=request_cost(req, self.governor), rotations=state.rotations,
+                 backend=req.backend, changed=True, backup=state.backup,
+                 verify={"command": req.verify_cmd, "passed": True},
+                 judge_backend=getattr(state, "judge_backend", None),
+@@ -412,7 +413,7 @@ class GatePolicy:
+                 file=req.file_path, diff=_content_diff(req.original,
+                                                        new_content))
+             _events.emit("terminal", task_id=req.task_id, status="ok",
+-                         cost=self.governor.spent, escalated=True, passed=True)
++                         cost=request_cost(req, self.governor), escalated=True, passed=True)
+             return result
+         state.rounds.append(_round_entry(
+             "escalation", model, "verify_failed", changed=changed,
+@@ -472,13 +473,13 @@ class GatePolicy:
+         }
+         result = _terminal_result(
+             terminal_status, task_id=req.task_id, rounds=state.rounds,
+-            cost=self.governor.spent, rotations=state.rotations,
++            cost=request_cost(req, self.governor), rotations=state.rotations,
+             backend=req.backend, verify_only=req.verify_only,
+             judge_backend=getattr(state, "judge_backend", None),
+             backup=state.backup, verify_cmd=req.verify_cmd,
+             verify=verify_block, gate_ran=gate_ran,
+             continuation=continuation)
+         _events.emit("terminal", task_id=req.task_id, status=terminal_status,
+-                     cost=self.governor.spent, rounds=state.round_no,
++                     cost=request_cost(req, self.governor), rounds=state.round_no,
+                      gate_ran=gate_ran, passed=verify_block.get("passed"))
+         return result
+diff --git a/harness/escalation.py b/harness/escalation.py
+index 1704c0d..3241c14 100644
+--- a/harness/escalation.py
++++ b/harness/escalation.py
+@@ -224,7 +224,7 @@ class EscalationDriver:
+     def __init__(self, router, transport, api_key, governor, ledger, task_id,
+                  reasoning_token_budget=0.4, max_tokens=4096,
+                  task_start_spent=None, task_max_cost=None, reasoning_effort=None,
+-                 trace=None):
++                 trace=None, task_scope=None):
+         self.router = router
+         self.transport = transport
+         self.api_key = api_key
+@@ -245,14 +245,21 @@ class EscalationDriver:
+             reasoning_effort=reasoning_effort)
+         self.task_start_spent = task_start_spent
+         self.task_max_cost = task_max_cost
++        self.task_scope = task_scope
+         self.escalation_history = []
+ 
++    def _task_committed(self):
++        if self.task_scope is not None:
++            return self.governor.scope_snapshot(self.task_scope)["committed"]
++        if self.task_start_spent is None:
++            return 0.0
++        return float(getattr(self.governor, "spent", 0.0) or 0.0) - float(self.task_start_spent)
++
+     def _within_task_budget(self):
+         """True when another escalation call still fits under --task-max-cost."""
+-        if self.task_max_cost is None or self.task_start_spent is None:
++        if self.task_max_cost is None or (self.task_scope is None and self.task_start_spent is None):
+             return True
+-        spent_now = float(getattr(self.governor, "spent", 0.0) or 0.0)
+-        return (spent_now - float(self.task_start_spent)) < float(self.task_max_cost)
++        return self._task_committed() < float(self.task_max_cost)
+ 
+     def run_with_escalation(self, req, state, base_prompt_fn, finish_fn):
+         """Try each escalation rung until a gated success or the ladder ends.
+@@ -389,8 +396,8 @@ class EscalationDriver:
+                 continue
+ 
+             record_lane_actual(self.governor, resp, cost, model)
+-            if self.task_max_cost is not None and self.task_start_spent is not None:
+-                if (float(getattr(self.governor, "spent", 0.0) or 0.0) - float(self.task_start_spent)) > float(self.task_max_cost):
++            if self.task_max_cost is not None and (self.task_scope is not None or self.task_start_spent is not None):
++                if self._task_committed() > float(self.task_max_cost):
+                     # #683 row 58: this rung already called the provider and
+                     # incurred cost, so it is an attempt that realized no pass
+                     # -- not a preflight refusal. Record it before the raise or
+diff --git a/tests/test_jev_ledger_spend.py b/tests/test_jev_ledger_spend.py
+index 1d89fee..e9be28a 100644
+--- a/tests/test_jev_ledger_spend.py
++++ b/tests/test_jev_ledger_spend.py
+@@ -506,7 +506,10 @@ class SpendAdmissionTests(unittest.TestCase):
+         engine, _transport, _governor = self._engine(
+             models, router, ledger, [comp("def x(): pass\n")])
+ 
+-        cap = jev_cost(JEV_MAX_INPUT_TOKENS)
++        # The primary returned a real billed $0.000001 despite quoted zero.
++        # Admit its verifier under the new atomic request cap; the next
++        # escalation's worst case must still fail after that actual charge.
++        cap = jev_cost(JEV_MAX_INPUT_TOKENS) + 0.000001
+         result = engine.apply_edit(file_path=self._target(self.tmp, "esc.py"),
+                                    instruction="edit x",
+                                    verify_cmd="python -c exit(1)", max_rounds=1,
+diff --git a/tests/test_dot_apply_task_scope.py b/tests/test_dot_apply_task_scope.py
+new file mode 100644
+index 0000000..745b545
+--- /dev/null
++++ b/tests/test_dot_apply_task_scope.py
+@@ -0,0 +1,133 @@
++"""Actual shared ApplyEngine task scopes, fake provider only."""
++import os
++import threading
++from unittest.mock import patch
++from harness.errors import HarnessError
++from tests._applyfixture import ApplyFixture, APPLY, ESC, CHANGED, ORIGINAL, scripted_run
++from tests._fake import comp,FakeTransport
++from harness.routing_table import SNAPSHOT_PRICE_TABLE
++
++
++class ApplyTaskScopeTests(ApplyFixture):
++    def test_independent_concurrent_apply_bills_only_own_task(self):
++        a=self.make_file();b=os.path.join(self.dir.name,'other.py')
++        with open(b,'w',encoding='utf8') as f:f.write(ORIGINAL)
++        fake,gov,ledger,engine=self.make_env(posts=[comp(CHANGED,cost=.0006),comp(CHANGED,cost=.0006)],
++            run=scripted_run([(0,'')]),default_consent=False)
++        self.offer_task(engine,'t2')
++        first,release=threading.Event(),threading.Event();original_post=fake.post
++        def post(*args,**kwargs):
++            if threading.current_thread().name=='task-A':
++                first.set()
++                if not release.wait(3):raise RuntimeError('fixture timeout')
++            return original_post(*args,**kwargs)
++        fake.post=post;results={};errors={}
++        def apply(label,path):
++            try:
++                results[label]=engine.apply_edit(task_id=label,file_path=path,instruction='add +0',
++                    verify_cmd='check',require_consent=False,allow_escalation=False,
++                    task_max_cost=.001,max_tokens=64,max_rounds=1)
++            except Exception as exc:errors[label]=str(exc)
++        t=threading.Thread(target=apply,args=('t1',a),name='task-A');t.start()
++        try:
++            self.assertTrue(first.wait(2),errors)
++            apply('t2',b)
++        finally:release.set();t.join(3)
++        self.assertFalse(t.is_alive());self.assertEqual(errors,{})
++        self.assertEqual(len(fake.chat_posts()),2)
++        self.assertAlmostEqual(gov.spent,.0012)
++        self.assertEqual({k:r['status'] for k,r in results.items()},{'t1':'ok','t2':'ok'})
++        self.assertAlmostEqual(results['t1']['cost'],.0006)
++        self.assertAlmostEqual(results['t2']['cost'],.0006)
++        terminal=[r for r in ledger.entries() if r.get('event')=='model_result']
++        self.assertEqual(len(terminal),2)
++        self.assertTrue(all(abs(r['cost']-.0006)<1e-10 for r in terminal),terminal)
++
++    def test_ambiguous_prior_reservation_counts_against_own_task(self):
++        path=self.make_file();fake,gov,ledger,engine=self.make_env(
++            posts=[(502,{'error':{'message':'reply lost'}}),comp(CHANGED,cost=.0001)],
++            run=scripted_run([(0,'')]),default_consent=False,router_kw={'apply_pool':[ESC]})
++        prices={key:{'prompt_per_token':1e-6,'completion_per_token':2e-6,'tier':'T1'} for key in (APPLY,ESC)}
++        with patch.dict(SNAPSHOT_PRICE_TABLE,prices):
++            # Derive exact first worst-case from the same request prompt; no
++            # artificial governor or test-only post behavior.
++            from harness.prompts import build_apply_prompt
++            from harness.chat import _chat_reservation_slots
++            req=engine._prepare(dict(task_id='t1',file_path=path,instruction='add +0',verify_cmd='check',
++                require_consent=False,allow_escalation=False,task_max_cost=.1,max_tokens=64,max_rounds=1,
++                model=APPLY,reasoning_effort='off'))
++            prompt=build_apply_prompt(req.file_path,req.instruction,req.edit_snippet,req.original,'',req.continuation,backend=req.backend)
++            slots=_chat_reservation_slots(APPLY,req.reasoning,0)
++            worst,_=gov.preflight(prompt,[('first',APPLY,req.max_tokens,0)]*slots)
++            with self.assertRaisesRegex(HarnessError,'SPEND-BLOCKED|task-scope'):
++                engine.apply_edit(task_id='t1',file_path=path,instruction='add +0',verify_cmd='check',
++                    require_consent=False,allow_escalation=False,task_max_cost=worst*1.5,
++                    max_tokens=64,max_rounds=1,model=APPLY,reasoning_effort='off')
++        self.assertEqual(len(fake.chat_posts()),1)
++        self.assertAlmostEqual(gov.outstanding,worst)
++        self.assertAlmostEqual(gov.snapshot()['unknown_liability'],worst)
++        self.assertEqual(gov.spent,0)
++        with open(path,encoding='utf8') as f:self.assertEqual(f.read(),ORIGINAL)
++
++
++class SpendContextTests(ApplyFixture):
++    def test_scopes_in_parallel_workers_keep_true_parents_and_no_sibling_leak(self):
++        from concurrent.futures import ThreadPoolExecutor
++        from harness.events import submit_with_context
++        from harness.spend import SpendGovernor
++        gov=SpendGovernor(FakeTransport(),'fixture',max_cost=1)
++        barrier=threading.Barrier(2)
++        def work(label):
++            with gov.task_scope(.1,label=label) as scope:
++                token=gov.reserve(.06,'model')
++                barrier.wait(3)
++                self.assertAlmostEqual(scope.outstanding,.06)
++                gov.reconcile(token,.06)
++                return scope
++        with gov.task_scope(.15,label='parent') as parent:
++            with ThreadPoolExecutor(max_workers=2) as pool:
++                a=submit_with_context(pool,work,'sibling');b=submit_with_context(pool,work,'sibling')
++                a,b=a.result(4),b.result(4)
++            self.assertIsNot(a,b)
++            self.assertAlmostEqual(a.spent,.06);self.assertAlmostEqual(b.spent,.06)
++            self.assertAlmostEqual(parent.spent,.12)
++            with self.assertRaises(HarnessError):gov.reserve(.04,'parent overrun')
++        self.assertAlmostEqual(gov.remaining(),.88)
++        outsider=SpendGovernor(FakeTransport(),'fixture',max_cost=1)
++        with self.assertRaises(HarnessError):outsider.reserve(.01,'wrong owner',scope=a)
++
++    def test_unbound_worker_does_not_inherit_another_open_task(self):
++        from harness.spend import SpendGovernor
++        gov=SpendGovernor(FakeTransport(),'fixture',max_cost=1)
++        outcomes=[]
++        with gov.task_scope(.01,label='main') as scope:
++            def work():
++                gov.record_actual(.02,'unrelated')
++                outcomes.append(gov.remaining())
++            t=threading.Thread(target=work);t.start();t.join(3)
++            self.assertFalse(t.is_alive());self.assertEqual(len(outcomes),1)
++            self.assertAlmostEqual(outcomes[0],.98)
++            self.assertAlmostEqual(scope.spent,0)
++            self.assertAlmostEqual(gov.remaining(),.01)
++
++    def test_explicit_apply_zero_task_cap_is_valid_for_free_work(self):
++        from tests._applyfixture import CODER_A
++        path=self.make_file();fake,gov,ledger,engine=self.make_env(posts=[comp(CHANGED,cost=0)],
++            default_consent=False,router_kw={'apply_pool':[CODER_A]})
++        result=engine.apply_edit(task_id='t1',file_path=path,instruction='add +0',verify_only=True,
++            require_consent=False,allow_escalation=False,task_max_cost=0,max_tokens=64,model=CODER_A)
++        self.assertEqual(result['status'],'preview');self.assertEqual(result['cost'],0)
++        self.assertEqual(len(fake.chat_posts()),1)
++
++    def test_existing_zero_preset_verifier_is_visible_but_does_not_spend_model_allowance(self):
++        from harness.spend import SpendGovernor
++        gov=SpendGovernor(FakeTransport(),'fixture',max_cost=0)
++        with patch('harness.config.free_preset_active',return_value=True):
++            with gov.task_scope(0,label='zero models',allow_zero=True) as scope:
++                gov.record_actual(.0002,'jev')
++                token=gov.reserve(0,'free model')
++                gov.reconcile(token,0)
++                own=gov.scope_snapshot(scope)
++                self.assertAlmostEqual(own['spent'],.0002)
++                self.assertEqual(own['committed'],0)
++                self.assertAlmostEqual(gov.spent,.0002)

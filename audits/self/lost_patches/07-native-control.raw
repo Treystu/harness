@@ -1,0 +1,404 @@
+diff --git a/scripts/windows_harness_service.ps1 b/scripts/windows_harness_service.ps1
+index eabf52db..56e05473 100644
+--- a/scripts/windows_harness_service.ps1
++++ b/scripts/windows_harness_service.ps1
+@@ -309,6 +309,39 @@ public static class HarnessNativeStop {
+         }
+     }
+ 
++    // Exact IPv4 loopback/wildcard listeners eligible to serve 127.0.0.1.
++    // Different PIDs on the same port are ambiguous, never a ready proof.
++    public static int LoopbackListenerPid(int port, out int error) {
++        error = 0;
++        int size = 0;
++        uint res = GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
++        if (res != 0 && res != 122) { error = (int)res; return 0; }
++        if (size <= 0) { return 0; }
++        IntPtr buf = Marshal.AllocHGlobal(size);
++        try {
++            res = GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
++            if (res != 0) { error = (int)res; return 0; }
++            int count = Marshal.ReadInt32(buf);
++            int found = 0;
++            for (int i = 0; i < count; i++) {
++                IntPtr row = new IntPtr(buf.ToInt64() + 4 + (i * 24));
++                uint localPort = (uint)Marshal.ReadInt32(row, 8);
++                int p = ((int)(localPort & 0xFF) << 8) | (int)((localPort >> 8) & 0xFF);
++                if (p != port) { continue; }
++                bool eligible = (Marshal.ReadByte(row,4) == 127 &&
++                                 Marshal.ReadByte(row,5) == 0 &&
++                                 Marshal.ReadByte(row,6) == 0 &&
++                                 Marshal.ReadByte(row,7) == 1)
++                                || Marshal.ReadInt32(row,4) == 0;
++                if (!eligible) { continue; }
++                int pid = Marshal.ReadInt32(row,20);
++                if (found != 0 && found != pid) { error = -2; return 0; }
++                found = pid;
++            }
++            return found;
++        } finally { Marshal.FreeHGlobal(buf); }
++    }
++
+     [StructLayout(LayoutKind.Sequential)]
+     struct MEMORYSTATUSEX {
+         public uint dwLength;
+@@ -1649,6 +1682,8 @@ $ControlFile = Join-Path $SupervisorDir 'control.json'
+ $script:lastControlSeq = 0
+ $script:controlBusy = $false
+ $script:controlProc = $null
++$script:controlLaunchIdentity = $null
++$script:controlListenIdentity = $null
+ $script:controlEndpointUp = $false
+ $script:lastControlStartAttempt = [DateTime]::MinValue
+ $script:exitRequested = $false
+@@ -1686,15 +1721,10 @@ function Save-UnifiedState {
+         if ($null -ne $script:mcpTools) { $toolsOut = [int]$script:mcpTools }
+     }
+     $controlPortOut = $null
+-    $controlUp = $false
+-    if ($script:controlEndpointUp -and $script:controlProc) {
+-        try { $controlUp = (-not $script:controlProc.HasExited) } catch { $controlUp = $false }
+-    }
+-    if ($controlUp -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 100)) {
+-        $controlPortOut = $ControlPort
+-    } else {
+-        $script:controlEndpointUp = $false
+-    }
++    $controlOwner = Get-ControlOwnership
++    $controlUp = ($controlOwner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 100))
++    $script:controlEndpointUp = $controlUp
++    if ($controlUp) { $controlPortOut = $ControlPort }
+     $servedCommit = ''
+     if ($healthy) { $servedCommit = [string]$script:verifiedCommit }
+     if ($null -eq $script:supervisorIdentity) { $script:supervisorIdentity = Get-ProcessIdentity $PID }
+@@ -1751,6 +1781,9 @@ function Save-UnifiedState {
+         mcp_checked_at = $script:mcpAt
+         control_seq = $script:lastControlSeq
+         control_port = $controlPortOut
++        control_listener_pid = if ($controlUp) { [int]$controlOwner.Pid } else { 0 }
++        control_listener_birth_ticks = if ($controlUp) { [long]$controlOwner.Identity.birth_ticks } else { 0L }
++        control_status = if ($controlUp) { 'owned' } elseif ($controlOwner.State -eq 'owned') { 'owned_unreachable' } else { $controlOwner.State }
+         port = $Port
+         canonical_path = $Repo
+         task = $TaskName
+@@ -2008,11 +2041,98 @@ function Invoke-ControlRequest {
+     }
+ }
+ 
++function Get-ControlListenerPid {
++    # -1 = query failed; 0 = a successful query found no listener.
++    if (Initialize-HarnessNative) {
++        $nativeErr = 0
++        $nativePid = [HarnessNativeStop]::LoopbackListenerPid($ControlPort, [ref]$nativeErr)
++        if ($nativeErr -eq 0) { return [int]$nativePid }
++        if ($nativeErr -eq -2) { return -1 }
++    }
++    try {
++        $lines = & netstat.exe -ano -p tcp 2>$null
++        if ($LASTEXITCODE -ne 0) { return -1 }
++        $found = @()
++        foreach ($line in $lines) {
++            if ($line -match '^\s*TCP\s+(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):' + $ControlPort + '\s+\S+\s+LISTENING\s+(\d+)\s*$') {
++                $found += [int]$Matches[1]
++            }
++        }
++        $unique = @($found | Sort-Object -Unique)
++        if ($unique.Count -eq 0) { return 0 }
++        if ($unique.Count -eq 1) { return [int]$unique[0] }
++    } catch { }
++    return -1
++}
++
++function Get-ControlOwnership {
++    $listenPid = Get-ControlListenerPid
++    if ($listenPid -lt 0) { return [pscustomobject]@{ State='unknown'; Pid=0; Identity=$null } }
++    if ($listenPid -eq 0) { return [pscustomobject]@{ State='absent'; Pid=0; Identity=$null } }
++    $identity = Get-ProcessIdentity $listenPid
++    if (-not $identity) { return [pscustomobject]@{ State='unknown'; Pid=$listenPid; Identity=$null } }
++    if ($null -ne $script:controlListenIdentity) {
++        # Once ownership is proved, a surviving listener can outlive its
++        # launcher; never require the old launcher PID to stay alive.
++        $match = Get-CachedProcessIdentityState $listenPid $script:controlListenIdentity
++        if ($match -eq 'match') {
++            return [pscustomobject]@{ State='owned'; Pid=$listenPid; Identity=$identity }
++        }
++        if ($match -eq 'query_failed') { return [pscustomobject]@{ State='unknown'; Pid=$listenPid; Identity=$null } }
++        return [pscustomobject]@{ State='foreign'; Pid=$listenPid; Identity=$null }
++    }
++    $launch = $script:controlLaunchIdentity
++    if ($null -ne $launch -and (Test-CachedProcessIdentity ([int]$launch.pid) $launch)) {
++        if ($listenPid -eq [int]$launch.pid -or (Test-ProcessDescendsFrom $listenPid ([int]$launch.pid) $launch)) {
++            $script:controlListenIdentity = $identity
++            return [pscustomobject]@{ State='owned'; Pid=$listenPid; Identity=$identity }
++        }
++    }
++    return [pscustomobject]@{ State='foreign'; Pid=$listenPid; Identity=$null }
++}
++
+ function Start-ControlEndpoint {
+-    # Always-on control endpoint (#1192): a separate loopback process that
+-    # serves /api/service/* for the web GUI while the managed server is stopped,
+-    # so a web Stop keeps a reachable Start (parity with the tray icon).
+-    # Retries and proves the port is listening before state advertises it.
++    $owner = Get-ControlOwnership
++    if ($owner.State -eq 'owned') {
++        $script:controlEndpointUp = (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)
++        if ($script:controlEndpointUp) { Write-ServiceLog ('CONTROL endpoint already owned listener={0}' -f $owner.Pid) }
++        return $script:controlEndpointUp
++    }
++    if ($owner.State -ne 'absent') {
++        $script:controlEndpointUp = $false
++        $script:lastControlStartAttempt = Get-Date
++        Write-ServiceLog ('CONTROL endpoint start refused: listener={0} ownership={1}' -f $owner.Pid, $owner.State)
++        return $false
++    }
++    # An old launch could still bind later. Do not launch a second process
++    # while the original identity is alive or cannot be queried.
++    if ($script:controlLaunchIdentity) {
++        $launchState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
++        if ($launchState -in @('match','query_failed')) {
++            $script:lastControlStartAttempt = Get-Date
++            $script:controlEndpointUp = $false
++            Write-ServiceLog ('CONTROL endpoint awaiting owned launch; identity={0}' -f $launchState)
++            return $false
++        }
++    }
++    if ($script:controlProc -and -not $script:controlLaunchIdentity) {
++        # The launch succeeded but we could not prove its identity. Preserve
++        # the process object and don't start another while it may be alive.
++        $gone = $false
++        try { $gone = $script:controlProc.HasExited } catch { }
++        if (-not $gone) {
++            $script:lastControlStartAttempt = Get-Date
++            $script:controlEndpointUp = $false
++            Write-ServiceLog 'CONTROL endpoint launch identity unresolved; duplicate refused'
++            return $false
++        }
++    }
++    if ($script:controlProc) {
++        try { $script:controlProc.Dispose() } catch { }
++        $script:controlProc = $null
++    }
++    $script:controlLaunchIdentity = $null
++    $script:controlListenIdentity = $null
+     $exe = $ControlExe
+     if (-not $exe) { $exe = $PyExe }
+     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+@@ -2020,62 +2140,94 @@ function Start-ControlEndpoint {
+         $script:controlEndpointUp = $false
+         return $false
+     }
+-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+-        $script:lastControlStartAttempt = Get-Date
+-        try {
+-            $psi = New-Object System.Diagnostics.ProcessStartInfo
+-            $psi.FileName = $exe
+-            $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
+-            $psi.WorkingDirectory = $ControlRepo
+-            $psi.UseShellExecute = $false
+-            $psi.CreateNoWindow = $true
+-            $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
+-            $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
+-            $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
+-            $p = New-Object System.Diagnostics.Process
+-            $p.StartInfo = $psi
+-            if (-not $p.Start()) { throw 'process did not start' }
+-            $ready = $false
+-            for ($i = 0; $i -lt 30; $i++) {
+-                if ($p.HasExited) { break }
+-                if (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200) { $ready = $true; break }
+-                Start-Sleep -Milliseconds 100
+-            }
+-            if ($ready) {
+-                $script:controlProc = $p
++    $script:lastControlStartAttempt = Get-Date
++    $p = $null
++    try {
++        $psi = New-Object System.Diagnostics.ProcessStartInfo
++        $psi.FileName = $exe
++        $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
++        $psi.WorkingDirectory = $ControlRepo
++        $psi.UseShellExecute = $false
++        $psi.CreateNoWindow = $true
++        $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
++        $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
++        $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
++        $p = New-Object System.Diagnostics.Process
++        $p.StartInfo = $psi
++        if (-not $p.Start()) { throw 'process did not start' }
++        $script:controlProc = $p
++        $birth = [long]$p.StartTime.ToUniversalTime().ToFileTimeUtc()
++        $launch = Get-ProcessIdentity $p.Id
++        if (-not $launch -or -not (Test-BirthTicksMatch ([long]$launch.birth_ticks) $birth)) {
++            throw 'new control launch identity unavailable'
++        }
++        $script:controlLaunchIdentity = $launch
++        for ($i = 0; $i -lt 30; $i++) {
++            $owner = Get-ControlOwnership
++            if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
+                 $script:controlEndpointUp = $true
+-                Write-ServiceLog ('CONTROL endpoint up pid={0} port={1} attempt={2}' -f $p.Id, $ControlPort, $attempt)
++                Write-ServiceLog ('CONTROL endpoint up launcher={0} listener={1} birth={2} port={3}' -f $p.Id, $owner.Pid, $owner.Identity.birth_ticks, $ControlPort)
+                 return $true
+             }
+-            Write-ServiceLog ('CONTROL endpoint attempt={0} failed port={1} ready=false' -f $attempt, $ControlPort)
+-            try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+-            try { $p.Dispose() } catch { }
+-        } catch {
+-            Write-ServiceLog ('CONTROL endpoint attempt={0} failed: {1}' -f $attempt, $_.Exception.Message)
++            if ($owner.State -eq 'foreign' -or $p.HasExited) { break }
++            Start-Sleep -Milliseconds 100
+         }
+-        if ($attempt -lt 3) { Start-Sleep -Milliseconds 250 }
++        Write-ServiceLog ('CONTROL endpoint unverified; ownership={0}; no foreign stop' -f $owner.State)
++        # Stop only the exact launch if a foreign listener is present, not
++        # the listener. For absent/unknown leave the launch discoverable.
++        if ($owner.State -eq 'foreign' -and $script:controlLaunchIdentity) {
++            $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
++            Write-ServiceLog ('CONTROL launch stop result={0}' -f $result)
++        }
++    } catch {
++        Write-ServiceLog ('CONTROL endpoint start failed: {0}' -f $_.Exception.Message)
+     }
+     $script:controlEndpointUp = $false
+-    Write-ServiceLog 'CONTROL endpoint unavailable after 3 attempts'
+     return $false
+ }
+ 
+ function Ensure-ControlEndpoint {
+-    if ($script:controlEndpointUp) { return $true }
++    $owner = Get-ControlOwnership
++    if ($owner.State -eq 'owned') {
++        $script:controlEndpointUp = (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)
++        return $script:controlEndpointUp
++    }
++    $script:controlEndpointUp = $false
+     if (((Get-Date) - $script:lastControlStartAttempt).TotalSeconds -lt 30) { return $false }
+     return (Start-ControlEndpoint)
+ }
+ 
+ function Stop-ControlEndpoint {
+     $script:controlEndpointUp = $false
+-    if ($script:controlProc) {
+-        try {
+-            if (-not $script:controlProc.HasExited) {
+-                Stop-Process -Id $script:controlProc.Id -Force -ErrorAction SilentlyContinue
+-            }
+-        } catch { }
+-        try { $script:controlProc.Dispose() } catch { }
+-        $script:controlProc = $null
++    $owner = Get-ControlOwnership
++    $launch = $script:controlLaunchIdentity
++    if ($owner.State -eq 'owned') {
++        $result = Stop-OwnedProcessSafe $owner.Pid $owner.Identity
++        Write-ServiceLog ('CONTROL listener stop pid={0} result={1}' -f $owner.Pid, $result)
++    } elseif ($owner.State -ne 'absent') {
++        Write-ServiceLog ('CONTROL listener stop refused ownership={0} pid={1}' -f $owner.State, $owner.Pid)
++    }
++    if ($launch -and ($owner.State -ne 'owned' -or $owner.Pid -ne [int]$launch.pid)) {
++        if (Test-CachedProcessIdentity ([int]$launch.pid) $launch) {
++            $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
++            Write-ServiceLog ('CONTROL launcher stop pid={0} result={1}' -f $launch.pid, $result)
++        }
++    }
++    $after = Get-ControlOwnership
++    Write-ServiceLog ('CONTROL listener after stop: ownership={0} pid={1}' -f $after.State, $after.Pid)
++    if ($after.State -eq 'absent') { $script:controlListenIdentity = $null }
++    $launchGone = $false
++    if ($launch) {
++        $launchGone = ((Get-CachedProcessIdentityState ([int]$launch.pid) $launch) -in @('gone','mismatch'))
++    } elseif ($script:controlProc) {
++        try { $launchGone = $script:controlProc.HasExited } catch { }
++    } else { $launchGone = $true }
++    if ($launchGone) {
++        $script:controlLaunchIdentity = $null
++        if ($script:controlProc) {
++            try { $script:controlProc.Dispose() } catch { }
++            $script:controlProc = $null
++        }
+     }
+ }
+ 
+diff --git a/tests/test_dot_control_listener_ownership.ps1 b/tests/test_dot_control_listener_ownership.ps1
+new file mode 100644
+index 00000000..48db185e
+--- /dev/null
++++ b/tests/test_dot_control_listener_ownership.ps1
+@@ -0,0 +1,77 @@
++param([string]$Source)
++$ErrorActionPreference='Stop'
++$tokens=$null;$errors=$null
++$ast=[System.Management.Automation.Language.Parser]::ParseFile($Source,[ref]$tokens,[ref]$errors)
++if($errors.Count){throw ($errors|Out-String)}
++$names=@('Get-ControlOwnership','Start-ControlEndpoint','Ensure-ControlEndpoint','Stop-ControlEndpoint')
++foreach($name in $names){
++ $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
++ if(-not $fn){throw "missing $name"}
++ . ([scriptblock]::Create($fn.Extent.Text))
++}
++$script:checks=0
++function Assert($condition,[string]$label){if(-not $condition){throw "FAIL $label"};$script:checks++;Write-Output "PASS $label"}
++function Id([int]$p,[long]$birth){[pscustomobject]@{pid=$p;birth_ticks=$birth;image_path='synthetic.exe'}}
++$ControlPort=9999;$script:controlProc=$null;$script:lastControlStartAttempt=[DateTime]::MinValue
++$script:logs=@();$script:signals=@();$script:tcp=$true;$script:listener=0;$script:identities=@{};$script:parent=@{}
++function Write-ServiceLog($msg){$script:logs+= $msg}
++function Get-ControlListenerPid {return $script:listener}
++function Get-ProcessIdentity([int]$ProcessId){return $script:identities[$ProcessId]}
++function Get-CachedProcessIdentityState([int]$ProcessId,$cached){
++ if(-not $script:identities.ContainsKey($ProcessId)){return 'gone'}
++ if($script:identities[$ProcessId].birth_ticks -eq $cached.birth_ticks -and $cached.pid -eq $ProcessId){return 'match'}
++ return 'mismatch'
++}
++function Test-CachedProcessIdentity([int]$ProcessId,$cached){return ((Get-CachedProcessIdentityState $ProcessId $cached)-eq 'match')}
++function Test-ProcessDescendsFrom([int]$ProcessId,[int]$AncestorPid,$AncestorIdentity){return ($script:parent[$ProcessId] -eq $AncestorPid)}
++function Test-TcpPort {param([int]$TargetPort,[int]$TimeoutMs);return $script:tcp}
++function Stop-OwnedProcessSafe([int]$ProcessId,$identity){$script:signals+= $ProcessId;$script:identities.Remove($ProcessId);if($script:listener -eq $ProcessId){$script:listener=0};return 'stopped'}
++$script:controlLaunchIdentity=Id 10 100;$script:identities[10]=Id 10 100;$script:identities[11]=Id 11 110;$script:parent[11]=10;$script:listener=11;$script:controlListenIdentity=$null
++$o=Get-ControlOwnership;Assert ($o.State -eq 'owned' -and $o.Pid -eq 11) 'owned descendant proven and cached'
++$script:identities.Remove(10)
++Assert ((Get-ControlOwnership).State -eq 'owned') 'surviving owned listener survives launcher exit'
++Assert (Ensure-ControlEndpoint) 'ensure reuses surviving listener no new launch'
++$script:tcp=$false
++Assert (-not (Ensure-ControlEndpoint)) 'existing owned unreachable does not start duplicate'
++$script:tcp=$true
++Assert (Start-ControlEndpoint) 'start reuses exact existing listener'
++Stop-ControlEndpoint
++Assert ($script:signals.Count -eq 1 -and $script:signals[0] -eq 11 -and $script:listener -eq 0) 'owned child stopped independently when launcher gone'
++$script:controlLaunchIdentity=$null;$script:controlListenIdentity=$null;$script:listener=20;$script:identities[20]=Id 20 200
++Assert ((Get-ControlOwnership).State -eq 'foreign') 'foreign listener detected'
++Assert (-not (Start-ControlEndpoint)) 'foreign bound port refuses before any process launch'
++Stop-ControlEndpoint
++Assert ($script:signals.Count -eq 1 -and $script:listener -eq 20) 'foreign listener never signaled'
++$script:listener=-1
++Assert ((Get-ControlOwnership).State -eq 'unknown') 'failed listener query unknown'
++Assert (-not (Start-ControlEndpoint)) 'failed query refuses launch'
++$script:listener=21;$script:identities[21]=Id 21 220;$script:controlListenIdentity=Id 21 210
++Assert ((Get-ControlOwnership).State -eq 'foreign') 'PID reused with different birth refuses'
++Stop-ControlEndpoint
++Assert ($script:signals.Count -eq 1 -and $script:listener -eq 21) 'reused PID never signaled'
++$script:listener=0;$script:controlLaunchIdentity=Id 30 300;$script:identities[30]=Id 30 300
++Assert (-not (Start-ControlEndpoint)) 'existing alive launch without listener prevents duplicate'
++Assert ($script:signals.Count -eq 1) 'no extra signal in missing-listener path'
++$script:controlLaunchIdentity=$null
++$script:controlProc=[pscustomobject]@{HasExited=$false}
++Assert (-not (Start-ControlEndpoint)) 'live launch with unresolved identity prevents duplicate'
++$script:controlProc=$null
++# Compile only the native type and query an OS-selected disposable loopback
++# listener owned by this test PowerShell process. No production ports.
++foreach($name in @('Initialize-HarnessNative','Get-ControlListenerPid')){
++ $fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
++ . ([scriptblock]::Create($fn.Extent.Text))
++}
++Assert (Initialize-HarnessNative) 'native source compiles'
++$testListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
++try {
++ $testListener.Start()
++ $ControlPort=([Net.IPEndPoint]$testListener.LocalEndpoint).Port
++ Assert ($ControlPort -notin @(5000,8770,8765,8766)) 'ephemeral test port distinct'
++ $err=0
++ $native=[HarnessNativeStop]::LoopbackListenerPid($ControlPort,[ref]$err)
++ Assert ($err -eq 0 -and $native -eq $PID) 'actual native query returns exact test-process listener PID'
++ Assert ((Get-ControlListenerPid) -eq $PID) 'actual wrapper returns exact test-process listener PID'
++} finally { $testListener.Stop() }
++Assert ((Get-ControlListenerPid) -eq 0) 'actual native query confirms absent after test-only close'
++Write-Output "PASS $script:checks / $script:checks synthetic ownership assertions"

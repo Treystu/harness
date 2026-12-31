@@ -1,0 +1,11 @@
+D12 changed lines suite-executed (coverage)
+status: PASS
+measured: 1300/1363 = 95.4% (bar 95%)
+merge-base: 3f24019ae0b339fc4027812d1ba4ea5f8fe95b57
+environment: HARNESS_D12_BASE=3f24019ae0b339fc4027812d1ba4ea5f8fe95b57 HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_46169bd_final.json HARNESS_D12_UI_COVERAGE=tests/ui/ui-coverage.json
+command: venv/bin/python audits/self/audit.py
+head audited: 46169bd93d20a623208cc1e42e19922ed6cf30f5
+audit log: audits/self/audit-46169bd.log
+coverage document: audits/self/d12-coverage-46169bd.json (same bytes as cov_46169bd_final.json used for the run)
+audit evidence line:
+changed harness lines are suite-executed (changed-line coverage 1300/1363 = 95% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; HARNESS_D12_BASELINE=/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/cov_46169bd_final.json; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:65,69,73,551; apply.py:217; apply_policy.py:185,188,189,206,214,673,1110,1111...; attest.py:311,312,319; capability.py:700; chat.py:754,839,876,881,918,1515,1519,1862...; convergence.py:472; conversation_lifecycle.py:619,629,630,631,632,633; escalation.py:255,362; hourglass_lifecycle.py:695,696,697,698,776,1762,2054,2055; panel.py:470; server.py:145,1645,1656,1935; worktree.py:198,243,255,324)

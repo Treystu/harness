@@ -1,0 +1,705 @@
+diff --git a/harness/chat.py b/harness/chat.py
+index d296933..450a7a6 100644
+--- a/harness/chat.py
++++ b/harness/chat.py
+@@ -44,6 +44,8 @@ from .direct_compat import resolve_offer as resolve_direct_offer
+ from .direct_compat import wire_model as direct_wire_model
+ from .direct_compat import chat_url_for as direct_chat_url_for
+ from .errors import HarnessError, ProviderUsageUnknown, ToolCancelled
++from ._http import (ambiguous_provider_status, authoritative_usage_cost,
++                    route_wire_budget_context)
+ from .events import emit, provider_request_context
+ from .fireworks import cost_estimate, resolve_offer
+ from .meta import cost_estimate as meta_cost_estimate
+@@ -126,7 +128,7 @@ def _reported_cost(resp):
+             return 0.0
+         cost = float(value)
+         return cost if math.isfinite(cost) and cost >= 0.0 else 0.0
+-    except (AttributeError, TypeError, ValueError):
++    except (AttributeError, TypeError, ValueError, OverflowError):
+         return 0.0
+ 
+ 
+@@ -134,8 +136,7 @@ def _retry_cost_value(usage):
+     if not isinstance(usage, dict):
+         return 0.0
+     value = usage.get("retry_cost", 0.0)
+-    if (isinstance(value, bool) or not isinstance(value, (int, float))
+-            or not math.isfinite(value) or value < 0.0):
++    if not valid_reported_cost(value):
+         return 0.0
+     return float(value)
+ 
+@@ -468,12 +469,24 @@ class _RouteBilledResponse(dict):
+     booked cost to the same owner. JSON serialization preserves the original
+     response shape, not this private receipt.
+     """
+-    __slots__ = ("governor", "booked_cost")
++    __slots__ = ("governor", "booked_cost", "unknown_liability", "unknown_status", "raw_usage")
+ 
+-    def __init__(self, response, governor, cost):
++    def __init__(self, response, governor, cost, unknown_liability=None, unknown_status=None, raw_usage=None):
+         super().__init__(response)
+         self.governor = governor
+         self.booked_cost = cost
++        self.unknown_liability = unknown_liability
++        self.unknown_status = unknown_status
++        self.raw_usage = raw_usage
++
++
++def route_unknown_evidence(response, governor):
++    """Private route-issued evidence of a retained ambiguous HTTP outcome."""
++    if (isinstance(response, _RouteBilledResponse) and response.governor is governor
++            and response.unknown_status is not None):
++        return {"usage_unknown": True, "reserved_cost": response.unknown_liability,
++                "known_cost": response.booked_cost, "http_status": response.unknown_status}
++    return {}
+ 
+ 
+ def record_lane_actual(governor, response, cost, label, **kwargs):
+@@ -546,12 +559,12 @@ class _RouteBilling:
+             # A real pricing/snapshot refusal (unpriced id, stale table,
+             # ceiling refusal) decides before dispatch.
+             raise
+-        except Exception:
++        except Exception as exc:
+             # Minimal test doubles retain the historical compatibility path;
+             # a real governor must never dispatch after a pricing exception.
+             from .spend import SpendGovernor
+             if isinstance(gov, SpendGovernor):
+-                raise
++                raise HarnessError("route preflight failed before dispatch") from exc
+             return self
+         amount = None
+         if isinstance(outcome, (tuple, list)) and outcome:
+@@ -793,7 +806,21 @@ def _settle_route_exception(owner, exc):
+     known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+     if getattr(exc, "usage_unknown", False):
+         if not owner.mark_unknown(exc):
+-            owner.release()
++            from .spend import SpendGovernor
++            if isinstance(owner.governor, SpendGovernor):
++                # A real dispatch with no live token is itself an accounting
++                # fault, never evidence of no charge. Retain a conservative
++                # bound and preserve the known charge before returning.
++                if known > 0:
++                    try:
++                        owner._book_without_token(known, owner.model)
++                    except HarnessError:
++                        pass
++                bound = owner._unknown_bound()
++                exc.reserved_cost = owner.governor.retain_unknown(bound, owner.model)
++                exc.cost_accounted = True
++            else:
++                owner.release()
+         return True
+     if known > 0.0:
+         try:
+@@ -806,10 +833,51 @@ def _settle_route_exception(owner, exc):
+     return True
+ 
+ 
++def _ambiguous_http_response(owner, status, response, *, return_status=True):
++    """Hold an uncertain wire outcome *before* alternate/retry admission.
++
++    Paid partial retry charges are booked once and the reservation remains
++    outstanding as unknown liability. A migrated real-route owner can return
++    the status so existing bounded fallback works against the reduced budget.
++    A legacy opt-out caller gets a typed exception instead of a normal return
++    it might rebook or misread. Neither path invents a zero charge.
++    """
++    from .spend import SpendGovernor
++    if (not ambiguous_provider_status(status) or authoritative_usage_cost(response) is not None
++            or owner is None or not isinstance(owner.exception_governor, SpendGovernor)):
++        return None
++    usage = response.get("usage") if isinstance(response, dict) else None
++    # Contradictory totals are not full receipts. Preserve a valid prior
++    # charge (or the larger explicitly reported numeric lower bound) and
++    # leave the remainder unresolved.
++    known = _retry_cost_value(usage)
++    if isinstance(usage, dict) and valid_reported_cost(usage.get("cost")):
++        known = max(known, float(usage["cost"]))
++    unknown = ProviderUsageUnknown(f"HTTP {status}: provider usage is unknown", known_cost=known)
++    _settle_route_exception(owner, unknown)
++    if not unknown.cost_accounted:
++        # Actual pricing owner must not release an unaccounted uncertainty.
++        raise HarnessError("ambiguous provider response could not be accounted")
++    emit("provider_usage_unknown", model=owner.model, known_cost=known,
++         reserved_cost=unknown.reserved_cost, phase="http_response", http_status=status)
++    if not owner.active() or not return_status:
++        raise unknown
++    returned = dict(response) if isinstance(response, dict) else {"_http_response": response,
++        "error": {"message": "provider returned a non-object error body"}}
++    # Keep the original provider usage as raw evidence without exposing an
++    # invalid cost or double-billing carried prior charges as the total.
++    returned["usage"] = {"retry_cost": known} if known else {}
++    return _RouteBilledResponse(returned, owner.exception_governor, known,
++                                unknown_liability=unknown.reserved_cost,
++                                unknown_status=status, raw_usage=usage)
++
++
+ def _route_post(owner, transport, url, api_key, payload, prior_cost=0.0):
+     """POST one direct/Meta/Fireworks request under the shared owner."""
++    from .spend import SpendGovernor
+     try:
+-        return transport.post(url, api_key, payload)
++        with route_wire_budget_context(isinstance(getattr(owner, "exception_governor", None), SpendGovernor)):
++            return transport.post(url, api_key, payload)
+     except (ToolCancelled, ProviderUsageUnknown) as exc:
+         if prior_cost and not exc.cost_accounted:
+             exc.add_known_cost(prior_cost)
+@@ -1166,6 +1234,9 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
+ 
+     def _account(status, resp, payload):
+         if status != 200:
++            uncertain = _ambiguous_http_response(owner, status, resp)
++            if uncertain is not None:
++                return status, uncertain
+             if owner.active() and _reported_cost(resp) > 0:
+                 owner.settle(_reported_cost(resp), label=model)
+             else:
+@@ -1306,12 +1377,15 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
+         try:
+             from .events import raise_if_provider_spend_limited
+             raise_if_provider_spend_limited(known_cost=prior_cost, model=model)
+-            with provider_request_context(request_id, model, attempt):
++            from .spend import SpendGovernor
++            governed = isinstance(governor, SpendGovernor)
++            with provider_request_context(request_id, model, attempt), route_wire_budget_context(governed):
+                 status, resp = transport.post(
+                     OPENROUTER_CHAT_URL, api_key, payload)
+-            raise_for_provider_spend_limit(
+-                status, resp, known_cost=_reported_cost(resp) + prior_cost,
+-                model=model)
++            if not (governed and ambiguous_provider_status(status) and authoritative_usage_cost(resp) is None):
++                raise_for_provider_spend_limit(
++                    status, resp, known_cost=_reported_cost(resp) + prior_cost,
++                    model=model)
+         except ProviderSpendLimitError:
+             emit("model_request_end", model=model, attempt=attempt,
+                  request_id=request_id, outcome="error",
+@@ -1440,7 +1514,7 @@ def chat(transport, api_key, model, messages, max_tokens, reasoning_effort="auto
+     except ToolCancelled as exc:
+         account_cancelled(exc)
+         raise
+-    if want_reasoning and status != 200:
++    if want_reasoning and status == 400:
+         err = str(resp.get("error", {}).get("message", resp)
+                   if isinstance(resp, dict) else resp).lower()
+         if any(h in err for h in _REASONING_PARAM_ERR_HINTS):
+@@ -1585,6 +1659,12 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
+             budget_overrun = str(exc)
+     if status != 200:
+         from .results import _http_error
++        evidence = route_unknown_evidence(resp, governor)
++        if evidence:
++            exc = ProviderUsageUnknown(_http_error(status, resp), known_cost=evidence["known_cost"],
++                                       reserved_cost=evidence["reserved_cost"])
++            exc.cost_accounted = True
++            raise exc
+         raise HarnessError(_http_error(status, resp))
+     content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
+     if is_byok:
+@@ -1708,7 +1788,7 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
+         owner.begin()
+     status, resp = _route_post(
+         owner, transport, FIREWORKS_CHAT_URL, api_key, payload)
+-    if effort_to_send and status != 200:
++    if effort_to_send and status == 400:
+         err = str(resp.get("error", {}).get("message", resp)
+                   if isinstance(resp, dict) else resp).lower()
+         if any(hint in err for hint in _REASONING_PARAM_ERR_HINTS):
+@@ -1723,6 +1803,10 @@ def _chat_fireworks(transport, api_key, model, messages, max_tokens,
+             status, retry_resp = _route_post(
+                 owner, transport, FIREWORKS_CHAT_URL, api_key, payload, prior_cost=prior_cost)
+             resp = _merge_retry_cost(retry_resp, prior_cost)
++    if status != 200:
++        uncertain = _ambiguous_http_response(owner, status, resp)
++        if uncertain is not None:
++            return status, uncertain
+     if governor is not None and status == 200 and isinstance(resp, dict):
+         usage = resp.get("usage")
+         if isinstance(usage, dict):
+@@ -1821,6 +1905,8 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
+     status, resp = _route_post(
+         owner, transport, direct_chat_url_for(model, account_id=account_id),
+         api_key, payload)
++    if status != 200:
++        _ambiguous_http_response(owner, status, resp, return_status=False)
+     if governor is not None and status == 200 and isinstance(resp, dict):
+         usage = resp.get("usage")
+         if isinstance(usage, dict):
+@@ -1868,7 +1954,7 @@ def _chat_direct(transport, api_key, model, messages, max_tokens,
+         if reported > 0:
+             if owner.active():
+                 owner.settle(reported, label=model)
+-        elif status in (400, 401, 402, 403, 404, 405, 422, 429):
++        elif status in (400, 401, 402, 403, 404, 405, 422, 429) or authoritative_usage_cost(resp) is not None:
+             owner.release()
+         else:
+             unknown = ProviderUsageUnknown("Direct provider outcome has unknown usage")
+@@ -1917,6 +2003,10 @@ def _chat_meta(transport, api_key, model, messages, max_tokens,
+     if bill_to_governor:
+         owner.begin()
+     status, resp = _route_post(owner, transport, META_CHAT_URL, api_key, payload)
++    if status != 200:
++        uncertain = _ambiguous_http_response(owner, status, resp)
++        if uncertain is not None:
++            return status, uncertain
+     if status == 200 and isinstance(resp, dict):
+         usage = resp.get("usage")
+         if isinstance(usage, dict):
+diff --git a/harness/_http.py b/harness/_http.py
+index f04eb92..4caf6aa 100644
+--- a/harness/_http.py
++++ b/harness/_http.py
+@@ -12,11 +12,70 @@ import time
+ import uuid
+ import urllib.error
+ import urllib.request
++from contextlib import contextmanager
++from contextvars import ContextVar
+ from pathlib import Path
+ from . import osal
+ from .errors import ProviderUsageUnknown, ToolCancelled
+ 
+ 
++# A chat route with a real governor reserves one logical provider attempt.
++# The transport must not add another possibly billable wire dispatch before
++# returning the first outcome to that reservation owner.
++_route_wire_budget = ContextVar("harness_route_wire_budget", default=False)
++
++
++@contextmanager
++def route_wire_budget_context(enabled):
++    token = _route_wire_budget.set(bool(enabled))
++    try:
++        yield
++    finally:
++        _route_wire_budget.reset(token)
++
++
++def ambiguous_provider_status(status):
++    return type(status) is int and (status == 408 or 500 <= status <= 599)
++
++
++def authoritative_usage_cost(parsed):
++    """Full reported cost, including carried prior charges, or None.
++
++    A retry_cost alone is only a partial receipt. String/bool/nan costs and
++    a total smaller than the stated prior charges are not authoritative.
++    """
++    usage = parsed.get("usage") if isinstance(parsed, dict) else None
++    if not isinstance(usage, dict):
++        return None
++    cost = usage.get("cost")
++    prior = usage.get("retry_cost", 0.0)
++    try:
++        if (type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0 or
++                type(prior) not in (int, float) or not math.isfinite(prior) or prior < 0 or cost < prior):
++            return None
++        return float(cost)
++    except (ValueError, OverflowError):
++        return None
++
++
++def _route_retry_has_no_charge(status, parsed, dropped):
++    if not _route_wire_budget.get():
++        return True
++    if dropped:
++        return False
++    full = authoritative_usage_cost(parsed)
++    if full is not None:
++        return full == 0
++    usage = parsed.get("usage") if isinstance(parsed, dict) else None
++    # Existing explicit door-refusal contract (#1144): a pure HTTP429 with
++    # neither cost field nor carried charge does not generate a response.
++    # Do not extend that exception to 408/5xx or an unusable cost field.
++    return status == 429 and (usage is None or
++        isinstance(usage, dict) and "cost" not in usage and
++        type(usage.get("retry_cost", 0.0)) in (int, float) and
++        usage.get("retry_cost", 0.0) == 0.0)
++
++
+ def default_user_agent():
+     """The User-Agent every provider request carries (#523)."""
+     from . import __version__
+@@ -459,12 +518,16 @@ class HttpTransport(Transport):
+                     parsed = {"error": {"message": body}}
+                 progress("response", attempt, http_status=status,
+                          duration_s=round(time.monotonic() - request_started, 2))
++                if (_route_wire_budget.get() and ambiguous_provider_status(status)
++                        and authoritative_usage_cost(parsed) is None):
++                    return status, self._carry_retry_cost(parsed, dropped)
+                 from .provider_errors import raise_for_provider_spend_limit
+                 raise_for_provider_spend_limit(
+                     status, parsed,
+                     known_cost=dropped + self._retry_cost_of(parsed),
+                     model=backend)
+-                if self._transient(status) and attempt < self.MAX_RETRIES:
++                if (self._transient(status) and attempt < self.MAX_RETRIES
++                        and _route_retry_has_no_charge(status, parsed, dropped)):
+                     dropped += self._retry_cost_of(parsed)
+                     delay = self._retry_delay(attempt, retry_after)
+                     reason = "rate_limited" if status == 429 else "server_error"
+@@ -483,12 +546,16 @@ class HttpTransport(Transport):
+                     parsed = {"error": {"message": body}}
+                 progress("response", attempt, http_status=e.code,
+                          duration_s=round(time.monotonic() - request_started, 2))
++                if (_route_wire_budget.get() and ambiguous_provider_status(e.code)
++                        and authoritative_usage_cost(parsed) is None):
++                    return e.code, self._carry_retry_cost(parsed, dropped)
+                 from .provider_errors import raise_for_provider_spend_limit
+                 raise_for_provider_spend_limit(
+                     e.code, parsed,
+                     known_cost=dropped + self._retry_cost_of(parsed),
+                     model=backend)
+-                if self._transient(e.code) and attempt < self.MAX_RETRIES:
++                if (self._transient(e.code) and attempt < self.MAX_RETRIES
++                        and _route_retry_has_no_charge(e.code, parsed, dropped)):
+                     dropped += self._retry_cost_of(parsed)
+                     delay = self._retry_delay(
+                         attempt, e.headers.get("Retry-After") if e.headers else None)
+diff --git a/harness/panel.py b/harness/panel.py
+index 9fdb70b..790f999 100644
+--- a/harness/panel.py
++++ b/harness/panel.py
+@@ -16,7 +16,7 @@ import time
+ 
+ from .chat import (_chat_reservation_slots, _extract_json, _reported_cost,
+                    assess_output, chat_routed, extract_content_and_cost,
+-                   looks_truncated, record_lane_actual, REASONING_FALLBACK_PREFIX)
++                   looks_truncated, record_lane_actual, route_unknown_evidence, REASONING_FALLBACK_PREFIX)
+ from ._http import interruptible_sleep
+ from .capability import ordered_pool
+ from .config import DEFAULT_MAX_TOKENS, PanelLanePolicy
+@@ -132,6 +132,7 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
+                           json_ok=False, status="error", error=str(exc))
+         return "provider_unavailable", None, 0.0
+     cost = _reported_cost(resp)
++    unresolved = route_unknown_evidence(resp, governor)
+     err = (resp.get("error", {}).get("message", str(resp))
+            if isinstance(resp, dict) else str(resp))
+     note = f"http_{status}" if status != 200 else "unparseable"
+@@ -158,13 +159,15 @@ def _run_judge_attempt(*, transport, api_key, governor, judge_prompt, model,
+                       status="ok" if note == "parseable" else "error",
+                       cost=0.0 if paid_byok else cost,
+                       synthesis_status=note)
++        fields.update(unresolved)
+         if retry:
+             fields["retry"] = True
+         _append_model_result(ledger, governor, task_id, "judge", **fields)
+-    eprint(f"[judge] {model}: {note}" + (f" ({err})" if status != 200 else ""))
++    eprint(f"[judge] {model}: {note}" + (f" ({err})" if status != 200 else "")
++           + (f"; usage unknown, retained ${unresolved['reserved_cost']:.6f}" if unresolved else ""))
+     _events.emit("judge_result", task_id=task_id, model=model,
+                  status=note, cost=cost,
+-                 **({"error": err} if status != 200 else {}))
++                 **({"error": err} if status != 200 else {}), **unresolved)
+     return note, content, cost
+ 
+ 
+@@ -424,22 +427,23 @@ def panel_judge(*, transport, api_key, governor, prompt, panel, judge, max_token
+         if status != 200:
+             err = resp.get("error", {}).get("message", str(resp)) if isinstance(resp, dict) else str(resp)
+             cost = response_cost
++            unresolved = route_unknown_evidence(resp, governor)
+             if cost and not response_cost_recorded:
+                 record_lane_actual(governor, resp, cost, model)
+             panel_failures.append({"model": model, "reason": err,
+                                    "status": status, "cost": cost,
+-                                    "retries": retry_count})
++                                    "retries": retry_count, **unresolved})
+             if ledger and task_id:
+                 _append_model_result(ledger, governor, task_id, "panel", event_note="panel",
+                               model=model,
+                               task_type="structured" if run_convergence else "panel",
+                               json_expected=run_convergence,
+                               json_ok=False if run_convergence else None,
+-                              status="error", cost=cost, retries=retry_count)
++                              status="error", cost=cost, retries=retry_count, **unresolved)
+             eprint(f"[panel] {model} FAILED ({status}): {err} -- rotating to next model.")
+             _events.emit("rotation", task_id=task_id, model=model,
+-                         reason="http_error", http_status=status, error=err,
+-                         retries=retry_count)
++                         reason="http_error", error=err,
++                         retries=retry_count, **({"http_status": status} if not unresolved else unresolved))
+             return None
+         content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
+         paid_byok = bool(is_byok and not governor.is_free(model))
+diff --git a/tests/test_chat.py b/tests/test_chat.py
+index eae7f11..bc1e349 100644
+--- a/tests/test_chat.py
++++ b/tests/test_chat.py
+@@ -151,13 +151,22 @@ class CostAccountingTests(unittest.TestCase):
+                 governor = self._gov(fake)
+                 with mock.patch.object(
+                         wire, "_request_once_cancellable",
+-                        side_effect=lambda *_args, **_kwargs: next(bodies)), \
++                        side_effect=lambda *_args, **_kwargs: next(bodies)) as wire_call, \
+                         mock.patch.object(wire, "_retry_wait"):
++                    # The first billed 429 must return to the governor before
++                    # another request; explicitly admit the next attempt.
++                    status, _ = chat(wire, "test-key", "test/model",
++                                     [{"role": "user", "content": "hi"}], 64,
++                                     governor=governor)
++                    self.assertEqual(status, 429)
++                    self.assertEqual(wire_call.call_count, 1)
++                    self.assertAlmostEqual(governor.spent, 0.004)
+                     with self.assertRaisesRegex(
+                             HarnessError, "omitted final usage|omitted usage|no usable usage"):
+                         chat(wire, "test-key", "test/model",
+                              [{"role": "user", "content": "hi"}], 64,
+                              governor=governor)
++                    self.assertEqual(wire_call.call_count, 2)
+                 self.assertAlmostEqual(governor.spent, 0.004)
+                 self.assertGreater(governor.snapshot()["unknown_liability"], 0.0)
+ 
+@@ -345,15 +354,23 @@ class CostAccountingTests(unittest.TestCase):
+         ))
+         with mock.patch.object(
+                 wire, "_request_once_cancellable",
+-                side_effect=lambda *_a, **_k: next(bodies)), \
++                side_effect=lambda *_a, **_k: next(bodies)) as wire_call, \
+                 mock.patch.object(wire, "_retry_wait"):
+             fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")])
+             gov = self._gov(fake)
++            status, _ = chat(
++                wire, "k", "paid/x", [{"role": "user", "content": "hi"}], 64,
++                governor=gov)
++            self.assertEqual(status, 429)
++            self.assertEqual(wire_call.call_count, 1)
++            self.assertAlmostEqual(gov.spent, 0.001)
+             status, resp = chat(
+                 wire, "k", "paid/x", [{"role": "user", "content": "hi"}], 64,
+                 governor=gov)
+         self.assertEqual(status, 200)
+-        self.assertAlmostEqual(resp["usage"]["cost"], 0.003)
++        self.assertEqual(wire_call.call_count, 2)
++        self.assertAlmostEqual(resp["usage"]["cost"], 0.002)
++        self.assertAlmostEqual(gov.spent, 0.003)
+ 
+     def test_blind_paid_response_fails_closed(self):
+         fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],
+diff --git a/tests/test_cancellation_lanes_cover.py b/tests/test_cancellation_lanes_cover.py
+index 051b59f..07d08c7 100644
+--- a/tests/test_cancellation_lanes_cover.py
++++ b/tests/test_cancellation_lanes_cover.py
+@@ -158,31 +158,45 @@ class TestChatAccountingCover(unittest.TestCase):
+ 
+     def test_accounting_overrun_and_pricing_fallbacks(self):
+         governor = _paid_gov()
++        transport = _RaisingTransport(ProviderUsageUnknown("lost", known_cost=0.01))
+         with mock.patch.object(governor, "record_actual",
+                                side_effect=HarnessError("ceiling")), \
+                 mock.patch.object(governor, "fetch_pricing",
+                                   side_effect=RuntimeError("no pricing")), \
+                 mock.patch.object(governor, "remaining",
+                                   return_value=0.02):
+-            with self.assertRaises(ProviderUsageUnknown):
+-                chat(_RaisingTransport(
+-                    ProviderUsageUnknown("lost", known_cost=0.01)),
+-                    "k", "paid/x", self._msgs(), 64, governor=governor)
++            with self.assertRaises(ProviderUsageUnknown) as cm:
++                # Explicit outer ownership models a failure after an admitted
++                # legacy dispatch, not a failed real preflight.
++                chat(transport, "k", "paid/x", self._msgs(), 64,
++                     governor=governor, bill_to_governor=False)
++        self.assertEqual(transport.calls, 1)
++        self.assertTrue(cm.exception.cost_accounted)
++        self.assertAlmostEqual(cm.exception.known_cost, 0.01)
++        self.assertAlmostEqual(governor.spent, 0.01)
++        self.assertEqual(governor.overruns, 1)
+         self.assertGreater(governor.snapshot().get("unknown_liability",
+                                                    0.0), 0.0)
+ 
+     def test_accounting_budget_fallback(self):
+         governor = _paid_gov()
++        transport = _RaisingTransport(ProviderUsageUnknown("lost", known_cost=0.01))
+         with mock.patch.object(governor, "record_actual",
+                                side_effect=HarnessError("ceiling")), \
+                 mock.patch.object(governor, "fetch_pricing",
+                                   side_effect=RuntimeError("no pricing")), \
+                 mock.patch.object(governor, "remaining",
+                                   side_effect=RuntimeError("no budget")):
+-            with self.assertRaises(ProviderUsageUnknown):
+-                chat(_RaisingTransport(
+-                    ProviderUsageUnknown("lost", known_cost=0.01)),
+-                    "k", "paid/x", self._msgs(), 64, governor=governor)
++            with self.assertRaises(ProviderUsageUnknown) as cm:
++                # Explicit outer ownership models a failure after an admitted
++                # legacy dispatch, not a failed real preflight.
++                chat(transport, "k", "paid/x", self._msgs(), 64,
++                     governor=governor, bill_to_governor=False)
++        self.assertEqual(transport.calls, 1)
++        self.assertTrue(cm.exception.cost_accounted)
++        self.assertAlmostEqual(cm.exception.known_cost, 0.01)
++        self.assertAlmostEqual(governor.spent, 0.01)
++        self.assertEqual(governor.overruns, 1)
+         self.assertGreater(governor.snapshot().get("unknown_liability",
+                                                    0.0), 0.0)
+ 
+diff --git a/tests/test_dot_http_ambiguity.py b/tests/test_dot_http_ambiguity.py
+new file mode 100644
+index 0000000..5ab8e1d
+--- /dev/null
++++ b/tests/test_dot_http_ambiguity.py
+@@ -0,0 +1,158 @@
++"""Actual chat/judge transport and bounded ambiguity fallback, hermetic only."""
++import io
++import json
++import urllib.error
++import unittest
++from unittest.mock import patch
++from harness._http import HttpTransport, authoritative_usage_cost
++from harness.chat import chat_routed, governed_completion, record_lane_actual, route_unknown_evidence
++from harness.errors import HarnessError, ProviderUsageUnknown
++from harness.panel import _run_judge_attempt, panel_judge
++from harness.spend import SpendGovernor
++from tests._fake import FakeTransport, m, comp
++from tests.test_http import _http_error, _ok
++
++MODELS=('openai/gpt-4.1','muse-spark-1.3','accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b')
++MSG=[{'role':'user','content':'hi'}]; TOKENS=100
++
++def body(cost=.0008,text='{"verdict":"allow"}'):
++    return {'choices':[{'message':{'content':text},'finish_reason':'stop'}], 'usage':{'cost':cost}}
++
++class AmbiguousHttpTests(unittest.TestCase):
++    def setUp(self):
++        for name,value in [('resolve_meta_key','fixture-meta'),('resolve_fireworks_key','fixture-fw'),('reasoning_param_rejected',True)]:
++            p=patch('harness.chat.'+name,return_value=value);p.start();self.addCleanup(p.stop)
++
++    def gov(self,fake,model,cap_multiplier=1.5):
++        baseline=SpendGovernor(fake,'fixture',max_cost=10,meta_budget_usd=10,fireworks_budget_usd=10)
++        worst,_=baseline.preflight('hi',[('fixture',model,TOKENS,0)])
++        return SpendGovernor(fake,'fixture',max_cost=worst*cap_multiplier,meta_budget_usd=10,fireworks_budget_usd=10),worst
++
++    def route(self,fake,gov,model,**kw):
++        return chat_routed(fake,'fixture',model,MSG,TOKENS,governor=gov,**kw)
++
++    def judge(self,fake,gov,model):
++        return _run_judge_attempt(transport=fake,api_key='fixture',governor=gov,judge_prompt='hi',model=model,
++            judge_reserve_tokens=TOKENS,reasoning_effort='auto',reasoning_token_budget=.4,
++            task_id=None,ledger=None,task_type='panel')
++
++    def test_actual_judge_ambiguous_500_502_408_refuses_second_before_post(self):
++        for model in MODELS:
++            for status in (408,500,502):
++                with self.subTest(model=model,status=status):
++                    fake=FakeTransport(posts=[(status,{'error':{'message':'fixture lost'}})]*2);gov,worst=self.gov(fake,model)
++                    self.assertEqual(self.judge(fake,gov,model)[0],f'http_{status}')
++                    self.assertEqual(gov.spent,0);self.assertAlmostEqual(gov.outstanding,worst)
++                    self.assertGreater(gov.snapshot()['unknown_liability'],0)
++                    with self.assertRaises(HarnessError):self.judge(fake,gov,model)
++                    self.assertEqual(len(fake.chat_posts()),1)
++
++    def test_full_explicit_zero_and_positive_cost_distinguished(self):
++        for model in MODELS:
++            for fraction in (0,.25):
++                with self.subTest(model=model,fraction=fraction):
++                    fake=FakeTransport();gov,worst=self.gov(fake,model)
++                    fake.posts=[(502,{'error':{'message':'fixture'},'usage':{'cost':worst*fraction}})]
++                    _,resp=self.route(fake,gov,model)
++                    self.assertFalse(route_unknown_evidence(resp,gov));self.assertEqual(gov.outstanding,0)
++                    self.assertAlmostEqual(gov.spent,worst*fraction)
++
++    def test_partial_retry_cost_retained_and_not_double_booked(self):
++        for model in MODELS:
++            with self.subTest(model=model):
++                fake=FakeTransport();gov,worst=self.gov(fake,model,3)
++                known=worst/10;fake.posts=[(502,{'error':{'message':'fixture'},'usage':{'retry_cost':known}})]
++                status,resp=self.route(fake,gov,model)
++                self.assertEqual(status,502);e=route_unknown_evidence(resp,gov)
++                self.assertTrue(e['usage_unknown']);self.assertAlmostEqual(e['reserved_cost'],worst)
++                self.assertAlmostEqual(e['known_cost'],known)
++                record_lane_actual(gov,resp,known,model)
++                self.assertAlmostEqual(gov.spent,known);self.assertAlmostEqual(gov.outstanding,worst)
++
++    def test_legacy_optout_raises_accounted_unknown_not_normal_response(self):
++        for model in MODELS:
++            with self.subTest(model=model):
++                fake=FakeTransport(posts=[(408,{'error':{'message':'fixture'}})]);gov,worst=self.gov(fake,model)
++                with self.assertRaises(ProviderUsageUnknown) as cm:self.route(fake,gov,model,bill_to_governor=False)
++                self.assertTrue(cm.exception.cost_accounted);self.assertAlmostEqual(gov.outstanding,worst)
++
++    def test_actual_wrapper_raises_accounted_unknown(self):
++        fake=FakeTransport(posts=[(502,{'error':{'message':'fixture'}})]);gov,worst=self.gov(fake,MODELS[0])
++        with self.assertRaises(ProviderUsageUnknown) as cm:
++            governed_completion(fake,'fixture',gov,MODELS[0],'hi',TOKENS)
++        self.assertTrue(cm.exception.cost_accounted);self.assertAlmostEqual(cm.exception.reserved_cost,worst)
++        self.assertAlmostEqual(gov.outstanding,worst)
++
++    def test_actual_http_transport_does_not_blindly_retransmit(self):
++        for model in MODELS:
++            for status in (500,502,408):
++                with self.subTest(model=model,status=status):
++                    transport=HttpTransport();gov,worst=self.gov(transport,model)
++                    with patch('urllib.request.urlopen',side_effect=[_http_error(status,{'error':{'message':'fixture'}}),_ok(body())]) as wire,patch('time.sleep'):
++                        self.assertEqual(self.judge(transport,gov,model)[0],f'http_{status}')
++                    self.assertEqual(wire.call_count,1);self.assertAlmostEqual(gov.outstanding,worst)
++
++    def test_actual_http_transport_explicit_zero_can_retry(self):
++        model=MODELS[0];transport=HttpTransport();gov,worst=self.gov(transport,model)
++        with patch('urllib.request.urlopen',side_effect=[_http_error(502,{'usage':{'cost':0.0}}),_ok(body(worst/2))]) as wire,patch('time.sleep'):
++            self.assertEqual(self.judge(transport,gov,model)[0],'parseable')
++        self.assertEqual(wire.call_count,2);self.assertEqual(gov.outstanding,0);self.assertAlmostEqual(gov.spent,worst/2)
++
++    def test_actual_http_transport_billed_transient_returns_before_retry(self):
++        model=MODELS[0];transport=HttpTransport();gov,worst=self.gov(transport,model)
++        with patch('urllib.request.urlopen',side_effect=[_http_error(429,{'usage':{'cost':worst/2}}),_ok(body())]) as wire,patch('time.sleep'):
++            self.assertEqual(self.judge(transport,gov,model)[0],'http_429')
++        self.assertEqual(wire.call_count,1);self.assertEqual(gov.outstanding,0);self.assertAlmostEqual(gov.spent,worst/2)
++
++    def test_invalid_or_partial_totals_are_not_authoritative(self):
++        for usage in ({'cost':False},{'cost':None},{'cost':'0'},{'cost':float('nan')},
++                      {'retry_cost':.0001},{'cost':0,'retry_cost':.0001},{'cost':10**1000}):
++            self.assertIsNone(authoritative_usage_cost({'usage':usage}))
++        self.assertEqual(authoritative_usage_cost({'usage':{'cost':.001,'retry_cost':.0001}}),.001)
++
++    def test_uncertain_reasoning_error_does_not_trigger_unreserved_retry(self):
++        for model in (MODELS[0],MODELS[2]):
++            with self.subTest(model=model):
++                fake=FakeTransport(posts=[(502,{'error':{'message':'unsupported parameter: reasoning'}}),body()]);gov,worst=self.gov(fake,model,4)
++                with patch('harness.chat.reasoning_param_rejected',return_value=False),patch('harness.chat._effort_to_send',return_value='low'):
++                    status,resp=self.route(fake,gov,model)
++                self.assertEqual(status,502);self.assertTrue(route_unknown_evidence(resp,gov));self.assertEqual(len(fake.chat_posts()),1)
++
++    def test_panel_bounded_alternate_observes_retained_unknown_before_dispatch(self):
++        from tests._fake import P1, P2, JUDGE
++        observed=[]
++        class Observe(FakeTransport):
++            def post(self,*args,**kw):
++                observed.append(gov.snapshot().get('unknown_liability',0))
++                return super().post(*args,**kw)
++        fake=Observe(models=[m(P1),m(P2),m(JUDGE)],posts=[
++            (502,{'error':{'message':'fixture server error'}}),comp('alternate vote'),comp('verdict')])
++        gov=SpendGovernor(fake,'fixture',max_cost=.05)
++        with patch('harness.panel.ordered_pool',return_value=([P1,P2],None)):
++            result=panel_judge(transport=fake,api_key='fixture',governor=gov,prompt='hi',panel=[P1,P2],judge=JUDGE,max_panelists=1)
++        self.assertEqual(len(fake.chat_posts()),3)
++        self.assertEqual(observed[0],0);self.assertGreater(observed[1],0)
++        self.assertGreater(observed[2],0);self.assertGreater(gov.outstanding,0)
++        self.assertEqual(result['panel_results'][0]['model'],P2)
++        self.assertTrue(result['panel_failures'][0]['usage_unknown'])
++        self.assertGreater(result['panel_failures'][0]['reserved_cost'],0)
++
++    def test_direct_partial_unknown_and_authoritative_zero(self):
++        model='groq/openai/gpt-oss-120b';fake=FakeTransport();gov,worst=self.gov(fake,model,3)
++        known=worst/10;fake.posts=[(502,{'usage':{'retry_cost':known}})]
++        with self.assertRaises(ProviderUsageUnknown) as cm:
++            chat_routed(fake,'fixture',model,MSG,TOKENS,governor=gov,groq_key='fixture')
++        self.assertTrue(cm.exception.cost_accounted);self.assertAlmostEqual(gov.spent,known)
++        self.assertAlmostEqual(gov.outstanding,worst)
++        fake=FakeTransport(posts=[(502,{'usage':{'cost':0.0}})]);gov,worst=self.gov(fake,model)
++        status,resp=chat_routed(fake,'fixture',model,MSG,TOKENS,governor=gov,groq_key='fixture')
++        self.assertEqual(status,502);self.assertEqual(gov.outstanding,0)
++
++    def test_real_preflight_pricing_failure_never_dispatches(self):
++        fake=FakeTransport(posts=[body()]);gov=SpendGovernor(fake,'fixture',max_cost=.01)
++        with patch.object(gov,'fetch_pricing',side_effect=RuntimeError('fixture pricing failed')):
++            with self.assertRaisesRegex(HarnessError,'preflight failed before dispatch'):
++                self.route(fake,gov,MODELS[0])
++        self.assertEqual(fake.chat_posts(),[]);self.assertEqual(gov.outstanding,0)
++
++if __name__=='__main__':unittest.main()
