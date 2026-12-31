@@ -88,7 +88,7 @@ class PyPIPackagingTests(unittest.TestCase):
             sdists = list(out.glob("*.tar.gz"))
             self.assertEqual(len(wheels), 1, wheels)
             self.assertEqual(len(sdists), 1, sdists)
-            member_path = "harness/data/windows_harness_service.ps1"
+            member_path = "windows_service/windows_harness_service.ps1"
             with zipfile.ZipFile(wheels[0]) as wheel:
                 self.assertIn(member_path, wheel.namelist())
                 self.assertEqual(wheel.read(member_path), expected)

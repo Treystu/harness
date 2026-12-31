@@ -258,7 +258,7 @@
         "label": "full suite green hermetically",
         "score": 1.0,
         "status": "pass",
-        "evidence": "unittest: Ran 10715 tests in 502.247s\n\nOK (env clean; empty home)"
+        "evidence": "unittest: Ran 10715 tests in 476.591s\n\nOK (env clean; empty home)"
       },
       {
         "id": "R14",

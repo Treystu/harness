@@ -41,7 +41,7 @@ harness-desktop = "harness.ui:main"
 driver-core = "driver_core.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["harness*", "driver_core*", "packs*"]
+include = ["harness*", "driver_core*", "packs*", "windows_service*"]
 
 # The web/desktop UI ships inside the package: `harness serve` / `harness
 # desktop` read these files at runtime (harness/ui/), so an installed wheel
@@ -56,9 +56,6 @@ harness = [
   # is used.
   "data/*.md",
   "data/*.json",
-  # Native Windows service wrapper ships as package data so wheel and sdist
-  # users receive the same launcher as a source checkout.
-  "data/*.ps1",
 ]
 # The committed data packs (S4, #1110): the tiers snapshot is the price
 # table of record and the fireworks pack is the Fireworks route's price
@@ -68,6 +65,11 @@ harness = [
 packs = [
   "*.json",
   "mcp/*.json",
+]
+# Native Windows service wrapper ships as package data so wheel and sdist
+# users receive the same launcher as a source checkout.
+windows_service = [
+  "*.ps1",
 ]
 
 [project.optional-dependencies]

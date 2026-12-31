@@ -174,7 +174,7 @@ Two packaging facts matter when installing:
   you need the operator evidence packs.
 - The native Windows service wrapper ships in both the wheel and the sdist as
   package data. After install it lands at
-  `<site-packages>/harness/data/windows_harness_service.ps1`; in a source
+  `<site-packages>/windows_service/windows_harness_service.ps1`; in a source
   checkout the same file is `scripts/windows_harness_service.ps1`.
 
 ### Credentials and local auth
