@@ -1,0 +1,123 @@
+{
+  "schema": "release-evidence/v1",
+  "recorded_at": "2026-12-31T23:13:10Z",
+  "repository": "Treystu/harness",
+  "branch": "cure/merge-cas-event-memory",
+  "head": "40deb74d257712c39680607e62f397b9061b1a04",
+  "parent": "a28f9fcd7aa11b5ccfe28ae1954b3baa90bf7e27",
+  "code_changes": false,
+  "build": {
+    "method": "git archive HEAD into a clean source directory, then python -m build --wheel --sdist --outdir <clean-dist>",
+    "source_tree": "clean git archive of exact head 40deb74d257712c39680607e62f397b9061b1a04",
+    "note": "An earlier build in the working clone reused an ignored build/ directory from prior tests and carried a stale harness/data/windows_harness_service.ps1 member in the wheel. The clean-archive rebuild does not contain that stale member. No source defect was found and no code changed."
+  },
+  "artifacts": [
+    {
+      "kind": "wheel",
+      "name": "sovereign_harness-0.6.0-py3-none-any.whl",
+      "size": 1848297,
+      "sha256": "c90430ae8ee385bd7313e428f544491189171d963c2ceff0328d8b821cc49043",
+      "metadata": {
+        "name": "sovereign-harness",
+        "version": "0.6.0"
+      }
+    },
+    {
+      "kind": "sdist",
+      "name": "sovereign_harness-0.6.0.tar.gz",
+      "size": 3701157,
+      "sha256": "9d362cb4a17591d81c8e13091662e0d5e7eabaad54f6664dcf496b422aba4b93",
+      "metadata": {
+        "name": "sovereign-harness",
+        "version": "0.6.0"
+      }
+    }
+  ],
+  "windows_service_wrapper": {
+    "repo_path": "scripts/windows_harness_service.ps1",
+    "packaged_source_path": "windows_service/windows_harness_service.ps1",
+    "size": 139805,
+    "sha256": "0b194043430e2ba006c44c2d6171ce6147478247e8848b66a3e50130991d00ab",
+    "wheel_member": "windows_service/windows_harness_service.ps1",
+    "wheel_sha256": "0b194043430e2ba006c44c2d6171ce6147478247e8848b66a3e50130991d00ab",
+    "sdist_member": "sovereign_harness-0.6.0/windows_service/windows_harness_service.ps1",
+    "sdist_sha256": "0b194043430e2ba006c44c2d6171ce6147478247e8848b66a3e50130991d00ab",
+    "wheel_matches_repo": true,
+    "sdist_matches_repo": true
+  },
+  "twine": {
+    "command": "python -m twine check dist/*",
+    "twine_version": "twine version 7.0.0",
+    "exit_code": 0,
+    "output": [
+      "Checking dist/sovereign_harness-0.6.0-py3-none-any.whl: PASSED",
+      "Checking dist/sovereign_harness-0.6.0.tar.gz: PASSED"
+    ],
+    "result": "PASSED"
+  },
+  "smoke_tests": {
+    "wheel": {
+      "python": "3.11.18",
+      "venv": "release-40deb-clean/venv-wheel",
+      "install_command": "venv-wheel/bin/python -m pip install --no-deps --no-index dist/sovereign_harness-0.6.0-py3-none-any.whl",
+      "install_exit_code": 0,
+      "run_command": "cd /tmp/harness-smoke-wheel-fTMLgM && env -i PATH=<venv>/bin:/usr/bin:/bin HOME=/tmp/harness-smoke-wheel-fTMLgM/home PYTHONPATH= <venv>/bin/python -I smoke.py",
+      "working_directory": "/tmp/harness-smoke-wheel-fTMLgM",
+      "exit_code": 0,
+      "output": [
+        "[ui] \"GET /api/status HTTP/1.1\" 200 -",
+        "python: 3.11.18",
+        "executable: /workspace/chats/ffc7f49eb0ce8b8f265e3dd3/release-40deb-clean/venv-wheel/bin/python",
+        "cwd: /tmp/harness-smoke-wheel-fTMLgM",
+        "harness file: /workspace/chats/ffc7f49eb0ce8b8f265e3dd3/release-40deb-clean/venv-wheel/lib/python3.11/site-packages/harness/__init__.py",
+        "version: 0.6.0",
+        "port: 44087",
+        "GET /api/status status code: 200",
+        "response status: ok version: 0.6.0 commit: unknown",
+        "installed_in_venv: True",
+        "server stopped: True"
+      ],
+      "installed_metadata": "wheel metadata Name: sovereign-harness Version: 0.6.0",
+      "result": "pass"
+    },
+    "sdist": {
+      "python": "3.11.18",
+      "venv": "release-40deb-clean/venv-sdist",
+      "install_command": "venv-sdist/bin/python -m pip install --no-deps --no-build-isolation dist/sovereign_harness-0.6.0.tar.gz",
+      "install_exit_code": 0,
+      "run_command": "cd /tmp/harness-smoke-sdist-4AHkDG && env -i PATH=<venv>/bin:/usr/bin:/bin HOME=/tmp/harness-smoke-sdist-4AHkDG/home PYTHONPATH= <venv>/bin/python -I smoke.py",
+      "working_directory": "/tmp/harness-smoke-sdist-4AHkDG",
+      "exit_code": 0,
+      "output": [
+        "[ui] \"GET /api/status HTTP/1.1\" 200 -",
+        "python: 3.11.18",
+        "executable: /workspace/chats/ffc7f49eb0ce8b8f265e3dd3/release-40deb-clean/venv-sdist/bin/python",
+        "cwd: /tmp/harness-smoke-sdist-4AHkDG",
+        "harness file: /workspace/chats/ffc7f49eb0ce8b8f265e3dd3/release-40deb-clean/venv-sdist/lib/python3.11/site-packages/harness/__init__.py",
+        "version: 0.6.0",
+        "port: 36283",
+        "GET /api/status status code: 200",
+        "response status: ok version: 0.6.0 commit: unknown",
+        "installed_in_venv: True",
+        "server stopped: True"
+      ],
+      "installed_metadata": "sdist metadata Name: sovereign-harness Version: 0.6.0",
+      "result": "pass"
+    }
+  },
+  "full_suite": {
+    "command": "python -m unittest discover -s tests -t .",
+    "exit_code": 0,
+    "result": "Ran 10715 tests in 538.493s\n\nOK (skipped=113)",
+    "skipped": 113
+  },
+  "d12": {
+    "base": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+    "baseline": "cov_46169bd_final.json",
+    "ui_coverage": "tests/ui/ui-coverage.json",
+    "exit_code": 0,
+    "pass": 1.0,
+    "result": "changed-line coverage 1299/1362 = 95% (bar 95%)",
+    "ratio_percent": 95.37
+  }
+}
