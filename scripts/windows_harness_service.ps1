@@ -909,17 +909,42 @@ function Write-DrainAudit([string]$Event, [string]$Reason, $Hold = $null, [int]$
     }
 }
 
-function Read-DrainHold {
+function Read-DrainHoldReading {
+    # Distinguish confirmed absence from an unreadable or malformed hold.
+    # Clearing a drain hold is only safe when the file is confirmed absent.
     $path = Join-Path $SupervisorDir 'drain.json'
     try {
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        if (-not (Test-Path -LiteralPath $path)) {
+            return [pscustomobject]@{ state = 'absent'; hold = $null }
+        }
+    } catch {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            return [pscustomobject]@{ state = 'unknown'; hold = $null }
+        }
         $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        if ($null -eq $data -or $data -isnot [pscustomobject]) { return $null }
-        $target = 0
-        try { $target = [int]$data.target_pid } catch { return $null }
-        if ($target -le 0) { return $null }
-        return $data
-    } catch { return $null }
+    } catch {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
+    if ($null -eq $data -or $data -isnot [pscustomobject]) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
+    $target = 0
+    try { $target = [int]$data.target_pid } catch {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
+    if ($target -le 0) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
+    return [pscustomobject]@{ state = 'valid'; hold = $data }
+}
+
+function Read-DrainHold {
+    $reading = Read-DrainHoldReading
+    if ($reading.state -ne 'valid') { return $null }
+    return $reading.hold
 }
 
 function Get-DrainHoldIdentity($Hold) {
@@ -932,10 +957,25 @@ function Get-DrainHoldIdentity($Hold) {
     return [pscustomobject]@{ pid = [int]$Hold.target_pid; birth_ticks = $birth; image_path = $image }
 }
 
+function Test-DrainHoldIdentityMalformed($Hold) {
+    if ($null -eq $Hold) { return $false }
+    $hasBirth = [bool]$Hold.PSObject.Properties['target_birth_ticks']
+    $hasImage = [bool]$Hold.PSObject.Properties['target_image_path']
+    if (-not $hasBirth -and -not $hasImage) { return $false }
+    if (-not $hasBirth -or -not $hasImage) { return $true }
+    $birth = 0L
+    try { $birth = [long]$Hold.target_birth_ticks } catch { return $true }
+    $image = [string]$Hold.target_image_path
+    return ($birth -le 0 -or -not $image)
+}
+
 function Get-DrainHoldTargetState($Hold) {
     if ($null -eq $Hold) { return 'absent' }
     $identity = Get-DrainHoldIdentity $Hold
     if ($null -eq $identity) {
+        # A present but malformed birth identity is never legacy proof: it
+        # must remain uncertain so the hold cannot be released.
+        if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }
         # Legacy holds without an identity remain uncertain while the PID may
         # still exist; a successful query that the PID is gone resolves it.
         try {
@@ -974,8 +1014,15 @@ function Set-DrainHoldRuntime($Hold) {
 }
 
 function Restore-DrainHold([string]$Source = 'startup_restore') {
-    $hold = Read-DrainHold
-    if ($null -eq $hold) { return $false }
+    $reading = Read-DrainHoldReading
+    if ($reading.state -eq 'absent') { return $false }
+    if ($reading.state -ne 'valid') {
+        $script:draining = $true
+        if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = Get-Date }
+        Write-ServiceLog ('DRAINHOLD carry reason={0} detail=hold_unreadable' -f $Source)
+        return $true
+    }
+    $hold = $reading.hold
     Set-DrainHoldRuntime $hold
     Write-DrainAudit 'carry' $Source $hold 0 '' 'restored_hold'
     return $true
@@ -1061,8 +1108,8 @@ function Remove-DrainSignal {
 }
 
 function Complete-DrainHold([string]$Reason, [int]$SuccessorPid = 0, [string]$SuccessorGeneration = '', [switch]$RequireSuccessor) {
-    $hold = Read-DrainHold
-    if ($null -eq $hold) {
+    $reading = Read-DrainHoldReading
+    if ($reading.state -eq 'absent') {
         $script:draining = $false
         $script:drainPid = 0
         $script:drainGeneration = ''
@@ -1074,6 +1121,16 @@ function Complete-DrainHold([string]$Reason, [int]$SuccessorPid = 0, [string]$Su
         $script:drainLastCarryKey = ''
         return $true
     }
+    if ($reading.state -ne 'valid') {
+        $key = 'release_hold_unreadable'
+        if ($script:drainLastCarryKey -ne $key) {
+            $script:drainLastCarryKey = $key
+            Write-ServiceLog ('DRAINHOLD carry reason={0} detail=hold_unreadable' -f $Reason)
+        }
+        $script:draining = $true
+        return $false
+    }
+    $hold = $reading.hold
     $targetState = Get-DrainHoldTargetState $hold
     if ($targetState -notin @('gone','mismatch')) {
         $key = ('target_{0}' -f $targetState)
@@ -1131,10 +1188,10 @@ function Complete-DrainHold([string]$Reason, [int]$SuccessorPid = 0, [string]$Su
 
 function Resolve-DrainHold([bool]$Healthy, [int]$VerifiedPid = 0, [string]$SuccessorGeneration = '') {
     if (-not $script:draining) { return }
-    $hold = Read-DrainHold
-    if ($null -eq $hold) {
-        # No durable hold exists; admission is already open. Clear stale state
-        # instead of creating a lockout from an untracked in-memory flag.
+    $reading = Read-DrainHoldReading
+    if ($reading.state -eq 'absent') {
+        # The hold file is confirmed absent; clear stale in-memory state
+        # instead of creating a lockout from an untracked flag.
         $script:draining = $false
         $script:drainPid = 0
         $script:drainGeneration = ''
@@ -1146,6 +1203,18 @@ function Resolve-DrainHold([bool]$Healthy, [int]$VerifiedPid = 0, [string]$Succe
         $script:drainLastCarryKey = ''
         return
     }
+    if ($reading.state -ne 'valid') {
+        # An unreadable or malformed hold keeps admissions closed until the
+        # file is confirmed absent or a valid hold resolves.
+        $script:draining = $true
+        $key = 'carry_hold_unreadable'
+        if ($script:drainLastCarryKey -ne $key) {
+            $script:drainLastCarryKey = $key
+            Write-ServiceLog 'DRAINHOLD carry reason=target_unresolved detail=hold_unreadable'
+        }
+        return
+    }
+    $hold = $reading.hold
     $state = Get-DrainHoldTargetState $hold
     if ($state -notin @('gone','mismatch')) {
         $key = ('carry_target_{0}' -f $state)
@@ -1997,8 +2066,9 @@ if (Test-Path -LiteralPath $State) {
     } catch { }
 }
 
-$startupHold = Read-DrainHold
-if ($null -ne $startupHold) {
+$startupReading = Read-DrainHoldReading
+$startupHold = $startupReading.hold
+if ($startupReading.state -eq 'valid') {
     $stateDrainPid = $script:drainPid
     Set-DrainHoldRuntime $startupHold
     if ($stateDrainPid -ne [int]$startupHold.target_pid) {
@@ -2007,6 +2077,12 @@ if ($null -ne $startupHold) {
     }
     Write-DrainAudit 'carry' 'startup_restore' $startupHold 0 '' 'restored_last_action_ownership_and_hold'
     Write-ServiceLog ('DRAINHOLD carry reason=startup_restore pid={0} generation={1} target_state={2}' -f [int]$startupHold.target_pid, [string]$script:drainGeneration, (Get-DrainHoldTargetState $startupHold))
+} elseif ($startupReading.state -ne 'absent') {
+    # An unreadable or malformed hold file still means a hold exists: keep
+    # admissions closed until the file is confirmed absent or valid.
+    $script:draining = $true
+    if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = Get-Date }
+    Write-ServiceLog ('DRAINHOLD carry reason=startup_restore pid={0} generation={1} target_state=hold_unreadable' -f [int]$script:drainPid, [string]$script:drainGeneration)
 } elseif ($script:draining) {
     $script:draining = $false
     $script:drainPid = 0

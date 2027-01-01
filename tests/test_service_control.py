@@ -1460,6 +1460,143 @@ class DesktopLifecycleFailureTests(unittest.TestCase):
         ui_mod._desktop_close.clear()
 
 
+class _FakeFiletime:
+    def __init__(self):
+        self.dwHighDateTime = 0
+        self.dwLowDateTime = 0
+
+
+class _FakeRef:
+    def __init__(self, obj):
+        self._obj = obj
+
+
+class _FakeFunction:
+    def __init__(self, fn):
+        self._fn = fn
+        self.restype = None
+        self.argtypes = None
+
+    def __call__(self, *args):
+        return self._fn(*args)
+
+
+class _FakeKernel32:
+    def __init__(self, *, result=1, error=None, high=1, low=2):
+        self.result = result
+        self.error = error
+        self.high = high
+        self.low = low
+        self.calls = []
+        self.GetCurrentProcess = _FakeFunction(self._current_process)
+        self.GetProcessTimes = _FakeFunction(self._process_times)
+
+    def _current_process(self):
+        return 4242
+
+    def _process_times(self, handle, created, exited, kernel, user):
+        self.calls.append(handle)
+        if self.error is not None:
+            raise self.error
+        created._obj.dwHighDateTime = self.high
+        created._obj.dwLowDateTime = self.low
+        return self.result
+
+
+def _fake_ctypes_modules(k32, *, windll_error=None):
+    wintypes = types.ModuleType("ctypes.wintypes")
+    wintypes.HANDLE = object
+    wintypes.BOOL = int
+    wintypes.FILETIME = _FakeFiletime
+    ctypes_mod = types.ModuleType("ctypes")
+    ctypes_mod.wintypes = wintypes
+    ctypes_mod.POINTER = lambda typ: typ
+    ctypes_mod.byref = _FakeRef
+    if windll_error is not None:
+        ctypes_mod.WinDLL = mock.Mock(side_effect=windll_error)
+    else:
+        ctypes_mod.WinDLL = lambda name, **kwargs: k32
+    return {"ctypes": ctypes_mod, "ctypes.wintypes": wintypes}
+
+
+class ServiceIdentitySeamTests(unittest.TestCase):
+    """Windows birth identity, drain hold and marker classification seams."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.drain = os.path.join(self.temp.name, sc.DRAIN_FILENAME)
+
+    def test_windows_birth_ticks_compose_filetime_and_generation(self):
+        k32 = _FakeKernel32()
+        with mock.patch.object(sc.osal, "IS_WINDOWS", True), \
+             mock.patch.dict(sys.modules, _fake_ctypes_modules(k32)):
+            birth = sc._current_process_birth_ticks()
+            generation = sc.current_process_generation()
+        expected = (1 << 32) | 2
+        self.assertEqual(birth, expected)
+        self.assertEqual(generation, f"{os.getpid()}-{expected}")
+        self.assertEqual(k32.calls, [4242, 4242])
+
+    def test_windows_birth_query_false_returns_zero_and_empty_generation(self):
+        k32 = _FakeKernel32(result=0)
+        with mock.patch.object(sc.osal, "IS_WINDOWS", True), \
+             mock.patch.dict(sys.modules, _fake_ctypes_modules(k32)):
+            self.assertEqual(sc._current_process_birth_ticks(), 0)
+            self.assertEqual(sc.current_process_generation(), "")
+
+    def test_windows_birth_query_error_returns_zero(self):
+        k32 = _FakeKernel32(error=OSError("query failed"))
+        with mock.patch.object(sc.osal, "IS_WINDOWS", True), \
+             mock.patch.dict(sys.modules, _fake_ctypes_modules(k32)):
+            self.assertEqual(sc._current_process_birth_ticks(), 0)
+
+    def test_windows_birth_missing_interface_returns_zero(self):
+        with mock.patch.object(sc.osal, "IS_WINDOWS", True), \
+             mock.patch.dict(sys.modules, _fake_ctypes_modules(
+                 None, windll_error=AttributeError("kernel32 missing"))):
+            self.assertEqual(sc._current_process_birth_ticks(), 0)
+
+    def test_non_windows_birth_ticks_makes_no_kernel_call(self):
+        fake_ctypes = mock.Mock()
+        with mock.patch.object(sc.osal, "IS_WINDOWS", False), \
+             mock.patch.dict(sys.modules, {"ctypes": fake_ctypes}):
+            self.assertEqual(sc._current_process_birth_ticks(), 0)
+        fake_ctypes.WinDLL.assert_not_called()
+
+    def test_matching_local_hold_is_retained_past_its_deadline(self):
+        now = 1_000_000.0
+        _write_json(self.drain, {
+            "target_pid": os.getpid(),
+            "target_birth_ticks": 777,
+            "generation": f"{os.getpid()}-777",
+            "deadline_at": now - 3600,
+        })
+        with mock.patch.object(sc, "current_process_generation",
+                               return_value=f"{os.getpid()}-777"):
+            hold = sc.read_drain_request(self.temp.name, now=now)
+        self.assertIsNotNone(hold)
+        self.assertEqual(hold["target_pid"], os.getpid())
+
+    def test_malformed_birth_identity_is_rejected(self):
+        _write_json(self.drain, {
+            "target_pid": os.getpid(),
+            "target_birth_ticks": "not-a-number",
+        })
+        self.assertIsNone(sc.read_drain_request(self.temp.name, now=1.0))
+
+    def test_missing_live_marker_is_distinct_from_explicit_idle(self):
+        state = os.path.join(self.temp.name, sc.STATE_FILENAME)
+        absent = sc.read_supervisor_marker(state, now=time.time())
+        self.assertEqual(absent["marker"], "absent")
+        self.assertIsNone(absent["state"])
+        _write_json(state, _fresh_state(desired_running=False))
+        idle = sc.read_supervisor_marker(state, now=time.time())
+        self.assertEqual(idle["marker"], "fresh")
+        self.assertIsNotNone(idle["state"])
+        self.assertFalse(idle["state"]["desired_running"])
+
+
 class ServiceRouteFallbackTests(unittest.TestCase):
     def test_status_creates_a_default_controller_when_none_is_attached(self):
         server = _Server(self)
