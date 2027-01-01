@@ -74,12 +74,42 @@ def default_drain_path():
     return os.path.join(supervisor_dir(), DRAIN_FILENAME)
 
 
-def read_drain_request(directory=None, *, now=None, pid=None):
-    """Return the active drain signal for this server process, or None.
+def _current_process_birth_ticks():
+    """Current process FILETIME birth ticks on Windows, else 0."""
+    if not osal.IS_WINDOWS:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k32.GetProcessTimes.restype = wintypes.BOOL
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created),
+                               ctypes.byref(exited), ctypes.byref(kernel),
+                               ctypes.byref(user)):
+            return (created.dwHighDateTime << 32) | created.dwLowDateTime
+    except (OSError, AttributeError, ValueError):
+        pass
+    return 0
 
-    The supervisor writes drain.json atomically before a bounded memory-bound
-    drain. A signal only applies to the targeted old PID while its deadline is
-    in the future, so a replacement server is never blocked by a stale file.
+
+def current_process_generation():
+    """Exact active-run generation string for this process."""
+    birth = _current_process_birth_ticks()
+    return "{}-{}".format(os.getpid(), birth) if birth > 0 else ""
+
+
+def read_drain_request(directory=None, *, now=None, pid=None, generation=None,
+                       birth_ticks=None):
+    """Return the active drain hold for this server process, or None.
+
+    The supervisor persists drain.json atomically and binds it to the targeted
+    old process identity and active-run generation. Admission stays closed for
+    that exact generation even after the finite recovery deadline has elapsed.
+    A replacement generation, a different PID, or a mismatched identity is not
+    blocked by the old hold, so an old hold cannot create a permanent lockout.
     """
     path = os.path.join(directory or globals()["supervisor_dir"](),
                         DRAIN_FILENAME)
@@ -91,16 +121,35 @@ def read_drain_request(directory=None, *, now=None, pid=None):
     if not isinstance(data, dict):
         return None
     try:
-        deadline = float(data.get("deadline_at") or 0)
         target = int(data.get("target_pid") or 0)
     except (TypeError, ValueError):
         return None
-    now = time.time() if now is None else now
-    if deadline <= now:
+    if target <= 0:
         return None
     current = os.getpid() if pid is None else int(pid)
-    if target and target != current:
+    if target != current:
         return None
+    target_generation = data.get("generation")
+    current_generation = generation
+    if (current_generation is None and isinstance(target_generation, str)
+            and target_generation and current == os.getpid()):
+        current_generation = current_process_generation()
+    if (isinstance(target_generation, str) and target_generation
+            and current_generation and target_generation != current_generation):
+        return None
+    target_birth = data.get("target_birth_ticks")
+    if target_birth not in (None, "", 0):
+        try:
+            target_birth = int(target_birth)
+            current_birth = (birth_ticks if birth_ticks is not None
+                             else (_current_process_birth_ticks()
+                                   if current == os.getpid() else 0))
+            if current_birth and target_birth != int(current_birth):
+                return None
+        except (TypeError, ValueError):
+            return None
+    # The finite deadline governs recovery action only. It never reopens
+    # admission while this exact target generation remains unresolved.
     return data
 
 

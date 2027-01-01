@@ -57,6 +57,7 @@ $ServiceLog = Join-Path $SupervisorDir 'supervisor.log'
 $TrayLog = Join-Path $SupervisorDir 'tray.log'
 $ServeLog = Join-Path (Split-Path -Parent $SupervisorDir) 'logs\serve-8765.log'
 $Probe = Join-Path $SupervisorDir 'mcp-probe.py'
+$DrainAudit = Join-Path $SupervisorDir 'drain_audit.jsonl'
 $PyExe = Join-Path $Repo '.venv\Scripts\python.exe'
 $HarnessExe = Join-Path $Repo '.venv\Scripts\harness.exe'
 $StateMaxAgeSeconds = 120
@@ -867,20 +868,180 @@ function Write-AtomicJsonFile([string]$Path, $Value, [int]$Depth = 6) {
     return [pscustomobject]@{ ok = $false; error = $errorText }
 }
 
-function Write-DrainSignal([int]$TargetPid, [string]$Reason) {
+function Write-DrainAudit([string]$Event, [string]$Reason, $Hold = $null, [int]$SuccessorPid = 0, [string]$SuccessorGeneration = '', [string]$Detail = '') {
     try {
+        $targetPid = 0
+        $birth = 0L
+        $image = ''
+        $generation = ''
+        $requested = ''
+        $deadline = ''
+        $holdReason = ''
+        if ($null -ne $Hold) {
+            if ($Hold.PSObject.Properties['target_pid']) { try { $targetPid = [int]$Hold.target_pid } catch { } }
+            if ($Hold.PSObject.Properties['target_birth_ticks']) { try { $birth = [long]$Hold.target_birth_ticks } catch { } }
+            if ($Hold.PSObject.Properties['target_image_path']) { $image = [string]$Hold.target_image_path }
+            if ($Hold.PSObject.Properties['generation']) { $generation = [string]$Hold.generation }
+            if ($Hold.PSObject.Properties['requested_at']) { $requested = [string]$Hold.requested_at }
+            if ($Hold.PSObject.Properties['deadline_at']) { $deadline = [string]$Hold.deadline_at }
+            if ($Hold.PSObject.Properties['reason']) { $holdReason = [string]$Hold.reason }
+        }
+        $entry = [pscustomobject]@{
+            at = (Get-Date).ToUniversalTime().ToString('o')
+            event = $Event
+            reason = $Reason
+            hold_reason = $holdReason
+            target_pid = $targetPid
+            target_birth_ticks = $birth
+            target_image_path = $image
+            generation = $generation
+            requested_at = $requested
+            deadline_at = $deadline
+            successor_pid = $SuccessorPid
+            successor_generation = $SuccessorGeneration
+            detail = $Detail
+        }
+        $line = $entry | ConvertTo-Json -Compress -Depth 4
+        [IO.File]::AppendAllText($DrainAudit, $line + "`n", (New-Object Text.UTF8Encoding($false)))
+        Write-ServiceLog ('DRAINHOLD event={0} reason={1} pid={2} generation={3} successor={4} detail={5}' -f $Event, $Reason, $targetPid, $generation, $SuccessorPid, $Detail)
+    } catch {
+        Write-ServiceLog ('DRAINHOLD audit_write_failed event={0} reason={1} error={2}' -f $Event, $Reason, $_.Exception.Message)
+    }
+}
+
+function Read-DrainHold {
+    $path = Join-Path $SupervisorDir 'drain.json'
+    try {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($null -eq $data -or $data -isnot [pscustomobject]) { return $null }
+        $target = 0
+        try { $target = [int]$data.target_pid } catch { return $null }
+        if ($target -le 0) { return $null }
+        return $data
+    } catch { return $null }
+}
+
+function Get-DrainHoldIdentity($Hold) {
+    if ($null -eq $Hold) { return $null }
+    if (-not $Hold.PSObject.Properties['target_birth_ticks'] -or -not $Hold.PSObject.Properties['target_image_path']) { return $null }
+    $birth = 0L
+    try { $birth = [long]$Hold.target_birth_ticks } catch { return $null }
+    $image = [string]$Hold.target_image_path
+    if ($birth -le 0 -or -not $image) { return $null }
+    return [pscustomobject]@{ pid = [int]$Hold.target_pid; birth_ticks = $birth; image_path = $image }
+}
+
+function Get-DrainHoldTargetState($Hold) {
+    if ($null -eq $Hold) { return 'absent' }
+    $identity = Get-DrainHoldIdentity $Hold
+    if ($null -eq $identity) {
+        # Legacy holds without an identity remain uncertain while the PID may
+        # still exist; a successful query that the PID is gone resolves it.
+        try {
+            if ([int]$Hold.target_pid -le 0) { return 'gone' }
+            if ($null -eq (Get-ProcessIdentity ([int]$Hold.target_pid))) { return 'gone' }
+        } catch { }
+        return 'uncertain'
+    }
+    return (Get-CachedProcessIdentityState ([int]$identity.pid) $identity)
+}
+
+function Set-DrainHoldRuntime($Hold) {
+    if ($null -eq $Hold) { return }
+    $script:draining = $true
+    $script:drainPid = [int]$Hold.target_pid
+    $script:drainGeneration = ''
+    if ($Hold.PSObject.Properties['generation']) { $script:drainGeneration = [string]$Hold.generation }
+    $script:drainReason = ''
+    if ($Hold.PSObject.Properties['reason']) { $script:drainReason = [string]$Hold.reason }
+    $script:drainTargetIdentity = Get-DrainHoldIdentity $Hold
+    $requested = 0.0
+    if ($Hold.PSObject.Properties['requested_at']) { try { $requested = [double]$Hold.requested_at } catch { $requested = 0.0 } }
+    if ($requested -gt 0) {
+        try {
+            $dt = [DateTimeOffset]::FromUnixTimeSeconds([long][math]::Floor($requested)).LocalDateTime
+            $script:boundDrainSince = $dt
+            $script:lastDrainAt = $dt.ToUniversalTime().ToString('o')
+        } catch {
+            if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = Get-Date }
+        }
+    } elseif ($script:boundDrainSince -eq [DateTime]::MinValue) {
+        $script:boundDrainSince = Get-Date
+    }
+    if ($script:drainReason) { $script:lastBoundReason = $script:drainReason }
+    $script:drainLastCarryKey = ''
+}
+
+function Restore-DrainHold([string]$Source = 'startup_restore') {
+    $hold = Read-DrainHold
+    if ($null -eq $hold) { return $false }
+    Set-DrainHoldRuntime $hold
+    Write-DrainAudit 'carry' $Source $hold 0 '' 'restored_hold'
+    return $true
+}
+
+function Write-DrainSignal([int]$TargetPid, [string]$Reason, $TargetIdentity = $null, [string]$Generation = '') {
+    try {
+        if ($TargetPid -le 0) { $script:drainSignalError = 'target_pid_invalid'; return $false }
+        if ($null -eq $TargetIdentity) { $TargetIdentity = $script:ownedListenIdentity }
+        if ($null -eq $TargetIdentity -and $script:ownedLaunchPid -eq $TargetPid) { $TargetIdentity = $script:ownedLaunchIdentity }
+        if ($null -eq $TargetIdentity -and $script:ownedGuiPid -eq $TargetPid) { $TargetIdentity = $script:ownedListenIdentity }
+        if ($null -eq $TargetIdentity) {
+            $script:drainSignalError = 'drain target identity unavailable'
+            return $false
+        }
+        $targetBirth = [long]$TargetIdentity.birth_ticks
+        $targetImage = [string]$TargetIdentity.image_path
+        if ($targetBirth -le 0 -or -not $targetImage) {
+            $script:drainSignalError = 'drain target identity invalid'
+            return $false
+        }
+        $existing = Read-DrainHold
+        if ($null -ne $existing -and [int]$existing.target_pid -eq $TargetPid) {
+            $existingIdentity = Get-DrainHoldIdentity $existing
+            if ($null -ne $existingIdentity -and
+                [long]$existingIdentity.birth_ticks -eq $targetBirth -and
+                [string]::Equals([string]$existingIdentity.image_path, $targetImage, [System.StringComparison]::OrdinalIgnoreCase)) {
+                # An already durable hold for this exact target is never reset
+                # or duplicated, even when called again during stop/recovery.
+                $script:drainSignalError = ''
+                return $true
+            }
+        }
         $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $deadline = $nowEpoch + [math]::Max(5, $script:boundDrainMaxSeconds + 5)
         $path = Join-Path $SupervisorDir 'drain.json'
         $obj = [pscustomobject]@{
+            schema = 2
+            hold = $true
             target_pid = $TargetPid
+            target_birth_ticks = $targetBirth
+            target_image_path = $targetImage
+            generation = [string]$Generation
             reason = $Reason
             requested_at = $nowEpoch
             deadline_at = $deadline
         }
         $written = Write-AtomicJsonFile $path $obj
-        $script:drainSignalError = $written.error
-        return [bool]$written.ok
+        if (-not $written.ok) { $script:drainSignalError = $written.error; return $false }
+        $readback = Read-DrainHold
+        if ($null -eq $readback -or
+            [int]$readback.target_pid -ne $TargetPid -or
+            -not $readback.PSObject.Properties['target_birth_ticks'] -or
+            [long]$readback.target_birth_ticks -ne $targetBirth -or
+            -not $readback.PSObject.Properties['target_image_path'] -or
+            [string]$readback.target_image_path -cne $targetImage -or
+            -not $readback.PSObject.Properties['generation'] -or
+            [string]$readback.generation -cne [string]$Generation -or
+            [string]$readback.reason -cne $Reason -or
+            [long]$readback.requested_at -ne [long]$nowEpoch) {
+            $script:drainSignalError = 'drain readback mismatch'
+            return $false
+        }
+        $script:drainSignalError = ''
+        Write-DrainAudit 'hold' $Reason $obj 0 '' 'persisted_and_read_back'
+        return $true
     } catch {
         $script:drainSignalError = $_.Exception.Message
         return $false
@@ -888,7 +1049,131 @@ function Write-DrainSignal([int]$TargetPid, [string]$Reason) {
 }
 
 function Remove-DrainSignal {
-    try { Remove-Item -LiteralPath (Join-Path $SupervisorDir 'drain.json') -Force -ErrorAction SilentlyContinue } catch { }
+    $path = Join-Path $SupervisorDir 'drain.json'
+    try {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($item.PSIsContainer) { return $false }
+        Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        return (-not (Test-Path -LiteralPath $path))
+    } catch {
+        return (-not (Test-Path -LiteralPath $path))
+    }
+}
+
+function Complete-DrainHold([string]$Reason, [int]$SuccessorPid = 0, [string]$SuccessorGeneration = '', [switch]$RequireSuccessor) {
+    $hold = Read-DrainHold
+    if ($null -eq $hold) {
+        $script:draining = $false
+        $script:drainPid = 0
+        $script:drainGeneration = ''
+        $script:drainReason = ''
+        $script:drainTargetIdentity = $null
+        $script:boundDrainSince = [DateTime]::MinValue
+        $script:drainActiveCount = 0
+        $script:drainActiveIds = @()
+        $script:drainLastCarryKey = ''
+        return $true
+    }
+    $targetState = Get-DrainHoldTargetState $hold
+    if ($targetState -notin @('gone','mismatch')) {
+        $key = ('target_{0}' -f $targetState)
+        if ($script:drainLastCarryKey -ne $key) {
+            $script:drainLastCarryKey = $key
+            Write-DrainAudit 'carry' $Reason $hold 0 '' ('target_state={0}' -f $targetState)
+        }
+        return $false
+    }
+    if ($RequireSuccessor) {
+        $successorOk = $false
+        $successorIdentity = $null
+        if ($SuccessorPid -gt 0) {
+            $successorIdentity = Get-OwnedListenerIdentity $SuccessorPid
+            if ($null -ne $successorIdentity) {
+                $holdIdentity = Get-DrainHoldIdentity $hold
+                $sameAsOld = $false
+                if ($null -ne $holdIdentity -and [int]$holdIdentity.pid -eq $SuccessorPid) {
+                    $sameAsOld = ((Test-BirthTicksMatch ([long]$successorIdentity.birth_ticks) ([long]$holdIdentity.birth_ticks)) -and
+                        [string]::Equals([string]$successorIdentity.image_path, [string]$holdIdentity.image_path, [System.StringComparison]::OrdinalIgnoreCase))
+                }
+                if (-not $sameAsOld) { $successorOk = $true }
+            }
+        }
+        if (-not $successorOk) {
+            $key = ('awaiting_successor_{0}' -f $SuccessorPid)
+            if ($script:drainLastCarryKey -ne $key) {
+                $script:drainLastCarryKey = $key
+                Write-DrainAudit 'carry' $Reason $hold $SuccessorPid $SuccessorGeneration 'successor_not_verified'
+            }
+            return $false
+        }
+    }
+    $removed = Remove-DrainSignal
+    if (-not $removed) {
+        $key = 'release_remove_failed'
+        if ($script:drainLastCarryKey -ne $key) {
+            $script:drainLastCarryKey = $key
+            Write-DrainAudit 'carry' $Reason $hold $SuccessorPid $SuccessorGeneration 'remove_failed'
+        }
+        return $false
+    }
+    Write-DrainAudit 'release' $Reason $hold $SuccessorPid $SuccessorGeneration ('target_state={0}' -f $targetState)
+    $script:draining = $false
+    $script:drainPid = 0
+    $script:drainGeneration = ''
+    $script:drainReason = ''
+    $script:drainTargetIdentity = $null
+    $script:boundDrainSince = [DateTime]::MinValue
+    $script:drainActiveCount = 0
+    $script:drainActiveIds = @()
+    $script:drainLastCarryKey = ''
+    return $true
+}
+
+function Resolve-DrainHold([bool]$Healthy, [int]$VerifiedPid = 0, [string]$SuccessorGeneration = '') {
+    if (-not $script:draining) { return }
+    $hold = Read-DrainHold
+    if ($null -eq $hold) {
+        # No durable hold exists; admission is already open. Clear stale state
+        # instead of creating a lockout from an untracked in-memory flag.
+        $script:draining = $false
+        $script:drainPid = 0
+        $script:drainGeneration = ''
+        $script:drainReason = ''
+        $script:drainTargetIdentity = $null
+        $script:boundDrainSince = [DateTime]::MinValue
+        $script:drainActiveCount = 0
+        $script:drainActiveIds = @()
+        $script:drainLastCarryKey = ''
+        return
+    }
+    $state = Get-DrainHoldTargetState $hold
+    if ($state -notin @('gone','mismatch')) {
+        $key = ('carry_target_{0}' -f $state)
+        if ($script:drainLastCarryKey -ne $key) {
+            $script:drainLastCarryKey = $key
+            Write-DrainAudit 'carry' 'target_unresolved' $hold 0 '' ('target_state={0}' -f $state)
+        }
+        return
+    }
+    if ($script:desiredRunning) {
+        if ($Healthy -and $VerifiedPid -gt 0) {
+            $released = Complete-DrainHold 'successor_verified' $VerifiedPid $SuccessorGeneration -RequireSuccessor
+            if ($released) {
+                Write-ServiceLog ('DRAINHOLD release reason=successor_verified pid={0} successor={1}' -f [int]$hold.target_pid, $VerifiedPid)
+            }
+        } else {
+            $key = 'carry_awaiting_successor'
+            if ($script:drainLastCarryKey -ne $key) {
+                $script:drainLastCarryKey = $key
+                Write-DrainAudit 'carry' 'awaiting_successor_verified' $hold 0 '' 'old_target_gone'
+            }
+        }
+    } else {
+        $released = Complete-DrainHold 'old_gone_no_successor' 0 ''
+        if ($released) {
+            Write-ServiceLog ('DRAINHOLD release reason=old_gone_no_successor pid={0}' -f [int]$hold.target_pid)
+        }
+    }
 }
 
 function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunIds, [string]$Reason) {
@@ -1634,6 +1919,9 @@ $script:lastDrainRecorded = 0
 $script:drainActiveCount = 0
 $script:drainGeneration = ''
 $script:drainActiveIds = @()
+$script:drainReason = ''
+$script:drainTargetIdentity = $null
+$script:drainLastCarryKey = ''
 $script:drainSignalError = ''
 $script:drainRecordError = ''
 $script:lastStopResult = ''
@@ -1672,6 +1960,12 @@ if (Test-Path -LiteralPath $State) {
         if ($prev.last_drain_at) { $script:lastDrainAt = [string]$prev.last_drain_at }
         if ($prev.last_drain_ms) { $script:lastDrainMs = [int]$prev.last_drain_ms }
         if ($prev.last_drain_recorded) { $script:lastDrainRecorded = [int]$prev.last_drain_recorded }
+        if ($prev.draining) { $script:draining = [bool]$prev.draining }
+        if ($prev.drain_pid) { $script:drainPid = [int]$prev.drain_pid }
+        if ($prev.drain_generation) { $script:drainGeneration = [string]$prev.drain_generation }
+        if ($prev.drain_reason) { $script:drainReason = [string]$prev.drain_reason }
+        if ($prev.drain_active_runs) { $script:drainActiveCount = [int]$prev.drain_active_runs }
+        if ($prev.drain_active_ids) { $script:drainActiveIds = @($prev.drain_active_ids) }
         if ($prev.last_stop_result) { $script:lastStopResult = [string]$prev.last_stop_result }
         if ($prev.served_commit) { $script:lastCommit = [string]$prev.served_commit }
         # Restore cached PID identities from state. A PID alone is never trusted:
@@ -1701,6 +1995,28 @@ if (Test-Path -LiteralPath $State) {
         if ($prev.code_first_seen) { $script:codeFirstSeen = [string]$prev.code_first_seen }
         if ($prev.code_changed_at) { $script:codeChangedAt = [string]$prev.code_changed_at }
     } catch { }
+}
+
+$startupHold = Read-DrainHold
+if ($null -ne $startupHold) {
+    $stateDrainPid = $script:drainPid
+    Set-DrainHoldRuntime $startupHold
+    if ($stateDrainPid -ne [int]$startupHold.target_pid) {
+        $script:drainActiveCount = 0
+        $script:drainActiveIds = @()
+    }
+    Write-DrainAudit 'carry' 'startup_restore' $startupHold 0 '' 'restored_last_action_ownership_and_hold'
+    Write-ServiceLog ('DRAINHOLD carry reason=startup_restore pid={0} generation={1} target_state={2}' -f [int]$startupHold.target_pid, [string]$script:drainGeneration, (Get-DrainHoldTargetState $startupHold))
+} elseif ($script:draining) {
+    $script:draining = $false
+    $script:drainPid = 0
+    $script:drainGeneration = ''
+    $script:drainReason = ''
+    $script:drainTargetIdentity = $null
+    $script:boundDrainSince = [DateTime]::MinValue
+    $script:drainActiveCount = 0
+    $script:drainActiveIds = @()
+    $script:drainLastCarryKey = ''
 }
 
 # Web GUI control channel (#1192): the local server writes control.json with
@@ -1801,6 +2117,11 @@ function Save-UnifiedState {
         last_drain_ms = $script:lastDrainMs
         last_drain_recorded = $script:lastDrainRecorded
         drain_active_runs = $script:drainActiveCount
+        drain_active_ids = @($script:drainActiveIds)
+        drain_generation = [string]$script:drainGeneration
+        drain_reason = [string]$script:drainReason
+        drain_target_birth_ticks = if ($null -ne $script:drainTargetIdentity) { [long]$script:drainTargetIdentity.birth_ticks } else { 0 }
+        drain_target_image_path = if ($null -ne $script:drainTargetIdentity) { [string]$script:drainTargetIdentity.image_path } else { '' }
         drain_signal_error = $script:drainSignalError
         drain_record_error = $script:drainRecordError
         last_stop_result = $script:lastStopResult
@@ -1881,7 +2202,7 @@ function Start-HarnessServer([string]$reason) {
     }
 }
 
-function Stop-HarnessServer([string]$reason) {
+function Stop-HarnessServer([string]$reason, [switch]$DeferDrainRelease) {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $listenerPid = Get-GuiPid
     if ($SimulateQueryFailure) {
@@ -1929,7 +2250,26 @@ function Stop-HarnessServer([string]$reason) {
         return $false
     }
     $drainPid = if ($ownedListener -gt 0) { $ownedListener } else { $script:ownedGuiPid }
-    if ($drainPid -gt 0) { $null = Write-DrainSignal $drainPid $reason }
+    if ($drainPid -gt 0) {
+        $holdIdentity = $null
+        if ($ownedListener -gt 0) { $holdIdentity = $script:ownedListenIdentity }
+        if ($null -eq $holdIdentity -and $drainPid -eq $script:ownedLaunchPid) { $holdIdentity = $script:ownedLaunchIdentity }
+        if ($null -eq $holdIdentity -and $drainPid -eq $script:ownedGuiPid) { $holdIdentity = $script:ownedListenIdentity }
+        if ($null -eq $holdIdentity) { $holdIdentity = Get-OwnedListenerIdentity $drainPid }
+        $holdGeneration = ''
+        $drainRunState = Get-ActiveRunState -CurrentPid $drainPid
+        if ($drainRunState -and $drainRunState.Generation) { $holdGeneration = [string]$drainRunState.Generation }
+        $signalOk = Write-DrainSignal $drainPid $reason $holdIdentity $holdGeneration
+        if (-not $signalOk) {
+            $script:lastStopResult = 'drain_write_failed'
+            Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=drain_write_failed detail={2}' -f $drainPid, $reason, [string]$script:drainSignalError)
+            return $false
+        }
+        if (-not $script:draining) {
+            $activeHold = Read-DrainHold
+            if ($null -ne $activeHold) { Set-DrainHoldRuntime $activeHold }
+        }
+    }
     $targets = @()
     if ($ownedListener -gt 0) { $targets += $ownedListener }
     if ($script:ownedLaunchPid -gt 0 -and (Test-CachedProcessIdentity $script:ownedLaunchPid $script:ownedLaunchIdentity) -and ($targets -notcontains $script:ownedLaunchPid)) { $targets += $script:ownedLaunchPid }
@@ -1977,13 +2317,23 @@ function Stop-HarnessServer([string]$reason) {
     }
     if ($stopOk) {
         $script:lastStopResult = 'stopped'
-        Remove-DrainSignal
+        if ($DeferDrainRelease) {
+            $held = Read-DrainHold
+            Write-DrainAudit 'carry' 'restart_deferred' $held 0 '' 'old_stop_verified_successor_pending'
+        } else {
+            $released = Complete-DrainHold 'stop_verified_gone' 0 ''
+            if (-not $released) {
+                Write-ServiceLog ('DRAINHOLD carry reason=stop_verified_gone pid={0} detail=release_not_confirmed' -f $script:drainPid)
+            }
+        }
         $script:ownedGuiPid = 0
         $script:ownedLaunchPid = 0
         $script:ownedListenIdentity = $null
         $script:ownedLaunchIdentity = $null
-        $script:drainActiveCount = 0
-        $script:drainActiveIds = @()
+        if (-not $script:draining) {
+            $script:drainActiveCount = 0
+            $script:drainActiveIds = @()
+        }
         $script:serverProcess = $null
         $script:pendingStartAt = $null
         $script:pendingStartReason = ''
@@ -2043,7 +2393,7 @@ function Invoke-ControlRequest {
             }
             'restart' {
                 $script:desiredRunning = $true
-                $ok = Stop-HarnessServer 'web_restart'
+                $ok = Stop-HarnessServer 'web_restart' -DeferDrainRelease
                 $script:lastAutoStartAttempt = [DateTime]::MinValue
                 if ($ok) { Start-HarnessServer 'web_restart' | Out-Null }
                 Write-TrayLog ('RESTART action ok={0} reason=web_restart result={1}' -f [bool]$ok, $script:lastStopResult)
@@ -2122,12 +2472,39 @@ function Get-ControlOwnership {
     return [pscustomobject]@{ State='foreign'; Pid=$listenPid; Identity=$null }
 }
 
+function Test-ControlRetainedLive {
+    $hasHandle = $false
+    $live = $false
+    if ($script:controlProc) {
+        $hasHandle = $true
+        try { $live = -not [bool]$script:controlProc.HasExited } catch { $live = $true }
+    }
+    return [pscustomobject]@{ HasHandle = $hasHandle; Live = $live }
+}
+
 function Start-ControlEndpoint {
     $owner = Get-ControlOwnership
     if ($owner.State -eq 'owned') {
         $script:controlEndpointUp = (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)
         if ($script:controlEndpointUp) { Write-ServiceLog ('CONTROL endpoint already owned listener={0}' -f $owner.Pid) }
         return $script:controlEndpointUp
+    }
+    $retained = Test-ControlRetainedLive
+    if ($retained.HasHandle -and $retained.Live) {
+        $identityState = 'unavailable'
+        if ($script:controlLaunchIdentity) {
+            $identityState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
+        }
+        $script:lastControlStartAttempt = Get-Date
+        $script:controlEndpointUp = $false
+        Write-ServiceLog ('CONTROL endpoint retained launch live; duplicate refused; awaiting owned launch; identity={0} ownership={1}' -f $identityState, $owner.State)
+        return $false
+    }
+    if ($retained.HasHandle -and -not $retained.Live) {
+        # The retained handle is exact proof that our launch exited.
+        $script:controlLaunchIdentity = $null
+        try { $script:controlProc.Dispose() } catch { }
+        $script:controlProc = $null
     }
     if ($owner.State -ne 'absent') {
         $script:controlEndpointUp = $false
@@ -2146,17 +2523,14 @@ function Start-ControlEndpoint {
             return $false
         }
     }
-    if ($script:controlProc -and -not $script:controlLaunchIdentity) {
+    $retained = Test-ControlRetainedLive
+    if ($retained.HasHandle -and $retained.Live) {
         # The launch succeeded but we could not prove its identity. Preserve
         # the process object and don't start another while it may be alive.
-        $gone = $false
-        try { $gone = $script:controlProc.HasExited } catch { }
-        if (-not $gone) {
-            $script:lastControlStartAttempt = Get-Date
-            $script:controlEndpointUp = $false
-            Write-ServiceLog 'CONTROL endpoint launch identity unresolved; duplicate refused'
-            return $false
-        }
+        $script:lastControlStartAttempt = Get-Date
+        $script:controlEndpointUp = $false
+        Write-ServiceLog 'CONTROL endpoint launch identity unresolved; duplicate refused'
+        return $false
     }
     $exe = $ControlExe
     if (-not $exe) { $exe = $PyExe }
@@ -2172,6 +2546,22 @@ function Start-ControlEndpoint {
         if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
             $script:controlEndpointUp = $true
             return $true
+        }
+        $retained = Test-ControlRetainedLive
+        if ($retained.HasHandle -and $retained.Live) {
+            $identityState = 'unavailable'
+            if ($script:controlLaunchIdentity) {
+                $identityState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
+            }
+            $script:lastControlStartAttempt = Get-Date
+            $script:controlEndpointUp = $false
+            Write-ServiceLog ('CONTROL endpoint retained launch live; duplicate refused; awaiting owned launch; identity={0} ownership={1}' -f $identityState, $owner.State)
+            return $false
+        }
+        if ($retained.HasHandle -and -not $retained.Live) {
+            $script:controlLaunchIdentity = $null
+            try { $script:controlProc.Dispose() } catch { }
+            $script:controlProc = $null
         }
         if ($script:controlLaunchIdentity) {
             $launchState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
@@ -2291,12 +2681,18 @@ function Stop-ControlEndpoint {
     }
     $after = Get-ControlOwnership
     Write-ServiceLog ('CONTROL listener after stop: ownership={0} pid={1}' -f $after.State, $after.Pid)
-    if ($after.State -eq 'absent') { $script:controlListenIdentity = $null }
+    $retained = Test-ControlRetainedLive
+    if ($after.State -eq 'absent' -and -not $retained.Live) { $script:controlListenIdentity = $null }
     $launchGone = $false
-    if ($launch) {
+    if ($retained.HasHandle) {
+        # The exact retained handle wins over cached identity state.
+        $launchGone = -not $retained.Live
+        if (-not $launchGone -and $launch) {
+            $cachedState = Get-CachedProcessIdentityState ([int]$launch.pid) $launch
+            Write-ServiceLog ('CONTROL retained launch live; identity={0} ownership={1}; keeping handle' -f $cachedState, $after.State)
+        }
+    } elseif ($launch) {
         $launchGone = ((Get-CachedProcessIdentityState ([int]$launch.pid) $launch) -in @('gone','mismatch'))
-    } elseif ($script:controlProc) {
-        try { $launchGone = $script:controlProc.HasExited } catch { }
     } else { $launchGone = $true }
     if ($launchGone) {
         $script:controlLaunchIdentity = $null
@@ -2471,6 +2867,12 @@ function Invoke-SupervisorCycle {
     $healthy = [bool]($vr -and $vr.done -and $vr.healthy -and $script:guiVerified)
     $verifiedPid = 0
     if ($healthy) { $verifiedPid = [int]$vr.pid }
+    $successorGeneration = ''
+    if ($healthy -and $verifiedPid -gt 0) {
+        $successorState = Get-ActiveRunState -CurrentPid $verifiedPid
+        if ($successorState -and $successorState.Generation) { $successorGeneration = [string]$successorState.Generation }
+    }
+    Resolve-DrainHold -Healthy $healthy -VerifiedPid $verifiedPid -SuccessorGeneration $successorGeneration
 
     if ($script:recycle) {
         if ($healthy -and $verifiedPid -gt 0 -and $verifiedPid -ne $script:recycle.OldPid) {
@@ -2481,20 +2883,22 @@ function Invoke-SupervisorCycle {
             $script:lastBoundReason = 'recovered'
             $script:lastDrainMs = $ms
             $script:recycle = $null
-            $script:draining = $false
-            $script:drainActiveCount = 0
-            $script:drainActiveIds = @()
-            Remove-DrainSignal
+            $released = Complete-DrainHold 'recycle_verified' $verifiedPid ([string]$successorGeneration) -RequireSuccessor
+            if (-not $released) {
+                Write-ServiceLog ('DRAINHOLD carry reason=recycle_verified pid={0} successor={1} detail=release_not_confirmed' -f $script:drainPid, $verifiedPid)
+            }
             $null = Save-UnifiedState
         } elseif ($script:recycle.Watch.ElapsedMilliseconds -ge $script:recycle.DeadlineMs) {
             $script:recycle.Watch.Stop()
             Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=unverified reason={4} action=recovery_timeout' -f $script:recycle.OldPid, $verifiedPid, $Port, [int]$script:recycle.Watch.ElapsedMilliseconds, [string]$vr.reason)
             $script:lastBoundAction = 'recycle_pending'
             $script:recycle = $null
-            $script:draining = $false
-            $script:drainActiveCount = 0
-            $script:drainActiveIds = @()
-            Remove-DrainSignal
+            $hold = Read-DrainHold
+            if ($null -ne $hold) {
+                Write-DrainAudit 'carry' 'recycle_deadline_unresolved' $hold $verifiedPid ([string]$successorGeneration) 'admission_remains_held'
+            } else {
+                Write-ServiceLog ('DRAINHOLD carry reason=recycle_deadline_unresolved pid={0} detail=hold_missing' -f $script:drainPid)
+            }
         }
     }
 
@@ -2589,16 +2993,17 @@ function Invoke-SupervisorCycle {
                     if ($hardReasons.Count -gt 0) { $why = ($hardReasons -join '+') } else { $why = 'page_unverified' }
                     $script:lastBoundReason = $why
                     if (-not $script:draining) {
-                        $signalOk = Write-DrainSignal $guiPid $why
+                        $drainIdentity = $script:ownedListenIdentity
+                        if ($null -eq $drainIdentity) { $drainIdentity = Get-OwnedListenerIdentity $guiPid }
+                        $signalOk = Write-DrainSignal $guiPid $why $drainIdentity ([string]$runState.Generation)
                         if (-not $signalOk) {
                             # Fail closed: never kill runs when admissions could not be frozen.
                             $script:lastBoundAction = 'drain_write_failed'
                             Write-ServiceLog ('BOUND drain_write_failed pid={0} ws={1}MB bound={2}MB reason={3} error={4} action=keep_server' -f $guiPid, $wsMb, $b.Bound, $why, [string]$script:drainSignalError)
                         } else {
-                            $script:draining = $true
-                            $script:drainPid = $guiPid
-                            $script:drainGeneration = $runState.Generation
-                            $script:boundDrainSince = Get-Date
+                            $activeHold = Read-DrainHold
+                            if ($null -ne $activeHold) { Set-DrainHoldRuntime $activeHold }
+                            $script:drainGeneration = [string]$runState.Generation
                             $script:lastDrainAt = $now.ToUniversalTime().ToString('o')
                             $script:drainActiveCount = $activeRuns
                             $script:drainActiveIds = @($activeIds)
@@ -2670,7 +3075,9 @@ function Invoke-SupervisorCycle {
                         }
                         Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
                         $script:overrunStreak = 0
-                        $stopOk = Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
+                        $stopReason = ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
+                        $deferRelease = [bool]$script:desiredRunning
+                        $stopOk = Stop-HarnessServer $stopReason -DeferDrainRelease:$deferRelease
                         if (-not $stopOk) {
                             $script:lastBoundAction = 'stop_failed'
                             # Keep the drain signal and the drain state until the
@@ -2679,11 +3086,6 @@ function Invoke-SupervisorCycle {
                             Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
                             $null = Save-UnifiedState
                         } elseif ($script:desiredRunning) {
-                            Remove-DrainSignal
-                            $script:draining = $false
-                            $script:boundDrainSince = [DateTime]::MinValue
-                            $script:drainActiveCount = 0
-                            $script:drainActiveIds = @()
                             $launched = Start-HarnessServer 'memory_bound'
                             if ($launched) {
                                 $script:recycle = [pscustomobject]@{
@@ -2698,24 +3100,12 @@ function Invoke-SupervisorCycle {
                                 Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
                             }
                         } else {
-                            Remove-DrainSignal
-                            $script:draining = $false
-                            $script:boundDrainSince = [DateTime]::MinValue
-                            $script:drainActiveCount = 0
-                            $script:drainActiveIds = @()
                             $script:lastBoundAction = 'recycled'
                         }
                     }
                 } else {
                     # Soft healthy cap: a verified page keeps serving and records
                     # the overrun. Stricter limits above still force a recycle.
-                    if ($script:draining) {
-                        $script:draining = $false
-                        $script:boundDrainSince = [DateTime]::MinValue
-                        $script:drainActiveCount = 0
-                        $script:drainActiveIds = @()
-                        Remove-DrainSignal
-                    }
                     $script:overruns++
                     $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
                     $script:lastOverrunWsMb = $wsMb
@@ -2727,19 +3117,9 @@ function Invoke-SupervisorCycle {
                 }
             } else {
                 $script:overrunStreak = 0
-                if ($script:draining -and -not $script:recycle) {
-                    $script:draining = $false
-                    $script:boundDrainSince = [DateTime]::MinValue
-                    Remove-DrainSignal
-                }
             }
         } elseif ($guiPid -eq 0) {
             $script:overrunStreak = 0
-            if ($script:draining -and -not $script:recycle) {
-                $script:draining = $false
-                $script:boundDrainSince = [DateTime]::MinValue
-                Remove-DrainSignal
-            }
         }
         if ($healthy -and $verifiedPid -gt 0) {
             $commit = [string]$vr.commit
@@ -2936,7 +3316,7 @@ $itemRestart.add_Click({
         [System.Windows.Forms.Application]::DoEvents()
         $script:desiredRunning = $true
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $ok = Stop-HarnessServer 'menu_restart'
+        $ok = Stop-HarnessServer 'menu_restart' -DeferDrainRelease
         $script:lastAutoStartAttempt = [DateTime]::MinValue
         if ($ok) { Start-HarnessServer 'menu_restart' | Out-Null }
         $null = Save-UnifiedState

@@ -814,7 +814,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         drain = _read_json(self.supervisor / "drain.json")
         self.assertTrue(drain, "drain signal was removed while the failed stop was unresolved")
         self.assertGreater(int(drain.get("target_pid") or 0), 0)
-        self.assertTrue(str(drain.get("reason", "")).startswith("memory_bound"))
+        self.assertEqual(drain.get("reason"), "sustained_overrun")
         # CycleSeconds=4: the next cycle cannot rewrite the signal before this
         # check, so the failed-stop path itself must keep the file and its state.
         time.sleep(1.5)
@@ -1342,7 +1342,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
 
 class DrainAdmissionTests(unittest.TestCase):
-    def test_drain_signal_targets_only_the_old_pid_until_deadline(self):
+    def test_drain_signal_targets_only_the_old_pid_past_deadline(self):
         from harness import service_control
 
         with tempfile.TemporaryDirectory() as temp:
@@ -1356,8 +1356,36 @@ class DrainAdmissionTests(unittest.TestCase):
                 str(directory), now=now, pid=999999))
             self.assertIsNone(service_control.read_drain_request(
                 str(directory), now=now, pid=123456))
-            self.assertIsNone(service_control.read_drain_request(
+            self.assertIsNotNone(service_control.read_drain_request(
                 str(directory), now=now + 31, pid=999999))
+
+    def test_drain_hold_binds_exact_identity_and_generation_past_deadline(self):
+        from harness import service_control
+
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            now = time.time()
+            (directory / "drain.json").write_text(json.dumps({
+                "schema": 2, "hold": True,
+                "target_pid": 999999,
+                "target_birth_ticks": 111,
+                "target_image_path": "synthetic.exe",
+                "generation": "999999-111",
+                "reason": "sustained_overrun",
+                "requested_at": now, "deadline_at": now - 100,
+            }), encoding="utf-8")
+            self.assertIsNotNone(service_control.read_drain_request(
+                str(directory), now=now, pid=999999,
+                generation="999999-111", birth_ticks=111))
+            self.assertIsNone(service_control.read_drain_request(
+                str(directory), now=now, pid=999999,
+                generation="999999-222", birth_ticks=222))
+            self.assertIsNone(service_control.read_drain_request(
+                str(directory), now=now, pid=999999,
+                generation="999999-111", birth_ticks=222))
+            self.assertIsNone(service_control.read_drain_request(
+                str(directory), now=now, pid=123456,
+                generation="999999-111", birth_ticks=111))
 
     def test_server_refuses_new_admission_while_drain_targets_it(self):
         from harness import server as ui_server

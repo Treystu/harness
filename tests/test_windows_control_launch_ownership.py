@@ -24,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-foreach ($name in @('Start-ControlEndpoint','Ensure-ControlEndpoint')) {
+foreach ($name in @('Test-ControlRetainedLive','Start-ControlEndpoint','Ensure-ControlEndpoint')) {
     $fn = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
     if ($fn.Count -ne 1) { throw "missing function $name" }
     Invoke-Expression $fn[0].Extent.Text
@@ -48,6 +48,7 @@ $script:controlEndpointUp = $false
 $script:lastControlStartAttempt = [DateTime]::MinValue
 $script:logs = @()
 $script:launchedPids = @()
+$script:forcedIdentityState = $null
 function Write-ServiceLog([string]$Message) { $script:logs += $Message }
 function Get-ControlOwnership { return [pscustomobject]@{ State='absent'; Pid=0; Identity=$null } }
 function Test-TcpPort { param([int]$TargetPort,[int]$TimeoutMs=0); return $false }
@@ -57,6 +58,7 @@ function Get-ProcessIdentity([int]$ProcessId) {
 }
 function Test-BirthTicksMatch([long]$ActualFileTime,[long]$StoredTicks) { return $true }
 function Get-CachedProcessIdentityState([int]$ProcessId,$Cached) {
+    if ($script:forcedIdentityState) { return $script:forcedIdentityState }
     try { $null = Get-Process -Id $ProcessId -ErrorAction Stop; return 'match' } catch { return 'gone' }
 }
 function Test-CachedProcessIdentity([int]$ProcessId,$Cached) {
@@ -99,6 +101,33 @@ try {
         Assert ($logText -match 'CONTROL endpoint attempt=3 failed') 'attempt 3 logged'
         Assert ($logText -match 'CONTROL endpoint unavailable after 3 attempts') 'three-attempt exhaustion logged'
         Write-Output 'PASS exit scenario'
+    } elseif ($Mode -eq 'mismatch-live') {
+        # Conservative mock: cached identity mismatches, but the retained exact
+        # process handle still reports live. No real child process is used.
+        $fake = [pscustomobject]@{ HasExited = $false; Disposed = $false; Id = 424242 }
+        $fake | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed = $true }
+        $script:controlProc = $fake
+        $script:controlLaunchIdentity = [pscustomobject]@{ pid=424242; birth_ticks=133000000000000000L; image_path='synthetic.exe' }
+        $script:forcedIdentityState = 'mismatch'
+        $ok = Start-ControlEndpoint
+        $logText = ($script:logs -join "`n")
+        Assert (-not $ok) 'mismatch with live retained handle refuses start'
+        Assert ($script:launchedPids.Count -eq 0) 'no duplicate launch during identity disagreement'
+        Assert ($script:controlProc -eq $fake) 'retained process handle is kept'
+        Assert ($null -ne $script:controlLaunchIdentity) 'cached launch identity is kept until exact exit'
+        Assert (-not $fake.Disposed) 'live retained handle is not disposed'
+        Assert ($logText -match 'retained launch live; duplicate refused; awaiting owned launch; identity=mismatch') 'disagreement refusal logged'
+        # Exact exit through the retained handle is the only release proof.
+        $ControlExe = Join-Path $ControlRepo 'missing-control.exe'
+        $script:lastControlStartAttempt = [DateTime]::MinValue
+        $fake.HasExited = $true
+        $ok2 = Start-ControlEndpoint
+        Assert (-not $ok2) 'missing exe after exact exit returns false'
+        Assert ($null -eq $script:controlProc) 'retained handle released only after exact exit'
+        Assert ($null -eq $script:controlLaunchIdentity) 'launch identity cleared only after exact exit'
+        Assert ($fake.Disposed) 'retained handle disposed after exact exit'
+        Assert ($script:launchedPids.Count -eq 0) 'no duplicate launch after exact exit release'
+        Write-Output 'PASS mismatch-live scenario'
     } else {
         throw "unknown mode $Mode"
     }
@@ -136,7 +165,7 @@ class ControlLaunchOwnershipTests(unittest.TestCase):
             (package / "service_control.py").write_text(FAKE_CONTROL, encoding="utf-8")
             probe = base / "probe.ps1"
             probe.write_text(PROBE, encoding="utf-8")
-            for mode in ("sleep", "exit"):
+            for mode in ("sleep", "exit", "mismatch-live"):
                 (package / "mode.txt").write_text(mode, encoding="utf-8")
                 result = subprocess.run(
                     [POWERSHELL, "-NoProfile", "-NonInteractive",
