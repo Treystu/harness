@@ -1263,6 +1263,59 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_emergency_stop_ignores_recycled_parent_pid_process(self):
+        port = _free_port()
+        leaked_file = self.base / "recycled_child.pid"
+        grand_file = self.base / "recycled_grandchild.pid"
+        proc, state = self._launch_split_supervisor(
+            port, env_extra={
+                "FAKE_LEAK_CHILD_PIDFILE": str(leaked_file),
+                "FAKE_LEAK_GRANDCHILD_PIDFILE": str(grand_file)})
+        self.assertTrue(_wait_for(lambda: leaked_file.exists() and
+                        leaked_file.read_text(encoding="utf-8").strip(), 10),
+                        "owned tree did not spawn the fixture child")
+        self.assertTrue(_wait_for(lambda: grand_file.exists() and
+                        grand_file.read_text(encoding="utf-8").strip(), 10),
+                        "fixture child did not spawn its grandchild")
+        leaked_pid = int(leaked_file.read_text(encoding="utf-8").strip())
+        grand_pid = int(grand_file.read_text(encoding="utf-8").strip())
+        try:
+            gui_birth = int(state["owned_listen_birth_ticks"])
+            fixture = self.base / "recycled_fixture.json"
+            fixture.write_text(json.dumps({"overrides": {str(leaked_pid): {
+                "birth_ticks": gui_birth - 10_000,
+                "image_path": sys.executable,
+            }}}), encoding="utf-8")
+            result = self._emergency_stop(
+                port, env_extra={"HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE": str(fixture)})
+            self.assertTrue(result.get("ok"), result)
+            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+            self.assertIn(result["gui"], ("terminated", "gone"), result)
+            self.assertIn(result["launch"], ("terminated", "gone"), result)
+            self._assert_port_evidence(result, port)
+            target_pids = {int(t["pid"]) for t in (result.get("targets") or [])}
+            self.assertNotIn(leaked_pid, target_pids,
+                             "process older than its recorded parent was targeted")
+            self.assertNotIn(grand_pid, target_pids,
+                             "tree below an unowned recycled-parent process was targeted")
+            not_owned = result.get("not_owned") or []
+            self.assertIn(leaked_pid, {int(n["pid"]) for n in not_owned}, result)
+            self.assertTrue(_pid_alive(leaked_pid),
+                            "unowned recycled-parent process was signalled")
+            self.assertTrue(_pid_alive(grand_pid),
+                            "grandchild below the recycled-parent process was signalled")
+            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+        finally:
+            for pid in (grand_pid, leaked_pid):
+                try:
+                    subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except Exception:
+                    pass
+
     def test_emergency_stop_equal_birth_ticks_shared_host_is_not_owned(self):
         self._emergency_stop_shared_host_case(birth_delta=0)
 

@@ -1790,6 +1790,7 @@ if ($EmergencyStop) {
         query_failed = @()
         targets = @()
         shared_hosts = @()
+        not_owned = @()
         port_checks = @()
         ports_free = $false
         error = ''
@@ -1800,6 +1801,7 @@ if ($EmergencyStop) {
     $queryFailed = New-Object System.Collections.ArrayList
     $targets = New-Object System.Collections.ArrayList
     $sharedHosts = New-Object System.Collections.ArrayList
+    $notOwned = New-Object System.Collections.ArrayList
     $nodes = New-Object System.Collections.ArrayList
     try {
         if (-not (Initialize-HarnessNative)) { throw 'native_process_query_unavailable' }
@@ -1916,7 +1918,8 @@ if ($EmergencyStop) {
                             $queue.Enqueue($kidPid)
                         } elseif ($effectiveBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
-                            [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='identity_not_after_parent' })
+                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It is not owned. Never signal it and never descend through it.
+                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$effectiveBirth; effective_image=$effectiveImage })
                         } else {
                             [void]$openHandles.Add($kHandle)
                             [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='descendant'; kill_status='not_signalled' })
@@ -1977,6 +1980,7 @@ if ($EmergencyStop) {
     $result.refused = @($refused)
     $result.query_failed = @($queryFailed)
     $result.shared_hosts = @($sharedHosts)
+    $result.not_owned = @($notOwned)
     $result.targets = @($targets | ForEach-Object { [pscustomobject]@{ label=[string]$_.label; pid=[int]$_.pid; kind=[string]$_.kind; birth_ticks=[long]$_.birth; image_path=[string]$_.image; kill_status=[string]$_.kill_status } })
     if (-not $result.error) {
         if ($refused.Count -gt 0) { $result.error = 'refused_identity' }
