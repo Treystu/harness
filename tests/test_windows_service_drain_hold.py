@@ -89,6 +89,19 @@ Check (-not (Restore-DrainHold 'startup_restore')) 'restore ignores a directory 
 Check (-not $script:draining) 'directory does not set the drain state'
 Remove-Item -LiteralPath $path -Force
 
+# A repeated Test-Path fixture that always returns $false must not read a
+# present hold as absent or clear the drain state.
+function Test-Path { return $false }
+$script:draining = $true
+[IO.File]::WriteAllText($path, '{broken')
+for ($i = 0; $i -lt 3; $i++) {
+    $r = Read-DrainHoldReading
+    Resolve-DrainHold -Healthy $false
+    Check ($r.state -eq 'unknown') "repeated false Test-Path keeps malformed file unknown ($i)"
+    Check ($script:draining) "repeated false Test-Path keeps draining ($i)"
+}
+Remove-Item -LiteralPath $path -Force
+
 # Legacy hold with no identity fields still uses the PID query path.
 $script:draining = $true
 [IO.File]::WriteAllText($path, '{"target_pid":4242}')
@@ -110,6 +123,11 @@ class DrainHoldScriptContractTests(unittest.TestCase):
         self.assertIn("state = 'unknown'", script)
         self.assertIn("state = 'not_file'", script)
         self.assertIn("$reading.state -eq 'not_file'", script)
+        start = script.index("function Read-DrainHoldReading")
+        end = script.find("\nfunction ", start + 1)
+        reader = script[start:end if end > 0 else len(script)]
+        self.assertIn("Get-Item -LiteralPath $path -Force", reader)
+        self.assertNotIn("(Test-Path", reader)
         self.assertIn("function Test-DrainHoldIdentityMalformed", script)
         self.assertIn("if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }",
                       script)

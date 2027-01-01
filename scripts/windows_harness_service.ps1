@@ -911,24 +911,27 @@ function Write-DrainAudit([string]$Event, [string]$Reason, $Hold = $null, [int]$
 
 function Read-DrainHoldReading {
     # Distinguish confirmed absence from an unreadable or malformed hold.
-    # Clearing a drain hold is only safe when the file is confirmed absent.
+    # Clearing a drain hold is only safe when the path is confirmed absent.
+    # Get-Item classifies the path without Test-Path: Test-Path returns $false
+    # for some unreadable paths, which would misread a present hold as absent.
     $path = Join-Path $SupervisorDir 'drain.json'
+    $item = $null
     try {
-        if (-not (Test-Path -LiteralPath $path)) {
-            return [pscustomobject]@{ state = 'absent'; hold = $null }
-        }
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return [pscustomobject]@{ state = 'absent'; hold = $null }
     } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
+    if ($item -is [System.IO.DirectoryInfo]) {
+        # A directory at drain.json is not a request file and not an
+        # unreadable hold: it must not turn startup into a drain.
+        return [pscustomobject]@{ state = 'not_file'; hold = $null }
+    }
+    if (-not ($item -is [System.IO.FileInfo])) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
     try {
-        if (Test-Path -LiteralPath $path -PathType Container) {
-            # A directory at drain.json is not a request file and not an
-            # unreadable hold: it must not turn startup into a drain.
-            return [pscustomobject]@{ state = 'not_file'; hold = $null }
-        }
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            return [pscustomobject]@{ state = 'unknown'; hold = $null }
-        }
         $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }

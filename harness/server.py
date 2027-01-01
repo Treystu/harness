@@ -1769,7 +1769,7 @@ class UiState:
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
-        from .service_control import read_drain_request
+        from .service_control import read_drain_hold
 
         run_id = uuid.uuid4().hex[:12]
         task_id = f"ui/{run_id}"
@@ -1783,8 +1783,11 @@ class UiState:
         with self.lock:
             # Admission and marker snapshots share the mutex. A fresh marker
             # after the drain signal cannot omit a previously admitted run.
-            drain = read_drain_request(pid=os.getpid())
-            if drain is not None:
+            drain = read_drain_hold(pid=os.getpid())
+            if drain["state"] == "unknown":
+                raise HarnessError(
+                    "Harness drain hold is unresolved; new work is paused.")
+            if drain["state"] != "absent":
                 raise HarnessError(
                     "Harness is draining for a restart; new work is paused.")
             self.runs[run_id] = record

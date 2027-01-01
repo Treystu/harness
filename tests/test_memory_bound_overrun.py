@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1387,6 +1388,26 @@ class DrainAdmissionTests(unittest.TestCase):
                 str(directory), now=now, pid=123456,
                 generation="999999-111", birth_ticks=111))
 
+    def _create_run_with_drain(self, write_drain):
+        from harness import server as ui_server
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                write_drain(Path(temp) / "drain.json")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with mock.patch.dict(ui_server.RUNNERS,
+                                     {"verify": lambda *a: {"status": "ok"}}):
+                    record = state.create_run("verify", {"prompt": "probe"})
+                record["thread"].join(5)
+                return record
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
     def test_server_refuses_new_admission_while_drain_targets_it(self):
         from harness import server as ui_server
         from harness.errors import HarnessError
@@ -1408,6 +1429,67 @@ class DrainAdmissionTests(unittest.TestCase):
                     os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
                 else:
                     os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_unparseable_drain_file_blocks_admission(self):
+        from harness import server as ui_server
+        from harness.errors import HarnessError
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                (Path(temp) / "drain.json").write_text("{broken", encoding="utf-8")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with self.assertRaises(HarnessError):
+                    state.create_run("chat", {"prompt": "during broken hold"})
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_malformed_birth_ticks_for_this_pid_blocks_admission(self):
+        from harness import server as ui_server
+        from harness.errors import HarnessError
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                now = time.time()
+                (Path(temp) / "drain.json").write_text(json.dumps({
+                    "target_pid": os.getpid(),
+                    "target_birth_ticks": "not-a-number",
+                    "reason": "sustained_overrun",
+                    "requested_at": now, "deadline_at": now + 30,
+                }), encoding="utf-8")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with self.assertRaises(HarnessError):
+                    state.create_run("chat", {"prompt": "during bad identity"})
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_drain_hold_for_another_pid_still_admits(self):
+        now = time.time()
+
+        def write_drain(path):
+            path.write_text(json.dumps({
+                "target_pid": 999999, "reason": "sustained_overrun",
+                "requested_at": now, "deadline_at": now + 30,
+            }), encoding="utf-8")
+
+        record = self._create_run_with_drain(write_drain)
+        self.assertEqual(record["status"], "ok")
+
+    def test_directory_at_drain_path_still_admits(self):
+        def write_drain(path):
+            path.mkdir()
+
+        record = self._create_run_with_drain(write_drain)
+        self.assertEqual(record["status"], "ok")
 
 
 if __name__ == "__main__":
