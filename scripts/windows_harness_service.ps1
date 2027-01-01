@@ -1960,17 +1960,18 @@ if ($EmergencyStop) {
                                 }
                             }
                             if ($edgeConfirmed) {
-                                # A shared host is not owned and its children are not
-                                # owned merely through that host or a birth timestamp.
-                                # Record it as not signalled and refuse any ambiguous
-                                # child instead of admitting or silently omitting it.
+                                # A shared host is not owned, so it is never
+                                # signalled and its children are not owned merely
+                                # through that host or a birth timestamp. Record
+                                # the omitted children as not owned instead of
+                                # admitting them as targets.
                                 [HarnessNativeStop]::Close($kHandle)
                                 [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$childImage; reason='shared_system_host'; signalled=$false })
                                 if ($childMap.ContainsKey($kidPid)) {
                                     foreach ($sharedKid in $childMap[$kidPid]) {
                                         $sharedKidPid = [int]$sharedKid
                                         if ($sharedKidPid -le 0 -or $sharedKidPid -eq $PID) { continue }
-                                        [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$sharedKidPid; signalled=$false; reason='shared_intermediary_child_unverified'; parent_pid=$kidPid; parent_kind='shared_host'; parent_image=$childImage; parent_birth_ticks=[long]$childBirth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=0L; actual_image=''; effective_birth_ticks=0L; effective_image='' })
+                                        [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$sharedKidPid; signalled=$false; reason='shared_intermediary_child_unverified'; parent_pid=$kidPid; parent_kind='shared_host'; parent_image=$childImage; parent_birth_ticks=[long]$childBirth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=0L; actual_image=''; effective_birth_ticks=0L; effective_image='' })
                                     }
                                 }
                             } else {

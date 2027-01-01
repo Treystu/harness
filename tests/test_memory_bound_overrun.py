@@ -1246,8 +1246,12 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             script = self._script_with_identity_override(
                 leaked_pid, gui_birth + birth_delta,
                 r"C:\Windows\System32\conhost.exe")
-            result = self._emergency_stop(port, script_path=script, expect_ok=False)
-            self.assertEqual(result.get("error"), "refused_identity", result)
+            result = self._emergency_stop(port, script_path=script)
+            self.assertTrue(result.get("ok"), result)
+            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+            self.assertIn(result["gui"], ("terminated", "gone"), result)
+            self.assertIn(result["launch"], ("terminated", "gone"), result)
+            self._assert_port_evidence(result, port)
             targets = result.get("targets") or []
             target_pids = {int(t["pid"]) for t in targets}
             shared = result.get("shared_hosts") or []
@@ -1260,14 +1264,12 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                             "shared host fixture process was signalled")
             self.assertTrue(_pid_alive(grand_pid),
                             "ambiguous child of a shared host was signalled")
-            refused = result.get("refused") or []
-            self.assertIn(grand_pid, {int(r["pid"]) for r in refused}, result)
-            self.assertTrue(all(not r.get("signalled") for r in refused), refused)
-            self.assertTrue(_port_open(port),
-                            "owned listener was stopped despite refusal")
-            self.assertTrue(_pid_alive(int(state["supervisor_pid"])))
-            self.assertTrue(_pid_alive(int(state["owned_launch_pid"])))
-            self.assertTrue(_pid_alive(int(state["owned_listen_pid"])))
+            not_owned = result.get("not_owned") or []
+            self.assertIn(grand_pid, {int(n["pid"]) for n in not_owned}, result)
+            self.assertTrue(all(not r.get("signalled") for r in not_owned), not_owned)
+            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
         finally:
             for pid in (grand_pid, leaked_pid):
                 try:

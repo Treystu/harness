@@ -84,7 +84,7 @@ Check ((Get-DrainHoldTargetState $coherent) -eq 'uncertain') 'fractional birth n
 
 """
 
-@unittest.skipUnless(os.name == "nt" and PS, "Native PowerShell required")
+@unittest.skipUnless(os.name == "nt" and PS, "platform: Native PowerShell required")
 class DefensiveUncertaintyTests(unittest.TestCase):
     def test_removal_and_identity_uncertainty(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -96,7 +96,7 @@ Check ($script:controlLaunchIdentity.pid -eq 1001 -and $script:disposes -eq 0 -a
 '''
 
 
-@unittest.skipUnless(os.name == "nt" and POWERSHELL, "Native PowerShell required")
+@unittest.skipUnless(os.name == "nt" and POWERSHELL, "platform: Native PowerShell required")
 class NativeControlStartTests(unittest.TestCase):
     def test_control_retry_preserves_uncertain_launch(self):
         with tempfile.TemporaryDirectory() as folder:
