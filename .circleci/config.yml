@@ -75,6 +75,17 @@ commands:
           command: |
             python -m pip install --upgrade pip
             python -m pip install -e '.[dev]'
+      - run:
+          name: Install tomli into the active interpreter (Python < 3.11)
+          # The cimg/python 3.9 image carries tomli in ~/.local. pip treats it
+          # as satisfying the dev extra, but the hermetic test subprocess runs
+          # without the user site, so python -m build cannot import it. Install
+          # into the interpreter's purelib, which is always on sys.path.
+          command: |
+            if python -c 'import sys; raise SystemExit(0 if sys.version_info < (3, 11) else 1)'; then
+              target="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+              python -m pip install --ignore-installed --no-deps --target "$target" tomli
+            fi
       # The release battery's contract is that its interpreter matrix
       # covers the CI versions (3.9/3.11/3.13), found via uv. Hosted
       # Actions runners carried them in the toolcache; this image ships

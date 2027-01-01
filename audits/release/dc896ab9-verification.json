@@ -1,0 +1,205 @@
+{
+  "schema": "release-verification/v1",
+  "pr": 1245,
+  "tested_head": "dc896ab95364361aff8641998099edeb806c4b66",
+  "parent": "366064b9",
+  "base": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+  "evidence_changes": [
+    ".circleci/config.yml install_tooling: install tomli into the active interpreter when Python < 3.11 cannot import it (cimg python 3.9 has stale user-site tomli)",
+    "pyproject.toml dev extra: tomli; python_version < '3.11'",
+    "uv.lock: tomli member + metadata requires-dist for dev extra",
+    "audits/self/round2_scores.json refreshed by local audit",
+    "audits/release/dc896ab9-verification.{md,json}",
+    "audits/release/skip-inventory-dc896ab9.{md,json}"
+  ],
+  "required_checks_at_tested_head": {
+    "count": 13,
+    "success": 12,
+    "failure": 1,
+    "checks": [
+      {
+        "name": "ci/circleci: Checkout hygiene",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/da624d4e-1ad3-43fb-9002-98f6ee3d5ee1",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: audit",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/075a3490-eb6b-4177-b440-cd45b455a65c",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: hermetic suite (macos-latest, py3.11)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/1a59161d-a9d6-476e-bdda-1aa2b2e9ecec",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: hermetic suite (ubuntu-22.04, py3.9)",
+        "state": "failure",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/17db7f64-eeae-4ddb-b2d1-e0928fd4eaec",
+        "description": "Job failed. To see why, run the CircleCI CLI: circleci run get 4eb63c94-8b24-4309-a04b-a2ca3748894c --failure-report"
+      },
+      {
+        "name": "ci/circleci: hermetic suite (ubuntu-latest, py3.11)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/7efd3ffe-1993-45ee-b6ca-f5194d0b48bf",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: hermetic suite (ubuntu-latest, py3.13)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/d8231389-bfea-4435-b62b-89555ef3708e",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: hermetic suite (windows-latest, py3.11)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/58dbe228-d321-4e01-bdd7-83f356c35914",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: installed package (macos-latest)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/8ed87216-f9d5-491b-a73c-b003dde30cda",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: installed package (ubuntu-latest)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/638af919-63c4-47f1-bbe7-840e710b1dde",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: installed package (windows-latest)",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/0729ee2d-b4b3-4459-ad24-ef914679179d",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: package",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/d7f8c922-a8eb-4ab3-8d88-e631a457af42",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: driving-hygiene",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/7b46d96e-62b1-42ff-8aee-48bb8048a76c",
+        "description": "Job succeeded on CircleCI"
+      },
+      {
+        "name": "ci/circleci: proofgate",
+        "state": "success",
+        "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/41e4e275-45ac-4199-bf8a-0462f97b59cd",
+        "description": "Job succeeded on CircleCI"
+      }
+    ]
+  },
+  "failing_check": {
+    "name": "ci/circleci: hermetic suite (ubuntu-22.04, py3.9)",
+    "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/17db7f64-eeae-4ddb-b2d1-e0928fd4eaec",
+    "test": "tests.test_packaging.PyPIPackagingTests.test_built_wheel_and_sdist_include_windows_service_wrapper",
+    "error": "ModuleNotFoundError: No module named 'tomli' at build/_compat/tomllib.py:12 (from tomli import TOMLDecodeError, load, loads)",
+    "suite_result": "Ran 10715 tests in 485.124s; FAILED (failures=1, skipped=137)",
+    "root_cause": "Two causes: (1) the dev extra omitted tomli on Python < 3.11; (2) the cimg/python 3.9 image carries a stale tomli in ~/.local that pip treats as satisfying the extra but the test interpreter cannot import. The intermediate run at 96def58c showed install output: Requirement already satisfied: tomli in /home/circleci/.local/lib/python3.9/site-packages (2.3.0), followed by ModuleNotFoundError in the test.",
+    "cure": "Add tomli; python_version < '3.11' to [project.optional-dependencies].dev; sync uv.lock; add an install_tooling step that installs tomli into the interpreter purelib on Python < 3.11 (the image user-site copy is not importable in the hermetic test subprocess).",
+    "cure_verification": {
+      "python": "3.9.25 (uv-managed throwaway venv /tmp/harness-py39-venv)",
+      "command": "python -m unittest -v tests.test_packaging.PyPIPackagingTests.test_built_wheel_and_sdist_include_windows_service_wrapper",
+      "result": "Ran 1 test in 16.291s; OK; exit 0",
+      "lock_check": "uv lock --check --offline exit 0",
+      "dependency_surface": "Ran 6 tests in 0.277s; OK",
+      "fixture_guard": "Ran 7 tests in 0.527s; OK; exit 0"
+    }
+  },
+  "audit_reproduction": {
+    "ci_job": {
+      "number": 36500,
+      "url": "https://app.circleci.com/workflow/5810e1d5-d98a-409d-a062-dc5de9607577/job/075a3490-eb6b-4177-b440-cd45b455a65c",
+      "state": "success",
+      "conclusion": "all evaluated dimensions 10.00; JEV gate PASS; bar met"
+    },
+    "command": "/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/venv/bin/python audits/self/audit.py",
+    "cwd": "repo root",
+    "config_path": ".circleci/config.yml",
+    "config_job": "audit",
+    "env": {
+      "HARNESS_D12_BASE": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+      "HARNESS_D12_UI_COVERAGE": "tests/ui/ui-coverage.json"
+    },
+    "target": "changed harness lines vs merge-base 3f24019ae0 (base origin/main) plus Playwright UI coverage",
+    "exit_code": 0,
+    "local_result": "A/R/SM/SD 10.00; D12 pass in 933.1s; D13 pass; verdict ALL EVALUATED DIMENSIONS >= 9.5 (JEV 95%+ TRUE GATE MET) \u2014 bar met",
+    "d12": {
+      "covered": 1299,
+      "total": 1362,
+      "ratio": "95.37%",
+      "bar": "95%",
+      "result": "pass"
+    }
+  },
+  "full_suite_release_proof": {
+    "python": "3.12.3 (workspace venv)",
+    "command": "python -m unittest discover -s tests -t .",
+    "cwd": "repo root",
+    "result": "Ran 10715 tests in 434.888s",
+    "status": "OK (skipped=113)",
+    "exit_code": 0,
+    "tests_run": 10715,
+    "passed": 10602,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 113,
+    "skip_breakdown": {
+      "windows_platform_blockers_for_adam_job": 71,
+      "live_network_or_api_key_gates": 2,
+      "missing_fixture_environment_skips": 7,
+      "train_time_dependency_skips": 33
+    }
+  },
+  "train_time_extra": {
+    "environment": "throwaway Python 3.11.18 venv /tmp/harness-train-venv; numpy 2.4.6, onnx 1.24.0, onnxruntime 1.32.0",
+    "command": "PYTHONPATH=. python -W error::ResourceWarning -m unittest -v $(cat /tmp/train-33-ids.txt)",
+    "result": "Ran 33 tests in 0.302s",
+    "status": "OK",
+    "exit_code": 0,
+    "ran": 33,
+    "passed": 33,
+    "failed": 0,
+    "still_skipped": 0,
+    "remaining_linux_skip_count_if_extra_installed": 80,
+    "remaining_linux_skip_breakdown": {
+      "windows_platform_blockers": 71,
+      "live_network_or_api_key_gates": 2,
+      "missing_fixture_environment_skips": 7
+    }
+  },
+  "fixture_skips": {
+    "status": "not cured in the branch; environment-only need",
+    "count": 7,
+    "recorded_reason": "optional deps/audit corpus fixture absent (environment)",
+    "restored_path": "audits/scmessenger/_runs/v4",
+    "restored_from": "13ab5760^",
+    "removed_by": "13ab5760",
+    "local_probe": "Ran 7 tests in 0.050s; OK; exit 0 with 19 files restored locally (untracked)",
+    "why_not_committed": "tests.test_local_fit_optional_ci_311.ContractTests.test_the_audit_fixture_the_old_suites_read_is_not_committed asserts git ls-files audits/scmessenger/_runs is empty. The intermediate run at 96def58c committed the fixture and every required hermetic suite failed on this guard (Ran 10715 tests, FAILED (failures=1, skipped=130)) and the py3.9 job also still failed the tomli import. The fixture was removed from the evidence commit.",
+    "exact_need": "untracked local audits/scmessenger/_runs/v4 fixture (19 files from 13ab5760^) on the machine that runs the 7 old sweep tests; CI clean clones intentionally do not have it."
+  },
+  "skip_inventory": {
+    "path": "audits/release/skip-inventory-dc896ab9.md",
+    "json": "audits/release/skip-inventory-dc896ab9.json",
+    "remaining_skipped_release_env": 113,
+    "windows_listed": 71,
+    "live_network": 2,
+    "missing_fixture": 7,
+    "train_time_dependency": 33,
+    "cured_in_extra_venv": 33
+  },
+  "merge_rehearsal": {
+    "path": "audits/release/merge-rehearsal.md",
+    "result": "PRs 1207/1206/1203 already ancestors of main; cure branch merge clean (0 conflicts, no untested hunks); merged tree equals 27b2c840; pin1 10562 tests skipped 112; pin2 10715 tests skipped 113; D12 1299/1362=95.37%"
+  },
+  "owner_step": "Lucas merges PR #1245 at the evidence head: gh pr merge 1245 --repo Treystu/harness --merge --match-head-commit \"$CURE_HEAD\""
+}
