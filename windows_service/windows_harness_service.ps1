@@ -1809,22 +1809,6 @@ if ($EmergencyStop) {
         $stateObj = $null
         try { $stateObj = Get-Content -LiteralPath $State -Raw -ErrorAction Stop | ConvertFrom-Json } catch { throw 'ownership_marker_unreadable' }
         if (-not $stateObj) { throw 'ownership_marker_invalid' }
-        # Test-only deterministic identity fixture: maps a descendant PID to
-        # synthetic birth ticks and image so equal-birth and adopted-host cases
-        # can be reproduced without load-dependent timing.
-        $emergencyFixture = @{}
-        $fixturePath = [string]$env:HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE
-        if ($fixturePath) {
-            try {
-                $fxObj = Get-Content -LiteralPath $fixturePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-                if ($fxObj -and $fxObj.overrides) {
-                    foreach ($prop in $fxObj.overrides.PSObject.Properties) {
-                        $overridePid = 0
-                        if ([int]::TryParse([string]$prop.Name, [ref]$overridePid)) { $emergencyFixture[$overridePid] = $prop.Value }
-                    }
-                }
-            } catch { throw 'emergency_stop_fixture_unreadable' }
-        }
         $specs = @(
             @{ label = 'supervisor'; pidKey = 'supervisor_pid'; birthKey = 'supervisor_birth_ticks'; imageKey = 'supervisor_image_path' },
             @{ label = 'gui'; pidKey = 'owned_listen_pid'; birthKey = 'owned_listen_birth_ticks'; imageKey = 'owned_listen_image_path' },
@@ -1902,29 +1886,61 @@ if ($EmergencyStop) {
                     $kImage = ''
                     $kHandle = [HarnessNativeStop]::OpenFresh($kidPid, [ref]$kStatus, [ref]$kBirth, [ref]$kImage)
                     if ($kStatus -eq 'ok' -and $kHandle -ne [IntPtr]::Zero) {
-                        $effectiveBirth = [long]$kBirth
-                        $effectiveImage = [string]$kImage
-                        if ($emergencyFixture.ContainsKey($kidPid)) {
-                            $ov = $emergencyFixture[$kidPid]
-                            if ($ov.PSObject.Properties['birth_ticks']) { $effectiveBirth = [long]$ov.birth_ticks }
-                            if ($ov.PSObject.Properties['image_path']) { $effectiveImage = [string]$ov.image_path }
-                        }
-                        if (Test-SharedSystemHost $effectiveImage) {
+                        $childBirth = [long]$kBirth
+                        $childImage = [string]$kImage
+                        if (Test-SharedSystemHost $childImage) {
                             # Shared system host: not owned, never signalled, but
                             # its children are still walked as part of the tree.
-                            [void]$openHandles.Add($kHandle)
-                            [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='shared_host'; floor_birth=[long]$parentNode.floor_birth })
-                            [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$effectiveImage; reason='shared_system_host'; signalled=$false })
-                            $queue.Enqueue($kidPid)
-                        } elseif ($effectiveBirth -lt [long]$parentNode.floor_birth) {
+                            # Confirm the live parent edge from a fresh snapshot
+                            # while both held handles still name the originals.
+                            $freshErr = 0
+                            $freshSnap = [HarnessNativeStop]::Snapshot([ref]$freshErr)
+                            $edgeConfirmed = $false
+                            if ($freshErr -eq 0 -and
+                                [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle) -and
+                                [HarnessNativeStop]::Alive($kHandle)) {
+                                $edgeMatches = @($freshSnap | Where-Object { [int]$_.Pid -eq $kidPid })
+                                if ($edgeMatches.Count -eq 1 -and [int]$edgeMatches[0].ParentPid -eq $parentPid) {
+                                    $edgeConfirmed = $true
+                                }
+                            }
+                            if ($edgeConfirmed) {
+                                [void]$openHandles.Add($kHandle)
+                                [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='shared_host'; floor_birth=[long]$parentNode.floor_birth })
+                                [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$childImage; reason='shared_system_host'; signalled=$false })
+                                $queue.Enqueue($kidPid)
+                            } else {
+                                [HarnessNativeStop]::Close($kHandle)
+                                [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_edge_not_confirmed'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            }
+                        } elseif ($childBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
                             # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It is not owned. Never signal it and never descend through it.
-                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$effectiveBirth; effective_image=$effectiveImage })
+                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
                         } else {
-                            [void]$openHandles.Add($kHandle)
-                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='descendant'; kill_status='not_signalled' })
-                            [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='descendant'; floor_birth=$effectiveBirth })
-                            $queue.Enqueue($kidPid)
+                            # Owned descendant candidate: confirm the live parent edge
+                            # from a fresh snapshot while both held handles still
+                            # name the originals, so a recycled snapshot PID is refused.
+                            $freshErr = 0
+                            $freshSnap = [HarnessNativeStop]::Snapshot([ref]$freshErr)
+                            $edgeConfirmed = $false
+                            if ($freshErr -eq 0 -and
+                                [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle) -and
+                                [HarnessNativeStop]::Alive($kHandle)) {
+                                $edgeMatches = @($freshSnap | Where-Object { [int]$_.Pid -eq $kidPid })
+                                if ($edgeMatches.Count -eq 1 -and [int]$edgeMatches[0].ParentPid -eq $parentPid) {
+                                    $edgeConfirmed = $true
+                                }
+                            }
+                            if ($edgeConfirmed) {
+                                [void]$openHandles.Add($kHandle)
+                                [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='descendant'; kill_status='not_signalled' })
+                                [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='descendant'; floor_birth=$childBirth })
+                                $queue.Enqueue($kidPid)
+                            } else {
+                                [HarnessNativeStop]::Close($kHandle)
+                                [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_edge_not_confirmed'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            }
                         }
                     } elseif ($kStatus -eq 'gone') {
                         continue

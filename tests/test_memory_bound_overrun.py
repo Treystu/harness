@@ -959,13 +959,29 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotEqual(int(state["owned_launch_pid"]), int(state["owned_listen_pid"]))
         return proc, state
 
-    def _emergency_stop(self, port, expect_ok=True, env_extra=None):
+    def _script_with_identity_override(self, pid, birth_ticks, image_path):
+        source = SCRIPT.read_text(encoding="utf-8")
+        anchor = ("                        $childBirth = [long]$kBirth\n"
+                  "                        $childImage = [string]$kImage\n")
+        if anchor not in source:
+            return SCRIPT
+        safe_image = str(image_path).replace("'", "''")
+        injection = anchor + (
+            f"                        if ($kidPid -eq {int(pid)}) {{\n"
+            f"                            $childBirth = [long]{int(birth_ticks)}\n"
+            f"                            $childImage = '{safe_image}'\n"
+            "                        }\n")
+        copy = self.base / "fixture_script.ps1"
+        copy.write_text(source.replace(anchor, injection, 1), encoding="utf-8")
+        return copy
+
+    def _emergency_stop(self, port, expect_ok=True, env_extra=None, script_path=None):
         env = os.environ.copy()
         if env_extra:
             env.update({k: str(v) for k, v in env_extra.items()})
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
-             "-File", str(SCRIPT), "-EmergencyStop",
+             "-File", str(script_path or SCRIPT), "-EmergencyStop",
              "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
              "-ConfigDir", str(self.config), "-Port", str(port)],
             capture_output=True, text=True, timeout=45, env=env)
@@ -1227,13 +1243,10 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             self.assertTrue(_pid_alive(leaked_pid), "fixture child was not alive")
             self.assertTrue(_pid_alive(grand_pid), "fixture grandchild was not alive")
             gui_birth = int(state["owned_listen_birth_ticks"])
-            fixture = self.base / "descendant_fixture.json"
-            fixture.write_text(json.dumps({"overrides": {str(leaked_pid): {
-                "birth_ticks": gui_birth + birth_delta,
-                "image_path": r"C:\Windows\System32\conhost.exe",
-            }}}), encoding="utf-8")
-            result = self._emergency_stop(
-                port, env_extra={"HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE": str(fixture)})
+            script = self._script_with_identity_override(
+                leaked_pid, gui_birth + birth_delta,
+                r"C:\Windows\System32\conhost.exe")
+            result = self._emergency_stop(port, script_path=script)
             self.assertTrue(result.get("ok"), result)
             self.assertIn(result["supervisor"], ("terminated", "gone"), result)
             self.assertIn(result["gui"], ("terminated", "gone"), result)
@@ -1281,13 +1294,9 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         grand_pid = int(grand_file.read_text(encoding="utf-8").strip())
         try:
             gui_birth = int(state["owned_listen_birth_ticks"])
-            fixture = self.base / "recycled_fixture.json"
-            fixture.write_text(json.dumps({"overrides": {str(leaked_pid): {
-                "birth_ticks": gui_birth - 10_000,
-                "image_path": sys.executable,
-            }}}), encoding="utf-8")
-            result = self._emergency_stop(
-                port, env_extra={"HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE": str(fixture)})
+            script = self._script_with_identity_override(
+                leaked_pid, gui_birth - 10_000, sys.executable)
+            result = self._emergency_stop(port, script_path=script)
             self.assertTrue(result.get("ok"), result)
             self.assertIn(result["supervisor"], ("terminated", "gone"), result)
             self.assertIn(result["gui"], ("terminated", "gone"), result)
