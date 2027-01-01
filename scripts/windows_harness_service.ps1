@@ -921,6 +921,11 @@ function Read-DrainHoldReading {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
     try {
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            # A directory at drain.json is not a request file and not an
+            # unreadable hold: it must not turn startup into a drain.
+            return [pscustomobject]@{ state = 'not_file'; hold = $null }
+        }
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             return [pscustomobject]@{ state = 'unknown'; hold = $null }
         }
@@ -1015,7 +1020,7 @@ function Set-DrainHoldRuntime($Hold) {
 
 function Restore-DrainHold([string]$Source = 'startup_restore') {
     $reading = Read-DrainHoldReading
-    if ($reading.state -eq 'absent') { return $false }
+    if ($reading.state -eq 'absent' -or $reading.state -eq 'not_file') { return $false }
     if ($reading.state -ne 'valid') {
         $script:draining = $true
         if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = Get-Date }
@@ -2077,7 +2082,7 @@ if ($startupReading.state -eq 'valid') {
     }
     Write-DrainAudit 'carry' 'startup_restore' $startupHold 0 '' 'restored_last_action_ownership_and_hold'
     Write-ServiceLog ('DRAINHOLD carry reason=startup_restore pid={0} generation={1} target_state={2}' -f [int]$startupHold.target_pid, [string]$script:drainGeneration, (Get-DrainHoldTargetState $startupHold))
-} elseif ($startupReading.state -ne 'absent') {
+} elseif ($startupReading.state -eq 'unknown') {
     # An unreadable or malformed hold file still means a hold exists: keep
     # admissions closed until the file is confirmed absent or valid.
     $script:draining = $true
@@ -3141,16 +3146,6 @@ function Invoke-SupervisorCycle {
                         }
                     }
                     if ($doRecycle) {
-                        $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
-                        $script:lastOverrunWsMb = $wsMb
-                        $script:lastOverrunBoundMb = $b.Bound
-                        $script:boundBreaches++
-                        $script:lastBoundAction = 'recycle'
-                        if ($script:boundDrainSince -ne [DateTime]::MinValue) {
-                            $script:lastDrainMs = [int](($now - $script:boundDrainSince).TotalSeconds * 1000)
-                        }
-                        Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
-                        $script:overrunStreak = 0
                         $stopReason = ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
                         $deferRelease = [bool]$script:desiredRunning
                         $stopOk = Stop-HarnessServer $stopReason -DeferDrainRelease:$deferRelease
@@ -3161,22 +3156,37 @@ function Invoke-SupervisorCycle {
                             # closed across the unresolved failure and any restart.
                             Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
                             $null = Save-UnifiedState
-                        } elseif ($script:desiredRunning) {
-                            $launched = Start-HarnessServer 'memory_bound'
-                            if ($launched) {
-                                $script:recycle = [pscustomobject]@{
-                                    OldPid = $guiPid
-                                    Watch = [System.Diagnostics.Stopwatch]::StartNew()
-                                    DeadlineMs = ([math]::Max(1, $RecycleDeadlineSeconds) * 1000)
-                                }
-                                $script:lastBoundAction = 'recycle_pending'
-                                Write-ServiceLog ('BOUND recycle pid={0} launched_pid={1} port={2} action=waiting_verified deadline_ms={3}' -f $guiPid, $script:launchPid, $Port, $script:recycle.DeadlineMs)
-                            } else {
-                                $script:lastBoundAction = 'recycle_pending'
-                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
-                            }
                         } else {
-                            $script:lastBoundAction = 'recycled'
+                            # A forced stop can be refused (for example when the
+                            # drain hold cannot be written). Record and log the
+                            # recycle only after the stop actually acted.
+                            $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
+                            $script:lastOverrunWsMb = $wsMb
+                            $script:lastOverrunBoundMb = $b.Bound
+                            $script:boundBreaches++
+                            $script:lastBoundAction = 'recycle'
+                            if ($script:boundDrainSince -ne [DateTime]::MinValue) {
+                                $script:lastDrainMs = [int](($now - $script:boundDrainSince).TotalSeconds * 1000)
+                            }
+                            Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
+                            $script:overrunStreak = 0
+                            if ($script:desiredRunning) {
+                                $launched = Start-HarnessServer 'memory_bound'
+                                if ($launched) {
+                                    $script:recycle = [pscustomobject]@{
+                                        OldPid = $guiPid
+                                        Watch = [System.Diagnostics.Stopwatch]::StartNew()
+                                        DeadlineMs = ([math]::Max(1, $RecycleDeadlineSeconds) * 1000)
+                                    }
+                                    $script:lastBoundAction = 'recycle_pending'
+                                    Write-ServiceLog ('BOUND recycle pid={0} launched_pid={1} port={2} action=waiting_verified deadline_ms={3}' -f $guiPid, $script:launchPid, $Port, $script:recycle.DeadlineMs)
+                                } else {
+                                    $script:lastBoundAction = 'recycle_pending'
+                                    Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
+                                }
+                            } else {
+                                $script:lastBoundAction = 'recycled'
+                            }
                         }
                     }
                 } else {

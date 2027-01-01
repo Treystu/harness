@@ -1572,11 +1572,15 @@ class ServiceIdentitySeamTests(unittest.TestCase):
             "generation": f"{os.getpid()}-777",
             "deadline_at": now - 3600,
         })
-        with mock.patch.object(sc, "current_process_generation",
-                               return_value=f"{os.getpid()}-777"):
+        with mock.patch.object(sc, "current_process_identity",
+                               return_value=(777, f"{os.getpid()}-777")):
             hold = sc.read_drain_request(self.temp.name, now=now)
         self.assertIsNotNone(hold)
         self.assertEqual(hold["target_pid"], os.getpid())
+
+    def test_directory_at_drain_path_is_not_a_hold(self):
+        os.mkdir(self.drain)
+        self.assertIsNone(sc.read_drain_request(self.temp.name, now=1.0))
 
     def test_malformed_birth_identity_is_rejected(self):
         _write_json(self.drain, {

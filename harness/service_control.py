@@ -95,10 +95,23 @@ def _current_process_birth_ticks():
     return 0
 
 
+def current_process_identity():
+    """Return (birth_ticks, generation) for this process.
+
+    This is the single seam for local process identity. Both
+    current_process_generation and read_drain_request read this helper, so a
+    test patches it to set the birth ticks and the generation together on
+    every platform. On Windows birth_ticks is a non-zero FILETIME; on other
+    platforms it is 0 and the generation is empty.
+    """
+    birth = _current_process_birth_ticks()
+    pid = os.getpid()
+    return birth, ("{}-{}".format(pid, birth) if birth > 0 else "")
+
+
 def current_process_generation():
     """Exact active-run generation string for this process."""
-    birth = _current_process_birth_ticks()
-    return "{}-{}".format(os.getpid(), birth) if birth > 0 else ""
+    return current_process_identity()[1]
 
 
 def read_drain_request(directory=None, *, now=None, pid=None, generation=None,
@@ -129,11 +142,15 @@ def read_drain_request(directory=None, *, now=None, pid=None, generation=None,
     current = os.getpid() if pid is None else int(pid)
     if target != current:
         return None
+    local_birth = 0
+    local_generation = ""
+    if current == os.getpid():
+        local_birth, local_generation = current_process_identity()
     target_generation = data.get("generation")
     current_generation = generation
     if (current_generation is None and isinstance(target_generation, str)
             and target_generation and current == os.getpid()):
-        current_generation = current_process_generation()
+        current_generation = local_generation
     if (isinstance(target_generation, str) and target_generation
             and current_generation and target_generation != current_generation):
         return None
@@ -142,8 +159,7 @@ def read_drain_request(directory=None, *, now=None, pid=None, generation=None,
         try:
             target_birth = int(target_birth)
             current_birth = (birth_ticks if birth_ticks is not None
-                             else (_current_process_birth_ticks()
-                                   if current == os.getpid() else 0))
+                             else (local_birth if current == os.getpid() else 0))
             if current_birth and target_birth != int(current_birth):
                 return None
         except (TypeError, ValueError):

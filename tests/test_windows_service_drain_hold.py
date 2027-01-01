@@ -30,7 +30,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$
 if ($errors.Count) { throw ($errors | Out-String) }
 foreach ($name in @('Read-DrainHoldReading','Read-DrainHold','Get-DrainHoldIdentity',
                     'Test-DrainHoldIdentityMalformed','Get-DrainHoldTargetState',
-                    'Complete-DrainHold','Resolve-DrainHold')) {
+                    'Complete-DrainHold','Resolve-DrainHold','Restore-DrainHold')) {
     $fn = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
     if ($fn.Count -ne 1) { throw "missing function $name" }
     Invoke-Expression $fn[0].Extent.Text
@@ -78,6 +78,17 @@ Check ($r.state -eq 'absent') 'missing drain.json is confirmed absent'
 Resolve-DrainHold -Healthy $false
 Check (-not $script:draining) 'confirmed absence clears the drain state'
 
+# A directory at drain.json is not a request file and must not become a hold
+# that changes the stop path.
+New-Item -ItemType Directory -Path $path | Out-Null
+$script:draining = $false
+$r = Read-DrainHoldReading
+Check ($r.state -eq 'not_file') 'directory at drain.json path is not a hold'
+Check ($null -eq (Read-DrainHold)) 'directory yields no drain hold'
+Check (-not (Restore-DrainHold 'startup_restore')) 'restore ignores a directory at drain.json'
+Check (-not $script:draining) 'directory does not set the drain state'
+Remove-Item -LiteralPath $path -Force
+
 # Legacy hold with no identity fields still uses the PID query path.
 $script:draining = $true
 [IO.File]::WriteAllText($path, '{"target_pid":4242}')
@@ -97,6 +108,8 @@ class DrainHoldScriptContractTests(unittest.TestCase):
         self.assertIn("function Read-DrainHoldReading", script)
         self.assertIn("state = 'absent'", script)
         self.assertIn("state = 'unknown'", script)
+        self.assertIn("state = 'not_file'", script)
+        self.assertIn("$reading.state -eq 'not_file'", script)
         self.assertIn("function Test-DrainHoldIdentityMalformed", script)
         self.assertIn("if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }",
                       script)
