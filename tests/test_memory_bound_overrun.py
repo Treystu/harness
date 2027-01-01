@@ -112,8 +112,18 @@ if active_runs_env:
     threading.Thread(target=_write_active_runs, daemon=True).start()
 
 if leak_pidfile:
+    grand_pidfile = os.environ.get("FAKE_LEAK_GRANDCHILD_PIDFILE", "")
+    if grand_pidfile:
+        child_code = (
+            "import subprocess,sys,time\n"
+            "g=subprocess.Popen([sys.executable,'-c','import time;time.sleep(180)'])\n"
+            "open(sys.argv[1],'w').write(str(g.pid))\n"
+            "time.sleep(180)\n")
+        child_args = [sys.executable, "-c", child_code, grand_pidfile]
+    else:
+        child_args = [sys.executable, "-c", "import time;time.sleep(180)"]
     child = subprocess.Popen(
-        [sys.executable, "-c", "import time;time.sleep(180)"],
+        child_args,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         with open(leak_pidfile, "w", encoding="utf-8") as fh:
@@ -949,13 +959,16 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotEqual(int(state["owned_launch_pid"]), int(state["owned_listen_pid"]))
         return proc, state
 
-    def _emergency_stop(self, port, expect_ok=True):
+    def _emergency_stop(self, port, expect_ok=True, env_extra=None):
+        env = os.environ.copy()
+        if env_extra:
+            env.update({k: str(v) for k, v in env_extra.items()})
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT), "-EmergencyStop",
              "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
              "-ConfigDir", str(self.config), "-Port", str(port)],
-            capture_output=True, text=True, timeout=45)
+            capture_output=True, text=True, timeout=45, env=env)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         result = json.loads(completed.stdout)
         if expect_ok:
@@ -1193,6 +1206,68 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(int(state.get("owned_listen_pid") or 0), fake.pid)
         self.assertNotIn("not_owned", self._log())
         proc.communicate(timeout=25)
+
+    def _emergency_stop_shared_host_case(self, *, birth_delta):
+        port = _free_port()
+        leaked_file = self.base / "shared_host_child.pid"
+        grand_file = self.base / "shared_host_grandchild.pid"
+        proc, state = self._launch_split_supervisor(
+            port, env_extra={
+                "FAKE_LEAK_CHILD_PIDFILE": str(leaked_file),
+                "FAKE_LEAK_GRANDCHILD_PIDFILE": str(grand_file)})
+        self.assertTrue(_wait_for(lambda: leaked_file.exists() and
+                        leaked_file.read_text(encoding="utf-8").strip(), 10),
+                        "owned tree did not spawn the fixture child")
+        self.assertTrue(_wait_for(lambda: grand_file.exists() and
+                        grand_file.read_text(encoding="utf-8").strip(), 10),
+                        "fixture child did not spawn its grandchild")
+        leaked_pid = int(leaked_file.read_text(encoding="utf-8").strip())
+        grand_pid = int(grand_file.read_text(encoding="utf-8").strip())
+        try:
+            self.assertTrue(_pid_alive(leaked_pid), "fixture child was not alive")
+            self.assertTrue(_pid_alive(grand_pid), "fixture grandchild was not alive")
+            gui_birth = int(state["owned_listen_birth_ticks"])
+            fixture = self.base / "descendant_fixture.json"
+            fixture.write_text(json.dumps({"overrides": {str(leaked_pid): {
+                "birth_ticks": gui_birth + birth_delta,
+                "image_path": r"C:\Windows\System32\conhost.exe",
+            }}}), encoding="utf-8")
+            result = self._emergency_stop(
+                port, env_extra={"HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE": str(fixture)})
+            self.assertTrue(result.get("ok"), result)
+            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+            self.assertIn(result["gui"], ("terminated", "gone"), result)
+            self.assertIn(result["launch"], ("terminated", "gone"), result)
+            self._assert_port_evidence(result, port)
+            targets = result.get("targets") or []
+            target_pids = {int(t["pid"]) for t in targets}
+            shared = result.get("shared_hosts") or []
+            self.assertIn(leaked_pid, {int(h["pid"]) for h in shared}, result)
+            self.assertNotIn(leaked_pid, target_pids,
+                             "shared system host was treated as an owned target")
+            self.assertTrue(_pid_alive(leaked_pid),
+                            "shared host fixture process was signalled")
+            self.assertIn(grand_pid, target_pids,
+                          "tree hosted through the shared host was not targeted")
+            self.assertFalse(_pid_alive(grand_pid),
+                             "tree hosted through the shared host was left alive")
+            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+        finally:
+            for pid in (grand_pid, leaked_pid):
+                try:
+                    subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except Exception:
+                    pass
+
+    def test_emergency_stop_equal_birth_ticks_shared_host_is_not_owned(self):
+        self._emergency_stop_shared_host_case(birth_delta=0)
+
+    def test_emergency_stop_adopted_shared_host_before_parent_is_not_owned(self):
+        self._emergency_stop_shared_host_case(birth_delta=-10_000)
 
     def test_emergency_stop_kills_only_owned_tree_under_churn_with_leaked_child(self):
         port = _free_port()

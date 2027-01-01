@@ -682,6 +682,16 @@ function Test-BirthTicksMatch([long]$ActualFileTime, [long]$StoredTicks) {
     return ($ActualFileTime -eq (Normalize-BirthTicks $StoredTicks))
 }
 
+function Test-SharedSystemHost([string]$ImagePath) {
+    # A shared system host such as conhost or OpenConsole is not owned by the
+    # supervisor even when its parent link points into an owned tree. Never
+    # signal it; still walk through it to end the tree it hosts.
+    if (-not $ImagePath) { return $false }
+    $name = $ImagePath
+    try { $name = [System.IO.Path]::GetFileName($ImagePath) } catch { $name = $ImagePath }
+    return ($name -ieq 'conhost.exe' -or $name -ieq 'openconsole.exe')
+}
+
 function Get-CachedProcessIdentityState([int]$ProcessId, $Cached) {
     # Tri-state identity: match, mismatch, gone, query_failed. A failed OS query
     # must never read as gone.
@@ -1779,6 +1789,7 @@ if ($EmergencyStop) {
         refused = @()
         query_failed = @()
         targets = @()
+        shared_hosts = @()
         port_checks = @()
         ports_free = $false
         error = ''
@@ -1788,12 +1799,30 @@ if ($EmergencyStop) {
     $refused = New-Object System.Collections.ArrayList
     $queryFailed = New-Object System.Collections.ArrayList
     $targets = New-Object System.Collections.ArrayList
+    $sharedHosts = New-Object System.Collections.ArrayList
+    $nodes = New-Object System.Collections.ArrayList
     try {
         if (-not (Initialize-HarnessNative)) { throw 'native_process_query_unavailable' }
         if (-not (Test-Path -LiteralPath $State -PathType Leaf)) { throw 'ownership_marker_missing' }
         $stateObj = $null
         try { $stateObj = Get-Content -LiteralPath $State -Raw -ErrorAction Stop | ConvertFrom-Json } catch { throw 'ownership_marker_unreadable' }
         if (-not $stateObj) { throw 'ownership_marker_invalid' }
+        # Test-only deterministic identity fixture: maps a descendant PID to
+        # synthetic birth ticks and image so equal-birth and adopted-host cases
+        # can be reproduced without load-dependent timing.
+        $emergencyFixture = @{}
+        $fixturePath = [string]$env:HARNESS_SERVICE_TEST_DESCENDANT_FIXTURE
+        if ($fixturePath) {
+            try {
+                $fxObj = Get-Content -LiteralPath $fixturePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                if ($fxObj -and $fxObj.overrides) {
+                    foreach ($prop in $fxObj.overrides.PSObject.Properties) {
+                        $overridePid = 0
+                        if ([int]::TryParse([string]$prop.Name, [ref]$overridePid)) { $emergencyFixture[$overridePid] = $prop.Value }
+                    }
+                }
+            } catch { throw 'emergency_stop_fixture_unreadable' }
+        }
         $specs = @(
             @{ label = 'supervisor'; pidKey = 'supervisor_pid'; birthKey = 'supervisor_birth_ticks'; imageKey = 'supervisor_image_path' },
             @{ label = 'gui'; pidKey = 'owned_listen_pid'; birthKey = 'owned_listen_birth_ticks'; imageKey = 'owned_listen_image_path' },
@@ -1818,6 +1847,7 @@ if ($EmergencyStop) {
             if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
                 [void]$openHandles.Add($handle)
                 [void]$roots.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; handle=$handle; birth=$birth; image=$image; kind='root'; kill_status='not_signalled' })
+                [void]$nodes.Add([pscustomobject]@{ pid=$mPid; handle=$handle; birth=[long]$birth; image=$image; kind='root'; floor_birth=[long]$birth })
                 $checks[$spec.label] = 'verified'
             } elseif ($status -eq 'gone') {
                 $checks[$spec.label] = 'gone'
@@ -1854,13 +1884,13 @@ if ($EmergencyStop) {
             while ($queue.Count -gt 0) {
                 $parentPid = $queue.Dequeue()
                 if (-not $childMap.ContainsKey($parentPid)) { continue }
-                $parentTarget = $null
-                foreach ($t in $targets) { if ([int]$t.pid -eq [int]$parentPid) { $parentTarget = $t; break } }
-                if ($null -eq $parentTarget) { continue }
+                $parentNode = $null
+                foreach ($t in $nodes) { if ([int]$t.pid -eq [int]$parentPid) { $parentNode = $t; break } }
+                if ($null -eq $parentNode) { continue }
                 # Same-generation rule: descend only while the held parent handle
                 # is still the live original process. A dead parent PID could be
                 # reused, so its listed children cannot be claimed.
-                if (-not [HarnessNativeStop]::Alive([IntPtr]$parentTarget.handle)) { continue }
+                if (-not [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle)) { continue }
                 foreach ($kid in $childMap[$parentPid]) {
                     $kidPid = [int]$kid
                     if ($kidPid -le 0 -or $kidPid -eq $PID -or $seen.ContainsKey($kidPid)) { continue }
@@ -1870,12 +1900,27 @@ if ($EmergencyStop) {
                     $kImage = ''
                     $kHandle = [HarnessNativeStop]::OpenFresh($kidPid, [ref]$kStatus, [ref]$kBirth, [ref]$kImage)
                     if ($kStatus -eq 'ok' -and $kHandle -ne [IntPtr]::Zero) {
-                        if ($null -eq $parentTarget -or $kBirth -lt [long]$parentTarget.birth) {
+                        $effectiveBirth = [long]$kBirth
+                        $effectiveImage = [string]$kImage
+                        if ($emergencyFixture.ContainsKey($kidPid)) {
+                            $ov = $emergencyFixture[$kidPid]
+                            if ($ov.PSObject.Properties['birth_ticks']) { $effectiveBirth = [long]$ov.birth_ticks }
+                            if ($ov.PSObject.Properties['image_path']) { $effectiveImage = [string]$ov.image_path }
+                        }
+                        if (Test-SharedSystemHost $effectiveImage) {
+                            # Shared system host: not owned, never signalled, but
+                            # its children are still walked as part of the tree.
+                            [void]$openHandles.Add($kHandle)
+                            [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='shared_host'; floor_birth=[long]$parentNode.floor_birth })
+                            [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$effectiveImage; reason='shared_system_host'; signalled=$false })
+                            $queue.Enqueue($kidPid)
+                        } elseif ($effectiveBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
                             [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='identity_not_after_parent' })
                         } else {
                             [void]$openHandles.Add($kHandle)
-                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$kBirth; image=$kImage; kind='descendant'; kill_status='not_signalled' })
+                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='descendant'; kill_status='not_signalled' })
+                            [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$effectiveBirth; image=$effectiveImage; kind='descendant'; floor_birth=$effectiveBirth })
                             $queue.Enqueue($kidPid)
                         }
                     } elseif ($kStatus -eq 'gone') {
@@ -1931,6 +1976,7 @@ if ($EmergencyStop) {
     $result.launch = if ($checks.ContainsKey('launch')) { [string]$checks['launch'] } else { 'not_checked' }
     $result.refused = @($refused)
     $result.query_failed = @($queryFailed)
+    $result.shared_hosts = @($sharedHosts)
     $result.targets = @($targets | ForEach-Object { [pscustomobject]@{ label=[string]$_.label; pid=[int]$_.pid; kind=[string]$_.kind; birth_ticks=[long]$_.birth; image_path=[string]$_.image; kill_status=[string]$_.kill_status } })
     if (-not $result.error) {
         if ($refused.Count -gt 0) { $result.error = 'refused_identity' }
