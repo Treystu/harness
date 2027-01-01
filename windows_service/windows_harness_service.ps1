@@ -1888,6 +1888,9 @@ function Stop-HarnessServer([string]$reason) {
         # Test-only: simulate an OS query failure. Must fail closed and stay
         # unresolved, never read the process as gone.
         $script:lastStopResult = 'query_failed'
+        $script:guiVerified = $false
+        $script:mcpOk = $false
+        $script:mcpTools = 0
         Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=query_failed owned_pid={2}' -f $listenerPid, $reason, $script:ownedGuiPid)
         return $false
     }
@@ -1919,6 +1922,9 @@ function Stop-HarnessServer([string]$reason) {
     }
     if ($SimulateStopFailure) {
         $script:lastStopResult = 'stop_failed'
+        $script:guiVerified = $false
+        $script:mcpOk = $false
+        $script:mcpTools = 0
         Write-ServiceLog ('STOP-REFUSED gui pid={0} reason={1} error=simulated_stop_failure owned_pid={2}' -f $listenerPid, $reason, $script:ownedGuiPid)
         return $false
     }
@@ -2152,61 +2158,81 @@ function Start-ControlEndpoint {
             return $false
         }
     }
-    if ($script:controlProc) {
-        try { $script:controlProc.Dispose() } catch { }
-        $script:controlProc = $null
-    }
-    $script:controlLaunchIdentity = $null
-    $script:controlListenIdentity = $null
     $exe = $ControlExe
     if (-not $exe) { $exe = $PyExe }
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-        Write-ServiceLog ('CONTROL endpoint missing exe: {0}' -f $exe)
-        $script:controlEndpointUp = $false
-        return $false
-    }
+    # #1195 defect 4: a broken control endpoint is retried exactly three
+    # times and state.json never advertises control_port unless it is up.
     $script:lastControlStartAttempt = Get-Date
-    $p = $null
-    try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $exe
-        $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
-        $psi.WorkingDirectory = $ControlRepo
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
-        $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
-        $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
-        $p = New-Object System.Diagnostics.Process
-        $p.StartInfo = $psi
-        if (-not $p.Start()) { throw 'process did not start' }
-        $script:controlProc = $p
-        $birth = [long]$p.StartTime.ToUniversalTime().ToFileTimeUtc()
-        $launch = Get-ProcessIdentity $p.Id
-        if (-not $launch -or -not (Test-BirthTicksMatch ([long]$launch.birth_ticks) $birth)) {
-            throw 'new control launch identity unavailable'
+    $lastError = ''
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $owner = Get-ControlOwnership
+        if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
+            $script:controlEndpointUp = $true
+            return $true
         }
-        $script:controlLaunchIdentity = $launch
-        for ($i = 0; $i -lt 30; $i++) {
-            $owner = Get-ControlOwnership
-            if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
-                $script:controlEndpointUp = $true
-                Write-ServiceLog ('CONTROL endpoint up launcher={0} listener={1} birth={2} port={3}' -f $p.Id, $owner.Pid, $owner.Identity.birth_ticks, $ControlPort)
-                return $true
+        if ($script:controlProc) {
+            try { $script:controlProc.Dispose() } catch { }
+            $script:controlProc = $null
+        }
+        $script:controlLaunchIdentity = $null
+        $script:controlListenIdentity = $null
+        $p = $null
+        if ($owner.State -ne 'absent') {
+            $lastError = ('ownership={0}' -f $owner.State)
+        } elseif (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            $lastError = ('missing exe: {0}' -f $exe)
+        } else {
+            try {
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $exe
+                $psi.Arguments = ('-m harness.service_control --serve-control --host 127.0.0.1 --port {0} --managed-port {1} --supervisor-dir "{2}" --config-dir "{3}"' -f $ControlPort, $Port, $SupervisorDir, $ConfigDir)
+                $psi.WorkingDirectory = $ControlRepo
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                $psi.EnvironmentVariables['PYTHONPATH'] = $ControlRepo
+                $psi.EnvironmentVariables['HARNESS_SUPERVISOR_DIR'] = $SupervisorDir
+                $psi.EnvironmentVariables['HARNESS_CONFIG_DIR'] = $ConfigDir
+                $p = New-Object System.Diagnostics.Process
+                $p.StartInfo = $psi
+                if (-not $p.Start()) { throw 'process did not start' }
+                $script:controlProc = $p
+                $birth = [long]$p.StartTime.ToUniversalTime().ToFileTimeUtc()
+                $launch = Get-ProcessIdentity $p.Id
+                if (-not $launch -or -not (Test-BirthTicksMatch ([long]$launch.birth_ticks) $birth)) {
+                    throw 'new control launch identity unavailable'
+                }
+                $script:controlLaunchIdentity = $launch
+                for ($i = 0; $i -lt 30; $i++) {
+                    $owner = Get-ControlOwnership
+                    if ($owner.State -eq 'owned' -and (Test-TcpPort -TargetPort $ControlPort -TimeoutMs 200)) {
+                        $script:controlEndpointUp = $true
+                        Write-ServiceLog ('CONTROL endpoint up launcher={0} listener={1} birth={2} port={3}' -f $p.Id, $owner.Pid, $owner.Identity.birth_ticks, $ControlPort)
+                        return $true
+                    }
+                    if ($owner.State -eq 'foreign' -or $p.HasExited) { break }
+                    Start-Sleep -Milliseconds 100
+                }
+                Write-ServiceLog ('CONTROL endpoint unverified; ownership={0}; no foreign stop' -f $owner.State)
+                # Stop only the exact launch if a foreign listener is present, not
+                # the listener. For absent/unknown leave the launch discoverable.
+                if ($owner.State -eq 'foreign' -and $script:controlLaunchIdentity) {
+                    $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
+                    Write-ServiceLog ('CONTROL launch stop result={0}' -f $result)
+                }
+                $lastError = ('unverified; ownership={0}' -f $owner.State)
+            } catch {
+                $lastError = $_.Exception.Message
+                try { if ($p -and -not $p.HasExited) { $p.Kill() } } catch { }
+                try { if ($p) { $p.Dispose() } } catch { }
+                $script:controlProc = $null
+                $script:controlLaunchIdentity = $null
+                $script:controlListenIdentity = $null
             }
-            if ($owner.State -eq 'foreign' -or $p.HasExited) { break }
-            Start-Sleep -Milliseconds 100
         }
-        Write-ServiceLog ('CONTROL endpoint unverified; ownership={0}; no foreign stop' -f $owner.State)
-        # Stop only the exact launch if a foreign listener is present, not
-        # the listener. For absent/unknown leave the launch discoverable.
-        if ($owner.State -eq 'foreign' -and $script:controlLaunchIdentity) {
-            $result = Stop-OwnedProcessSafe ([int]$launch.pid) $launch
-            Write-ServiceLog ('CONTROL launch stop result={0}' -f $result)
-        }
-    } catch {
-        Write-ServiceLog ('CONTROL endpoint start failed: {0}' -f $_.Exception.Message)
+        Write-ServiceLog ('CONTROL endpoint attempt={0} failed: {1}' -f $attempt, $lastError)
+        if ($attempt -lt 3) { Start-Sleep -Milliseconds 100 }
     }
+    Write-ServiceLog 'CONTROL endpoint unavailable after 3 attempts'
     $script:controlEndpointUp = $false
     return $false
 }
@@ -2563,8 +2589,12 @@ function Invoke-SupervisorCycle {
                         }
                         if ($runState.Unknown) {
                             # Unknown active-run state is never read as zero: keep
-                            # the server and stay unresolved (fail closed).
-                            $script:lastBoundAction = 'active_runs_unknown'
+                            # the server and stay unresolved (fail closed). A failed
+                            # stop remains the recorded bound action until a retry
+                            # stop reaches a new outcome.
+                            if ($script:lastBoundAction -ne 'stop_failed') {
+                                $script:lastBoundAction = 'active_runs_unknown'
+                            }
                             $script:lastBoundReason = 'active_runs_unknown'
                             Write-ServiceLog ('BOUND active_runs_unknown pid={0} ws={1}MB bound={2}MB status={3} reason={4} action=keep_server' -f $guiPid, $wsMb, $b.Bound, $runState.Status, $why)
                             $doRecycle = $false
@@ -2624,6 +2654,7 @@ function Invoke-SupervisorCycle {
                             $script:drainActiveIds = @()
                             Remove-DrainSignal
                             Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
+                            $null = Save-UnifiedState
                         } elseif ($script:desiredRunning) {
                             Remove-DrainSignal
                             $script:draining = $false

@@ -30,6 +30,12 @@ function Get-GuiPid { return 0 }
 function Get-BoundMb { return [pscustomobject]@{Bound=512;Free=1024;Total=2048} }
 function Get-HardRssLimit($Bound) { return $Bound * 2 }
 function Get-CriticalFreeLimit { return 256 }
+function Get-FreeDiskMb([string]$Path) { return 4096 }
+function Get-OwnedListenerIdentity([int]$ProcessId) { return $null }
+function Get-WorkingSetMb([int]$ProcessId) { return 0 }
+function Normalize-BirthTicks([long]$Ticks) { return $Ticks }
+function Get-ControlOwnership { return [pscustomobject]@{State='absent';Pid=0;Identity=$null} }
+function Test-TcpPort { return $false }
 function Get-ProcessIdentity($ProcessId) { return [pscustomobject]@{pid=$ProcessId;birth_ticks=133000000000000000L;image_path='synthetic'} }
 function Write-ServiceLog($Message) { $script:lastLog = $Message }
 $script:starts = 0

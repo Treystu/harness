@@ -209,10 +209,18 @@ def _port_open(port):
 
 
 def _read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return None
+    target = Path(path)
+    for attempt in range(10):
+        if not target.exists():
+            return None
+        try:
+            return json.loads(target.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            # An atomic replace by the supervisor can briefly deny a shared
+            # read on Windows. Retry instead of treating it as corrupt state.
+            if attempt == 9:
+                return None
+            time.sleep(0.025)
 
 
 def _pid_alive(pid):
@@ -513,7 +521,9 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertIn("not_owned_by_supervisor", self._log())
         self.assertNotIn("START gui", self._log())
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
-        state = self._state()
+        state = _wait_for(
+            lambda: self._state() if "served_commit" in self._state() else None, 5)
+        self.assertTrue(state, "supervisor did not publish readable state")
         self.assertFalse(state.get("gui_verified"))
         self.assertFalse(state.get("mcp_ok"))
         self.assertEqual(state.get("served_commit"), "")
