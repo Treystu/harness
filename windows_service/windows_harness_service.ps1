@@ -455,7 +455,17 @@ function Write-ServiceLog([string]$msg) {
         if ((Test-Path -LiteralPath $ServiceLog) -and ((Get-Item -LiteralPath $ServiceLog).Length -gt 5MB)) {
             Move-Item -Force -LiteralPath $ServiceLog -Destination ($ServiceLog + '.1')
         }
-        Add-Content -LiteralPath $ServiceLog -Value $line -Encoding utf8
+        # Readers poll this file while the supervisor writes. Open with
+        # FileShare.ReadWrite so a concurrent read cannot drop a log line
+        # (Add-Content fails on a sharing violation and the old catch hid it).
+        $stream = [System.IO.File]::Open($ServiceLog, [System.IO.FileMode]::Append,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($line + "`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
     } catch { }
 }
 
@@ -465,7 +475,14 @@ function Write-TrayLog([string]$msg) {
         if ((Test-Path -LiteralPath $TrayLog) -and ((Get-Item -LiteralPath $TrayLog).Length -gt 1MB)) {
             Move-Item -Force -LiteralPath $TrayLog -Destination ($TrayLog + '.1')
         }
-        Add-Content -LiteralPath $TrayLog -Value $line -Encoding utf8
+        $stream = [System.IO.File]::Open($TrayLog, [System.IO.FileMode]::Append,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($line + "`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
     } catch { }
 }
 
@@ -693,26 +710,32 @@ function Test-SharedSystemHost([string]$ImagePath) {
 }
 
 function Get-CachedProcessIdentityState([int]$ProcessId, $Cached) {
-    # Tri-state identity: match, mismatch, gone, query_failed. A failed OS query
-    # must never read as gone.
-    if ($ProcessId -le 0 -or $null -eq $Cached) { return 'mismatch' }
-    if ([int]$Cached.pid -ne $ProcessId) { return 'mismatch' }
-    if ([long]$Cached.birth_ticks -le 0 -or -not $Cached.image_path) { return 'mismatch' }
-    if (Initialize-HarnessNative) {
-        $birth = 0L
-        $image = ''
-        $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
-        if ($status -eq 0) { return 'gone' }
-        if ($status -lt 0) { return 'query_failed' }
-        if (-not (Test-BirthTicksMatch $birth ([long]$Cached.birth_ticks))) { return 'mismatch' }
-        if (-not [string]::Equals([string]$image, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+    # Invalid cache or failed OS query is uncertainty, not proof of replacement.
+    if ($ProcessId -le 0 -or $null -eq $Cached) { return 'query_failed' }
+    try {
+        $cachedPid = [int]$Cached.pid
+        $cachedBirth = [long]$Cached.birth_ticks
+        $cachedImage = [string]$Cached.image_path
+        if ($cachedPid -le 0 -or $cachedBirth -le 0 -or -not $cachedImage) { return 'query_failed' }
+        if ($cachedPid -ne $ProcessId) { return 'query_failed' }
+        if (Initialize-HarnessNative) {
+            $birth = 0L
+            $image = ''
+            $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
+            if ($status -eq 0) { return 'gone' }
+            if ($status -ne 1 -or $birth -le 0 -or -not $image) { return 'query_failed' }
+            if (-not (Test-BirthTicksMatch $birth $cachedBirth)) { return 'mismatch' }
+            if (-not [string]::Equals([string]$image, $cachedImage, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+            return 'match'
+        }
+        $now = Get-ProcessIdentity $ProcessId
+        if (-not $now -or [long]$now.birth_ticks -le 0 -or -not $now.image_path -or [int]$now.pid -ne $ProcessId) { return 'query_failed' }
+        if (-not (Test-BirthTicksMatch ([long]$now.birth_ticks) $cachedBirth)) { return 'mismatch' }
+        if (-not [string]::Equals([string]$now.image_path, $cachedImage, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
         return 'match'
+    } catch {
+        return 'query_failed'
     }
-    $now = Get-ProcessIdentity $ProcessId
-    if (-not $now) { return 'query_failed' }
-    if (-not (Test-BirthTicksMatch ([long]$now.birth_ticks) ([long]$Cached.birth_ticks))) { return 'mismatch' }
-    if (-not [string]::Equals([string]$now.image_path, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
-    return 'match'
 }
 
 function Test-CachedProcessIdentity([int]$ProcessId, $Cached) {
@@ -950,6 +973,10 @@ function Read-DrainHoldReading {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
     $target = 0
+    if ($data.target_pid -isnot [int] -and $data.target_pid -isnot [long] -and
+        ($data.target_pid -isnot [string] -or $data.target_pid -cnotmatch '^[0-9]+$')) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
     try { $target = [int]$data.target_pid } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
@@ -979,26 +1006,45 @@ function Test-DrainHoldIdentityMalformed($Hold) {
     if ($null -eq $Hold) { return $false }
     $hasBirth = [bool]$Hold.PSObject.Properties['target_birth_ticks']
     $hasImage = [bool]$Hold.PSObject.Properties['target_image_path']
-    if (-not $hasBirth -and -not $hasImage) { return $false }
-    if (-not $hasBirth -or -not $hasImage) { return $true }
     $birth = 0L
-    try { $birth = [long]$Hold.target_birth_ticks } catch { return $true }
-    $image = [string]$Hold.target_image_path
-    return ($birth -le 0 -or -not $image)
+    if ($hasBirth -or $hasImage) {
+        if (-not $hasBirth -or -not $hasImage) { return $true }
+        if ($Hold.target_birth_ticks -isnot [int] -and $Hold.target_birth_ticks -isnot [long] -and
+            ($Hold.target_birth_ticks -isnot [string] -or $Hold.target_birth_ticks -cnotmatch '^[0-9]+$')) { return $true }
+        try { $birth = [long]$Hold.target_birth_ticks } catch { return $true }
+        if ($birth -le 0 -or $Hold.target_image_path -isnot [string] -or -not $Hold.target_image_path) { return $true }
+    }
+    # A generation is the same identity, not an independent conflicting proof.
+    $generation = $Hold.generation
+    if ($null -ne $generation -and $generation -ne '') {
+        if ($generation -isnot [string] -or $generation -cnotmatch '^([0-9]+)-([0-9]+)$') { return $true }
+        try {
+            $genPid = [int]$Matches[1]
+            $genBirth = [long]$Matches[2]
+            if ($genPid -le 0 -or $genBirth -le 0 -or $genPid -ne [int]$Hold.target_pid) { return $true }
+            if ($birth -gt 0 -and $genBirth -ne $birth) { return $true }
+        } catch { return $true }
+    }
+    return $false
 }
 
 function Get-DrainHoldTargetState($Hold) {
     if ($null -eq $Hold) { return 'absent' }
+    # Validate both identity forms before using even a positive mismatch.
+    if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }
     $identity = Get-DrainHoldIdentity $Hold
     if ($null -eq $identity) {
-        # A present but malformed birth identity is never legacy proof: it
-        # must remain uncertain so the hold cannot be released.
-        if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }
         # Legacy holds without an identity remain uncertain while the PID may
         # still exist; a successful query that the PID is gone resolves it.
         try {
-            if ([int]$Hold.target_pid -le 0) { return 'gone' }
-            if ($null -eq (Get-ProcessIdentity ([int]$Hold.target_pid))) { return 'gone' }
+            $targetPid = [int]$Hold.target_pid
+            if ($targetPid -le 0) { return 'uncertain' }
+            if (Initialize-HarnessNative) {
+                $birth = 0L
+                $image = ''
+                $status = [HarnessNativeStop]::InspectIdentity($targetPid, [ref]$birth, [ref]$image)
+                if ($status -eq 0) { return 'gone' }
+            }
         } catch { }
         return 'uncertain'
     }
@@ -1117,11 +1163,20 @@ function Remove-DrainSignal {
     $path = Join-Path $SupervisorDir 'drain.json'
     try {
         $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
-        if ($item.PSIsContainer) { return $false }
+        if (-not ($item -is [System.IO.FileInfo])) { return $false }
         Remove-Item -LiteralPath $path -Force -ErrorAction Stop
-        return (-not (Test-Path -LiteralPath $path))
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        # A concurrent removal may already have removed the hold. Confirm below.
     } catch {
-        return (-not (Test-Path -LiteralPath $path))
+        return $false
+    }
+    try {
+        $null = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        return $false
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return $true
+    } catch {
+        return $false
     }
 }
 
@@ -1905,18 +1960,29 @@ if ($EmergencyStop) {
                                 }
                             }
                             if ($edgeConfirmed) {
-                                [void]$openHandles.Add($kHandle)
-                                [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='shared_host'; floor_birth=[long]$parentNode.floor_birth })
+                                # A shared host is not owned and its children are not
+                                # owned merely through that host or a birth timestamp.
+                                # Record it as not signalled and refuse any ambiguous
+                                # child instead of admitting or silently omitting it.
+                                [HarnessNativeStop]::Close($kHandle)
                                 [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$childImage; reason='shared_system_host'; signalled=$false })
-                                $queue.Enqueue($kidPid)
+                                if ($childMap.ContainsKey($kidPid)) {
+                                    foreach ($sharedKid in $childMap[$kidPid]) {
+                                        $sharedKidPid = [int]$sharedKid
+                                        if ($sharedKidPid -le 0 -or $sharedKidPid -eq $PID) { continue }
+                                        [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$sharedKidPid; signalled=$false; reason='shared_intermediary_child_unverified'; parent_pid=$kidPid; parent_kind='shared_host'; parent_image=$childImage; parent_birth_ticks=[long]$childBirth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=0L; actual_image=''; effective_birth_ticks=0L; effective_image='' })
+                                    }
+                                }
                             } else {
                                 [HarnessNativeStop]::Close($kHandle)
                                 [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_edge_not_confirmed'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
                             }
                         } elseif ($childBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
-                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It is not owned. Never signal it and never descend through it.
-                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It stays not_owned and is never signalled or descended through, but the omission is unresolved rather than a successful stop.
+                            $reusedRecord = [pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage }
+                            [void]$notOwned.Add($reusedRecord)
+                            [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused_unresolved'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
                         } else {
                             # Owned descendant candidate: confirm the live parent edge
                             # from a fresh snapshot while both held handles still
@@ -2786,11 +2852,13 @@ function Start-ControlEndpoint {
                 $lastError = ('unverified; ownership={0}' -f $owner.State)
             } catch {
                 $lastError = $_.Exception.Message
-                # Stop only this exact launch. Keep its process object and any
-                # proved identity so the next attempt can prove it exited and
-                # never starts a duplicate while the state is unknown.
-                if ($p) {
-                    try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+                # Identity acquisition or another observation can fail after
+                # Start succeeds. Retain the launched handle; never signal an
+                # unverified process or start a duplicate while it may live.
+                if ($p -and -not $script:controlProc) {
+                    try {
+                        if ([int]$p.Id -gt 0) { $script:controlProc = $p }
+                    } catch { }
                 }
             }
         }

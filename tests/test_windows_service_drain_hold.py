@@ -71,6 +71,11 @@ $script:draining = $true
 Check (-not (Complete-DrainHold 'test')) 'malformed birth identity cannot release the hold'
 Check ($script:draining) 'malformed birth identity keeps admissions closed'
 
+# A fractional PID cannot be silently rounded to a valid target.
+[IO.File]::WriteAllText($path, '{"target_pid":4242.5}')
+$r = Read-DrainHoldReading
+Check ($r.state -eq 'unknown') 'fractional PID is unknown'
+
 # Confirm absence: only now may the in-memory state clear.
 Remove-Item -LiteralPath $path -Force
 $r = Read-DrainHoldReading
@@ -102,13 +107,14 @@ for ($i = 0; $i -lt 3; $i++) {
 }
 Remove-Item -LiteralPath $path -Force
 
-# Legacy hold with no identity fields still uses the PID query path.
+# Legacy hold with no identity fields needs conclusive native absence.
 $script:draining = $true
 [IO.File]::WriteAllText($path, '{"target_pid":4242}')
+function Initialize-HarnessNative { return $false }
 function Get-ProcessIdentity([int]$ProcessId) { return $null }
 $r = Read-DrainHoldReading
 Check ($r.state -eq 'valid') 'legacy hold is readable'
-Check ((Get-DrainHoldTargetState $r.hold) -eq 'gone') 'legacy hold with gone PID is gone'
+Check ((Get-DrainHoldTargetState $r.hold) -eq 'uncertain') 'legacy hold with unavailable identity is uncertain'
 '''
 
 

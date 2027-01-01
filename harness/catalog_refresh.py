@@ -117,7 +117,10 @@ def _default_fetch(url, api_key, auth="bearer", timeout=_FETCH_TIMEOUT):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:200]
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:200]
+        finally:
+            exc.close()
         raise HarnessError(f"catalog GET {url} -> HTTP {exc.code}: "
                            f"{detail}") from exc
     except (urllib.error.URLError, OSError, TimeoutError) as exc:

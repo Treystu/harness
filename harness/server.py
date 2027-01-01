@@ -1940,14 +1940,16 @@ class UiState:
             if self._active_runs_worker_live:
                 return
             self._active_runs_worker_live = True
+            interval = self.ACTIVE_RUNS_HEARTBEAT_SECONDS
             thread = threading.Thread(target=self._active_heartbeat_loop,
+                                      args=(interval,),
                                       name="harness-active-runs-heartbeat",
                                       daemon=True)
             self._active_runs_heartbeat = thread
             thread.start()
 
-    def _active_heartbeat_loop(self):
-        while not self._active_runs_closed.wait(self.ACTIVE_RUNS_HEARTBEAT_SECONDS):
+    def _active_heartbeat_loop(self, interval):
+        while not self._active_runs_closed.wait(interval):
             with self.lock:
                 running = [rid for rid, rec in self.runs.items()
                            if rec.get("status") == "running"]

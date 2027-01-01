@@ -225,10 +225,37 @@ class InterruptedRunRecordTests(unittest.TestCase):
                 self.assertTrue(live._active_runs_heartbeat.is_alive())
             finally:
                 gate.set()
-        self.assertTrue(_wait(lambda: not live._active_runs_heartbeat.is_alive()))
-        self.assertEqual(self._marker()["count"], 0)
-        self.assertTrue(os.path.exists(
-            self.history / "ui_runs" / (record["id"] + ".json")))
+                # Keep the interval patch active until the worker has stopped:
+                # the loop may otherwise read the 10 s default against the 5 s
+                # test wait, which is the fixture race.
+                self.assertTrue(_wait(lambda: not live._active_runs_heartbeat.is_alive()))
+                self.assertEqual(self._marker()["count"], 0)
+                self.assertTrue(os.path.exists(
+                    self.history / "ui_runs" / (record["id"] + ".json")))
+
+    def test_heartbeat_interval_is_snapshotted_when_worker_starts(self):
+        gate = threading.Event()
+        live = UiState(history_dir=self.history)
+        with mock.patch.dict(ui_server.RUNNERS,
+                             {"verify": lambda *a: (gate.wait(5), {"status": "ok"})[1]}):
+            try:
+                with mock.patch.object(UiState, "ACTIVE_RUNS_HEARTBEAT_SECONDS", 0.05):
+                    record = live.create_run("verify", {"prompt": "long"})
+                    first = self._marker()
+                self.assertTrue(_wait(
+                    lambda: self._marker()["updated_at"] > first["updated_at"],
+                    1.0), "heartbeat worker did not publish its first interval")
+                second = self._marker()
+                with mock.patch.object(UiState, "ACTIVE_RUNS_HEARTBEAT_SECONDS", 10.0):
+                    self.assertTrue(_wait(
+                        lambda: self._marker()["updated_at"] > second["updated_at"],
+                        1.0), "heartbeat worker reread a changed class interval")
+                    self.assertEqual(self._marker()["count"], 1)
+                    self.assertTrue(live._active_runs_heartbeat.is_alive())
+            finally:
+                gate.set()
+                record["thread"].join(timeout=5)
+                live.stop_active_runs_heartbeat()
 
     def test_managed_idle_heartbeat_is_fresh_until_close(self):
         live = UiState(history_dir=self.history)

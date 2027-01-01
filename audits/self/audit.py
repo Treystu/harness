@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -905,6 +906,15 @@ def hermetic_suite_env():
     home = tempfile.mkdtemp(prefix="harness-hermetic-home-")
     for name in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
         env[name] = home
+    # Redirecting APPDATA hides the user site-packages directory from the
+    # child interpreter. Dependencies installed there (for example Pillow on
+    # the native Windows host) must stay importable: expose only that package
+    # directory on PYTHONPATH, never the operator's home for config lookup.
+    user_site = site.getusersitepackages()
+    if isinstance(user_site, str) and os.path.isdir(user_site):
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (user_site + (os.pathsep + existing)
+                             if existing else user_site)
     return env, dropped
 
 

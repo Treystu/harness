@@ -161,9 +161,6 @@ class AuthenticatedStatusTests(unittest.TestCase):
             def read(self, *args, **kwargs):
                 raise OSError("body already gone")
 
-            def close(self):
-                pass
-
         url = f"http://127.0.0.1:{self.port}/api/status"
         for error, expected in (
             (_UnreadableBody(url, 503, "down", None, None), "HTTP 503"),

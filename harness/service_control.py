@@ -123,24 +123,51 @@ def _drain_reading(state, hold=None):
     return {"state": state, "hold": hold}
 
 
+def _positive_marker_int(value):
+    """Parse an identity integer without bool/float coercion or truncation."""
+    if type(value) is int:
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        parsed = int(value)
+    else:
+        raise ValueError("identity is not an integer")
+    if parsed <= 0:
+        raise ValueError("identity must be positive")
+    return parsed
+
+
+def _marker_birth(pid, birth, generation):
+    """Return a coherent birth identity, or None when identity is unavailable.
+
+    A generation encodes the same PID and birth ticks. If both forms are
+    supplied, neither may contradict the other.
+    """
+    stamp = None
+    if birth is not None and birth != "" and not (
+            type(birth) is int and birth == 0):
+        stamp = _positive_marker_int(birth)
+    if generation is not None and generation != "":
+        if not isinstance(generation, str):
+            raise ValueError("generation is not a string")
+        match = re.fullmatch(r"([0-9]+)-([0-9]+)", generation)
+        if not match:
+            raise ValueError("generation is malformed")
+        gen_pid, gen_birth = map(_positive_marker_int, match.groups())
+        if gen_pid != pid or (stamp is not None and stamp != gen_birth):
+            raise ValueError("generation contradicts identity")
+        stamp = gen_birth
+    return stamp
+
+
 def read_drain_hold(directory=None, *, now=None, pid=None, generation=None,
                     birth_ticks=None):
     """Read drain.json as a tri-state hold for this server process.
 
-    Returns ``{"state": state, "hold": data}`` where state is one of:
-
-    * ``absent`` - no request file, a directory at the path, or a valid hold
-      for a different PID, a different generation, or a conflicting identity.
-      Admission stays open.
-    * ``valid`` - a well-formed hold naming this process, alive or past its
-      deadline. Admission stays blocked for this exact generation.
-    * ``unknown`` - the path exists as a file but cannot be read or parsed
-      into a usable hold for this process (bad JSON, not an object, missing
-      or non-integer target_pid, malformed target_birth_ticks). Admission
-      stays blocked and the status reports an unresolved hold.
-
-    The PowerShell reader returns the same three states, so the two readers
-    cannot disagree on an unreadable or partly malformed hold.
+    Absent means no request file, a directory at the path, a coherent hold
+    for a different PID or a verified different generation of this PID.
+    Valid means the hold names this process and remains closed even after
+    its recovery deadline. Unknown means the marker or identity cannot be
+    parsed or is internally contradictory; admission remains closed.
     """
     path = os.path.join(directory or globals()["supervisor_dir"](),
                         DRAIN_FILENAME)
@@ -155,45 +182,33 @@ def read_drain_hold(directory=None, *, now=None, pid=None, generation=None,
         return _drain_reading(DRAIN_STATE_UNKNOWN)
     if not isinstance(data, dict):
         return _drain_reading(DRAIN_STATE_UNKNOWN)
-    raw_target = data.get("target_pid")
-    if isinstance(raw_target, bool):
-        return _drain_reading(DRAIN_STATE_UNKNOWN)
     try:
-        target = int(raw_target or 0)
+        target = _positive_marker_int(data.get("target_pid"))
+        target_birth = _marker_birth(target, data.get("target_birth_ticks"),
+                                     data.get("generation"))
     except (TypeError, ValueError):
         return _drain_reading(DRAIN_STATE_UNKNOWN)
-    if target <= 0:
+    try:
+        current = os.getpid() if pid is None else _positive_marker_int(pid)
+    except (TypeError, ValueError):
         return _drain_reading(DRAIN_STATE_UNKNOWN)
-    current = os.getpid() if pid is None else int(pid)
     if target != current:
         return _drain_reading(DRAIN_STATE_ABSENT)
     local_birth = 0
     local_generation = ""
     if current == os.getpid():
         local_birth, local_generation = current_process_identity()
-    target_generation = data.get("generation")
-    current_generation = generation
-    if (current_generation is None and isinstance(target_generation, str)
-            and target_generation and current == os.getpid()):
-        current_generation = local_generation
-    if (isinstance(target_generation, str) and target_generation
-            and current_generation and target_generation != current_generation):
-        return _drain_reading(DRAIN_STATE_ABSENT)
-    target_birth = data.get("target_birth_ticks")
-    if target_birth not in (None, "", 0):
-        if isinstance(target_birth, bool):
-            return _drain_reading(DRAIN_STATE_UNKNOWN)
-        try:
-            target_birth = int(target_birth)
-        except (TypeError, ValueError):
-            # This hold names our PID but its identity cannot be read.
-            return _drain_reading(DRAIN_STATE_UNKNOWN)
-        current_birth = (birth_ticks if birth_ticks is not None
-                         else (local_birth if current == os.getpid() else 0))
-        if current_birth and target_birth != int(current_birth):
+    try:
+        current_birth = _marker_birth(
+            current, birth_ticks if birth_ticks is not None else local_birth,
+            generation if generation is not None else local_generation)
+    except (TypeError, ValueError):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    if target_birth is not None and current_birth is not None:
+        if target_birth != current_birth:
             return _drain_reading(DRAIN_STATE_ABSENT)
-    # The finite deadline governs recovery action only. It never reopens
-    # admission while this exact target generation remains unresolved.
+    # Missing identity is not proof of replacement; keep the hold closed.
+    # The finite deadline governs recovery action only, never admission.
     return _drain_reading(DRAIN_STATE_VALID, data)
 
 

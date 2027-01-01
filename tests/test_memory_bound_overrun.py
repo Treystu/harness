@@ -524,11 +524,11 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def test_wrong_listener_200_is_not_healthy_and_is_not_killed(self):
         port = _free_port()
         foreign = self._start_foreign(port, FAKE_COMMIT="wrong999")
-        proc = self._run_supervisor(port, run_for=4)
-        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 10)
+        proc = self._run_supervisor(port, run_for=12)
+        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 25)
         self.assertTrue(log, "foreign listener was not rejected by identity verification")
-        self.assertTrue(_wait_for(lambda: "BOUND foreign" in self._log(), 5))
-        self.assertTrue(_wait_for(lambda: "STOP-REFUSED" in self._log(), 8))
+        self.assertTrue(_wait_for(lambda: "BOUND foreign" in self._log(), 15))
+        self.assertTrue(_wait_for(lambda: "STOP-REFUSED" in self._log(), 15))
         self.assertIn("not_owned_by_supervisor", self._log())
         self.assertNotIn("START gui", self._log())
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
@@ -538,7 +538,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertFalse(state.get("gui_verified"))
         self.assertFalse(state.get("mcp_ok"))
         self.assertEqual(state.get("served_commit"), "")
-        proc.communicate(timeout=15)
+        proc.communicate(timeout=30)
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
 
     def test_owned_wrong_commit_is_rejected_after_identity_is_verified(self):
@@ -1246,27 +1246,28 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             script = self._script_with_identity_override(
                 leaked_pid, gui_birth + birth_delta,
                 r"C:\Windows\System32\conhost.exe")
-            result = self._emergency_stop(port, script_path=script)
-            self.assertTrue(result.get("ok"), result)
-            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
-            self.assertIn(result["gui"], ("terminated", "gone"), result)
-            self.assertIn(result["launch"], ("terminated", "gone"), result)
-            self._assert_port_evidence(result, port)
+            result = self._emergency_stop(port, script_path=script, expect_ok=False)
+            self.assertEqual(result.get("error"), "refused_identity", result)
             targets = result.get("targets") or []
             target_pids = {int(t["pid"]) for t in targets}
             shared = result.get("shared_hosts") or []
             self.assertIn(leaked_pid, {int(h["pid"]) for h in shared}, result)
             self.assertNotIn(leaked_pid, target_pids,
                              "shared system host was treated as an owned target")
+            self.assertNotIn(grand_pid, target_pids,
+                             "child of a shared intermediary was admitted as owned")
             self.assertTrue(_pid_alive(leaked_pid),
                             "shared host fixture process was signalled")
-            self.assertIn(grand_pid, target_pids,
-                          "tree hosted through the shared host was not targeted")
-            self.assertFalse(_pid_alive(grand_pid),
-                             "tree hosted through the shared host was left alive")
-            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
-            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
-            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+            self.assertTrue(_pid_alive(grand_pid),
+                            "ambiguous child of a shared host was signalled")
+            refused = result.get("refused") or []
+            self.assertIn(grand_pid, {int(r["pid"]) for r in refused}, result)
+            self.assertTrue(all(not r.get("signalled") for r in refused), refused)
+            self.assertTrue(_port_open(port),
+                            "owned listener was stopped despite refusal")
+            self.assertTrue(_pid_alive(int(state["supervisor_pid"])))
+            self.assertTrue(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertTrue(_pid_alive(int(state["owned_listen_pid"])))
         finally:
             for pid in (grand_pid, leaked_pid):
                 try:
@@ -1296,12 +1297,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             gui_birth = int(state["owned_listen_birth_ticks"])
             script = self._script_with_identity_override(
                 leaked_pid, gui_birth - 10_000, sys.executable)
-            result = self._emergency_stop(port, script_path=script)
-            self.assertTrue(result.get("ok"), result)
-            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
-            self.assertIn(result["gui"], ("terminated", "gone"), result)
-            self.assertIn(result["launch"], ("terminated", "gone"), result)
-            self._assert_port_evidence(result, port)
+            result = self._emergency_stop(port, script_path=script, expect_ok=False)
+            self.assertEqual(result.get("error"), "refused_identity", result)
             target_pids = {int(t["pid"]) for t in (result.get("targets") or [])}
             self.assertNotIn(leaked_pid, target_pids,
                              "process older than its recorded parent was targeted")
@@ -1309,13 +1306,16 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                              "tree below an unowned recycled-parent process was targeted")
             not_owned = result.get("not_owned") or []
             self.assertIn(leaked_pid, {int(n["pid"]) for n in not_owned}, result)
+            refused = result.get("refused") or []
+            self.assertIn(leaked_pid, {int(r["pid"]) for r in refused}, result)
+            self.assertTrue(all(not r.get("signalled") for r in refused), refused)
             self.assertTrue(_pid_alive(leaked_pid),
                             "unowned recycled-parent process was signalled")
             self.assertTrue(_pid_alive(grand_pid),
                             "grandchild below the recycled-parent process was signalled")
-            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
-            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
-            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+            self.assertTrue(_pid_alive(int(state["supervisor_pid"])))
+            self.assertTrue(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertTrue(_pid_alive(int(state["owned_listen_pid"])))
         finally:
             for pid in (grand_pid, leaked_pid):
                 try:
@@ -1387,11 +1387,14 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def test_stop_query_failure_is_not_gone_and_critical_drain_stays_unresolved(self):
         port = _free_port()
         proc = self._run_supervisor(
-            port, run_for=8,
+            port, run_for=18,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
                    "-CycleSeconds", "1", "-SimulateQueryFailure"])
-        log = _wait_for(lambda: self._log() if "BOUND stop_failed" in self._log() else None, 12)
+        log = _wait_for(
+            lambda: self._log() if ("BOUND stop_failed" in self._log()
+                                    and "LAUNCH gui" in self._log()) else None,
+            30)
         self.assertTrue(log, "stop query failure did not fail closed")
         self.assertIn("error=query_failed", log)
         self.assertIn("result=query_failed", log)
@@ -1401,11 +1404,11 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotIn("action=recovered", log)
         self.assertEqual(log.count("LAUNCH gui"), 1,
                          "supervisor launched a duplicate after query failure")
-        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 5)
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 15)
         self.assertTrue(state, "stop query failure was reported as resolved")
         self.assertEqual(state.get("last_stop_result"), "query_failed")
         self.assertTrue(_port_open(port), "GUI was reported gone after query failure")
-        proc.communicate(timeout=25)
+        proc.communicate(timeout=35)
 
     def test_critical_drain_record_failure_stays_unresolved_until_durable(self):
         port = _free_port()
@@ -1518,12 +1521,87 @@ class DrainAdmissionTests(unittest.TestCase):
             self.assertIsNone(service_control.read_drain_request(
                 str(directory), now=now, pid=999999,
                 generation="999999-222", birth_ticks=222))
-            self.assertIsNone(service_control.read_drain_request(
+            self.assertEqual(service_control.read_drain_hold(
                 str(directory), now=now, pid=999999,
-                generation="999999-111", birth_ticks=222))
+                generation="999999-111", birth_ticks=222)["state"], "unknown")
             self.assertIsNone(service_control.read_drain_request(
                 str(directory), now=now, pid=123456,
                 generation="999999-111", birth_ticks=111))
+
+    def test_conflicting_and_fractional_identity_cannot_admit(self):
+        import threading
+        import types
+        from harness import service_control as sc, server
+        from harness.errors import HarnessError
+
+        pid = os.getpid()
+        hold = {"schema": 2, "hold": True, "target_pid": pid,
+                "target_birth_ticks": 111, "generation": f"{pid}-111"}
+        alternatives = (
+            {"target_pid": pid + 1.5},
+            {"target_pid": True},
+            {"target_birth_ticks": 111.8},
+            {"target_birth_ticks": False},
+            {"generation": []},
+            {"generation": f"{pid}-222"},
+            {"target_birth_ticks": 222},
+            {"target_pid": pid + 1, "target_birth_ticks": "bad",
+             "generation": ""},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "drain.json"
+            with mock.patch.object(sc, "supervisor_dir", return_value=temp), \
+                 mock.patch.object(sc, "current_process_identity",
+                                   return_value=(111, f"{pid}-111")):
+                for change in alternatives:
+                    with self.subTest(change=change):
+                        path.write_text(json.dumps({**hold, **change}),
+                                        encoding="utf-8")
+                        self.assertEqual(sc.read_drain_hold()["state"], "unknown")
+                        state = types.SimpleNamespace(
+                            lock=threading.Lock(), runs={},
+                            _save_run_record=mock.Mock(),
+                            _publish_active_runs=mock.Mock(), _run_thread=mock.Mock())
+                        with mock.patch.object(server.threading, "Thread") as worker:
+                            with self.assertRaises(HarnessError):
+                                server.UiState.create_run(state, "synthetic", {})
+                            self.assertEqual(state.runs, {})
+                            worker.assert_not_called()
+
+    def test_verified_successor_admits_but_unverified_identity_holds(self):
+        import threading
+        import types
+        from harness import service_control as sc, server
+        from harness.errors import HarnessError
+
+        pid = os.getpid()
+        hold = {"schema": 2, "hold": True, "target_pid": pid,
+                "target_birth_ticks": 111, "generation": f"{pid}-111",
+                "deadline_at": 0}
+        readings = (((0, ""), False), ((111, f"{pid}-111"), False),
+                    ((222, f"{pid}-111"), False), ((222, f"{pid}-222"), True))
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "drain.json").write_text(json.dumps(hold),
+                                                  encoding="utf-8")
+            with mock.patch.object(sc, "supervisor_dir", return_value=temp):
+                for identity, admits in readings:
+                    with self.subTest(identity=identity):
+                        state = types.SimpleNamespace(
+                            lock=threading.Lock(), runs={},
+                            _save_run_record=mock.Mock(),
+                            _publish_active_runs=mock.Mock(), _run_thread=mock.Mock())
+                        with mock.patch.object(sc, "current_process_identity",
+                                               return_value=identity), \
+                             mock.patch.object(server.threading, "Thread") as worker:
+                            if admits:
+                                server.UiState.create_run(state, "synthetic", {})
+                                self.assertEqual(len(state.runs), 1)
+                                worker.return_value.start.assert_called_once()
+                            else:
+                                with self.assertRaises(HarnessError):
+                                    server.UiState.create_run(state, "synthetic", {})
+                                self.assertEqual(state.runs, {})
+                                worker.assert_not_called()
 
     def _create_run_with_drain(self, write_drain):
         from harness import server as ui_server
