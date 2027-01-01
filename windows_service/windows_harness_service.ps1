@@ -2162,6 +2162,9 @@ function Start-ControlEndpoint {
     if (-not $exe) { $exe = $PyExe }
     # #1195 defect 4: a broken control endpoint is retried exactly three
     # times and state.json never advertises control_port unless it is up.
+    # Launch ownership is held until that launch is conclusively exited or
+    # recovered: never start a second process while the previous one is alive
+    # or cannot be queried.
     $script:lastControlStartAttempt = Get-Date
     $lastError = ''
     for ($attempt = 1; $attempt -le 3; $attempt++) {
@@ -2170,12 +2173,33 @@ function Start-ControlEndpoint {
             $script:controlEndpointUp = $true
             return $true
         }
-        if ($script:controlProc) {
+        if ($script:controlLaunchIdentity) {
+            $launchState = Get-CachedProcessIdentityState ([int]$script:controlLaunchIdentity.pid) $script:controlLaunchIdentity
+            if ($launchState -in @('match','query_failed')) {
+                $script:lastControlStartAttempt = Get-Date
+                $script:controlEndpointUp = $false
+                Write-ServiceLog ('CONTROL endpoint awaiting owned launch; identity={0}' -f $launchState)
+                return $false
+            }
+            # Conclusively exited or PID reused: release ownership only now.
+            $script:controlLaunchIdentity = $null
+            if ($script:controlProc) {
+                try { $script:controlProc.Dispose() } catch { }
+                $script:controlProc = $null
+            }
+        } elseif ($script:controlProc) {
+            $gone = $false
+            try { $gone = $script:controlProc.HasExited } catch { }
+            if (-not $gone) {
+                $script:lastControlStartAttempt = Get-Date
+                $script:controlEndpointUp = $false
+                Write-ServiceLog 'CONTROL endpoint launch identity unresolved; duplicate refused'
+                return $false
+            }
             try { $script:controlProc.Dispose() } catch { }
             $script:controlProc = $null
         }
-        $script:controlLaunchIdentity = $null
-        $script:controlListenIdentity = $null
+        if ($owner.State -eq 'absent') { $script:controlListenIdentity = $null }
         $p = $null
         if ($owner.State -ne 'absent') {
             $lastError = ('ownership={0}' -f $owner.State)
@@ -2222,11 +2246,12 @@ function Start-ControlEndpoint {
                 $lastError = ('unverified; ownership={0}' -f $owner.State)
             } catch {
                 $lastError = $_.Exception.Message
-                try { if ($p -and -not $p.HasExited) { $p.Kill() } } catch { }
-                try { if ($p) { $p.Dispose() } } catch { }
-                $script:controlProc = $null
-                $script:controlLaunchIdentity = $null
-                $script:controlListenIdentity = $null
+                # Stop only this exact launch. Keep its process object and any
+                # proved identity so the next attempt can prove it exited and
+                # never starts a duplicate while the state is unknown.
+                if ($p) {
+                    try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+                }
             }
         }
         Write-ServiceLog ('CONTROL endpoint attempt={0} failed: {1}' -f $attempt, $lastError)
@@ -2648,11 +2673,9 @@ function Invoke-SupervisorCycle {
                         $stopOk = Stop-HarnessServer ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
                         if (-not $stopOk) {
                             $script:lastBoundAction = 'stop_failed'
-                            $script:draining = $false
-                            $script:boundDrainSince = [DateTime]::MinValue
-                            $script:drainActiveCount = 0
-                            $script:drainActiveIds = @()
-                            Remove-DrainSignal
+                            # Keep the drain signal and the drain state until the
+                            # failed stop is resolved: admission stays explicitly
+                            # closed across the unresolved failure and any restart.
                             Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
                             $null = Save-UnifiedState
                         } elseif ($script:desiredRunning) {

@@ -802,6 +802,32 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(state.get("served_commit"), "")
         proc.communicate(timeout=20)
 
+    def test_stop_failed_keeps_drain_signal_until_resolved(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
+                   "-CycleSeconds", "4", "-SimulateStopFailure"])
+        log = _wait_for(lambda: self._log() if "BOUND stop_failed" in self._log() else None, 16)
+        self.assertTrue(log, "failed stop was not recorded as stop_failed")
+        drain = _read_json(self.supervisor / "drain.json")
+        self.assertTrue(drain, "drain signal was removed while the failed stop was unresolved")
+        self.assertGreater(int(drain.get("target_pid") or 0), 0)
+        self.assertTrue(str(drain.get("reason", "")).startswith("memory_bound"))
+        # CycleSeconds=4: the next cycle cannot rewrite the signal before this
+        # check, so the failed-stop path itself must keep the file and its state.
+        time.sleep(1.5)
+        drain_after = _read_json(self.supervisor / "drain.json")
+        self.assertTrue(drain_after, "drain signal disappeared after failed stop")
+        self.assertEqual(drain_after.get("requested_at"), drain.get("requested_at"))
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 5)
+        self.assertTrue(state)
+        self.assertTrue(state.get("draining"), "drain state closed after failed stop")
+        self.assertEqual(self._log().count("LAUNCH gui"), 1,
+                         "supervisor started a duplicate after failed stop")
+        proc.communicate(timeout=25)
+
     def test_recovery_requires_verified_page_headers_and_api_status(self):
         port = _free_port()
         proc = self._run_supervisor(

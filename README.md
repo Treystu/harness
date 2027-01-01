@@ -175,7 +175,12 @@ Two packaging facts matter when installing:
 - The native Windows service wrapper ships in both the wheel and the sdist as
   package data. After install it lands at
   `<site-packages>/windows_service/windows_harness_service.ps1`; in a source
-  checkout the same file is `scripts/windows_harness_service.ps1`.
+  checkout the same file is `scripts/windows_harness_service.ps1`. The packaged
+  copy is data to copy, not a runnable in-place script: its defaults resolve
+  `Repo` to `site-packages` and expect `$Repo\.venv\Scripts\harness.exe` and
+  `python.exe`. Run the service from a source checkout
+  (`powershell -File scripts/windows_harness_service.ps1`, optionally with
+  `-Repo <checkout>`).
 
 ### Credentials and local auth
 
