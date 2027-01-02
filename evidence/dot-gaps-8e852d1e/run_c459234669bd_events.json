@@ -1,0 +1,187 @@
+{
+  "events": [
+    {
+      "ts": 1798846614.7017334,
+      "seq": 503,
+      "type": "run_accepted",
+      "task_id": "ui/c459234669bd",
+      "kind": "chat",
+      "ui_run": "c459234669bd"
+    },
+    {
+      "ts": 1798846626.0349894,
+      "seq": 504,
+      "type": "chat_turn_start",
+      "prompt": "How far is sydney from cairo?",
+      "session_id": "sess_cc683bxo",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846626.0349894,
+      "seq": 505,
+      "type": "intent_classified",
+      "intent": "conversation",
+      "prompt": "How far is sydney from cairo?",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846629.9193366,
+      "seq": 506,
+      "type": "simple_request_start",
+      "prompt": "How far is sydney from cairo?",
+      "session_id": "sess_cc683bxo",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846629.9249506,
+      "seq": 507,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "strategy",
+      "status": "running",
+      "request_id": "6af7d0d11af54af0a493b14ec3667537",
+      "resumed": false,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846635.3549538,
+      "seq": 508,
+      "type": "spend_check",
+      "lane": "key",
+      "limit": 1.5,
+      "remaining": 1.499997327,
+      "reset": "daily",
+      "expect_label": false,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846636.6584973,
+      "seq": 509,
+      "type": "model_request_start",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "b82e02e7436d4ce996fcb4a9c6173bd6",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846636.6584973,
+      "seq": 510,
+      "type": "provider_http_attempt",
+      "request_id": "b82e02e7436d4ce996fcb4a9c6173bd6",
+      "model": "jev-latest",
+      "model_attempt": "jev",
+      "phase": "start",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846637.5696046,
+      "seq": 511,
+      "type": "provider_http_attempt",
+      "request_id": "b82e02e7436d4ce996fcb4a9c6173bd6",
+      "model": "jev-latest",
+      "model_attempt": "jev",
+      "phase": "response",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "http_status": 402,
+      "duration_s": 0.91,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846637.5696046,
+      "seq": 512,
+      "type": "model_request_end",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "b82e02e7436d4ce996fcb4a9c6173bd6",
+      "outcome": "provider_spend_limit",
+      "duration_s": 0.91,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846649.6906524,
+      "seq": 514,
+      "type": "hourglass_request",
+      "intent": "conversation",
+      "confidence_threshold": 0.7,
+      "max_rounds": 3,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846649.6906524,
+      "seq": 515,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "route",
+      "status": "running",
+      "request_id": "a113e9be9f734c31ae5c400a0c6c9309",
+      "resumed": false,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846655.2353039,
+      "seq": 516,
+      "type": "spend_check",
+      "lane": "key",
+      "limit": 1.5,
+      "remaining": 1.499997327,
+      "reset": "daily",
+      "expect_label": false,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846669.3887458,
+      "seq": 519,
+      "type": "model_request_start",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "5e28c1d7465a43939ffdae8cd644bf0b",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846669.4415002,
+      "seq": 520,
+      "type": "model_request_end",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "5e28c1d7465a43939ffdae8cd644bf0b",
+      "outcome": "provider_spend_limit",
+      "duration_s": 0.05,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846669.4884932,
+      "seq": 521,
+      "type": "model_request_start",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "ec0c8a2ba96c4519b6d55eedb65e9e78",
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846669.4884932,
+      "seq": 522,
+      "type": "model_request_end",
+      "model": "jev-latest",
+      "attempt": "jev",
+      "request_id": "ec0c8a2ba96c4519b6d55eedb65e9e78",
+      "outcome": "provider_spend_limit",
+      "duration_s": 0.0,
+      "task_id": "ui/c459234669bd"
+    },
+    {
+      "ts": 1798846685.024346,
+      "seq": 524,
+      "type": "run_finished",
+      "task_id": "ui/c459234669bd",
+      "kind": "chat",
+      "ui_run": "c459234669bd",
+      "status": "error",
+      "error_kind": "provider_spend_limit",
+      "known_cost_usd": null
+    }
+  ],
+  "last_seq": 524
+}

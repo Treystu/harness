@@ -1,0 +1,157 @@
+{
+  "events": [
+    {
+      "ts": 1798882105.8600028,
+      "seq": 29,
+      "type": "run_accepted",
+      "task_id": "ui/0c7565a5eff9",
+      "kind": "chat",
+      "ui_run": "0c7565a5eff9"
+    },
+    {
+      "ts": 1798882105.8878782,
+      "seq": 30,
+      "type": "chat_turn_start",
+      "prompt": "What is 17 + 25? Reply with only the number.",
+      "session_id": "sess_v781qld9",
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882105.8878782,
+      "seq": 31,
+      "type": "intent_classified",
+      "intent": "conversation",
+      "prompt": "What is 17 + 25? Reply with only the number.",
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882105.899823,
+      "seq": 32,
+      "type": "simple_request_start",
+      "prompt": "What is 17 + 25? Reply with only the number.",
+      "session_id": "sess_v781qld9",
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882105.9042814,
+      "seq": 33,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "strategy",
+      "status": "running",
+      "request_id": "5909a595d87e4f1fab8879c30b58312e",
+      "resumed": false,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882106.7060485,
+      "seq": 34,
+      "type": "spend_check",
+      "lane": "key",
+      "limit": 1.5,
+      "remaining": 1.499799777,
+      "reset": "daily",
+      "expect_label": false,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882106.7400775,
+      "seq": 35,
+      "type": "availability_selection",
+      "lane": "simple-answer",
+      "ladder": [
+        "z-ai/glm-5.3-flash"
+      ],
+      "backends": [
+        {
+          "model": "z-ai/glm-5.3-flash",
+          "provider": "openrouter",
+          "free": false,
+          "live": true,
+          "reason": "",
+          "cause": ""
+        }
+      ],
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882106.750179,
+      "seq": 36,
+      "type": "model_request_start",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "d72c9df9beed46c9a73bca9b94ccdaa3",
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882106.750179,
+      "seq": 37,
+      "type": "provider_http_attempt",
+      "request_id": "d72c9df9beed46c9a73bca9b94ccdaa3",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "start",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882107.936866,
+      "seq": 38,
+      "type": "provider_http_attempt",
+      "request_id": "d72c9df9beed46c9a73bca9b94ccdaa3",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "response",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "http_status": 200,
+      "duration_s": 1.19,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882107.936866,
+      "seq": 39,
+      "type": "model_request_end",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "d72c9df9beed46c9a73bca9b94ccdaa3",
+      "outcome": "response",
+      "http_status": 200,
+      "duration_s": 1.19,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882107.9841342,
+      "seq": 40,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "terminal",
+      "status": "complete",
+      "request_id": "5909a595d87e4f1fab8879c30b58312e",
+      "resumed": false,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882107.9841342,
+      "seq": 41,
+      "type": "simple_request_complete",
+      "status": "ok",
+      "model": "z-ai/glm-5.3-flash",
+      "cost": 5.8509e-06,
+      "task_id": "ui/0c7565a5eff9"
+    },
+    {
+      "ts": 1798882107.9841342,
+      "seq": 42,
+      "type": "run_finished",
+      "task_id": "ui/0c7565a5eff9",
+      "kind": "chat",
+      "ui_run": "0c7565a5eff9",
+      "status": "ok",
+      "error_kind": null,
+      "known_cost_usd": null
+    }
+  ],
+  "last_seq": 42
+}

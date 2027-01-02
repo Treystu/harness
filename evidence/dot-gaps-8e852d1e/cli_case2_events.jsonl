@@ -1,0 +1,13 @@
+{"ts": 1798877913.3566685, "seq": 1, "type": "chat_turn_start", "prompt": "Reply with exactly: OK-01", "session_id": "default"}
+{"ts": 1798877913.3585393, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Reply with exactly: OK-01"}
+{"ts": 1798877919.3202188, "seq": 3, "type": "hourglass_request", "intent": "conversation", "confidence_threshold": 0.7, "max_rounds": 3}
+{"ts": 1798877919.3283868, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "route", "status": "running", "request_id": "7eb5172580ed4d52a9f2bd064b15172c", "resumed": false}
+{"ts": 1798877927.0446534, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798877932.9017887, "seq": 6, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "55362383f35e49c0970d5528cbaaf58b"}
+{"ts": 1798877932.9017887, "seq": 7, "type": "provider_http_attempt", "request_id": "55362383f35e49c0970d5528cbaaf58b", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798877933.4995978, "seq": 8, "type": "provider_http_attempt", "request_id": "55362383f35e49c0970d5528cbaaf58b", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.61}
+{"ts": 1798877933.4995978, "seq": 9, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "55362383f35e49c0970d5528cbaaf58b", "outcome": "provider_spend_limit", "duration_s": 0.61}
+{"ts": 1798877933.5130453, "seq": 10, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "1b739b7466314933a7db90b8f39866ee"}
+{"ts": 1798877933.5130453, "seq": 11, "type": "provider_http_attempt", "request_id": "1b739b7466314933a7db90b8f39866ee", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798877933.8590279, "seq": 12, "type": "provider_http_attempt", "request_id": "1b739b7466314933a7db90b8f39866ee", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.34}
+{"ts": 1798877933.8590279, "seq": 13, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "1b739b7466314933a7db90b8f39866ee", "outcome": "provider_spend_limit", "duration_s": 0.34}

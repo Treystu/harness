@@ -1,0 +1,11 @@
+{"ts": 1798870365.9803004, "seq": 1, "type": "chat_turn_start", "prompt": "Write the word alpha reversed. Reply with only the reversed word.", "session_id": "accept-8e852d1e-07"}
+{"ts": 1798870365.9813128, "seq": 2, "type": "intent_classified", "intent": "edit", "prompt": "Write the word alpha reversed. Reply with only the reversed word."}
+{"ts": 1798870365.9833004, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "7dc39937207e487c96d3d50c4de1e228", "resumed": false}
+{"ts": 1798870366.277653, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870366.2796566, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": false, "native": false, "reason": "deterministic: the prompt is self-contained"}
+{"ts": 1798870366.2816563, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "f95f8182277d4448bec4bbebd3fe3542"}
+{"ts": 1798870366.2816563, "seq": 7, "type": "provider_http_attempt", "request_id": "f95f8182277d4448bec4bbebd3fe3542", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798870367.1738985, "seq": 8, "type": "provider_http_attempt", "request_id": "f95f8182277d4448bec4bbebd3fe3542", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 0.89}
+{"ts": 1798870367.1738985, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "f95f8182277d4448bec4bbebd3fe3542", "outcome": "response", "http_status": 200, "duration_s": 0.89}
+{"ts": 1798870367.179613, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 1.69785e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798870367.1846092, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "7dc39937207e487c96d3d50c4de1e228", "resumed": false}

@@ -1,0 +1,12 @@
+{"ts": 1798870369.3037994, "seq": 1, "type": "chat_turn_start", "prompt": "Which planet is known as the Red Planet? Reply with one word.", "session_id": "accept-8e852d1e-09"}
+{"ts": 1798870369.3037994, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Which planet is known as the Red Planet? Reply with one word."}
+{"ts": 1798870369.3048065, "seq": 3, "type": "simple_request_start", "prompt": "Which planet is known as the Red Planet? Reply with one word.", "session_id": "accept-8e852d1e-09"}
+{"ts": 1798870369.306806, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "f118b4fffe384cff99b138ff9ecd9d01", "resumed": false}
+{"ts": 1798870369.7273867, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870369.7394025, "seq": 6, "type": "availability_selection", "lane": "simple-answer", "ladder": ["z-ai/glm-5.3-flash"], "backends": [{"model": "z-ai/glm-5.3-flash", "provider": "openrouter", "free": false, "live": true, "reason": "", "cause": ""}]}
+{"ts": 1798870369.7414026, "seq": 7, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "9adcd7b172524ccc8e035894cbf64a41"}
+{"ts": 1798870369.7414026, "seq": 8, "type": "provider_http_attempt", "request_id": "9adcd7b172524ccc8e035894cbf64a41", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798870370.9013755, "seq": 9, "type": "provider_http_attempt", "request_id": "9adcd7b172524ccc8e035894cbf64a41", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 1.17}
+{"ts": 1798870370.9013755, "seq": 10, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "9adcd7b172524ccc8e035894cbf64a41", "outcome": "response", "http_status": 200, "duration_s": 1.17}
+{"ts": 1798870370.917804, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "f118b4fffe384cff99b138ff9ecd9d01", "resumed": false}
+{"ts": 1798870370.917804, "seq": 12, "type": "simple_request_complete", "status": "ok", "model": "z-ai/glm-5.3-flash", "cost": 4.615875e-06}

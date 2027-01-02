@@ -1,0 +1,12 @@
+{"ts": 1798882352.7172322, "seq": 1, "type": "chat_turn_start", "prompt": "How far is sydney from cairo?", "session_id": "installed-cli-8e852d1e-py3f24019-05"}
+{"ts": 1798882352.721293, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "How far is sydney from cairo?"}
+{"ts": 1798882352.722333, "seq": 3, "type": "simple_request_start", "prompt": "How far is sydney from cairo?", "session_id": "installed-cli-8e852d1e-py3f24019-05"}
+{"ts": 1798882352.73035, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "4f5bb0386236455cabfbd32e9ad6f8d5", "resumed": false}
+{"ts": 1798882353.4626489, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499764584, "reset": "daily", "expect_label": false}
+{"ts": 1798882353.512543, "seq": 6, "type": "availability_selection", "lane": "simple-answer", "ladder": ["z-ai/glm-5.3-flash"], "backends": [{"model": "z-ai/glm-5.3-flash", "provider": "openrouter", "free": false, "live": true, "reason": "", "cause": ""}]}
+{"ts": 1798882353.5229228, "seq": 7, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "ab2a501028f649fc81e1eea5e489c309"}
+{"ts": 1798882353.5229228, "seq": 8, "type": "provider_http_attempt", "request_id": "ab2a501028f649fc81e1eea5e489c309", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798882357.181711, "seq": 9, "type": "provider_http_attempt", "request_id": "ab2a501028f649fc81e1eea5e489c309", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 3.66}
+{"ts": 1798882357.181711, "seq": 10, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "ab2a501028f649fc81e1eea5e489c309", "outcome": "response", "http_status": 200, "duration_s": 3.66}
+{"ts": 1798882357.2384768, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "4f5bb0386236455cabfbd32e9ad6f8d5", "resumed": false}
+{"ts": 1798882357.2384768, "seq": 12, "type": "simple_request_complete", "status": "ok", "model": "z-ai/glm-5.3-flash", "cost": 1.1323125e-05}

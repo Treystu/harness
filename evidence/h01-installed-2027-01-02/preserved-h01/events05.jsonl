@@ -1,0 +1,12 @@
+{"ts": 1798870362.6310065, "seq": 1, "type": "chat_turn_start", "prompt": "What is the chemical formula for water? Reply with only the formula.", "session_id": "accept-8e852d1e-05"}
+{"ts": 1798870362.6320992, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "What is the chemical formula for water? Reply with only the formula."}
+{"ts": 1798870362.6326034, "seq": 3, "type": "simple_request_start", "prompt": "What is the chemical formula for water? Reply with only the formula.", "session_id": "accept-8e852d1e-05"}
+{"ts": 1798870362.6341472, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "0c9d0c96c5fc49bcbe83706e06477159", "resumed": false}
+{"ts": 1798870363.0375946, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870363.0504713, "seq": 6, "type": "availability_selection", "lane": "simple-answer", "ladder": ["z-ai/glm-5.3-flash"], "backends": [{"model": "z-ai/glm-5.3-flash", "provider": "openrouter", "free": false, "live": true, "reason": "", "cause": ""}]}
+{"ts": 1798870363.052471, "seq": 7, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "8142cba46169476d96e127b3c37f10d6"}
+{"ts": 1798870363.052471, "seq": 8, "type": "provider_http_attempt", "request_id": "8142cba46169476d96e127b3c37f10d6", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798870363.973134, "seq": 9, "type": "provider_http_attempt", "request_id": "8142cba46169476d96e127b3c37f10d6", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 0.92}
+{"ts": 1798870363.973134, "seq": 10, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "8142cba46169476d96e127b3c37f10d6", "outcome": "response", "http_status": 200, "duration_s": 0.92}
+{"ts": 1798870363.991055, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "0c9d0c96c5fc49bcbe83706e06477159", "resumed": false}
+{"ts": 1798870363.991055, "seq": 12, "type": "simple_request_complete", "status": "ok", "model": "z-ai/glm-5.3-flash", "cost": 6.0885e-06}

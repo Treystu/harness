@@ -1,0 +1,14 @@
+HARNESS SERVICE - ADAM
+state        : RUNNING
+address      : http://127.0.0.1:8765/
+GUI surface  : GREEN
+MCP surface  : RED (0 tools, checked 2027-01-01T23:26:22.2732513Z)
+CLI surface  : GREEN
+served commit: 3f24019
+canonical    : C:\Users\SCM\Harness-install\checkout-3f24019a
+task         : Harness-Gui-Supervisor [Ready] (unified supervisor + tray)
+product      : UNIFIED (one process)
+service pid  : 17116 (fresh state: False)
+memory bound : 1344 MB (0.35 x free 3841 MB; floor 512, ceiling 0.25 x 14158 MB)
+gui memory   : 229 MB
+starts/restarts: 142/141  bound breaches: 81
