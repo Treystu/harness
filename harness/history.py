@@ -188,12 +188,46 @@ def save_chat_turn(session_id: str, turn: Dict[str, Any], history_dir: Optional[
     return file_path
 
 
-def load_chat_history(session_id: str, history_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    # Load past turns for a session
+def load_chat_history(session_id: str, history_dir: Optional[Path] = None,
+                      *, max_turns: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Load past turns for a session.
+
+    ``max_turns`` limits ordinary simple-question reads to a bounded tail of
+    the JSONL file instead of parsing the whole transcript.  Summaries and
+    other callers that need the complete thread leave it as ``None``.
+    """
     hdir = history_dir or get_default_history_dir()
     file_path = _chat_history_path(session_id, hdir)
     if not file_path.exists():
         return []
+    limit = None if max_turns is None else max(0, int(max_turns))
+    if limit == 0:
+        return []
+    if limit is not None:
+        try:
+            size = file_path.stat().st_size
+        except OSError:
+            size = 0
+        window = 256 * 1024
+        if size > window:
+            with open(file_path, "rb") as f:
+                f.seek(size - window)
+                raw = f.read()
+            # Drop the partial first line of the tail window.
+            first_nl = raw.find(b"\n")
+            if first_nl >= 0:
+                raw = raw[first_nl + 1:]
+            lines = raw.decode("utf-8", "replace").splitlines()
+            history: List[Dict[str, Any]] = []
+            for line in lines[-limit:]:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    history.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+            return history
     history: List[Dict[str, Any]] = []
     with open(file_path, encoding="utf-8") as f:
         for line in f:
@@ -203,6 +237,8 @@ def load_chat_history(session_id: str, history_dir: Optional[Path] = None) -> Li
                     history.append(json.loads(line))
                 except json.JSONDecodeError:
                     continue
+    if limit is not None:
+        return history[-limit:]
     return history
 
 

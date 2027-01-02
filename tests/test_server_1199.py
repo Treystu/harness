@@ -233,6 +233,22 @@ class InterruptedRunRecordTests(unittest.TestCase):
                 self.assertTrue(os.path.exists(
                     self.history / "ui_runs" / (record["id"] + ".json")))
 
+    def test_deferred_provider_spend_result_is_a_named_error_run(self):
+        live = UiState(history_dir=self.history)
+        with mock.patch.dict(ui_server.RUNNERS, {
+            "verify": lambda *a: {
+                "status": "deferred",
+                "error_kind": "provider_spend_limit",
+                "defer_reason": "Upstream provider spend limit exhausted (HTTP 402).",
+            }
+        }):
+            record = live.create_run("verify", {"prompt": "q"})
+            self.assertTrue(_wait(lambda: record["finished_at"] is not None))
+            record["thread"].join(timeout=5)
+        self.assertEqual(record["status"], "error")
+        self.assertEqual(record["error_kind"], "provider_spend_limit")
+        self.assertIn("HTTP 402", record["error"])
+
     def test_heartbeat_interval_is_snapshotted_when_worker_starts(self):
         gate = threading.Event()
         live = UiState(history_dir=self.history)

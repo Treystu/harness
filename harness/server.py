@@ -1810,6 +1810,14 @@ class UiState:
                                 cancel_flag.is_set)
             record["result"] = result
             record["status"] = str(result.get("status") or "done")
+            if (record["status"] == "deferred"
+                    and result.get("error_kind") == "provider_spend_limit"):
+                # A named provider refusal is an error outcome in the UI, not
+                # a completed answer; keep the saved turn and error_kind.
+                record["status"] = "error"
+                record["error_kind"] = "provider_spend_limit"
+                record["error"] = str(result.get("defer_reason")
+                                    or "provider spend limit")
             if record["status"] == "cancelled":
                 # The lane caught ToolCancelled to build an honest spend
                 # envelope; the run-level wording must still say who did it.

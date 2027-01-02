@@ -708,7 +708,6 @@ header {
   border: 2px solid var(--dim);
   border-top-color: var(--cyan);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
 }
 
 .stepper-title .check {

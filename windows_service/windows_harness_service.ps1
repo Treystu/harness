@@ -1980,10 +1980,8 @@ if ($EmergencyStop) {
                             }
                         } elseif ($childBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
-                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It stays not_owned and is never signalled or descended through, but the omission is unresolved rather than a successful stop.
-                            $reusedRecord = [pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage }
-                            [void]$notOwned.Add($reusedRecord)
-                            [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused_unresolved'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It is not owned. Never signal it and never descend through it.
+                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
                         } else {
                             # Owned descendant candidate: confirm the live parent edge
                             # from a fresh snapshot while both held handles still

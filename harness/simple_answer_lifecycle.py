@@ -204,7 +204,9 @@ class SimpleAnswerLifecycleMixin:
             ensure_offered_task_id(
                 policy_ledger, sid, model="(agent)", required=False,
                 source="simple_request")
-            saved_turns = load_chat_history(sid, self.history_dir)
+            saved_turns = load_chat_history(
+                sid, self.history_dir,
+                max_turns=None if is_summary_request(prompt) else 16)
             effective_prompt = resolve_simple_answer_retry(prompt, saved_turns)
             memory = load_memory(self.history_dir)
             answer_tokens, _answer_effort = effective_lane_policy(
@@ -765,6 +767,8 @@ class SimpleAnswerLifecycleMixin:
                 "defer_reason": reason,
                 "next_step": "retry the ordinary answer when the model service is available",
                 "simple_request": {"generation_calls": generation_attempts},
+                **({"error_kind": getattr(exc, "kind", None)}
+                   if getattr(exc, "kind", None) else {}),
                 **({"usage_unknown": True,
                     "unknown_cost_reserve": round(unknown_reserve, 6)}
                    if usage_unknown else {}),
