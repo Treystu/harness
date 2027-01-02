@@ -9,7 +9,19 @@ break APIs between minor versions).
 
 ## [Unreleased]
 
-Nothing yet.
+- **TypeSafe live-model refusal is the named HTTP 402 posture.** Live TypeSafe
+  Jev calls are refused with HTTP 402 because the account has no credits.
+  Release evidence accepts that named refusal and uses the local-heuristic
+  Jev fallback (`level_source=heuristic`, `model=local-heuristic`); it makes
+  no live TypeSafe speed claim.
+- **UI terminal and parallel phase truth.** Deferred, refused and cancelled
+  results no longer show success checks or titles; non-pass answer judgments
+  say `Answer needs revision`; and each parallel provider call keeps its own
+  live phase row by request id instead of overwriting the active call.
+- **Ledger evidence safety.** Unreadable ledger loads are reported as
+  unavailable and never cached as valid empty snapshots; snapshot cache hits
+  require a readability probe; rotated segment names stay unique when the
+  clock repeats so a sealed segment is never overwritten.
 
 ## [0.6.0] — 2026-12-28
 
