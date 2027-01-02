@@ -292,10 +292,23 @@ class AutonomyLedger(LedgerAnalytics):
             return []
         if size < LEDGER_MAX_BYTES:
             return []
-        # A repeated clock tick (common on Windows) must never reuse a
-        # rotation name: os.replace would overwrite and destroy a sealed
-        # segment. Bump the microsecond until the target does not exist.
-        now = datetime.now(timezone.utc)
+        # Rotation names order the durable segments, so the name must move
+        # forward even when the wall clock repeats or goes backwards. Never
+        # reuse a suffix (os.replace would overwrite a sealed segment) and
+        # never choose a suffix older than one already on disk.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        latest = None
+        prefix = os.path.basename(self.path) + "."
+        for existing in self._rotated_paths():
+            suffix = os.path.basename(existing)[len(prefix):]
+            try:
+                stamp_time = datetime.strptime(suffix, "%Y%m%dT%H%M%S.%f")
+            except ValueError:
+                continue
+            if latest is None or stamp_time > latest:
+                latest = stamp_time
+        if latest is not None and now <= latest:
+            now = latest + timedelta(microseconds=1)
         rotated = None
         for bump in range(1_000_000):
             stamp = (now + timedelta(microseconds=bump)).strftime("%Y%m%dT%H%M%S.%f")
@@ -482,6 +495,8 @@ class AutonomyLedger(LedgerAnalytics):
                                 raise ValueError("entry missing seq/hash")
                             if not isinstance(entry["seq"], int) or entry["seq"] < 0:
                                 raise ValueError("seq must be a non-negative int")
+                            if self._tail and entry["seq"] <= self._tail[-1]["seq"]:
+                                raise ValueError("seq out of order")
                             body = {k: v for k, v in entry.items()
                                     if k not in _SELF_REFERENCE_FIELDS}
                             recomputed = hashlib.sha256(
@@ -489,11 +504,12 @@ class AutonomyLedger(LedgerAnalytics):
                             if recomputed != entry["hash"]:
                                 raise ValueError("hash mismatch")
                             if (expected_prev is not None
-                                    and entry.get("prev_hash") != expected_prev
-                                    and entry.get("event") != "segment"):
+                                    and entry.get("prev_hash") != expected_prev):
                                 # #336: a compaction checkpoint covers an omitted
                                 # run, and it sits at the live tip -- so the break
-                                # is judged after the whole ledger is read.
+                                # is judged after the whole ledger is read. A
+                                # segment anchor must still chain to the loaded
+                                # tip: an out-of-order segment is a break.
                                 broken_at.append(len(self._tail))
                         except (ValueError, TypeError):
                             # Quarantine the damage, keep the intact prefix, and
@@ -823,7 +839,10 @@ class AutonomyLedger(LedgerAnalytics):
         what 'valid' means."""
         runs = self._gap_runs()
         prev = None
+        last_seq = None
         for i, e in enumerate(self._tail):
+            if last_seq is not None and e.get("seq") <= last_seq:
+                return i
             body = {k: v for k, v in e.items()
                     if k not in _SELF_REFERENCE_FIELDS}
             # If old segments were pruned, the first retained entry has an
@@ -841,6 +860,7 @@ class AutonomyLedger(LedgerAnalytics):
             if calc != e["hash"]:
                 return i
             prev = e["hash"]
+            last_seq = e["seq"]
         return len(self._tail)
 
     def verify(self):

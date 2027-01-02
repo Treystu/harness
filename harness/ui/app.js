@@ -1198,6 +1198,33 @@ function setPhase(agentMsg, nodeId, glyph, done) {
   phase.row.className = `step-item${done ? " done" : ""}`;
 }
 
+// One outcome vocabulary for final results and terminal live events, so a
+// deferred, refused or cancelled result never renders as a green success.
+function outcomeForStatus(rawStatus) {
+  const status = String(rawStatus || "");
+  const success = ["ok", "completed", "complete", "done", "success"].includes(status);
+  const stopped = ["error", "failed", "cancelled", "refused"].includes(status);
+  const glyph = success ? "✓" : stopped ? "✕" : "⏸";
+  const label = success ? "Done" :
+    status === "deferred" ? "Deferred" :
+      status === "awaiting_consent" ? "Waiting for consent" :
+        status === "cancelled" ? "Cancelled" :
+          status === "refused" ? "Refused" :
+            status === "running" || status === "pending" || status === "queued"
+              ? "Still running" :
+              `Not complete${status ? ` (${status})` : ""}`;
+  const title = success ? "Execution complete" :
+    status === "error" || status === "failed" ? "Execution stopped" :
+      status === "cancelled" ? "Execution cancelled" :
+        status === "refused" ? "Refused" :
+          status === "deferred" ? "Deferred" :
+            status === "awaiting_consent" ? "Waiting for consent" :
+              status === "running" || status === "pending" || status === "queued"
+                ? "Still running" :
+                label;
+  return { status, success, stopped, glyph, label, title };
+}
+
 // One visible row per real request phase. State only changes when the server
 // emits the transition; there is no timer-driven progress or fake completion.
 function setLivePhase(agentMsg, key, label, glyph, state) {
@@ -1233,8 +1260,9 @@ function finishRunningPhases(agentMsg, glyph) {
     if (!key.startsWith("live:")) return;
     const phase = agentMsg.phaseItems[key];
     if (phase && phase.row && phase.row.className.includes("active")) {
-      phase.glyph.textContent = glyph || "✓";
-      phase.row.className = "step-item done";
+      const finalGlyph = glyph || "✓";
+      phase.glyph.textContent = finalGlyph;
+      phase.row.className = finalGlyph === "✓" ? "step-item done" : "step-item";
     }
   });
 }
@@ -1290,6 +1318,7 @@ function handleLiveEvent(ev, agentMsg) {
   let label = "";
   let icon = "✓";
   let active = false;
+  let appendRow = true;
 
   if (ev.type === "chat_turn_start") {
     label = "Request accepted; preparing context and routing.";
@@ -1312,16 +1341,18 @@ function handleLiveEvent(ev, agentMsg) {
     agentMsg.stepperTitleText.textContent = "Preparing the answer...";
     setLivePhase(agentMsg, "route", "Routed to the direct answer lane", "✓", "done");
     setLivePhase(agentMsg, "answer", "Preparing answer", "•", "running");
+    appendRow = false;
   } else if (ev.type === "simple_request_complete") {
-    label = `Simple answer ${ev.status === "ok" ? "complete" : "deferred"}.`;
+    const outcome = outcomeForStatus(ev.status || "ok");
+    label = `Simple answer ${outcome.success ? "complete" : outcome.label.toLowerCase()}.`;
+    icon = outcome.glyph;
     setLivePhase(agentMsg, "answer",
-      ev.status === "ok" ? "Answer complete" : "Answer deferred",
-      ev.status === "ok" ? "✓" : "⏸", "done");
-    finishRunningPhases(agentMsg, ev.status === "ok" ? "✓" : "⏸");
-    setLivePhase(agentMsg, "done",
-      ev.status === "ok" ? "Done" : "Done (deferred)",
-      ev.status === "ok" ? "✓" : "⏸", "done");
-    agentMsg.stepperTitleText.textContent = ev.status === "ok" ? "Done" : "Done (deferred)";
+      outcome.success ? "Answer complete" : `Answer ${outcome.label.toLowerCase()}`,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
   } else if (ev.type === "chat_context") {
     if (ev.phase === "end") {
       setLivePhase(agentMsg, "context", ev.reused ? "Reused saved context" : "Context ready", "✓", "done");
@@ -1339,6 +1370,7 @@ function handleLiveEvent(ev, agentMsg) {
     const retry = ev.attempt === "reasoning_retry" ? " (retry without reasoning)" : "";
     label = `Calling ${ev.model || "provider"}${retry}; waiting for the response.`;
     setLivePhase(agentMsg, `model:${requestId}`, label, "•", "running");
+    appendRow = false;
     if (!agentMsg.stopRequested) {
       updateActiveProviderProgress(agentMsg);
     }
@@ -1363,6 +1395,7 @@ function handleLiveEvent(ev, agentMsg) {
       setLivePhase(agentMsg, `model:${requestId}`, label,
         ev.outcome === "response" ? "✓" : "✕", "done");
     }
+    appendRow = false;
     if (!agentMsg.stopRequested && !remainingRequests) {
       agentMsg.stepperTitleText.textContent = ev.outcome === "response"
         ? "Assessing the response..." : `Provider request ${ev.outcome || "ended"}.`;
@@ -1381,19 +1414,27 @@ function handleLiveEvent(ev, agentMsg) {
     const wire = ev.wire_attempt ? ` attempt ${ev.wire_attempt}/${ev.max_wire_attempts || "?"}` : "";
     if (ev.phase === "start") {
       label = `${model}: sending provider request${wire}.`;
+      icon = "•";
+      active = true;
     } else if (ev.phase === "response") {
       label = `${model}: provider replied HTTP ${ev.http_status}${wire} in ${Number(ev.duration_s || 0).toFixed(1)}s.`;
+      icon = Number(ev.http_status) >= 200 && Number(ev.http_status) < 300 ? "✓" : "▲";
     } else if (ev.phase === "retry_wait") {
       label = `${model}: HTTP ${ev.http_status}; retrying ${ev.retry_reason || "transient failure"} after ${Number(ev.delay_s || 0).toFixed(1)}s${wire}.`;
+      icon = "•";
+      active = true;
       if (!agentMsg.stopRequested) agentMsg.stepperTitleText.textContent = "Waiting before provider retry...";
     } else if (ev.phase === "cancelled") {
       label = `${model}: provider request cancelled${ev.usage_unknown ? "; usage is unknown" : ""}${wire}.`;
+      icon = "✕";
     } else if (ev.phase === "error") {
       label = `${model}: provider request failed (${ev.error_type || "network error"})${wire}${ev.usage_unknown ? "; usage is unknown" : ""}.`;
+      icon = "✕";
     }
   } else if (ev.type === "provider_usage_unknown") {
     const held = Number(ev.reserved_cost || 0);
     label = `${ev.model || "Provider"}: usage is unknown after dispatch; $${held.toFixed(6)} held against this run's budget.`;
+    icon = "⚠";
   } else if (ev.type === "request_route_selected") {
     label = ev.native
       ? `Jev suggested ${ev.selected || "a route"}; using ${ev.effective || "the bounded answer lane"}.`
@@ -1401,9 +1442,11 @@ function handleLiveEvent(ev, agentMsg) {
     agentMsg.stepperTitleText.textContent = "Choosing the smallest useful context...";
     setLivePhase(agentMsg, "route", label, ev.native ? "✓" : "!", "done");
     setLivePhase(agentMsg, "context", "Gathering context", "•", "running");
+    appendRow = false;
   } else if (ev.type === "rotation") {
     const detail = String(ev.note || ev.reason || "provider response unusable").slice(0, 140);
     label = `${ev.model || "Model"} failed: ${detail}`;
+    icon = "▲";
     agentMsg.stepperTitleText.textContent = "Trying the next configured model...";
   } else if (ev.type === "answer_judged") {
     const score = Number(ev.confidence);
@@ -1418,23 +1461,26 @@ function handleLiveEvent(ev, agentMsg) {
           "stopped without another answer pass";
     label = `Jev ${disposition} at round ${ev.round || "?"}${scoreText}${thresholdText}.`;
     const accepted = ev.status === "pass";
+    const revision = ev.status === "needs_iteration";
     setLivePhase(agentMsg, "answer",
       accepted ? "Answer ready" :
         ev.status === "unverified" ? "Answer returned without review" :
-          ev.status === "needs_iteration" ? "Answer needs revision" :
+          revision ? "Answer needs revision" :
             "Answer returned with review status",
-      accepted ? "✓" : "⚠", "done");
+      accepted ? "✓" : "⚠", accepted ? "done" : revision ? "running" : "done");
     setLivePhase(agentMsg, "review", label,
       ev.status === "pass" ? "✓" : "⚠", "done");
+    appendRow = false;
     agentMsg.stepperTitleText.textContent = ev.status === "pass"
       ? "Jev accepted the answer." : ev.status === "unverified"
         ? "Returning the answer without Jev review."
-        : ev.status === "needs_iteration"
+        : revision
           ? "Preparing another bounded answer attempt."
           : "Returning the answer with review status.";
   } else if (ev.type === "chat_escalated") {
     setLivePhase(agentMsg, "handoff", `Handing off to ${ev.target || "another lane"}`, "•", "running");
     label = `Handing off to ${ev.target || "another lane"}: ${String(ev.reason || "").slice(0, 140)}`;
+    appendRow = false;
     agentMsg.stepperTitleText.textContent = `Switching to ${ev.target || "another lane"}...`;
   } else if (ev.type === "research_unavailable") {
     label = `Web research stopped before model retries: ${String(ev.reason || "no usable source").slice(0, 160)}`;
@@ -1520,17 +1566,24 @@ function handleLiveEvent(ev, agentMsg) {
     icon = "⚠";
     activateModularAspect(agentMsg, "simple_action_jev", "Jev Unavailable", "⚠");
   } else if (ev.type === "hourglass_complete") {
-    label = `Request complete (${ev.status || "done"}).`;
-    finishRunningPhases(agentMsg, ev.status === "ok" ? "✓" : "⏸");
-    setLivePhase(agentMsg, "done", "Done", ev.status === "ok" ? "✓" : "⏸", "done");
-    agentMsg.stepperTitleText.textContent = "Done";
+    const outcome = outcomeForStatus(ev.status || "done");
+    label = outcome.success ? `Request complete (${outcome.status || "done"}).`
+      : `Request ${outcome.label.toLowerCase()} (${outcome.status || "not complete"}).`;
+    icon = outcome.glyph;
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
   } else if (ev.type === "run_finished") {
-    const failed = ev.status === "error" || ev.status === "cancelled";
-    label = failed ? `Stopped (${ev.status}).` : `Run finished (${ev.status || "done"}).`;
-    finishRunningPhases(agentMsg, failed ? "✕" : "✓");
-    setLivePhase(agentMsg, "done", failed ? "Stopped" : "Done",
-      failed ? "✕" : "✓", "done");
-    agentMsg.stepperTitleText.textContent = failed ? "Execution stopped" : "Done";
+    const outcome = outcomeForStatus(ev.status || "done");
+    label = outcome.success ? `Run finished (${outcome.status || "done"}).` :
+      outcome.status === "deferred" ? "Run deferred." :
+        `${outcome.title} (${outcome.status || "not complete"}).`;
+    icon = outcome.glyph;
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
   } else if (ev.type === "simple_action_complete") {
     label = ev.status === "ok"
       ? `Site check complete${ev.answer ? `: ${ev.answer}` : ""}`
@@ -1658,10 +1711,12 @@ function handleLiveEvent(ev, agentMsg) {
     hideConsentBanner();
   }
 
-  if (label) {
+  if (label && appendRow) {
     const item = document.createElement("div");
-    item.className = active ? "step-item active" : "step-item done";
-    item.innerHTML = `<span class="step-icon">${esc(icon)}</span> <span>${esc(label)}</span>`;
+    const rowGlyph = icon || "✓";
+    const nonSuccess = ["✕", "▲", "⚠", "⏸", "!"].includes(rowGlyph);
+    item.className = active ? "step-item active" : nonSuccess ? "step-item" : "step-item done";
+    item.innerHTML = `<span class="step-icon">${esc(rowGlyph)}</span> <span>${esc(label)}</span>`;
     body.appendChild(item);
     scrollToBottom();
   }
@@ -1714,27 +1769,11 @@ function renderFinalResult(runRecord, agentMsg) {
   hideConsentBanner();
   agentMsg.spinner.hidden = true;
   const status = String(runRecord.status || "");
-  const success = status === "ok" || status === "completed" || status === "complete";
-  const stopped = status === "error" || status === "failed" ||
-    status === "cancelled" || status === "refused";
-  const outcomeGlyph = success ? "✓" : stopped ? "✕" : "⏸";
-  const outcomeLabel = success ? "Done" :
-    status === "deferred" ? "Done (deferred)" :
-      status === "awaiting_consent" ? "Waiting for consent" :
-        status === "cancelled" ? "Cancelled" :
-          status === "refused" ? "Refused" :
-            status === "running" || status === "pending" || status === "queued"
-              ? "Still running" :
-              `Not complete${status ? ` (${status})` : ""}`;
-  const outcomeTitle = success ? "Execution complete" :
-    status === "error" || status === "failed" ? "Execution stopped" :
-      status === "cancelled" ? "Execution cancelled" :
-        status === "refused" ? "Refused" :
-          status === "deferred" ? "Deferred" :
-            status === "awaiting_consent" ? "Waiting for consent" :
-              status === "running" || status === "pending" || status === "queued"
-                ? "Still running" :
-                `Not complete${status ? ` (${status})` : ""}`;
+  const outcome = outcomeForStatus(status);
+  const success = outcome.success;
+  const outcomeGlyph = outcome.glyph;
+  const outcomeLabel = outcome.label;
+  const outcomeTitle = outcome.title;
   if (agentMsg.check) {
     agentMsg.check.hidden = false;
     agentMsg.check.textContent = outcomeGlyph;

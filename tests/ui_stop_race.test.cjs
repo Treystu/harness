@@ -319,6 +319,7 @@ test("live phases show real running and done states without a timer", () => {
   assert.equal(agentMsg.phaseItems["live:context"].row.className, "step-item done");
   assert.equal(agentMsg.phaseItems["live:context"].glyph.textContent, "✓");
   assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item active");
+  const legacyRowsBeforeModels = agentMsg.stepperBody.children.length;
   window.__test.handleLiveEvent({ type: "model_request_start", model: "test-model", request_id: "r1" }, agentMsg);
   window.__test.updateActiveProviderProgress(agentMsg);
   assert.match(agentMsg.stepperTitleText.textContent, /Waiting for test-model/);
@@ -326,6 +327,7 @@ test("live phases show real running and done states without a timer", () => {
   const modelPhase = agentMsg.phaseItems["live:model:r1"];
   assert.equal(modelPhase.row.className, "step-item active");
   window.__test.handleLiveEvent({ type: "model_request_start", model: "parallel-model", request_id: "r2" }, agentMsg);
+  assert.equal(agentMsg.stepperBody.children.length, legacyRowsBeforeModels);
   assert.equal(agentMsg.phaseItems["live:model:r1"].row.className, "step-item active");
   assert.equal(agentMsg.phaseItems["live:model:r2"].row.className, "step-item active");
   assert.match(agentMsg.stepperTitleText.textContent, /2 provider requests/);
@@ -335,8 +337,12 @@ test("live phases show real running and done states without a timer", () => {
   assert.equal(agentMsg.phaseItems["live:model:r2"].row.className, "step-item active");
   window.__test.handleLiveEvent({ type: "model_request_end", model: "parallel-model", request_id: "r2", outcome: "response", http_status: 200, duration_s: 0.6 }, agentMsg);
   assert.equal(agentMsg.phaseItems["live:model:r2"].row.className, "step-item done");
+  assert.equal(agentMsg.stepperBody.children.length, legacyRowsBeforeModels);
   window.__test.handleLiveEvent({ type: "answer_judged", round: 1, status: "needs_iteration", confidence: 0.2, confidence_threshold: 0.7 }, agentMsg);
   assert.equal(agentMsg.phaseItems["live:answer"].label.textContent, "Answer needs revision");
+  assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item active");
+  assert.equal(agentMsg.phaseItems["live:answer"].glyph.textContent, "⚠");
+  assert.equal(agentMsg.stepperBody.children.length, legacyRowsBeforeModels);
   window.__test.handleLiveEvent({ type: "answer_judged", round: 2, status: "pass", confidence: 0.95, confidence_threshold: 0.7 }, agentMsg);
   assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item done");
   assert.equal(agentMsg.phaseItems["live:answer"].label.textContent, "Answer ready");
@@ -370,6 +376,8 @@ test("renderFinalResult never shows non-success outcomes as success", () => {
   vm.runInContext(app + `window.__test = { renderFinalResult };`, context);
   const cases = [
     ["completed", "✓", "Execution complete"],
+    ["complete", "✓", "Execution complete"],
+    ["done", "✓", "Execution complete"],
     ["ok", "✓", "Execution complete"],
     ["deferred", "⏸", "Deferred"],
     ["refused", "✕", "Refused"],
@@ -392,4 +400,66 @@ test("renderFinalResult never shows non-success outcomes as success", () => {
     assert.equal(agentMsg.check.textContent, glyph, `${status} glyph`);
     assert.equal(agentMsg.stepperTitleText.textContent, title, `${status} title`);
   }
+});
+
+test("run_finished deferred uses deferred context and overall state, not success", () => {
+  const makeEl = (tag) => {
+    const el = {
+      tag, className: "", textContent: "", hidden: false, style: {}, children: [],
+      appendChild(child) { this.children.push(child); },
+      insertBefore(child, ref) {
+        const index = ref ? this.children.indexOf(ref) : -1;
+        if (index >= 0) this.children.splice(index, 0, child);
+        else this.children.unshift(child);
+      },
+    };
+    Object.defineProperty(el, "innerHTML", {
+      set(value) { this._html = value; this._icon = { textContent: "·" }; this._label = { textContent: "" }; },
+      get() { return this._html || ""; },
+    });
+    el.querySelector = (selector) => {
+      if (selector === ".step-icon") return el._icon || (el._icon = { textContent: "·" });
+      if (selector === ".step-label") return el._label || (el._label = { textContent: "" });
+      if (selector === "#chat-container") return { scrollTop: 0, scrollHeight: 0 };
+      return null;
+    };
+    return el;
+  };
+  const document = {
+    querySelector() { return makeEl("div"); },
+    querySelectorAll() { return []; },
+    getElementById() { return makeEl("div"); },
+    createElement(tag) { return makeEl(tag); },
+  };
+  const window = { addEventListener() {} };
+  const localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+  const context = vm.createContext({
+    window, document, localStorage,
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    console, setInterval() {}, clearInterval() {},
+  });
+  const app = fs.readFileSync(path.join(__dirname, "..", "harness", "ui", "app.js"), "utf8");
+  vm.runInContext(app + `window.__test = { handleLiveEvent };`, context);
+  const agentMsg = {
+    stepper: { hidden: true },
+    stepperBody: makeEl("div"),
+    stepperTitleText: { textContent: "" },
+    activeRequests: {},
+    phaseList: null,
+    phaseItems: {},
+    stopRequested: false,
+    card: null,
+    aspectBar: null,
+  };
+  window.__test.handleLiveEvent({ type: "run_finished", status: "deferred" }, agentMsg);
+  const done = agentMsg.phaseItems["live:done"];
+  assert.equal(done.glyph.textContent, "⏸");
+  assert.equal(done.label.textContent, "Deferred");
+  assert.equal(done.row.className, "step-item");
+  assert.equal(agentMsg.stepperTitleText.textContent, "Deferred");
+  const terminalRow = agentMsg.stepperBody.children[agentMsg.stepperBody.children.length - 1];
+  assert.equal(terminalRow.className, "step-item");
+  assert.match(terminalRow.innerHTML, /step-icon">⏸/);
+  assert.match(terminalRow.innerHTML, /Run deferred\./);
+  assert.doesNotMatch(terminalRow.innerHTML, /step-icon">✓/);
 });

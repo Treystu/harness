@@ -529,6 +529,69 @@ class LedgerSegmentAnchorTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertIsNone(bad)
 
+    def test_clock_reversal_keeps_rotated_segments_in_sequence(self):
+        import harness.ledger as ledger_mod
+        from datetime import datetime, timezone
+        current = [datetime(2027, 1, 2, 4, 0, 0, tzinfo=timezone.utc)]
+
+        class ReversibleDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return current[0]
+
+        self._tiny_bytes(monkeypatch_keep=3)
+        with patch.object(ledger_mod, "datetime", ReversibleDateTime):
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "led.jsonl")
+                led = AutonomyLedger(path)
+                for i in range(3):
+                    led.append("offer", task_id=f"before{i}", model="m")
+                # A backwards wall clock must not sort new segments before
+                # older ones or make verification accept an out-of-order tail.
+                current[0] = datetime(2027, 1, 2, 2, 0, 0, tzinfo=timezone.utc)
+                for i in range(4):
+                    led.append("offer", task_id=f"after{i}", model="m")
+                rotated = led._rotated_paths()
+                self.assertGreaterEqual(len(rotated), 2)
+                suffixes = [
+                    os.path.basename(p).rsplit(".", 2)[-2] + "."
+                    + os.path.basename(p).rsplit(".", 1)[-1]
+                    for p in rotated]
+                self.assertEqual(suffixes, sorted(suffixes))
+                self.assertEqual(len(suffixes), len(set(suffixes)))
+                fresh = AutonomyLedger(path)
+                entries = fresh.entries()
+                seqs = [entry["seq"] for entry in entries]
+                self.assertEqual(seqs, sorted(seqs))
+                self.assertEqual(len(seqs), len(set(seqs)))
+                ok, bad = fresh.verify()
+                self.assertTrue(ok)
+                self.assertIsNone(bad)
+                offered = {entry.get("task_id") for entry in entries
+                           if entry.get("event") == "offer"}
+                self.assertTrue({f"before{i}" for i in range(3)} <= offered)
+                self.assertTrue({f"after{i}" for i in range(4)} <= offered)
+
+    def test_out_of_order_rotated_segments_fail_verification(self):
+        self._tiny_bytes(monkeypatch_keep=3)
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "led.jsonl")
+            led = AutonomyLedger(path)
+            for i in range(6):
+                led.append("offer", task_id=f"t{i}", model="m")
+            rotated = led._rotated_paths()
+            self.assertGreaterEqual(len(rotated), 2)
+            first, last = rotated[0], rotated[-1]
+            swap = path + ".swap.tmp"
+            os.rename(first, swap)
+            os.rename(last, first)
+            os.rename(swap, last)
+            fresh = AutonomyLedger(path)
+            ok, bad = fresh.verify()
+            self.assertFalse(ok)
+            self.assertIsNotNone(bad)
+            self.assertTrue(fresh.chain_broken)
+
     def test_rotation_writes_chained_segment_anchor(self):
         import hashlib
         from harness.ledger import _canon
