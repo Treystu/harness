@@ -450,6 +450,19 @@ class LifecycleCoordinator:
                 call["refused_model"] = getattr(exc, "model", None)
                 self.save(state)
             raise
+        except HarnessError as exc:
+            # A harness ceiling/preset refusal happens before any provider
+            # dispatch: record the call as refused at cost 0, not as an
+            # unknown dispatched call that could be mistaken for spend.
+            if getattr(exc, "refused_before_dispatch", False):
+                call = calls.get(call_id)
+                if call is not None:
+                    call["status"] = "refused"
+                    call["actual_cost"] = 0.0
+                    call["refused_model"] = getattr(exc, "model", None)
+                    call["refusal_reason"] = str(exc)
+                    self.save(state)
+            raise
         self.provider_completed(state, call_id, result, float(cost(result) or 0.0))
         return result
 

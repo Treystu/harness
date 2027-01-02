@@ -260,6 +260,12 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
     fresh = bool(marker["fresh"] and state_is_fresh(state, now=now))
     mcp = bool(gui and fresh and state.get("mcp_ok") is True)
     tools = int(state.get("mcp_tools") or 0) if mcp else 0
+    provider_state = "unknown"
+    provider_error = ""
+    if gui and fresh and state:
+        provider_state = str(state.get("provider_state") or "unknown")
+        provider_error = str(state.get("provider_error") or "")
+    provider_ok = provider_state == "ok"
     desired = state.get("desired_running") if fresh else None
     control_port = state.get("control_port") if (fresh and state) else None
     control_url = ""
@@ -273,6 +279,10 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
         "gui": gui,
         "mcp": mcp,
         "tools": tools,
+        "provider_state": provider_state,
+        "provider_ok": provider_ok,
+        "provider_error": provider_error,
+        "degraded": bool(gui and provider_state == "unreachable"),
         "cli": bool(cli_present() if cli is None else cli),
         "supervisor": bool(fresh),
         "desired_running": bool(desired) if isinstance(desired, bool) else None,

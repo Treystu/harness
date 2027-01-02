@@ -55,7 +55,8 @@ from .ledger_canary import maybe_run_canaries
 from .ledger_sweep import LedgerSweeper
 from .workspace import require_workspace, resolve_workspace_path
 from .ui_auth import load_or_create_ui_token, write_ui_handoff
-from .state_report import BackendMonitor
+from .state_report import (BackendMonitor, probe_provider_endpoint,
+                           provider_endpoint, provider_probe_enabled)
 
 # Single-owner delegation with patch-propagation: tests patch server.get_default_history_dir,
 # so wrappers temporarily install that patched function into harness.history before delegating.
@@ -2462,7 +2463,15 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             "error": "no backend probe is configured for this process",
             "next_action": "",
         }
+        provider_monitor = getattr(self.ui, "provider_monitor", None)
+        provider = provider_monitor.component() if provider_monitor is not None else {
+            "state": "unknown", "endpoint": None, "checked_at": None,
+            "last_ok_at": None,
+            "error": "no provider probe is configured for this process",
+            "next_action": "",
+        }
         return {"local": local_component(ident, self.ui.started_at),
+                "provider": provider,
                 "backend": backend,
                 "requests": report_requests(self.ui.recovered_requests(),
                                             backend)}
@@ -2485,8 +2494,8 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             "version": ident["version"], "commit": ident["commit"],
             # #419: the single verdict above stays for compatibility; each
             # question now carries its own answer.
-            "local": report["local"], "backend": report["backend"],
-            "requests": report["requests"],
+            "local": report["local"], "provider": report["provider"],
+            "backend": report["backend"], "requests": report["requests"],
         })
 
     def _api_diagnostics(self):
@@ -3066,7 +3075,8 @@ def make_server(host="127.0.0.1", port=None,
                 auth_token=_DEFAULT_AUTH_TOKEN,
                 owner_token=_DEFAULT_OWNER_TOKEN, log_path=None,
                 history_dir=None, backend_probe=None,
-                backend_probe_ttl=30.0):
+                backend_probe_ttl=30.0, provider_probe=None,
+                provider_probe_ttl=30.0):
     """Build the UI server with its UiState attached.
 
     ``log_path`` gives this process its own request log (#574); the marker is
@@ -3091,6 +3101,17 @@ def make_server(host="127.0.0.1", port=None,
     ui.backend_monitor = BackendMonitor(
         probe=backend_probe or _default_backend_probe(),
         ttl_seconds=backend_probe_ttl,
+        secrets=(ui.auth_token, ui.owner_token))
+    def _default_provider_probe():
+        if not provider_probe_enabled():
+            return {"status": "UNKNOWN",
+                    "detail": "provider probe disabled by HARNESS_PROVIDER_PROBE"}
+        return probe_provider_endpoint()
+
+    ui.provider_monitor = BackendMonitor(
+        probe=provider_probe or _default_provider_probe,
+        ttl_seconds=provider_probe_ttl,
+        endpoint=provider_endpoint(),
         secrets=(ui.auth_token, ui.owner_token))
     httpd = UiServer((host, port), UiRequestHandler)
     from driver_core.watch_readiness import new_instance

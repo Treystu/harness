@@ -1125,10 +1125,18 @@ def governed_completion(transport, api_key, governor, model, prompt, max_tokens,
     from .errors import HarnessError
     # Stealth preset gate: refuse a non-qualifying model before preflight
     # or any dispatch (this path's Meta branch bypasses chat()).
-    assert_stealth_gate(model)
-    assert_free_gate(model)
-    governor.check_byok(model)
-    preflight_outcome = governor.preflight(prompt, [(label, model, max_tokens, 0)])
+    # A refusal here is made by the harness itself, before any provider
+    # request exists; mark it so lifecycle accounting records cost 0 and
+    # "refused", never an unknown dispatched call.
+    try:
+        assert_stealth_gate(model)
+        assert_free_gate(model)
+        governor.check_byok(model)
+        preflight_outcome = governor.preflight(
+            prompt, [(label, model, max_tokens, 0)])
+    except HarnessError as exc:
+        exc.refused_before_dispatch = True
+        raise
     if is_meta_model_id(model):
         # Direct Meta lane: resolve the Meta key for this route (#449
         # P2). The threaded api_key is trusted only when the governor

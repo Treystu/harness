@@ -749,19 +749,40 @@ class SimpleAnswerLifecycleMixin:
                 float(getattr(exc, "reserved_cost", 0.0) or 0.0),
                 float(checkpoint.get("unknown_liability") or 0.0))
             self._persist_chat_checkpoint(sid, checkpoint)
+            total_cost = round(known_cost_total + known_cost, 6)
+            refused_before_dispatch = bool(getattr(
+                exc, "refused_before_dispatch", False))
+            if usage_unknown:
+                cost_status = "unknown"
+                cost_label = (
+                    "UNKNOWN (reserved ${:.6f})".format(unknown_reserve))
+            elif total_cost == 0.0 and refused_before_dispatch:
+                cost_status = "zero"
+                cost_label = "0 (harness refused before dispatch)"
+            elif total_cost == 0.0:
+                cost_status = "zero"
+                cost_label = "0 (no provider charge recorded)"
+            else:
+                cost_status = "known"
+                cost_label = "${:.6f}".format(total_cost)
             receipt(
                 "deferred", reason=reason,
                 generation_calls=generation_attempts,
                 known_cost=known_cost,
                 reserved_cost=float(getattr(exc, "reserved_cost", 0.0) or 0.0),
-                usage_unknown=bool(getattr(exc, "usage_unknown", False)))
+                usage_unknown=bool(getattr(exc, "usage_unknown", False)),
+                refused_before_dispatch=refused_before_dispatch,
+                cost_status=cost_status, cost_label=cost_label)
             result = {
                 "status": "deferred", "intent": "conversation",
                 "workflow_tier": "simple-answer", "prompt": prompt,
                 "response": ("I could not complete the bounded answer call. "
                              "No repository or write action was attempted."),
                 "model": None,
-                "cost": round(known_cost_total + known_cost, 6),
+                "cost": total_cost,
+                "cost_status": cost_status,
+                "cost_label": cost_label,
+                "refused_before_dispatch": refused_before_dispatch,
                 "defer_reason": reason,
                 "next_step": "retry the ordinary answer when the model service is available",
                 "simple_request": {"generation_calls": generation_attempts},
@@ -769,12 +790,17 @@ class SimpleAnswerLifecycleMixin:
                     "unknown_cost_reserve": round(unknown_reserve, 6)}
                    if usage_unknown else {}),
             }
+            if usage_unknown:
+                result["response"] = (
+                    "The model provider could not be reached or its reply was "
+                    "lost, so the cost of this attempt is UNKNOWN. "
+                    "No automatic retry was made and no repository or write "
+                    "action was attempted.")
             if "unknown completion" in reason:
                 result["response"] = (
                     "The saved provider call has no recoverable result, so I did "
                     "not replay it. Restate the request to start a new attempt.")
                 result["next_step"] = "restate the request as a new task"
             save_chat_turn(sid, result, self.history_dir)
-            if "unknown completion" in reason:
-                self._finish_chat_request(sid, result)
+            self._finish_chat_request(sid, result)
             return result

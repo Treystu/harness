@@ -24,9 +24,12 @@ durable state and no provider call is made.
 """
 from __future__ import annotations
 
+import os
+import socket
 import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
+from urllib.parse import urlparse
 
 from . import __version__
 from .run_recovery import redact
@@ -34,6 +37,12 @@ from .run_recovery import redact
 BACKEND_OK = "ok"
 BACKEND_UNREACHABLE = "unreachable"
 BACKEND_UNKNOWN = "unknown"
+PROVIDER_OK = BACKEND_OK
+PROVIDER_UNREACHABLE = BACKEND_UNREACHABLE
+PROVIDER_UNKNOWN = BACKEND_UNKNOWN
+PROVIDER_NEXT_ACTION = (
+    "Check network access and the configured provider endpoint, then retry "
+    "the ordinary answer.")
 
 #: What "the backend" means in this tree: the MCP surface the desktop talks to,
 #: spoken over stdio by exactly the command the doctor probes.
@@ -84,6 +93,71 @@ def local_component(identity: Optional[Dict[str, Any]] = None,
         "version": ident.get("version") or __version__,
         "commit": ident.get("commit"),
     }
+
+
+def provider_endpoint() -> str:
+    """The chat endpoint the answer lane will use, read from config/settings."""
+    from .config import (
+        FIREWORKS_CHAT_URL, META_CHAT_URL, OPENROUTER_CHAT_URL,
+        is_direct_compat_id, is_fireworks_model_path, is_meta_model_id,
+    )
+    try:
+        settings = load_settings()
+    except Exception:
+        settings = None
+    model = ""
+    if settings is not None:
+        for attr in ("panel_pool", "apply_pool"):
+            for item in (getattr(settings, attr, None) or ()):
+                if item:
+                    model = str(item)
+                    break
+            if model:
+                break
+        if not model:
+            model = str(getattr(settings, "apply_model", "") or "")
+    if model and is_direct_compat_id(model):
+        from .direct_compat import chat_url_for
+        return chat_url_for(model)
+    if model and is_meta_model_id(model):
+        return META_CHAT_URL
+    if model and is_fireworks_model_path(model):
+        return FIREWORKS_CHAT_URL
+    return OPENROUTER_CHAT_URL
+
+
+def provider_probe_enabled() -> bool:
+    """Active provider reachability probe toggle (default on)."""
+    raw = os.environ.get("HARNESS_PROVIDER_PROBE", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def probe_provider_endpoint(endpoint: Optional[str] = None) -> Dict[str, Any]:
+    """Zero-spend reachability probe: TCP connect to the chat endpoint only.
+
+    It never sends a prompt, a credential or a completion request, so it can
+    run on every status poll without spending or changing provider state.
+    A refusal or timeout is reported as UNREACHABLE; an endpoint that cannot
+    be parsed is UNKNOWN.
+    """
+    target = endpoint or provider_endpoint()
+    try:
+        parsed = urlparse(target)
+        host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except Exception as exc:
+        return {"status": "UNKNOWN",
+                "detail": "provider endpoint is not a valid URL: {}".format(exc)}
+    if not host:
+        return {"status": "UNKNOWN",
+                "detail": "provider endpoint has no host: {}".format(target)}
+    try:
+        connection = socket.create_connection((host, port), timeout=2.0)
+        connection.close()
+    except OSError as exc:
+        return {"status": "UNREACHABLE",
+                "detail": "cannot reach {}: {}".format(target, exc)}
+    return {"status": "OK", "detail": "provider endpoint reachable: {}".format(target)}
 
 
 class BackendMonitor:
@@ -237,11 +311,14 @@ def diagnostics_text(report: Dict[str, Any],
     local = report.get("local") or {}
     backend = report.get("backend") or {}
     requests = report.get("requests") or []
+    provider = report.get("provider") or {}
     lines = ["harness diagnostics",
              "local: {} (started {}; uptime {}s; {} at {})".format(
                  local.get("state"), local.get("started_at"),
                  local.get("uptime_seconds"), local.get("version"),
                  local.get("commit")),
+             "provider: {} ({})".format(provider.get("state"),
+                                        provider.get("endpoint")),
              "backend: {} ({})".format(backend.get("state"),
                                        backend.get("endpoint")),
              "  checked: {}".format(backend.get("checked_at")),

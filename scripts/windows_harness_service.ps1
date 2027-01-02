@@ -66,6 +66,7 @@ New-Item -ItemType Directory -Force -Path $SupervisorDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ServeLog) | Out-Null
 $env:PYTHONPATH = $Repo
 $env:HARNESS_UI_PORT = "$Port"
+$env:HARNESS_PROVIDER_PROBE = '1'
 # The managed server and the control daemon must resolve the same supervisor
 # folder this script was given (#1192 P2), not the operator default.
 $env:HARNESS_SUPERVISOR_DIR = $SupervisorDir
@@ -1036,6 +1037,9 @@ function New-VerifyProbe {
             reason = ''
             stage = ''
             time = (Get-Date).ToUniversalTime().ToString('o')
+            provider_state = 'unknown'
+            provider_error = ''
+            provider_checked_at = ''
         }
     }
 }
@@ -1163,11 +1167,24 @@ function Step-VerifyProbe {
             return $Verify.Result
         }
         $script:ownedGuiPid = $listener
+        $pState = 'unknown'
+        $pError = ''
+        $pChecked = ''
+        if ($payload.provider) {
+            $rawState = [string]$payload.provider.state
+            if ($rawState) { $pState = $rawState }
+            if ($payload.provider.error) { $pError = [string]$payload.provider.error }
+            elseif ($payload.provider.detail -and $pState -ne 'ok') { $pError = [string]$payload.provider.detail }
+            if ($payload.provider.checked_at) { $pChecked = [string]$payload.provider.checked_at }
+        }
         $Verify.Result.done = $true
         $Verify.Result.healthy = $true
         $Verify.Result.pid = $listener
         $Verify.Result.commit = [string]$payload.commit
         $Verify.Result.version = [string]$payload.version
+        $Verify.Result.provider_state = $pState
+        $Verify.Result.provider_error = $pError
+        $Verify.Result.provider_checked_at = $pChecked
         $Verify.Result.reason = 'verified'
         $Verify.Result.stage = 'done'
         $Verify.Result.time = (Get-Date).ToUniversalTime().ToString('o')
@@ -1304,6 +1321,12 @@ function Get-Snapshot {
     $supervisor = [bool]$stateFresh
     $commit = ''
     if ($gui -and $state -and $state.served_commit) { $commit = [string]$state.served_commit }
+    $providerState = 'unknown'
+    $providerReason = ''
+    if ($gui -and $stateFresh -and $state -and $state.provider_state) {
+        $providerState = [string]$state.provider_state
+        if ($state.provider_error) { $providerReason = [string]$state.provider_error }
+    }
     return [pscustomobject]@{
         running = [bool]$gui
         gui = [bool]$gui
@@ -1313,6 +1336,10 @@ function Get-Snapshot {
         supervisor = $supervisor
         commit = $commit
         state_fresh = $stateFresh
+        provider_state = $providerState
+        provider_ok = ($providerState -eq 'ok')
+        provider_error = $providerReason
+        degraded = [bool]($gui -and ($providerState -eq 'unreachable'))
     }
 }
 
@@ -1697,6 +1724,15 @@ function Save-UnifiedState {
     }
     $servedCommit = ''
     if ($healthy) { $servedCommit = [string]$script:verifiedCommit }
+    $providerStateOut = 'unknown'
+    $providerErrorOut = ''
+    $providerCheckedOut = ''
+    if ($healthy -and $script:lastVerifyResult) {
+        if ($script:lastVerifyResult.provider_state) { $providerStateOut = [string]$script:lastVerifyResult.provider_state }
+        if ($script:lastVerifyResult.provider_error) { $providerErrorOut = [string]$script:lastVerifyResult.provider_error }
+        if ($script:lastVerifyResult.provider_checked_at) { $providerCheckedOut = [string]$script:lastVerifyResult.provider_checked_at }
+    }
+    $providerOkOut = ($providerStateOut -eq 'ok')
     if ($null -eq $script:supervisorIdentity) { $script:supervisorIdentity = Get-ProcessIdentity $PID }
     $obj = [pscustomobject]@{
         supervisor_pid = $PID
@@ -1749,6 +1785,10 @@ function Save-UnifiedState {
         mcp_ok = $mcpOut
         mcp_tools = $toolsOut
         mcp_checked_at = $script:mcpAt
+        provider_state = $providerStateOut
+        provider_ok = $providerOkOut
+        provider_error = $providerErrorOut
+        provider_checked_at = $providerCheckedOut
         control_seq = $script:lastControlSeq
         control_port = $controlPortOut
         port = $Port
@@ -2561,7 +2601,7 @@ if ($RunForSeconds -gt 0) {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-function New-Icon([bool]$gui, [bool]$mcp, [bool]$cli) {
+function New-Icon([bool]$gui, [bool]$mcp, [bool]$cli, [bool]$provider) {
     $bitmap = New-Object System.Drawing.Bitmap 32, 32
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -2570,10 +2610,10 @@ function New-Icon([bool]$gui, [bool]$mcp, [bool]$cli) {
     $red = [System.Drawing.Color]::FromArgb(200, 40, 40)
     $brushGreen = New-Object System.Drawing.SolidBrush $green
     $brushRed = New-Object System.Drawing.SolidBrush $red
-    $pairs = @(@(2, $gui), @(12, $mcp), @(22, $cli))
+    $pairs = @(@(1, $gui), @(9, $mcp), @(17, $cli), @(25, $provider))
     foreach ($pair in $pairs) {
         $brush = if ($pair[1]) { $brushGreen } else { $brushRed }
-        $graphics.FillEllipse($brush, [int]$pair[0], 6, 9, 20)
+        $graphics.FillEllipse($brush, [int]$pair[0], 7, 7, 18)
     }
     $graphics.Dispose()
     $handle = $bitmap.GetHicon()
@@ -2587,10 +2627,11 @@ $itemState = $menu.Items.Add('Harness: unknown')
 $itemAddr = $menu.Items.Add("Address: 127.0.0.1:$Port")
 $itemGui = $menu.Items.Add('GUI: unknown')
 $itemMcp = $menu.Items.Add('MCP: unknown')
+$itemProvider = $menu.Items.Add('Provider: unknown')
 $itemCli = $menu.Items.Add('CLI: unknown')
 $itemSupervisor = $menu.Items.Add('Supervisor: unknown')
 $itemCommit = $menu.Items.Add('Commit: -')
-foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemCli, $itemSupervisor, $itemCommit)) {
+foreach ($item in @($itemState, $itemAddr, $itemGui, $itemMcp, $itemProvider, $itemCli, $itemSupervisor, $itemCommit)) {
     $item.Enabled = $false
 }
 $menu.Items.Add('-') | Out-Null
@@ -2604,21 +2645,30 @@ $itemExit = $menu.Items.Add('Exit Harness')
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $script:tray = $tray
 $tray.ContextMenuStrip = $menu
-$tray.Icon = New-Icon $false $false $false
+$tray.Icon = New-Icon $false $false $false $false
 
 $script:busy = $false
 $script:lastKey = ''
 $script:paint = {
     $snapshot = Get-Snapshot -TimeoutMs 400
-    $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $snapshot.gui, $snapshot.mcp, $snapshot.cli,
-        $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh, $script:busy
+    $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}' -f $snapshot.gui, $snapshot.mcp, $snapshot.cli,
+        $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh, $script:busy,
+        $snapshot.provider_state, $snapshot.provider_error, $snapshot.degraded
     if ($key -eq $script:lastKey) { return }
     $script:lastKey = $key
-    $stateText = if ($snapshot.running) { 'running' } else { 'stopped' }
+    $stateText = if ($snapshot.running) { if ($snapshot.degraded) { 'degraded' } else { 'running' } } else { 'stopped' }
     $plain = { param($ok) if ($ok) { 'on (green)' } else { 'off (red)' } }
     $itemState.Text = 'Harness: ' + $stateText
     $itemGui.Text = 'GUI: ' + (& $plain $snapshot.gui)
     $itemMcp.Text = 'MCP: ' + (& $plain $snapshot.mcp) + ' - ' + $snapshot.tools + ' tools'
+    if ($snapshot.provider_state -eq 'ok') {
+        $itemProvider.Text = 'Provider: on (green)'
+    } elseif ($snapshot.provider_state -eq 'unreachable') {
+        $providerDetail = if ($snapshot.provider_error) { ' - ' + $snapshot.provider_error } else { '' }
+        $itemProvider.Text = 'Provider: off (red)' + $providerDetail
+    } else {
+        $itemProvider.Text = 'Provider: unknown'
+    }
     $itemCli.Text = 'CLI: ' + (& $plain $snapshot.cli)
     $itemSupervisor.Text = 'Supervisor: ' + (& $plain $snapshot.supervisor)
     $commitText = if ($snapshot.commit) { $snapshot.commit } else { '-' }
@@ -2628,16 +2678,18 @@ $script:paint = {
     $itemRestart.Enabled = (-not $script:busy) -and [bool]$snapshot.running
     $itemOpen.Enabled = -not $script:busy
     $itemExit.Enabled = -not $script:busy
-    $tray.Text = ('Harness {0} | 127.0.0.1:{1} | GUI {2} MCP {3} CLI {4}' -f `
+    $tray.Text = ('Harness {0} | 127.0.0.1:{1} | GUI {2} MCP {3} CLI {4} Provider {5}' -f `
         $stateText,
         $Port,
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.gui),
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.mcp),
-        (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.cli))
-    $tray.Icon = New-Icon $snapshot.gui $snapshot.mcp $snapshot.cli
-    Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} supervisor={5} commit={6} fresh={7}' -f `
+        (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.cli),
+        $snapshot.provider_state)
+    $tray.Icon = New-Icon $snapshot.gui $snapshot.mcp $snapshot.cli $snapshot.provider_ok
+    Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} supervisor={5} commit={6} fresh={7} provider={8} degraded={9}' -f `
         $snapshot.running, $snapshot.gui, $snapshot.mcp, $snapshot.cli,
-        $snapshot.tools, $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh)
+        $snapshot.tools, $snapshot.supervisor, $snapshot.commit, $snapshot.state_fresh,
+        $snapshot.provider_state, $snapshot.degraded)
 }
 
 $openAction = {

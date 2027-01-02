@@ -725,13 +725,17 @@ function setupServiceControls() {
       if (text) text.textContent = "Service";
       return;
     }
-    const stateText = s.running ? "running" : "stopped";
+    const stateText = s.running ? (s.degraded ? "degraded" : "running") : "stopped";
     if (text) text.textContent = `Service: ${stateText}`;
     btn.title = `Harness service ${stateText} at ${s.address || "127.0.0.1"}: start, stop, restart, open and exit`;
     row("#service-state", stateText);
     row("#service-address", s.address || "");
     row("#service-gui", onOff(!!s.gui));
     row("#service-mcp", `${onOff(!!s.mcp)} - ${Number(s.tools || 0)} tools`);
+    const providerState = String(s.provider_state || "unknown");
+    row("#service-provider", providerState === "ok" ? "on (green)" :
+        providerState === "unreachable" ? "off (red) - provider unreachable" :
+        "unknown");
     row("#service-cli", onOff(!!s.cli));
     row("#service-supervisor", onOff(!!s.supervisor));
     row("#service-commit", s.commit || "-");

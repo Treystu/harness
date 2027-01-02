@@ -97,6 +97,9 @@ os.environ["USERPROFILE"] = TEST_USER_HOME
 #: ``harness economics --refresh-catalogs`` path is not gated and the
 #: refresh tests drive ``refresh_catalogs`` directly with fixtures.
 os.environ["HARNESS_CATALOG_REFRESH_DISABLE"] = "1"
+# The provider reachability probe is an intentional live TCP check in
+# production; the hermetic suite injects its probe explicitly or disables it.
+os.environ.setdefault("HARNESS_PROVIDER_PROBE", "0")
 
 #: The driver's C1 store is live operator state. Under the traced coverage
 #: battery argv is not unittest, so the watch's test-run temp store does not
