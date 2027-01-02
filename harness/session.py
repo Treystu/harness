@@ -78,7 +78,7 @@ def _fence_kwargs(settings):
     }
 
 
-def governor_for(settings, max_cost_override=None):
+def governor_for(settings, max_cost_override=None, transport=None):
     """Resolve the API key and verify it against OpenRouter, returning
     ``(api_key, governor)``. The key is threaded to every engine-routed
     chat call by engine_for -- regression-pinned (the round-1 401 failure).
@@ -87,6 +87,7 @@ def governor_for(settings, max_cost_override=None):
     key and skip OpenRouter key verification: there is no OpenRouter key
     in those runs to verify, and the local per-provider budget is the
     spend control."""
+    wire = transport if transport is not None else HttpTransport()
     if _flag(settings, "use_meta"):
         meta_key = getattr(settings, "meta_key", "") or resolve_meta_key()
         if not meta_key:
@@ -100,7 +101,7 @@ def governor_for(settings, max_cost_override=None):
         else:
             max_cost = finite_number(max_cost_override, "max_cost", 0.0,
                                      HARD_MAX_COST)
-        gov = SpendGovernor(HttpTransport(), meta_key,
+        gov = SpendGovernor(wire, meta_key,
                             settings.expect_key_label,
                             max_cost,
                             fireworks_budget_usd=_budget(
@@ -122,7 +123,7 @@ def governor_for(settings, max_cost_override=None):
         else:
             max_cost = finite_number(max_cost_override, "max_cost", 0.0,
                                      HARD_MAX_COST)
-        gov = SpendGovernor(HttpTransport(), fw_key, settings.expect_key_label,
+        gov = SpendGovernor(wire, fw_key, settings.expect_key_label,
                             max_cost,
                             fireworks_budget_usd=_budget(
                                 settings, "fireworks_budget_usd"),
@@ -158,7 +159,7 @@ def governor_for(settings, max_cost_override=None):
     if (fw_budget <= 0.0 and not fw_budget_explicit
             and isinstance(fw_key, str) and fw_key.strip()):
         fw_budget = max_cost
-    gov = SpendGovernor(HttpTransport(), api_key, settings.expect_key_label,
+    gov = SpendGovernor(wire, api_key, settings.expect_key_label,
                         max_cost,
                         fireworks_budget_usd=fw_budget,
                         meta_budget_usd=_budget(

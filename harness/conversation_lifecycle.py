@@ -330,7 +330,7 @@ class ConversationLifecycleMixin:
             if caller_cancel_check and caller_cancel_check():
                 return True
             return time.monotonic() >= deadline
-        api_key, gov = governor_for(self.settings)
+        api_key, gov = governor_for(self.settings, transport=self.transport)
         target_tokens, lane_effort = effective_lane_policy(
             "chat", max_tokens=max_tokens, reasoning_effort=reasoning_effort
         )

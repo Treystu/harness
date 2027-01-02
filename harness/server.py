@@ -682,6 +682,23 @@ def run_bench_task(task_id, args, cancel_check):
 
 
 
+# One warm HTTP worker pool for the long-lived UI server: questions reuse the
+# already-started cancellable child instead of paying a process cold start per
+# provider request.  Tests that inject an Agent transport still own and close
+# their own transport.
+_SERVER_CHAT_TRANSPORT = None
+_SERVER_CHAT_TRANSPORT_LOCK = threading.Lock()
+
+
+def _shared_chat_transport():
+    global _SERVER_CHAT_TRANSPORT
+    with _SERVER_CHAT_TRANSPORT_LOCK:
+        if _SERVER_CHAT_TRANSPORT is None:
+            from ._http import HttpTransport
+            _SERVER_CHAT_TRANSPORT = HttpTransport()
+        return _SERVER_CHAT_TRANSPORT
+
+
 def run_chat_task(task_id, args, cancel_check):
     # Keep ordinary chat in the conversation lane, but let the existing
     # classifier hand explicit mutation requests to the governed edit lane.
@@ -724,27 +741,36 @@ def run_chat_task(task_id, args, cancel_check):
         if args.get("session_id"):
             _save_chat_turn(args["session_id"], turn)
         return proposal
-    agent = AutonomousAgent(settings=settings, root_dir=root_dir)
+    from ._http import HttpTransport
+    shared_transport = _shared_chat_transport()
+    agent = AutonomousAgent(settings=settings, root_dir=root_dir,
+                            transport=shared_transport)
     # A model reply may propose a script only when the operator has enabled
     # scripting and selected a workspace: the proposal card needs both, and
     # other callers (MCP, non-GUI) keep the default of no proposals.
     agent.script_proposals = bool(script_policy.enabled and root_dir is not None)
+    owns_transport = agent.transport is not shared_transport
     # Bind cancellation at the network boundary as well as the orchestration
     # checkpoints, so Stop can interrupt an in-flight provider request.
-    from ._http import HttpTransport
     if isinstance(agent.transport, HttpTransport):
         agent.transport = agent.transport.with_cancel(cancel_check)
-    return agent.run_prompt(
-        prompt=prompt,
-        auto_apply=args.get("auto_apply", False),
-        verify_only=args.get("verify_only", False),
-        web=bool(args.get("web", False)),
-        session_id=args.get("session_id"),
-        cancel_check=cancel_check,
-        force_conversation=classify_prompt_intent(prompt) != "edit",
-        max_tokens=args.get("max_tokens"),
-        reasoning_effort=args.get("reasoning_effort"),
-    )
+    try:
+        return agent.run_prompt(
+            prompt=prompt,
+            auto_apply=args.get("auto_apply", False),
+            verify_only=args.get("verify_only", False),
+            web=bool(args.get("web", False)),
+            session_id=args.get("session_id"),
+            cancel_check=cancel_check,
+            force_conversation=classify_prompt_intent(prompt) != "edit",
+            max_tokens=args.get("max_tokens"),
+            reasoning_effort=args.get("reasoning_effort"),
+        )
+    finally:
+        if owns_transport:
+            close = getattr(agent.transport, "close", None)
+            if callable(close):
+                close()
 
 
 def _script_refusal_text(receipt):

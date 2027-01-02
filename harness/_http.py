@@ -7,6 +7,7 @@ import base64
 import http.client
 import json
 import math
+import os
 import threading
 import time
 import uuid
@@ -24,6 +25,11 @@ from .errors import ProviderUsageUnknown, ToolCancelled
 # returning the first outcome to that reservation owner.
 _route_wire_budget = ContextVar("harness_route_wire_budget", default=False)
 
+# Simple-answer calls set this while they run: a transient provider status is
+# returned to the lane on the first attempt so the lane's own model ladder
+# owns failover without sleeping through transport retries.
+_fail_fast_retry = ContextVar("harness_provider_fail_fast", default=False)
+
 
 @contextmanager
 def route_wire_budget_context(enabled):
@@ -32,6 +38,16 @@ def route_wire_budget_context(enabled):
         yield
     finally:
         _route_wire_budget.reset(token)
+
+
+@contextmanager
+def provider_fail_fast_context():
+    """Disable transport retry sleeps for the current task's provider calls."""
+    token = _fail_fast_retry.set(True)
+    try:
+        yield
+    finally:
+        _fail_fast_retry.reset(token)
 
 
 def ambiguous_provider_status(status):
@@ -229,6 +245,146 @@ def cancellable_request(method, url, *, headers=None, data=None, timeout=15,
             result.get("final_url", url))
 
 
+class _PersistentWorker:
+    """One warm worker child serving sequential requests over a line pipe."""
+
+    def __init__(self, worker):
+        self.worker = worker
+        cwd = worker.parent.parent
+        if not cwd.is_dir():
+            cwd = Path.cwd()
+        self.cwd = cwd
+        env = dict(os.environ)
+        env["HARNESS_HTTP_WORKER_PERSISTENT"] = "1"
+        self.child = osal.spawn_piped_process(
+            [osal.python_exe(), "-I", str(worker)], cwd=str(cwd), env=env)
+        self.alive = True
+
+    def request(self, request, cancel_check):
+        if not self.alive or self.child.poll() is not None:
+            self.alive = False
+            raise OSError("HTTP worker is not running")
+        line = (json.dumps(request) + "\n").encode("utf-8")
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            self.alive = False
+            raise OSError(f"HTTP child communication failed: {exc}") from exc
+        completed = {}
+
+        def read_line():
+            try:
+                completed["line"] = self.child.stdout.readline()
+            except BaseException as exc:  # reader must always report completion
+                completed["exception"] = exc
+
+        waiter = threading.Thread(target=read_line,
+                                  name="harness-http-worker-read", daemon=True)
+        waiter.start()
+        try:
+            while waiter.is_alive():
+                if cancel_check():
+                    if self.alive:
+                        if self.child.poll() is None:
+                            osal.terminate_and_reap(self.child)
+                        self.alive = False
+                    waiter.join(timeout=2.0)
+                    if waiter.is_alive():
+                        raise OSError("cancelled HTTP child did not release its pipes")
+                    raise ToolCancelled("Prompt execution was cancelled by user",
+                                        usage_unknown=True)
+                waiter.join(timeout=0.04)
+        finally:
+            if not self.alive:
+                if self.child.poll() is None:
+                    osal.kill_and_reap(self.child)
+                if waiter.is_alive():
+                    waiter.join(timeout=2.0)
+        if "exception" in completed:
+            self.alive = False
+            raise OSError(f"HTTP child communication failed: {completed['exception']}")
+        raw = completed.get("line", b"")
+        if not raw:
+            self.alive = False
+            code = self.child.poll()
+            raise OSError(f"HTTP child exited with status {code}")
+        try:
+            result = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self.alive = False
+            detail = b""
+            try:
+                detail = self.child.stderr.read() or b""
+            except Exception:
+                pass
+            text = detail.decode("utf-8", errors="replace")[-500:]
+            raise OSError(f"HTTP child returned an invalid response: {text}") from exc
+        if "exception" in result:
+            info = result["exception"]
+            raise OSError(f"HTTP request failed ({info.get('type', 'error')}): "
+                          f"{info.get('message', '')}")
+        return result
+
+    def close(self):
+        self.alive = False
+        try:
+            if self.child.poll() is None:
+                osal.terminate_and_reap(self.child)
+        except Exception:
+            try:
+                osal.kill_and_reap(self.child)
+            except Exception:
+                pass
+        for stream in (self.child.stdin, self.child.stdout, self.child.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+
+
+class _WorkerPool:
+    """Reuse warm worker children for sequential calls on one transport."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._idle = []
+        self._closed = False
+
+    def request(self, request, cancel_check):
+        worker = None
+        with self._lock:
+            if not self._closed and self._idle:
+                worker = self._idle.pop()
+        if worker is None:
+            with self._lock:
+                closed = self._closed
+            if closed:
+                raise OSError("HTTP worker pool is closed")
+            worker = _PersistentWorker(resolve_http_worker_path())
+        try:
+            result = worker.request(request, cancel_check)
+        except BaseException:
+            worker.close()
+            raise
+        with self._lock:
+            closed = self._closed
+            if not closed:
+                self._idle.append(worker)
+        if closed:
+            worker.close()
+        return result
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            idle = list(self._idle)
+            self._idle.clear()
+        for worker in idle:
+            worker.close()
+
+
 class Transport:
     """Minimal HTTP seam. get/post return parsed JSON."""
 
@@ -285,6 +441,19 @@ class HttpTransport(Transport):
 
     def __init__(self, cancel_check=None):
         self.cancel_check = cancel_check
+        self._worker_pool = _WorkerPool()
+
+    def close(self):
+        """Reap idle worker children owned by this transport."""
+        pool = getattr(self, "_worker_pool", None)
+        if pool is not None:
+            pool.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     @staticmethod
     def is_production_transport(transport):
@@ -352,7 +521,8 @@ class HttpTransport(Transport):
                         parsed = {"error": {"message": body}}
                     from .provider_errors import raise_for_provider_spend_limit
                     raise_for_provider_spend_limit(status, parsed)
-                    if self._transient(status) and attempt < self.MAX_RETRIES:
+                    if (self._transient(status) and attempt < self.MAX_RETRIES
+                            and not _fail_fast_retry.get()):
                         last_err = OSError(f"transient HTTP status {status}")
                         self._retry_wait(self._retry_delay(attempt, retry_after),
                                          cancel_check)
@@ -369,7 +539,8 @@ class HttpTransport(Transport):
                     parsed = {"error": {"message": body}}
                 from .provider_errors import raise_for_provider_spend_limit
                 raise_for_provider_spend_limit(e.code, parsed)
-                if self._transient(e.code) and attempt < self.MAX_RETRIES:
+                if (self._transient(e.code) and attempt < self.MAX_RETRIES
+                        and not _fail_fast_retry.get()):
                     last_err = e
                     self._retry_wait(self._retry_delay(
                         attempt, e.headers.get("Retry-After") if e.headers else None),
@@ -440,14 +611,29 @@ class HttpTransport(Transport):
 
     def _request_once_cancellable(self, method, url, api_key, payload, timeout,
                                   cancel_check, no_redirect=False):
-        """Run one provider request through the reapable HTTP child."""
+        """Run one provider request through a reapable warm worker child."""
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        status, body, retry_after, _ = cancellable_request(
-            method, url,
-            headers=provider_headers(api_key, json_body=data is not None),
-            data=data, timeout=timeout, cancel_check=cancel_check,
-            no_redirect=no_redirect)
-        return status, body.decode("utf-8", errors="replace"), retry_after
+        request = {
+            "method": method,
+            "url": url,
+            "headers": provider_headers(api_key, json_body=data is not None),
+            "data_b64": (base64.b64encode(data).decode("ascii")
+                         if data is not None else None),
+            "timeout": timeout,
+            "max_bytes": None,
+            "no_redirect": no_redirect,
+        }
+        pool = getattr(self, "_worker_pool", None)
+        if pool is None:
+            pool = _WorkerPool()
+            self._worker_pool = pool
+        result = pool.request(request, cancel_check)
+        try:
+            body = base64.b64decode(result.get("body_b64", ""), validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise OSError("HTTP child returned an invalid body") from exc
+        return (int(result["status"]), body.decode("utf-8", errors="replace"),
+                result.get("retry_after"))
 
     @staticmethod
     def _retry_wait(delay, cancel_check, known_cost=0.0):
@@ -527,6 +713,7 @@ class HttpTransport(Transport):
                     known_cost=dropped + self._retry_cost_of(parsed),
                     model=backend)
                 if (self._transient(status) and attempt < self.MAX_RETRIES
+                        and not _fail_fast_retry.get()
                         and _route_retry_has_no_charge(status, parsed, dropped)):
                     dropped += self._retry_cost_of(parsed)
                     delay = self._retry_delay(attempt, retry_after)
@@ -555,6 +742,7 @@ class HttpTransport(Transport):
                     known_cost=dropped + self._retry_cost_of(parsed),
                     model=backend)
                 if (self._transient(e.code) and attempt < self.MAX_RETRIES
+                        and not _fail_fast_retry.get()
                         and _route_retry_has_no_charge(e.code, parsed, dropped)):
                     dropped += self._retry_cost_of(parsed)
                     delay = self._retry_delay(

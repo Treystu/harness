@@ -486,7 +486,8 @@ class HourglassLifecycleMixin:
         if cancel_check and cancel_check():
             raise ToolCancelled("Prompt execution was cancelled by user")
         if governor is None:
-            api_key, governor = governor_for(self.settings)
+            api_key, governor = governor_for(self.settings,
+                                            transport=self.transport)
         if api_key is None:
             api_key = resolve_api_key()
         gov = governor
@@ -1193,7 +1194,7 @@ class HourglassLifecycleMixin:
             lifecycle_state = self.lifecycle.adopt_chat_payload(sid, checkpoint)
         if lifecycle_state is None or lifecycle_state["lane"] != "chat":
             raise HarnessError("chat request lifecycle could not be restored")
-        api_key, gov = governor_for(self.settings)
+        api_key, gov = governor_for(self.settings, transport=self.transport)
         policy = policy_for(
             self.settings, transport=self.transport, governor=gov,
             ledger=ledger_for(self.settings, caller="agent"))
