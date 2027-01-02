@@ -500,6 +500,35 @@ class LedgerSegmentAnchorTests(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             return json.loads(f.readline())
 
+    def test_rotation_names_stay_unique_when_the_clock_repeats(self):
+        import harness.ledger as ledger_mod
+        from datetime import datetime, timezone
+        fixed = datetime(2027, 1, 2, 4, 0, 0, tzinfo=timezone.utc)
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed
+
+        self._tiny_bytes(monkeypatch_keep=1)
+        with patch.object(ledger_mod, "datetime", FrozenDateTime):
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "led.jsonl")
+                led = AutonomyLedger(path)
+                for i in range(6):
+                    led.append("offer", task_id=f"t{i}", model="m")
+                rotated = led._rotated_paths()
+                self.assertEqual(len(rotated), 5)
+                self.assertEqual(len(set(rotated)), 5)
+                os.unlink(rotated[0])
+                fresh = AutonomyLedger(path)
+                kept, dropped = fresh.repair()
+                self.assertEqual(dropped, 0)
+                self.assertEqual(kept, len(fresh.entries()))
+                ok, bad = fresh.verify()
+                self.assertTrue(ok)
+                self.assertIsNone(bad)
+
     def test_rotation_writes_chained_segment_anchor(self):
         import hashlib
         from harness.ledger import _canon

@@ -16,7 +16,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from .errors import HarnessError
 from .ledger_analytics import LedgerAnalytics
 from .output import eprint
@@ -292,8 +292,19 @@ class AutonomyLedger(LedgerAnalytics):
             return []
         if size < LEDGER_MAX_BYTES:
             return []
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%f")
-        rotated = f"{self.path}.{stamp}"
+        # A repeated clock tick (common on Windows) must never reuse a
+        # rotation name: os.replace would overwrite and destroy a sealed
+        # segment. Bump the microsecond until the target does not exist.
+        now = datetime.now(timezone.utc)
+        rotated = None
+        for bump in range(1_000_000):
+            stamp = (now + timedelta(microseconds=bump)).strftime("%Y%m%dT%H%M%S.%f")
+            candidate = f"{self.path}.{stamp}"
+            if not os.path.exists(candidate):
+                rotated = candidate
+                break
+        if rotated is None:
+            return []
         try:
             os.replace(self.path, rotated)
         except OSError:
