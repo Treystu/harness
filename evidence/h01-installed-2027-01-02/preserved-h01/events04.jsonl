@@ -1,0 +1,11 @@
+{"ts": 1798870361.3001277, "seq": 1, "type": "chat_turn_start", "prompt": "Sort these numbers ascending and reply with only the comma-separated list: 3, 1, 2", "session_id": "accept-8e852d1e-04"}
+{"ts": 1798870361.3001277, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Sort these numbers ascending and reply with only the comma-separated list: 3, 1, 2"}
+{"ts": 1798870361.3021276, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "cbb3a54785604e3293a8389d30a2d54f", "resumed": false}
+{"ts": 1798870361.5791464, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870361.5821514, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": true, "native": false, "reason": "deterministic: the prompt refers to something earlier"}
+{"ts": 1798870361.5836608, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "9e4e800dbaad4999a35ede1842d04ae5"}
+{"ts": 1798870361.5836608, "seq": 7, "type": "provider_http_attempt", "request_id": "9e4e800dbaad4999a35ede1842d04ae5", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798870362.3369043, "seq": 8, "type": "provider_http_attempt", "request_id": "9e4e800dbaad4999a35ede1842d04ae5", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 0.75}
+{"ts": 1798870362.3378868, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "9e4e800dbaad4999a35ede1842d04ae5", "outcome": "response", "http_status": 200, "duration_s": 0.77}
+{"ts": 1798870362.3445487, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 2.30373e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798870362.348554, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "cbb3a54785604e3293a8389d30a2d54f", "resumed": false}

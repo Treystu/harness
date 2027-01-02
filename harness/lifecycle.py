@@ -378,7 +378,8 @@ class LifecycleCoordinator:
 
     @_serialized_transition
     def provider_completed(self, state: LifecycleState, call_id: str,
-                           result: Any, actual_cost: float = 0.0):
+                           result: Any, actual_cost: float = 0.0,
+                           unknown_liability: float = 0.0):
         call = state["usage"]["provider_calls"].get(call_id)
         if call is None or call.get("status") != "dispatched":
             raise HarnessError("provider completion has no matching dispatch")
@@ -386,10 +387,15 @@ class LifecycleCoordinator:
         call.update({"status": "completed", "actual_cost": cost,
                      "result": result})
         state["usage"]["known_cost"] += cost
+        unresolved = max(0.0, float(unknown_liability or 0.0))
+        if unresolved:
+            call["unknown_liability"] = unresolved
+            state["usage"]["unknown_liability"] += unresolved
         self.save(state)
 
     def provider_call(self, state: LifecycleState, call_id: str, invoke,
                       *, cost=lambda _result: 0.0,
+                      unknown_cost=lambda _result: 0.0,
                       retry_unknown: bool = False):
         """Reuse a completion receipt or explicitly retry an unknown call."""
         calls = state["usage"]["provider_calls"]
@@ -450,7 +456,8 @@ class LifecycleCoordinator:
                 call["refused_model"] = getattr(exc, "model", None)
                 self.save(state)
             raise
-        self.provider_completed(state, call_id, result, float(cost(result) or 0.0))
+        self.provider_completed(state, call_id, result, float(cost(result) or 0.0),
+                                unknown_liability=float(unknown_cost(result) or 0.0))
         return result
 
     @_serialized_transition
@@ -461,18 +468,20 @@ class LifecycleCoordinator:
         usage = state["usage"]
         known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
         reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
+        unknown = bool(getattr(exc, "usage_unknown", False))
+        existing = usage["provider_calls"].get(call_id) if call_id else None
+        if unknown and existing is not None and existing.get("status") == "unknown":
+            # Repeated reporting of one interrupted call cannot rebill its
+            # known partial charge or its unknown reserve.
+            return state
         usage["known_cost"] += known
-        if getattr(exc, "usage_unknown", False):
+        if unknown:
             if call_id:
-                call = usage["provider_calls"].get(call_id)
-                if call is None:
-                    call = {"status": "unknown", "reserved_cost": reserved,
-                            "actual_cost": known, "result": None}
-                    usage["provider_calls"][call_id] = call
-                if call.get("status") != "unknown":
-                    call["status"] = "unknown"
-                    usage["unknown_liability"] += max(
-                        0.0, float(call.get("reserved_cost") or reserved))
+                call = existing if existing is not None else {"result": None}
+                held = max(reserved, max(0.0, float(call.get("reserved_cost") or 0.0)))
+                call.update(status="unknown", reserved_cost=held, actual_cost=known)
+                usage["provider_calls"][call_id] = call
+                usage["unknown_liability"] += held
             else:
                 usage["unknown_liability"] += reserved
         state["status"] = "interrupted"

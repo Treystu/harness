@@ -336,8 +336,12 @@ class RequestRoutingMixin:
                 )
                 if res.get("status") == "ok" or (
                     res.get("status") == "deferred"
-                    and res.get("simple_request", {}).get("generation_calls", 0) > 0
+                    and (res.get("simple_request", {}).get("generation_calls", 0) > 0
+                         or res.get("error_kind") == "provider_spend_limit")
                 ):
+                    # A named provider-spend refusal is terminal for this
+                    # request: do not open the hourglass lane and repeat the
+                    # same refusal after another context and route pass.
                     return res
                 pre = res.get("simple_request", {}).get("pre")
                 if isinstance(pre, dict):
@@ -423,8 +427,12 @@ class RequestRoutingMixin:
                 )
                 if res.get("status") == "ok" or (
                     res.get("status") == "deferred"
-                    and res.get("simple_request", {}).get("generation_calls", 0) > 0
+                    and (res.get("simple_request", {}).get("generation_calls", 0) > 0
+                         or res.get("error_kind") == "provider_spend_limit")
                 ):
+                    # A named provider-spend refusal is terminal for this
+                    # request: do not open the hourglass lane and repeat the
+                    # same refusal after another context and route pass.
                     return res
                 pre = res.get("simple_request", {}).get("pre")
                 if isinstance(pre, dict):

@@ -1,0 +1,32 @@
+[
+  {
+    "case": 1,
+    "slug": "short-ok01",
+    "prompt": "Reply with exactly: OK-01",
+    "started_utc": "2027-01-02T09:19:52.351852+00:00",
+    "wall_s": 2.552,
+    "first_stdout_line_s": 2.497,
+    "returncode": 0,
+    "status": "ok",
+    "model": "z-ai/glm-5.3-flash",
+    "cost_usd": 2.2e-05,
+    "answer": "OK-01",
+    "stderr_bytes": 93,
+    "events_bytes": 2075
+  },
+  {
+    "case": 2,
+    "slug": "short-math",
+    "prompt": "What is 17 + 25? Reply with only the number.",
+    "started_utc": "2027-01-02T09:19:54.908377+00:00",
+    "wall_s": 60.992,
+    "first_stdout_line_s": 60.931,
+    "returncode": 3,
+    "status": "deferred",
+    "model": null,
+    "cost_usd": 0.0,
+    "answer": "The bounded answer deadline expired. No repository or write action was attempted.",
+    "stderr_bytes": 93,
+    "events_bytes": 3956
+  }
+]

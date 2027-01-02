@@ -90,17 +90,23 @@ class ChatLifecycleMixin(
             if current is not None:
                 self.lifecycle.interrupt(current, exc)
             raise
-        except Exception:
+        except Exception as exc:
             current = owned_state()
             if current is not None and current["status"] in ("running", "interrupted"):
+                if getattr(exc, "lane_usage_accounted", False):
+                    current["usage"]["known_cost"] += max(0.0, float(exc.known_cost or 0.0))
+                    current["usage"]["unknown_liability"] += max(0.0, float(exc.reserved_cost or 0.0))
+                    self.lifecycle.save(current)
                 self.lifecycle.finish(current, "failed")
             raise
 
         current = owned_state()
         if current is not None:
             cost = max(0.0, float(result.get("cost") or 0.0))
-            if cost:
+            new_unknown = max(0.0, float(result.get("new_unknown_cost_reserve") or 0.0))
+            if cost or new_unknown:
                 current["usage"]["known_cost"] += cost
+                current["usage"]["unknown_liability"] += new_unknown
                 self.lifecycle.save(current)
             self._finish_chat_request(
                 session_id,

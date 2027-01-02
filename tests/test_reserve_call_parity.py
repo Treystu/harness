@@ -281,7 +281,14 @@ class ConsentReserveParityTests(unittest.TestCase):
         # The probe runs reasoning-disabled; "none" is a reasoning parameter a
         # mandatory-reasoning route may reject, so TWO slots per candidate is
         # the exact worst case (1 slot per candidate was the old under-cover).
-        self.assertEqual(len(spy.rows), 4)
+        # Four aggregate admission slots cover both candidates. The one
+        # dispatched candidate then rechecks its two exact slots immediately
+        # before reserving, rather than assuming aggregate preflight locked
+        # any money. No fallback was dispatched after the accept verdict.
+        self.assertEqual([row[1] for row in spy.rows], [
+            "inclusionai/ling-2.6-flash", "inclusionai/ling-2.6-flash",
+            "meta-llama/llama-3.1-8b-instruct", "meta-llama/llama-3.1-8b-instruct",
+            "inclusionai/ling-2.6-flash", "inclusionai/ling-2.6-flash"])
 
 
 class ApplyReserveParityTests(ApplyFixture):

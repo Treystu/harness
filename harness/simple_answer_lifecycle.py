@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Optional
 
+from ._http import provider_fail_fast_context
 from .answer_plot_consistency import (
     check_answer_plot_consistency,
     revision_prompt as plot_revision_prompt,
@@ -49,7 +50,7 @@ class SimpleAnswerLifecycleMixin:
             cancel_check=None, max_tokens: Optional[int] = None,
             reasoning_effort: Optional[str] = None,
             token_budget: Optional[Any] = None,
-            max_wall_seconds: float = 60.0,
+            max_wall_seconds: float = 15.0,
             resume_state: Optional[ChatResumePayload] = None) -> Dict[str, Any]:
         """Answer one stable no-tool request with one governed completion.
 
@@ -104,6 +105,13 @@ class SimpleAnswerLifecycleMixin:
         def combined_cancel():
             return bool((cancel_check and cancel_check())
                         or time.monotonic() >= deadline)
+
+        lane_transport = self.transport
+        binder = getattr(self.transport, "with_cancel", None)
+        if callable(binder):
+            # Bind the deadline (as well as Stop) at the network boundary so a
+            # slow provider call cannot outlive the simple lane's wall budget.
+            lane_transport = binder(combined_cancel)
 
         def cancelled_or_late(stage: str):
             if cancel_check and cancel_check():
@@ -186,8 +194,9 @@ class SimpleAnswerLifecycleMixin:
             if lifecycle_state is None or lifecycle_state["lane"] != "chat":
                 raise HarnessError("chat request lifecycle could not be restored")
             cancelled_or_late("governor setup")
-            with cancellation_context(combined_cancel):
-                api_key, gov = governor_for(self.settings)
+            with cancellation_context(combined_cancel), provider_fail_fast_context():
+                api_key, gov = governor_for(self.settings,
+                                           transport=lane_transport)
             if resuming:
                 if known_cost_total:
                     gov.record_actual(known_cost_total,
@@ -197,14 +206,19 @@ class SimpleAnswerLifecycleMixin:
                 if unknown:
                     gov.retain_unknown(unknown,
                                        "cancelled-chat-provider-call")
+            # Simple answers are bounded and advisory: one Jev attempt per
+            # phase, no transport retry sleeps, so a slow judge cannot push
+            # the lane past its 5-second target or 15-second ceiling.
             policy = policy_for(
-                self.settings, transport=self.transport, governor=gov,
-                ledger=ledger)
+                self.settings, transport=lane_transport, governor=gov,
+                ledger=ledger, request_timeout=3.0, single_attempt=True)
             policy_ledger = getattr(policy, "ledger", None)
             ensure_offered_task_id(
                 policy_ledger, sid, model="(agent)", required=False,
                 source="simple_request")
-            saved_turns = load_chat_history(sid, self.history_dir)
+            saved_turns = load_chat_history(
+                sid, self.history_dir,
+                max_turns=None if is_summary_request(prompt) else 16)
             effective_prompt = resolve_simple_answer_retry(prompt, saved_turns)
             memory = load_memory(self.history_dir)
             answer_tokens, _answer_effort = effective_lane_policy(
@@ -251,7 +265,7 @@ class SimpleAnswerLifecycleMixin:
                 })
                 self._persist_chat_checkpoint(sid, checkpoint)
                 cancelled_or_late("Jev strategy")
-                with cancellation_context(combined_cancel):
+                with cancellation_context(combined_cancel), provider_fail_fast_context():
                     def evaluate_strategy_once():
                         _result, structural = policy.evaluate_simple_strategy(
                             effective_prompt, context_text, task_id=sid)
@@ -419,14 +433,14 @@ class SimpleAnswerLifecycleMixin:
                         continue
                     model = rung_model
                     generation_attempts += 1
-                    with cancellation_context(combined_cancel):
+                    with cancellation_context(combined_cancel), provider_fail_fast_context():
                         try:
                             completion = self.lifecycle.provider_call(
                                 lifecycle_state,
                                 lifecycle_state["request_id"] + (
                                     f":simple-answer:rung{rung}"),
                                 lambda m=rung_model: governed_completion(
-                                    self.transport, api_key, gov, m,
+                                    lane_transport, api_key, gov, m,
                                     generation_prompt, allocated,
                                     label="simple-answer",
                                     reasoning_effort=lane_effort,
@@ -512,14 +526,14 @@ class SimpleAnswerLifecycleMixin:
                 if not plot_report.ok:
                     revised = None
                     if not pending_review and time.monotonic() < deadline:
-                        with cancellation_context(combined_cancel):
+                        with cancellation_context(combined_cancel), provider_fail_fast_context():
                             try:
                                 revision = self.lifecycle.provider_call(
                                     lifecycle_state,
                                     lifecycle_state["request_id"]
                                     + ":simple-plot-revision",
                                     lambda: governed_completion(
-                                        self.transport, api_key, gov, model,
+                                        lane_transport, api_key, gov, model,
                                         plot_revision_prompt(
                                             effective_prompt, answer,
                                             plot_report.findings),
@@ -566,7 +580,7 @@ class SimpleAnswerLifecycleMixin:
                 post_skipped = ("answer was returned after provider cost"
                                 " exceeded the ceiling")
             elif time.monotonic() < deadline:
-                with cancellation_context(combined_cancel):
+                with cancellation_context(combined_cancel), provider_fail_fast_context():
                     def evaluate_post_once():
                         post_result, structural = policy.evaluate_answer(
                             effective_prompt, answer, context_text,
@@ -765,6 +779,8 @@ class SimpleAnswerLifecycleMixin:
                 "defer_reason": reason,
                 "next_step": "retry the ordinary answer when the model service is available",
                 "simple_request": {"generation_calls": generation_attempts},
+                **({"error_kind": getattr(exc, "kind", None)}
+                   if getattr(exc, "kind", None) else {}),
                 **({"usage_unknown": True,
                     "unknown_cost_reserve": round(unknown_reserve, 6)}
                    if usage_unknown else {}),

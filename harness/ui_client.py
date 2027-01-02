@@ -138,7 +138,10 @@ def fetch_status(*, host="127.0.0.1", port=None, config_dir=None, timeout=20.0):
             exc.read(512)
         except Exception:
             pass
-        exc.close()
+        try:
+            exc.close()
+        except Exception:
+            pass
         if code == 401:
             raise HarnessError(
                 "Harness UI at {} returned 401 (not connected). Open gui-open.url "

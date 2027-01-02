@@ -602,7 +602,7 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
     fair to them; non-reasoning models run with reasoning off.
     """
     from .chat import (chat_routed, extract_content_and_cost, _extract_json,
-                       _reported_cost, _chat_reservation_slots)
+                       _reported_cost, _chat_reservation_slots, record_lane_actual)
 
     def _receipt_fields(model):
         # #1108: a probe call is an automatic dispatch; its row carries
@@ -660,7 +660,7 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                 status, resp = chat_routed(transport, api_key, m,
                                     [{"role": "user", "content": q}], max_tokens,
                                     eff, 0.4, governor,
-                                    bill_to_governor=False)  # lane owns billing (#1086)
+                                    bill_to_governor=True)  # route reserves and settles; lane records evidence
             except Exception as exc:
                 error_message = str(exc)
             byok_skip = False
@@ -686,7 +686,7 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                         call_cost = 0.0
                     record_actual = getattr(governor, "record_actual", None)
                     if record_actual is not None:
-                        record_actual(call_cost, m)
+                        record_lane_actual(governor, resp, call_cost, m)
             else:
                 # Error bodies can still carry a billable cost (a rejected
                 # reasoning param, a throttled-but-metered 429): dropping it
@@ -697,7 +697,7 @@ def probe_json_reliability(transport, api_key, governor, models, max_tokens=256,
                     record_actual = getattr(governor, "record_actual", None)
                     if record_actual is not None:
                         try:
-                            record_actual(error_cost, m)
+                            record_lane_actual(governor, resp, error_cost, m)
                         except Exception as exc:
                             error_message = str(exc)
                             status, resp = None, {}

@@ -1,0 +1,176 @@
+{
+  "schema": "merge-rehearsal-evidence/v1",
+  "recorded_at": "2026-12-31T23:37:30Z",
+  "repository": "Treystu/harness",
+  "branch": "cure/merge-cas-event-memory",
+  "head_at_start": "27b2c84096dd953d2b3b0e23d9d28684c8fca642",
+  "base_main": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+  "order_tried": [1207, 1206, 1203, "27b2c840"],
+  "pr_inputs": [
+    {
+      "number": 1207,
+      "base_branch": "main",
+      "head_sha": "11c19861f7b1f2c5050debc8f5c289b292a72966",
+      "github_mergeable": null,
+      "github_mergeable_state": "unknown",
+      "github_state": "closed",
+      "github_merged": true,
+      "merge_base_with_27b2c840": "11c19861f7b1f2c5050debc8f5c289b292a72966",
+      "already_ancestor_of_main": true
+    },
+    {
+      "number": 1206,
+      "base_branch": "main",
+      "head_sha": "b4afeaa91d0b5e4c620867f6a572d03c764b0ba4",
+      "github_mergeable": null,
+      "github_mergeable_state": "unknown",
+      "github_state": "closed",
+      "github_merged": true,
+      "merge_base_with_27b2c840": "b4afeaa91d0b5e4c620867f6a572d03c764b0ba4",
+      "already_ancestor_of_main": true
+    },
+    {
+      "number": 1203,
+      "base_branch": "main",
+      "head_sha": "6c239ef7c635520d6a7fc7f773e9aa554c7b9654",
+      "github_mergeable": null,
+      "github_mergeable_state": "unknown",
+      "github_state": "closed",
+      "github_merged": true,
+      "merge_base_with_27b2c840": "6c239ef7c635520d6a7fc7f773e9aa554c7b9654",
+      "already_ancestor_of_main": true
+    }
+  ],
+  "merge_results": [
+    {
+      "order": 1,
+      "merge": "PR 1207",
+      "sha": "11c19861f7b1f2c5050debc8f5c289b292a72966",
+      "method": "git merge --no-ff --no-edit",
+      "exit_code": 0,
+      "output": "Already up to date.",
+      "head_after": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+      "conflict_files": [],
+      "conflict_hunks": 0,
+      "resolution": "none needed; the head is already an ancestor of main"
+    },
+    {
+      "order": 2,
+      "merge": "PR 1206",
+      "sha": "b4afeaa91d0b5e4c620867f6a572d03c764b0ba4",
+      "method": "git merge --no-ff --no-edit",
+      "exit_code": 0,
+      "output": "Already up to date.",
+      "head_after": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+      "conflict_files": [],
+      "conflict_hunks": 0,
+      "resolution": "none needed; the head is already an ancestor of main"
+    },
+    {
+      "order": 3,
+      "merge": "PR 1203",
+      "sha": "6c239ef7c635520d6a7fc7f773e9aa554c7b9654",
+      "method": "git merge --no-ff --no-edit",
+      "exit_code": 0,
+      "output": "Already up to date.",
+      "head_after": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+      "conflict_files": [],
+      "conflict_hunks": 0,
+      "resolution": "none needed; the head is already an ancestor of main"
+    },
+    {
+      "order": 4,
+      "merge": "cure branch 27b2c84096dd953d2b3b0e23d9d28684c8fca642",
+      "sha": "27b2c84096dd953d2b3b0e23d9d28684c8fca642",
+      "method": "git merge --no-ff --no-edit -m \"Rehearsal: merge cure/merge-cas-event-memory (27b2c840)\"",
+      "exit_code": 0,
+      "output": "Merge made by the 'ort' strategy.",
+      "head_after": "c68f5e344120b445e909d462a9828e850a8e1c65",
+      "merge_parents": [
+        "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+        "27b2c84096dd953d2b3b0e23d9d28684c8fca642"
+      ],
+      "tree_matches_27b2c840": true,
+      "conflict_files": [],
+      "conflict_hunks": 0,
+      "resolution": "none needed; clean merge with a tree identical to 27b2c840"
+    }
+  ],
+  "pins": {
+    "pin1": {
+      "name": "main + PR 1207, 1206, 1203 (all already contained)",
+      "head": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+      "full_suite": {
+        "command": "python -m unittest discover -s tests -t .",
+        "exit_code": 0,
+        "result": "Ran 10562 tests in 434.110s\n\nOK (skipped=112)",
+        "skipped": 112
+      },
+      "d12": {
+        "base": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+        "baseline": "cov_46169bd_final.json",
+        "ui_coverage": "tests/ui/ui-coverage.json",
+        "bar_percent": 95,
+        "exit_code": 0,
+        "pass": 1.0,
+        "result": "no executable harness changes vs merge-base 3f24019ae0 (HARNESS_D12_BASE)"
+      },
+      "ruff": {
+        "command": "python -m ruff check harness tests",
+        "exit_code": 0,
+        "result": "All checks passed!"
+      }
+    },
+    "pin2": {
+      "name": "pin1 + cure branch 27b2c840",
+      "head": "c68f5e344120b445e909d462a9828e850a8e1c65",
+      "head_note": "Rehearsal merge commit; parents 3f24019ae0b339fc4027812d1ba4ea5f8fe95b57 and 27b2c84096dd953d2b3b0e23d9d28684c8fca642; tree identical to 27b2c840.",
+      "full_suite": {
+        "command": "python -m unittest discover -s tests -t .",
+        "exit_code": 0,
+        "result": "Ran 10715 tests in 519.523s\n\nOK (skipped=113)",
+        "skipped": 113
+      },
+      "d12": {
+        "base": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+        "baseline": "cov_46169bd_final.json",
+        "ui_coverage": "tests/ui/ui-coverage.json",
+        "ui_coverage_sha256": "6f5a9f1a08238c209b9b92ff4b4d3c4644a1054c0f8f5403f42613ed3718c48a",
+        "bar_percent": 95,
+        "exit_code": 0,
+        "pass": 1.0,
+        "result": "changed-line coverage 1299/1362 = 95% (bar 95%)",
+        "ratio_percent": 95.37,
+        "note": "A first D12 run in the fresh worktree skipped fail-open because the ignored generated UI coverage file was missing. The same generated file used for the prior baseline was copied into the worktree and D12 then passed; the hash is recorded above."
+      },
+      "ruff": {
+        "command": "python -m ruff check harness tests",
+        "exit_code": 0,
+        "result": "All checks passed!"
+      }
+    }
+  },
+  "remote_refs_before": {
+    "refs/heads/main": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+    "refs/heads/cure/merge-cas-event-memory": "27b2c84096dd953d2b3b0e23d9d28684c8fca642",
+    "refs/pull/1207/head": "11c19861f7b1f2c5050debc8f5c289b292a72966",
+    "refs/pull/1206/head": "b4afeaa91d0b5e4c620867f6a572d03c764b0ba4",
+    "refs/pull/1203/head": "6c239ef7c635520d6a7fc7f773e9aa554c7b9654"
+  },
+  "remote_refs_after": {
+    "refs/heads/main": "3f24019ae0b339fc4027812d1ba4ea5f8fe95b57",
+    "refs/heads/cure/merge-cas-event-memory": "27b2c84096dd953d2b3b0e23d9d28684c8fca642",
+    "refs/pull/1207/head": "11c19861f7b1f2c5050debc8f5c289b292a72966",
+    "refs/pull/1206/head": "b4afeaa91d0b5e4c620867f6a572d03c764b0ba4",
+    "refs/pull/1203/head": "6c239ef7c635520d6a7fc7f773e9aa554c7b9654"
+  },
+  "remote_refs_unchanged": true,
+  "no_remote_changes_statement": "No remote branch, PR or tag was changed.",
+  "cleanup": {
+    "temporary_worktree": "/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/merge-rehearsal-wt",
+    "worktree_removed": true,
+    "scratch_branch": "rehearsal/merge-order-27b2c840",
+    "scratch_branch_removed": true,
+    "scratch_branch_last_sha": "c68f5e344120b445e909d462a9828e850a8e1c65"
+  }
+}

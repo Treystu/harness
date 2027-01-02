@@ -1,0 +1,17 @@
+{
+  "status": "ok",
+  "intent": "conversation",
+  "prompt": "Sort these numbers ascending and reply with only the comma-separated list: 3, 1, 2",
+  "response": "1, 2, 3",
+  "model": "z-ai/glm-5.3-flash",
+  "cost": 2.3e-05,
+  "web_used": false,
+  "web_sources": [],
+  "context": {
+    "facts": 0,
+    "turns": 0,
+    "expanded": true,
+    "native": false,
+    "reason": "deterministic: the prompt refers to something earlier"
+  }
+}

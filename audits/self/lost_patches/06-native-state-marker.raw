@@ -1,0 +1,943 @@
+diff --git a/harness/server.py b/harness/server.py
+index 9462730..0afef59 100644
+--- a/harness/server.py
++++ b/harness/server.py
+@@ -1315,6 +1315,9 @@ class UiState:
+         self._pair_attempts = deque()
+         self.started_at = time.time()
+         self._event_sink_installed = False
++        self._active_runs_continuous = False
++        self._active_runs_closed = threading.Event()
++        self._active_runs_worker_live = False
+         self._api_cache = {}
+         #: Request ids this process is executing right now, learned from the
+         #: lifecycle events it emits. Their checkpoints live in the same
+@@ -1433,10 +1436,6 @@ class UiState:
+     def create_run(self, kind, args):
+         from .service_control import read_drain_request
+ 
+-        drain = read_drain_request(pid=os.getpid())
+-        if drain is not None:
+-            raise HarnessError(
+-                "Harness is draining for a restart; new work is paused.")
+         run_id = uuid.uuid4().hex[:12]
+         task_id = f"ui/{run_id}"
+         record = {
+@@ -1447,6 +1446,12 @@ class UiState:
+         cancel_flag = threading.Event()
+         record["_cancel"] = cancel_flag
+         with self.lock:
++            # Admission and marker snapshots share the mutex. A fresh marker
++            # after the drain signal cannot omit a previously admitted run.
++            drain = read_drain_request(pid=os.getpid())
++            if drain is not None:
++                raise HarnessError(
++                    "Harness is draining for a restart; new work is paused.")
+             self.runs[run_id] = record
+         self._save_run_record(record)
+         self._publish_active_runs()
+@@ -1527,16 +1532,39 @@ class UiState:
+             pass
+ 
+     def _publish_active_runs(self):
+-        """Tell the supervisor how many UI runs are in flight (#1199 drain)."""
++        """Publish a serialized snapshot; older writers cannot erase a new run."""
+         if self._run_store is None:
+             return
+         with self.lock:
+             running = [rid for rid, rec in self.runs.items()
+                        if rec.get("status") == "running"]
+-        self._write_active_runs(running)
+-        if running:
++            self._write_active_runs(running)
++        if running or self._active_runs_continuous:
+             self._ensure_active_heartbeat()
+ 
++    def _active_run_generation(self):
++        # Windows supervisor compares the exact process FILETIME, not just PID
++        # or a loosely parsed wall-clock suffix (PID reuse is possible).
++        if os.name != "nt":
++            return "{}-{:.3f}".format(os.getpid(), self.started_at)
++        try:
++            import ctypes
++            from ctypes import wintypes
++            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
++            k32.GetCurrentProcess.restype = wintypes.HANDLE
++            k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
++            k32.GetProcessTimes.restype = wintypes.BOOL
++            created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
++            if k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created),
++                                   ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
++                birth = (created.dwHighDateTime << 32) | created.dwLowDateTime
++                if birth > 0:
++                    return "{}-{}".format(os.getpid(), birth)
++        except (OSError, AttributeError, ValueError):
++            pass
++        # No unverifiable current generation may stand for fresh zero.
++        return ""
++
+     def _write_active_runs(self, running):
+         from .service_control import supervisor_dir
+ 
+@@ -1548,33 +1576,49 @@ class UiState:
+                 os.path.join(directory, ACTIVE_RUNS_FILENAME),
+                 json.dumps({"count": len(running), "run_ids": running,
+                             "pid": os.getpid(),
+-                            "generation": "{}-{:.3f}".format(
+-                                os.getpid(), self.started_at),
++                            "generation": self._active_run_generation(),
+                             "updated_at": time.time()}), newline=None)
+         except OSError:
+             pass
+ 
++    def start_active_runs_heartbeat(self):
++        # Only the explicitly managed server owns the continuous idle marker.
++        if os.environ.get("HARNESS_SUPERVISOR_DIR") and self._run_store is not None:
++            self._active_runs_continuous = True
++            self._publish_active_runs()
++
++    def stop_active_runs_heartbeat(self):
++        self._active_runs_continuous = False
++        self._active_runs_closed.set()
++        thread = getattr(self, "_active_runs_heartbeat", None)
++        if thread is not None and thread is not threading.current_thread():
++            thread.join(timeout=1)
++
+     def _ensure_active_heartbeat(self):
+-        """Keep active_runs.json fresh while a run outlives the stale window."""
+         with self.lock:
++            if self._active_runs_closed.is_set():
++                return
+             thread = getattr(self, "_active_runs_heartbeat", None)
+-            if thread is not None and thread.is_alive():
++            if self._active_runs_worker_live:
+                 return
++            self._active_runs_worker_live = True
+             thread = threading.Thread(target=self._active_heartbeat_loop,
+                                       name="harness-active-runs-heartbeat",
+                                       daemon=True)
+             self._active_runs_heartbeat = thread
+-        thread.start()
++            thread.start()
+ 
+     def _active_heartbeat_loop(self):
+-        while True:
+-            time.sleep(self.ACTIVE_RUNS_HEARTBEAT_SECONDS)
++        while not self._active_runs_closed.wait(self.ACTIVE_RUNS_HEARTBEAT_SECONDS):
+             with self.lock:
+                 running = [rid for rid, rec in self.runs.items()
+                            if rec.get("status") == "running"]
+-            self._write_active_runs(running)
+-            if not running:
+-                return
++                self._write_active_runs(running)
++                if not running and not self._active_runs_continuous:
++                    # Clear under the same lock as admission: a new run cannot
++                    # mistake this exiting worker for a live heartbeat owner.
++                    self._active_runs_worker_live = False
++                    return
+ 
+     def recovered_ui_runs(self):
+         """Prior-process UI runs that were still running when it died (#1199)."""
+@@ -3052,6 +3096,7 @@ class UiServer(ThreadingHTTPServer):
+     def server_close(self):
+         super().server_close()
+         if hasattr(self, "ui") and self.ui:
++            self.ui.stop_active_runs_heartbeat()
+             self.ui.uninstall_event_sink()
+         if self.serve_log is not None:
+             self.serve_log.close()
+@@ -3115,6 +3160,7 @@ def make_server(host="127.0.0.1", port=None,
+         httpd.serve_log = open_serve_log(log_path,
+                                          port=httpd.server_address[1])
+     ui.install_event_sink()
++    ui.start_active_runs_heartbeat()
+     return httpd
+ 
+ 
+diff --git a/scripts/windows_harness_service.ps1 b/scripts/windows_harness_service.ps1
+index eabf52d..8f5a2f3 100644
+--- a/scripts/windows_harness_service.ps1
++++ b/scripts/windows_harness_service.ps1
+@@ -32,6 +32,7 @@ param(
+     [int]$HealthFailureThreshold = 2,
+     [switch]$ActiveRunStateProbe,
+     [int]$ProbeCurrentPid = 0,
++    [long]$ProbeCurrentBirthTicks = 0,
+     [int]$SimulateStallMs = 0,
+     [switch]$SimulateQueryFailure
+ )
+@@ -475,97 +476,78 @@ function Get-BoundMb {
+ }
+ 
+ function Get-ActiveRunState {
+-    param([int]$CurrentPid = 0)
+-    # #1199: active_runs.json is written by the current GUI server while UI runs
+-    # are in flight. Every field is validated: a malformed, future-dated or
+-    # generation-mismatched marker is never read as "zero active runs". Only a
+-    # fresh marker bound to the current server PID with valid run ids reports a
+-    # count; a stale marker of the current generation reads zero before drain.
++    param([int]$CurrentPid = 0, [long]$CurrentBirthTicks = 0)
++    # A count is actionable only for a fresh, strictly typed marker from
++    # the exact owned process birth. A missing/stale/foreign marker is not zero.
+     $result = [pscustomobject]@{
+-        Count = 0; RunIds = @(); Fresh = $false; Exists = $false
+-        Status = 'absent'; Unknown = $false; Stamp = 0.0; Generation = ''
++        Count = -1; RunIds = @(); Fresh = $false; Exists = $false
++        Status = 'absent'; Unknown = $true; Stamp = 0.0; Generation = ''
++        Reason = 'missing_marker'
+     }
+     $path = Join-Path $SupervisorDir 'active_runs.json'
+     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $result }
+     $result.Exists = $true
+     $invalid = {
+-        param($why)
+-        $result.Status = 'invalid'
++        param($why, $status = 'invalid')
++        $result.Status = $status
+         $result.Unknown = $true
+         $result.Fresh = $false
+         $result.Count = -1
+         $result.RunIds = @()
+-        $result | Add-Member -NotePropertyName Reason -NotePropertyValue ([string]$why) -Force
++        $result.Reason = [string]$why
+         return $result
+     }
+     $data = $null
+-    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return (& $invalid 'malformed_json') }
++    try { $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return (& $invalid 'malformed_json') }
+     if (-not $data -or $data -isnot [pscustomobject]) { return (& $invalid 'not_object') }
+-    $stamp = 0.0
+     $stampProp = $data.PSObject.Properties['updated_at']
+     if (-not $stampProp -or $null -eq $stampProp.Value) { return (& $invalid 'missing_timestamp') }
+     $rawStamp = $stampProp.Value
+-    try {
+-        if ($rawStamp -is [datetime]) {
+-            $stamp = ([DateTime]$rawStamp).ToUniversalTime().Subtract([datetime]'1970-01-01T00:00:00Z').TotalSeconds
+-        } elseif ($rawStamp -is [double] -or $rawStamp -is [int] -or $rawStamp -is [long] -or $rawStamp -is [decimal]) {
+-            $stamp = [double]$rawStamp
+-        } elseif ([string]$rawStamp -match '^\d+(\.\d+)?$') {
+-            $stamp = [double]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)
+-        } else {
+-            $stamp = ([DateTimeOffset]::Parse([string]$rawStamp, [System.Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeSeconds()
+-        }
+-    } catch { return (& $invalid 'bad_timestamp') }
+-    if ($stamp -le 0) { return (& $invalid 'bad_timestamp') }
+-    $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
++    if ($rawStamp -isnot [double] -and $rawStamp -isnot [int] -and $rawStamp -isnot [long] -and $rawStamp -isnot [decimal]) { return (& $invalid 'bad_timestamp') }
++    $stamp = [double]$rawStamp
++    if ([double]::IsNaN($stamp) -or [double]::IsInfinity($stamp) -or $stamp -le 0) { return (& $invalid 'bad_timestamp') }
++    $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+     $result.Stamp = $stamp
+-    if (($stamp - $nowEpoch) -gt 30) { return (& $invalid 'future_timestamp') }
++    if ($stamp -gt ($nowEpoch + 0.001)) { return (& $invalid 'future_timestamp') }
+     $pidProp = $data.PSObject.Properties['pid']
+-    $markerPid = 0
+-    if (-not $pidProp -or -not $pidProp.Value) { return (& $invalid 'missing_pid') }
+-    try { $markerPid = [int]$pidProp.Value } catch { return (& $invalid 'bad_pid') }
+-    if ($markerPid -le 0) { return (& $invalid 'bad_pid') }
++    if (-not $pidProp -or $null -eq $pidProp.Value) { return (& $invalid 'missing_pid') }
++    if ($pidProp.Value -isnot [int] -and $pidProp.Value -isnot [long]) { return (& $invalid 'bad_pid') }
++    if ($pidProp.Value -le 0 -or $pidProp.Value -gt [int]::MaxValue) { return (& $invalid 'bad_pid') }
++    $markerPid = [int]$pidProp.Value
+     $genProp = $data.PSObject.Properties['generation']
+-    $generation = if ($genProp -and $genProp.Value) { [string]$genProp.Value } else { '' }
+-    if ($generation -and ($generation -notmatch ('^' + [string]$markerPid + '-'))) { return (& $invalid 'bad_generation') }
++    if (-not $genProp -or $genProp.Value -isnot [string] -or $genProp.Value -notmatch ('^' + [string]$markerPid + '-[1-9][0-9]{15,18}$')) { return (& $invalid 'bad_generation') }
++    $generation = [string]$genProp.Value
+     $result.Generation = $generation
++    if ($CurrentPid -le 0) { return (& $invalid 'current_identity_unavailable') }
++    if ($markerPid -ne $CurrentPid) { return (& $invalid 'pid_mismatch' 'foreign_generation') }
++    if ($CurrentBirthTicks -le 0) {
++        $current = Get-OwnedListenerIdentity $CurrentPid
++        if ($null -eq $current) { return (& $invalid 'current_identity_unavailable') }
++        $CurrentBirthTicks = Normalize-BirthTicks ([long]$current.birth_ticks)
++    }
++    $expectedGeneration = ('{0}-{1}' -f $CurrentPid, $CurrentBirthTicks)
++    if ($generation -cne $expectedGeneration) { return (& $invalid 'birth_mismatch' 'foreign_generation') }
++    $birthEpoch = ($CurrentBirthTicks - 116444736000000000L) / 10000000.0
++    if ($birthEpoch -le 0 -or $stamp -lt $birthEpoch) { return (& $invalid 'timestamp_before_birth') }
+     $countProp = $data.PSObject.Properties['count']
+-    $count = -1
+-    if ($countProp -and $null -ne $countProp.Value) {
+-        try { $count = [int]$countProp.Value } catch { return (& $invalid 'bad_count') }
+-    }
+-    if ($count -lt 0) { return (& $invalid 'bad_count') }
+-    $ids = @()
++    if (-not $countProp -or ($countProp.Value -isnot [int] -and $countProp.Value -isnot [long]) -or $countProp.Value -lt 0 -or $countProp.Value -gt [int]::MaxValue) { return (& $invalid 'bad_count') }
++    $count = [int]$countProp.Value
+     $idsProp = $data.PSObject.Properties['run_ids']
+-    if ($idsProp -and $null -ne $idsProp.Value) {
+-        foreach ($item in @($idsProp.Value)) {
+-            if ($null -eq $item) { return (& $invalid 'bad_run_id') }
+-            $text = [string]$item
+-            if (-not $text -or $text.Length -gt 128 -or $text -notmatch '^[A-Za-z0-9._:-]+$') { return (& $invalid 'bad_run_id') }
+-            $ids += $text
+-        }
++    if (-not $idsProp -or $idsProp.Value -isnot [array]) { return (& $invalid 'bad_run_ids') }
++    $ids = @()
++    foreach ($item in @($idsProp.Value)) {
++        if ($item -isnot [string] -or -not $item -or $item.Length -gt 128 -or $item -notmatch '^[A-Za-z0-9._:-]+$') { return (& $invalid 'bad_run_id') }
++        $ids += $item
+     }
+     if ($ids.Count -ne $count) { return (& $invalid 'count_mismatch') }
+-    $unique = @($ids | Select-Object -Unique)
+-    if ($unique.Count -ne $ids.Count) { return (& $invalid 'duplicate_run_id') }
+-    if ($CurrentPid -gt 0 -and $markerPid -ne $CurrentPid) {
+-        $result.Status = 'foreign_generation'
+-        $result.Fresh = $false
+-        $result.Count = 0
+-        $result.RunIds = @()
+-        return $result
+-    }
+-    if (($nowEpoch - $stamp) -gt 30) {
+-        $result.Status = 'stale'
+-        $result.Fresh = $false
+-        $result.Count = 0
+-        $result.RunIds = @()
+-        return $result
+-    }
++    if (@($ids | Select-Object -Unique).Count -ne $ids.Count) { return (& $invalid 'duplicate_run_id') }
++    if (($nowEpoch - $stamp) -gt 30) { return (& $invalid 'heartbeat_stale' 'stale') }
+     $result.Status = 'fresh'
+     $result.Fresh = $true
++    $result.Unknown = $false
+     $result.Count = $count
+     $result.RunIds = @($ids)
++    $result.Reason = ''
+     return $result
+ }
+ 
+@@ -803,22 +785,55 @@ function Get-CriticalFreeLimit {
+     return [int][math]::Max($configured, 256)
+ }
+ 
++function Write-AtomicJsonFile([string]$Path, $Value, [int]$Depth = 6) {
++    $json = $null
++    try { $json = $Value | ConvertTo-Json -Depth $Depth -ErrorAction Stop } catch {
++        return [pscustomobject]@{ ok = $false; error = $_.Exception.Message }
++    }
++    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
++    $errorText = ''
++    for ($attempt = 0; $attempt -lt 4; $attempt++) {
++        $tmp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
++        $stream = $null
++        try {
++            if ([IO.Directory]::Exists($Path)) { throw 'destination is directory' }
++            $stream = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
++            $stream.Write($bytes, 0, $bytes.Length)
++            $stream.Flush($true)
++            $stream.Dispose()
++            $stream = $null
++            if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) }
++            else { [IO.File]::Move($tmp, $Path) }
++            # Test that this exact snapshot, not a moved-into-directory temp or
++            # stale prior generation, is readable at the canonical filename.
++            $actual = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
++            if (-not [string]::Equals($actual, $json, [System.StringComparison]::Ordinal)) { throw 'snapshot readback mismatch' }
++            return [pscustomobject]@{ ok = $true; error = '' }
++        } catch {
++            $errorText = $_.Exception.Message
++        } finally {
++            if ($null -ne $stream) { $stream.Dispose() }
++            try { [IO.File]::Delete($tmp) } catch { }
++        }
++        if ($attempt -lt 3) { Start-Sleep -Milliseconds 25 }
++    }
++    return [pscustomobject]@{ ok = $false; error = $errorText }
++}
++
+ function Write-DrainSignal([int]$TargetPid, [string]$Reason) {
+     try {
+         $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+         $deadline = $nowEpoch + [math]::Max(5, $script:boundDrainMaxSeconds + 5)
+         $path = Join-Path $SupervisorDir 'drain.json'
+-        $tmp = $path + '.tmp'
+         $obj = [pscustomobject]@{
+             target_pid = $TargetPid
+             reason = $Reason
+             requested_at = $nowEpoch
+             deadline_at = $deadline
+         }
+-        $obj | ConvertTo-Json | Set-Content -LiteralPath $tmp -Encoding utf8 -ErrorAction Stop
+-        Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
+-        $script:drainSignalError = ''
+-        return $true
++        $written = Write-AtomicJsonFile $path $obj
++        $script:drainSignalError = $written.error
++        return [bool]$written.ok
+     } catch {
+         $script:drainSignalError = $_.Exception.Message
+         return $false
+@@ -832,7 +847,6 @@ function Remove-DrainSignal {
+ function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunIds, [string]$Reason) {
+     try {
+         $path = Join-Path $SupervisorDir 'drain_timeout.json'
+-        $tmp = $path + '.tmp'
+         $obj = [pscustomobject]@{
+             target_pid = $TargetPid
+             count = $Count
+@@ -841,10 +855,9 @@ function Write-DrainTimeoutRecord([int]$TargetPid, [int]$Count, [string[]]$RunId
+             durable = $true
+             recorded_at = (Get-Date).ToUniversalTime().ToString('o')
+         }
+-        $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $tmp -Encoding utf8 -ErrorAction Stop
+-        Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
+-        $script:drainRecordError = ''
+-        return $true
++        $written = Write-AtomicJsonFile $path $obj 4
++        $script:drainRecordError = $written.error
++        return [bool]$written.ok
+     } catch {
+         $script:drainRecordError = $_.Exception.Message
+         return $false
+@@ -1317,7 +1330,7 @@ function Get-Snapshot {
+ }
+ 
+ if ($ActiveRunStateProbe) {
+-    $probeState = Get-ActiveRunState -CurrentPid $ProbeCurrentPid
++    $probeState = Get-ActiveRunState -CurrentPid $ProbeCurrentPid -CurrentBirthTicks $ProbeCurrentBirthTicks
+     ($probeState | ConvertTo-Json -Depth 5 -Compress)
+     exit 0
+ }
+@@ -1544,6 +1557,7 @@ $script:lastAutoStartAttempt = [DateTime]::MinValue
+ $script:cycle = 0
+ $script:lastSupervisorCycle = [DateTime]::MinValue
+ $script:lastStateSave = [DateTime]::MinValue
++$script:lastStateAttempt = [DateTime]::MinValue
+ $script:starts = 0
+ $script:boundBreaches = 0
+ $script:lastCommit = ''
+@@ -1571,6 +1585,7 @@ $script:lastDrainAt = ''
+ $script:lastDrainMs = 0
+ $script:lastDrainRecorded = 0
+ $script:drainActiveCount = 0
++$script:drainGeneration = ''
+ $script:drainActiveIds = @()
+ $script:drainSignalError = ''
+ $script:drainRecordError = ''
+@@ -1755,20 +1770,14 @@ function Save-UnifiedState {
+         canonical_path = $Repo
+         task = $TaskName
+     }
+-    # Atomic replace with bounded retries: a concurrent reader must never make
+-    # the state write vanish or leave a truncated marker.
+-    $json = $null
+-    try { $json = $obj | ConvertTo-Json -Depth 6 } catch { return }
+-    $tmpState = $State + '.tmp'
+-    for ($attempt = 0; $attempt -lt 4; $attempt++) {
+-        try {
+-            Set-Content -LiteralPath $tmpState -Value $json -Encoding utf8 -ErrorAction Stop
+-            Move-Item -Force -LiteralPath $tmpState -Destination $State -ErrorAction Stop
+-            break
+-        } catch {
+-            Start-Sleep -Milliseconds 25
+-        }
++    $script:lastStateAttempt = Get-Date
++    $written = Write-AtomicJsonFile $State $obj
++    if ($written.ok) {
++        $script:lastStateSave = Get-Date
++        return $true
+     }
++    Write-ServiceLog ('STATE write_failed error={0} last_success={1}' -f $written.error, $script:lastStateSave.ToUniversalTime().ToString('o'))
++    return $false
+ }
+ 
+ function Start-HarnessServer([string]$reason) {
+@@ -2001,7 +2010,7 @@ function Invoke-ControlRequest {
+                 Write-ServiceLog ('CONTROL ignored action={0}' -f $action)
+             }
+         }
+-        Save-UnifiedState
++        $null = Save-UnifiedState
+     } finally {
+         $script:controlBusy = $false
+         $script:lastKey = ''
+@@ -2087,7 +2096,7 @@ function Invoke-ExitHarness {
+     $script:exitReason = $Reason
+     $script:exitRequested = $true
+     try { Stop-HarnessServer $Reason } catch { }
+-    try { Save-UnifiedState } catch { }
++    try { $null = Save-UnifiedState } catch { }
+     if ($script:tray) {
+         try { $script:tray.Visible = $false } catch { }
+         try { $script:tray.Dispose() } catch { }
+@@ -2257,8 +2266,7 @@ function Invoke-SupervisorCycle {
+             $script:drainActiveCount = 0
+             $script:drainActiveIds = @()
+             Remove-DrainSignal
+-            Save-UnifiedState
+-            $script:lastStateSave = Get-Date
++            $null = Save-UnifiedState
+         } elseif ($script:recycle.Watch.ElapsedMilliseconds -ge $script:recycle.DeadlineMs) {
+             $script:recycle.Watch.Stop()
+             Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} ms={3} page=unverified reason={4} action=recovery_timeout' -f $script:recycle.OldPid, $verifiedPid, $Port, [int]$script:recycle.Watch.ElapsedMilliseconds, [string]$vr.reason)
+@@ -2282,8 +2290,7 @@ function Invoke-SupervisorCycle {
+             $script:lastAutoStartAttempt = Get-Date
+             $script:lastMcpProbeAt = [DateTime]::MinValue
+             $script:lastSupervisorCycle = [DateTime]::MinValue
+-            Save-UnifiedState
+-            $script:lastStateSave = Get-Date
++            $null = Save-UnifiedState
+         } else {
+             $elapsed = ($now - $script:pendingStartAt).TotalSeconds
+             $exited = $false
+@@ -2346,11 +2353,12 @@ function Invoke-SupervisorCycle {
+                 $activeRuns = [int]$runState.Count
+                 $activeIds = @($runState.RunIds)
+                 if ($runState.Unknown) { $activeRuns = 0; $activeIds = @() }
+-                if ($script:draining -and $script:drainActiveCount -gt 0 -and $activeRuns -eq 0 -and -not $runState.Fresh -and -not $runState.Unknown) {
++                if ($script:draining -and $script:drainPid -eq $guiPid -and $script:drainActiveCount -gt 0 -and $runState.Status -eq 'stale' -and $runState.Generation -ceq $script:drainGeneration) {
+                     # Once a drain has seen active runs, a stale heartbeat must not
+                     # end the bounded wait early; use the remembered run IDs to the deadline.
+                     $activeRuns = [int]$script:drainActiveCount
+                     $activeIds = @($script:drainActiveIds)
++                    $runState.Unknown = $false
+                 }
+                 $hardReasons = @()
+                 if ($wsMb -ge $hardRss) { $hardReasons += 'rss_ceiling' }
+@@ -2370,7 +2378,8 @@ function Invoke-SupervisorCycle {
+                         } else {
+                             $script:draining = $true
+                             $script:drainPid = $guiPid
+-                            $script:boundDrainSince = $now
++                            $script:drainGeneration = $runState.Generation
++                            $script:boundDrainSince = Get-Date
+                             $script:lastDrainAt = $now.ToUniversalTime().ToString('o')
+                             $script:drainActiveCount = $activeRuns
+                             $script:drainActiveIds = @($activeIds)
+@@ -2378,6 +2387,12 @@ function Invoke-SupervisorCycle {
+                         }
+                     }
+                     if ($script:draining) {
++                        $drainEpoch = ([DateTimeOffset]$script:boundDrainSince).ToUnixTimeMilliseconds() / 1000.0
++                        if ($runState.Fresh -and $activeRuns -eq 0 -and $runState.Stamp -le $drainEpoch) {
++                            # A zero printed before admissions froze is not proof.
++                            $runState.Unknown = $true
++                            $runState.Reason = 'awaiting_post_drain_marker'
++                        }
+                         if ($runState.Unknown) {
+                             # Unknown active-run state is never read as zero: keep
+                             # the server and stay unresolved (fail closed).
+@@ -2387,6 +2402,7 @@ function Invoke-SupervisorCycle {
+                             $doRecycle = $false
+                         } else {
+                         if ($runState.Fresh -and $activeRuns -gt 0) {
++                            $script:drainGeneration = $runState.Generation
+                             $script:drainActiveCount = $activeRuns
+                             $script:drainActiveIds = @($activeIds)
+                         }
+@@ -2399,7 +2415,7 @@ function Invoke-SupervisorCycle {
+                                 $doRecycle = $true
+                             }
+                         } else {
+-                            $runIds = if ($activeIds.Count -gt 0) { $activeIds } else { Get-ActiveRunIds }
++                            $runIds = if ($activeIds.Count -gt 0) { $activeIds } else { Get-ActiveRunIds -CurrentPid $guiPid }
+                             if ($activeRuns -gt 0) {
+                                 $recordedOk = Write-DrainTimeoutRecord $guiPid $activeRuns $runIds $why
+                                 if (-not $recordedOk) {
+@@ -2485,8 +2501,7 @@ function Invoke-SupervisorCycle {
+                     $script:lastBoundReason = 'soft_bound'
+                     $script:lastBoundAction = 'keep_serving'
+                     Write-ServiceLog ('BOUND overrun pid={0} ws={1}MB bound={2}MB free={3}MB total={4}MB page=200 action=keep_serving overruns={5} streak={6}' -f $guiPid, $wsMb, $b.Bound, $b.Free, $b.Total, $script:overruns, $script:overrunStreak)
+-                    Save-UnifiedState
+-                    $script:lastStateSave = Get-Date
++                    $null = Save-UnifiedState
+                 }
+             } else {
+                 $script:overrunStreak = 0
+@@ -2525,9 +2540,8 @@ function Invoke-SupervisorCycle {
+     Complete-McpProbeIfDone
+ 
+     $lastSave = $script:lastStateSave
+-    if (($now - $lastSave).TotalSeconds -ge 5) {
+-        Save-UnifiedState
+-        $script:lastStateSave = Get-Date
++    if (($now - $lastSave).TotalSeconds -ge 5 -and ($now - $script:lastStateAttempt).TotalSeconds -ge 1) {
++        $null = Save-UnifiedState
+     }
+ }
+ 
+@@ -2552,7 +2566,7 @@ if ($RunForSeconds -gt 0) {
+     Stop-ControlEndpoint
+     if (-not $script:exitRequested) {
+         Stop-HarnessServer $exitReason
+-        Save-UnifiedState
++        $null = Save-UnifiedState
+     }
+     Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $exitReason)
+     exit 0
+@@ -2662,7 +2676,7 @@ $itemStart.add_Click({
+         if (-not (Test-GuiPort -TimeoutMs 400) -and -not $script:pendingStartAt) {
+             $started = Start-HarnessServer 'menu_start'
+         }
+-        Save-UnifiedState
++        $null = Save-UnifiedState
+         Write-TrayLog ('START action ok=true requested=menu_start launched={0}' -f [bool]$started)
+     } finally {
+         $itemStart.Text = 'Start Harness'
+@@ -2681,7 +2695,7 @@ $itemStop.add_Click({
+         $script:desiredRunning = $false
+         $watch = [System.Diagnostics.Stopwatch]::StartNew()
+         $ok = Stop-HarnessServer 'menu_stop'
+-        Save-UnifiedState
++        $null = Save-UnifiedState
+         $watch.Stop()
+         Write-TrayLog ('STOP action ok={0} ms={1} reason=menu_stop result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
+     } finally {
+@@ -2703,7 +2717,7 @@ $itemRestart.add_Click({
+         $ok = Stop-HarnessServer 'menu_restart'
+         $script:lastAutoStartAttempt = [DateTime]::MinValue
+         if ($ok) { Start-HarnessServer 'menu_restart' | Out-Null }
+-        Save-UnifiedState
++        $null = Save-UnifiedState
+         $watch.Stop()
+         Write-TrayLog ('RESTART action ok={0} ms={1} reason=menu_restart result={2}' -f [bool]$ok, [int]$watch.ElapsedMilliseconds, $script:lastStopResult)
+     } finally {
+@@ -2740,8 +2754,7 @@ $timer.Start()
+ Start-ControlEndpoint | Out-Null
+ Start-HarnessServer 'startup' | Out-Null
+ Invoke-SupervisorCycle
+-Save-UnifiedState
+-$script:lastStateSave = Get-Date
++$null = Save-UnifiedState
+ Write-TrayLog ('TRAY up pid={0} port={1} repo={2} unified=true' -f $PID, $Port, $Repo)
+ $tray.Text = 'Harness: starting'
+ $tray.Visible = $true
+@@ -2752,5 +2765,5 @@ Stop-ControlEndpoint
+ if ($script:exitRequested) {
+     Write-ServiceLog ('SUPERVISOR exit pid={0} reason={1}' -f $PID, $script:exitReason)
+     try { Stop-HarnessServer $script:exitReason } catch { }
+-    try { Save-UnifiedState } catch { }
++    try { $null = Save-UnifiedState } catch { }
+ }
+diff --git a/tests/test_memory_bound_overrun.py b/tests/test_memory_bound_overrun.py
+index 775b60e..3b1e197 100644
+--- a/tests/test_memory_bound_overrun.py
++++ b/tests/test_memory_bound_overrun.py
+@@ -50,10 +50,18 @@ marker = os.environ.get("FAKE_DRAIN_MARKER", "")
+ watch_drain = os.environ.get("FAKE_WATCH_DRAIN", "0") == "1"
+ drain_bad = os.environ.get("FAKE_DRAIN_BAD_COMMIT", "0") == "1"
+ auth_log = os.environ.get("FAKE_AUTH_LOG", "")
+-active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", "")
++active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", '{"count":0,"run_ids":[]}')
+ active_runs_stale = os.environ.get("FAKE_ACTIVE_RUNS_STALE", "0") == "1"
+ active_runs_stop = os.environ.get("FAKE_ACTIVE_RUNS_STOP_FILE", "")
+-generation = "{}-{:.3f}".format(os.getpid(), time.time())
++import ctypes
++from ctypes import wintypes
++k32 = ctypes.WinDLL("kernel32", use_last_error=True)
++k32.GetCurrentProcess.restype = wintypes.HANDLE
++k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
++k32.GetProcessTimes.restype = wintypes.BOOL
++created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
++assert k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user))
++generation = "{}-{}".format(os.getpid(), (created.dwHighDateTime << 32) | created.dwLowDateTime)
+ leak_pidfile = os.environ.get("FAKE_LEAK_CHILD_PIDFILE", "")
+ 
+ 
+@@ -589,7 +597,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+         self.assertNotIn("STOP gui", self._log())
+         proc.communicate(timeout=20)
+ 
+-    def test_stale_active_marker_before_drain_does_not_block_recycle(self):
++    def test_prebirth_or_stale_marker_before_drain_is_unknown(self):
+         port = _free_port()
+         proc = self._run_supervisor(
+             port, run_for=10,
+@@ -599,17 +607,12 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+             env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
+                 "count": 1, "run_ids": ["run-stale-before"]}),
+                 "FAKE_ACTIVE_RUNS_STALE": "1"})
+-        self.assertTrue(_wait_for(lambda: "action=recycled" in self._log() or
+-                        "action=recovered" in self._log(), 12),
+-                        "stale active marker before drain blocked recovery")
+-        self.assertFalse(any(ln.rstrip().endswith("action=wait")
+-                             for ln in self._log().splitlines()),
+-                         "stale active marker before drain was treated as active")
+-        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
+-                        "recycle after stale marker did not recover")
++        self.assertTrue(_wait_for(lambda: "active_runs_unknown" in self._log(), 12),
++                        "stale/prebirth marker was not reported unknown")
++        self.assertNotIn("action=recovered", self._log())
+         proc.communicate(timeout=25)
+ 
+-    def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
++    def test_active_drain_timeout_preserves_last_known_ids(self):
+         port = _free_port()
+         active_path = self.supervisor / "active_runs.json"
+         stop_file = self.base / "active_stop.flag"
+@@ -628,9 +631,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+                         "active drain did not start waiting")
+         stop_file.write_text("stop", encoding="utf-8")
+         time.sleep(0.25)
+-        marker = _read_json(active_path) or {}
+-        marker["updated_at"] = time.time() - 90
+-        active_path.write_text(json.dumps(marker), encoding="utf-8")
++        # Keep the last actual same-birth positive heartbeat; the drain deadline
++        # is shorter than its freshness window. No impossible pre-birth timestamp.
+         self.assertTrue(_wait_for(lambda: "action=restart_timeout" in self._log(), 8),
+                         "stale active heartbeat ended the drain before its deadline")
+         record = _wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 5)
+@@ -643,7 +645,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+ 
+     def test_drain_signal_write_failure_blocks_recycle(self):
+         port = _free_port()
+-        (self.supervisor / "drain.json.tmp").mkdir()
++        (self.supervisor / "drain.json").mkdir()
+         proc = self._run_supervisor(
+             port, run_for=5,
+             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+@@ -661,7 +663,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+ 
+     def test_drain_timeout_record_write_failure_retries_until_durable(self):
+         port = _free_port()
+-        obstacle = self.supervisor / "drain_timeout.json.tmp"
++        obstacle = self.supervisor / "drain_timeout.json"
+         obstacle.mkdir()
+         proc = self._run_supervisor(
+             port, run_for=14,
+@@ -812,7 +814,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+ 
+     def test_low_memory_persistent_write_failure_survives_and_reports_both(self):
+         port = _free_port()
+-        (self.supervisor / "drain.json.tmp").mkdir()
++        (self.supervisor / "drain.json").mkdir()
+         (self.supervisor / "state.json").mkdir()
+         proc = self._run_supervisor(
+             port, run_for=7,
+@@ -1012,6 +1014,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+                           "emergency stop killed a foreign process with a mismatched identity")
+ 
+     def _active_state_probe(self, payload, current_pid=43210, raw=None):
++        birth_ticks = int((time.time() - 3600) * 10_000_000) + 116444736000000000
+         path = self.supervisor / "active_runs.json"
+         if raw is not None:
+             path.write_text(raw, encoding="utf-8")
+@@ -1021,12 +1024,14 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+         else:
+             if "pid" not in payload:
+                 payload["pid"] = current_pid
++            if "generation" not in payload and payload["pid"]:
++                payload["generation"] = "{}-{}".format(payload["pid"], birth_ticks)
+             path.write_text(json.dumps(payload), encoding="utf-8")
+         completed = subprocess.run(
+             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
+              "-File", str(SCRIPT), "-ActiveRunStateProbe",
+              "-SupervisorDir", str(self.supervisor),
+-             "-ProbeCurrentPid", str(current_pid)],
++             "-ProbeCurrentPid", str(current_pid), "-ProbeCurrentBirthTicks", str(birth_ticks)],
+             capture_output=True, text=True, timeout=45)
+         self.assertTrue(completed.stdout.strip(), completed.stderr)
+         return json.loads(completed.stdout)
+@@ -1080,7 +1085,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+             "updated_at": now})
+         self.assertEqual(foreign.get("Status"), "foreign_generation", foreign)
+         self.assertFalse(foreign.get("Fresh"), foreign)
+-        self.assertEqual(int(foreign.get("Count")), 0, foreign)
++        self.assertLess(int(foreign.get("Count")), 0, foreign)
++        self.assertTrue(foreign.get("Unknown"), foreign)
+ 
+         bad_gen = self._active_state_probe({
+             "count": 1, "run_ids": ["run-live"], "updated_at": now,
+@@ -1092,8 +1098,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+             "count": 1, "run_ids": ["run-old"], "updated_at": now - 90})
+         self.assertEqual(stale.get("Status"), "stale", stale)
+         self.assertFalse(stale.get("Fresh"), stale)
+-        self.assertEqual(int(stale.get("Count")), 0, stale)
+-        self.assertFalse(stale.get("Unknown"))
++        self.assertLess(int(stale.get("Count")), 0, stale)
++        self.assertTrue(stale.get("Unknown"))
+ 
+     def test_active_run_marker_unknown_blocks_critical_recycle(self):
+         port = _free_port()
+@@ -1103,7 +1109,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+             port, run_for=7,
+             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                    "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
+-                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"])
++                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"],
++            env_extra={"FAKE_ACTIVE_RUNS": ""})
+         log = _wait_for(lambda: self._log() if "active_runs_unknown" in self._log() else None, 12)
+         self.assertTrue(log, "unknown active marker was not reported as unknown")
+         time.sleep(1.5)
+@@ -1229,7 +1236,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
+ 
+     def test_critical_drain_record_failure_stays_unresolved_until_durable(self):
+         port = _free_port()
+-        obstacle = self.supervisor / "drain_timeout.json.tmp"
++        obstacle = self.supervisor / "drain_timeout.json"
+         obstacle.mkdir()
+         proc = self._run_supervisor(
+             port, run_for=14,
+diff --git a/tests/test_server_1199.py b/tests/test_server_1199.py
+index 2ff2abd..57a02ff 100644
+--- a/tests/test_server_1199.py
++++ b/tests/test_server_1199.py
+@@ -230,6 +230,49 @@ class InterruptedRunRecordTests(unittest.TestCase):
+         self.assertTrue(os.path.exists(
+             self.history / "ui_runs" / (record["id"] + ".json")))
+ 
++    def test_managed_idle_heartbeat_is_fresh_until_close(self):
++        live = UiState(history_dir=self.history)
++        with mock.patch.object(UiState, "ACTIVE_RUNS_HEARTBEAT_SECONDS", 0.03):
++            try:
++                live.start_active_runs_heartbeat()
++                first = self._marker()
++                self.assertEqual(first["count"], 0)
++                self.assertTrue(_wait(lambda: self._marker()["updated_at"] > first["updated_at"]))
++                self.assertEqual(self._marker()["count"], 0)
++            finally:
++                live.stop_active_runs_heartbeat()
++        self.assertFalse(live._active_runs_heartbeat.is_alive())
++
++    def test_admission_and_publication_serialize_under_same_lock(self):
++        live = UiState(history_dir=self.history)
++        entered = threading.Event()
++        release = threading.Event()
++        seen = []
++        def fake_write(running):
++            seen.append(list(running))
++            if len(seen) == 1:
++                entered.set()
++                release.wait(2)
++        with mock.patch.object(live, "_write_active_runs", side_effect=fake_write), \
++             mock.patch.dict(ui_server.RUNNERS, {"verify": lambda *a: {"status":"ok"}}):
++            writer = threading.Thread(target=live._publish_active_runs)
++            writer.start()
++            self.assertTrue(entered.wait(2))
++            admitted = []
++            worker = threading.Thread(target=lambda: admitted.append(live.create_run("verify", {"prompt":"test"})))
++            worker.start()
++            try:
++                time.sleep(0.05)
++                self.assertEqual(admitted, [])
++                self.assertEqual(live.runs, {})
++            finally:
++                release.set()
++                writer.join(2)
++                worker.join(2)
++            self.assertEqual(len(admitted), 1)
++            self.assertTrue(any(admitted[0]["id"] in row for row in seen))
++        live.stop_active_runs_heartbeat()
++
+     def test_supervisor_drains_active_runs_before_memory_bound_restart(self):
+         script = (Path(__file__).resolve().parents[1] / "scripts"
+                   / "windows_harness_service.ps1").read_text(encoding="utf-8")
+diff --git a/tests/test_supervisor_state_atomic.py b/tests/test_supervisor_state_atomic.py
+new file mode 100644
+index 0000000..50a62dd
+--- /dev/null
++++ b/tests/test_supervisor_state_atomic.py
+@@ -0,0 +1,111 @@
++"""Native state/marker regression without launching or stopping any supervisor."""
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "windows_harness_service.ps1"
++POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
++
++NATIVE = r'''
++param([string]$Source, [string]$Scratch)
++$ErrorActionPreference = 'Stop'
++$tokens = $null; $errors = $null
++$ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
++if ($errors.Count) { throw ($errors | Out-String) }
++# Extract only named functions: never dot-source the supervisor or its actions.
++foreach ($name in @('Get-ActiveRunState','Write-AtomicJsonFile','Save-UnifiedState')) {
++    $fn = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
++    if ($fn.Count -ne 1) { throw "missing function $name" }
++    Invoke-Expression $fn[0].Extent.Text
++}
++function Check($Condition, [string]$Label) { if (-not $Condition) { throw "FAIL $Label" }; Write-Output "PASS $Label" }
++$SupervisorDir = $Scratch
++$State = Join-Path $Scratch 'state.json'
++$marker = Join-Path $Scratch 'active_runs.json'
++function Test-GuiAlive { return $false }
++function Get-GuiPid { return 0 }
++function Get-BoundMb { return [pscustomobject]@{Bound=512;Free=1024;Total=2048} }
++function Get-HardRssLimit($Bound) { return $Bound * 2 }
++function Get-CriticalFreeLimit { return 256 }
++function Get-ProcessIdentity($ProcessId) { return [pscustomobject]@{pid=$ProcessId;birth_ticks=133000000000000000L;image_path='synthetic'} }
++function Write-ServiceLog($Message) { $script:lastLog = $Message }
++$script:starts = 0
++$script:lastStateSave = [DateTime]'2026-01-01T00:00:00Z'
++$previous = $script:lastStateSave
++[IO.Directory]::CreateDirectory($State) | Out-Null
++Check (-not (Save-UnifiedState)) 'directory rejected by actual Save-UnifiedState'
++Check ($script:lastStateSave -eq $previous) 'failed state write does not advance success timestamp'
++Check ($script:lastLog -match 'STATE write_failed') 'failed state write recorded'
++Check (@([IO.Directory]::GetFileSystemEntries($State)).Count -eq 0) 'directory remains empty, no moved temporary'
++[IO.Directory]::Delete($State)
++Check (Save-UnifiedState) 'normal State save creates canonical file'
++Check ($script:lastStateSave -gt $previous) 'successful timestamp advances'
++$good = [IO.File]::ReadAllText($State)
++$previous = $script:lastStateSave
++$held = [IO.File]::Open($State, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
++try {
++    # Windows reader denies delete/rename. POSIX sharing semantics can differ.
++    if ($env:OS -eq 'Windows_NT') {
++        Check (-not (Save-UnifiedState)) 'held reader refuses replacement'
++        Check ($script:lastStateSave -eq $previous) 'held-reader does not advance state freshness'
++        Check ([IO.File]::ReadAllText($State) -ceq $good) 'held reader preserves prior exact bytes'
++    }
++} finally { $held.Dispose() }
++Check (Save-UnifiedState) ("retry after reader release succeeds: " + $script:lastLog)
++Check (@([IO.Directory]::GetFiles($Scratch, '*.tmp')).Count -eq 0) 'no orphan state temporaries'
++$currentPid = 43210
++$now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
++$birth = [long](($now - 3600) * 10000000.0) + 116444736000000000L
++$generation = ('{0}-{1}' -f $currentPid,$birth)
++function Read-Marker($Payload) {
++    [IO.File]::WriteAllText($marker, ($Payload | ConvertTo-Json -Depth 4 -Compress))
++    return Get-ActiveRunState -CurrentPid $currentPid -CurrentBirthTicks $birth
++}
++function Unknown($Payload, [string]$Label) {
++    $r = Read-Marker $Payload
++    Check ($r.Unknown -and -not $r.Fresh -and $r.Count -eq -1) $Label
++}
++$base = @{pid=$currentPid;generation=$generation;updated_at=$now;count=0;run_ids=@()}
++$r = Get-ActiveRunState -CurrentPid $currentPid -CurrentBirthTicks $birth
++Check ($r.Unknown -and $r.Count -eq -1) 'absent marker unknown'
++$r = Read-Marker $base
++Check ($r.Fresh -and -not $r.Unknown -and $r.Count -eq 0) 'valid exact-birth fresh zero'
++$payload = $base.Clone(); $payload.count=1; $payload.run_ids=@('live')
++$r = Read-Marker $payload
++Check ($r.Fresh -and $r.Count -eq 1 -and $r.RunIds[0] -eq 'live') 'valid exact-birth active run'
++$payload = $base.Clone(); $payload.Remove('generation'); Unknown $payload 'missing generation unknown'
++$payload = $base.Clone(); $payload.generation='43210-not-a-generation'; Unknown $payload 'malformed generation unknown'
++$payload = $base.Clone(); $payload.generation=('43210-{0}' -f ($birth - 10000000)); Unknown $payload 'same-PID old birth unknown'
++$payload = $base.Clone(); $payload.pid=99999; $payload.generation=('99999-{0}' -f $birth); Unknown $payload 'foreign PID unknown'
++$payload = $base.Clone(); $payload.updated_at=$now+2; Unknown $payload 'future timestamp unknown'
++$payload = $base.Clone(); $payload.updated_at=$now-90; Unknown $payload 'stale zero unknown'
++$payload = $base.Clone(); $payload.updated_at=$now-7200; Unknown $payload 'pre-birth timestamp unknown'
++$payload = $base.Clone(); $payload.count=0.49; Unknown $payload 'fractional count unknown'
++$payload = $base.Clone(); $payload.count=$false; Unknown $payload 'boolean count unknown'
++$payload = $base.Clone(); $payload.Remove('run_ids'); Unknown $payload 'missing ids unknown'
++$payload = $base.Clone(); $payload.run_ids=''; Unknown $payload 'scalar ids unknown'
++[IO.File]::WriteAllText($marker, '{broken')
++$r = Get-ActiveRunState -CurrentPid $currentPid -CurrentBirthTicks $birth
++Check ($r.Unknown -and $r.Count -eq -1) 'malformed JSON unknown'
++'''
++
++
++@unittest.skipUnless(POWERSHELL and os.name == "nt", "Windows PowerShell required")
++class NativeStateTests(unittest.TestCase):
++    def test_atomic_state_and_exact_generation(self):
++        with tempfile.TemporaryDirectory() as folder:
++            test = Path(folder) / "probe.ps1"
++            test.write_text(NATIVE, encoding="utf-8")
++            result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive",
++                                     "-ExecutionPolicy", "Bypass", "-File", str(test),
++                                     "-Source", str(SCRIPT), "-Scratch", folder],
++                                    capture_output=True, text=True, timeout=60)
++            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
++            self.assertGreaterEqual(result.stdout.count("PASS "), 24, result.stdout)
++
++
++if __name__ == "__main__":
++    unittest.main()

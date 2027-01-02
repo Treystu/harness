@@ -1,0 +1,30 @@
+{
+  "status": "ok",
+  "started_at": 1798882359.0328138,
+  "auth_required": true,
+  "events_buffered": 0,
+  "run_count": 0,
+  "recovered_count": 0,
+  "runs": [],
+  "recovered": [],
+  "version": "0.6.0",
+  "commit": "3f24019",
+  "local": {
+    "state": "ok",
+    "started_at": "2027-01-02T09:32:39Z",
+    "started_epoch": 1798882359.0328138,
+    "uptime_seconds": 2.003,
+    "version": "0.6.0",
+    "commit": "3f24019"
+  },
+  "backend": {
+    "state": "unknown",
+    "endpoint": "stdio: python -m harness.mcp",
+    "checked_at": "2027-01-02T09:32:39Z",
+    "last_ok_at": null,
+    "error": null,
+    "detail": "local MCP startup passed; the configured backend transport was not contacted",
+    "next_action": ""
+  },
+  "requests": []
+}

@@ -1,18 +1,24 @@
-"""One-request child used by cancellable :class:`HttpTransport` calls.
+"""Reapable child worker for cancellable :class:`HttpTransport` calls.
 
 The parent owns retries and accounting. This process only owns one urllib
-socket, returning the raw HTTP body and retry-after header over stdout.
-Credentials and the request body arrive on stdin, never in process arguments.
+socket at a time, returning the raw HTTP body and retry-after header over
+stdout. Credentials and the request body arrive on stdin, never in process
+arguments.
+
+A one-shot child reads one JSON request from stdin until EOF.  A persistent
+child (``HARNESS_HTTP_WORKER_PERSISTENT=1``, set by the transport's worker
+pool) reads newline-delimited requests from the same pipe and stays warm
+across a question's calls; the parent still kills and reaps it on cancel.
 """
 import json
 import base64
+import os
 import sys
 import urllib.error
 import urllib.request
 
 
-def main():
-    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+def handle_request(request):
     method = request.get("method", "POST")
     data = request.get("data_b64")
     data = base64.b64decode(data) if data is not None else None
@@ -42,6 +48,26 @@ def main():
     except BaseException as exc:
         result = {"exception": {"type": type(exc).__name__,
                                 "message": str(exc)}}
+    return result
+
+
+def main():
+    if os.environ.get("HARNESS_HTTP_WORKER_PERSISTENT") == "1":
+        for line in sys.stdin.buffer:
+            if not line.strip():
+                continue
+            try:
+                request = json.loads(line.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                result = {"exception": {"type": type(exc).__name__,
+                                        "message": str(exc)}}
+            else:
+                result = handle_request(request)
+            sys.stdout.write(json.dumps(result) + "\n")
+            sys.stdout.flush()
+        return
+    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    result = handle_request(request)
     sys.stdout.write(json.dumps(result))
 
 

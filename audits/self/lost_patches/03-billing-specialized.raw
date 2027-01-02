@@ -1,0 +1,1122 @@
+diff --git a/harness/apply_policy.py b/harness/apply_policy.py
+index d7f7f14..d6a6229 100644
+--- a/harness/apply_policy.py
++++ b/harness/apply_policy.py
+@@ -21,6 +21,7 @@ from .results import (_defer_result, _http_error, _round_entry,
+ from .chat import (
+     chat_routed, extract_content_and_cost, _extract_json,
+     REASONING_FALLBACK_PREFIX, _reported_cost, _chat_reservation_slots,
++    record_lane_actual, route_unknown_evidence,
+ )
+ from . import events as _events
+ from .consent import probe_consent, consent_renew
+@@ -153,7 +154,8 @@ class ApplyEngineMixin:
+             return {}
+         return fields if isinstance(fields, dict) else {}
+ 
+-    def _record_billable(self, req, model_id, amount, status, **fields):
++    def _record_billable(self, req, model_id, amount, status, *, response=None,
++                         already_accounted=False, enforce_task_limit=True, **fields):
+         """Record every billable apply attempt, including rotated failures."""
+         try:
+             amount = float(amount or 0.0)
+@@ -165,6 +167,7 @@ class ApplyEngineMixin:
+             "tracked_cost": amount, "backend": req.backend,
+         }
+         event_fields.update(fields)
++        event_fields.update(route_unknown_evidence(response, self.governor))
+         # #1108: every automatic dispatch's row carries its receipt
+         # fields; the ledger stamps the receipt id (its own chain hash).
+         # Escalation attempts billed through this funnel are the
+@@ -172,15 +175,17 @@ class ApplyEngineMixin:
+         event_fields.update(self._receipt_fields(
+             model_id, "escalation" if fields.get("escalation") else "apply"))
+         try:
+-            self.governor.record_actual(amount, model_id)
+-        except HarnessError:
+-            # Preserve an auditable attempted charge without claiming it was
+-            # tracked. The governor remains authoritative for the hard key
+-            # ceiling, so the ledger's tracked total still equals spent.
++            if not already_accounted:
++                record_lane_actual(self.governor, response, amount, model_id)
++        except HarnessError as exc:
++            # A provider charge is real even if it broke the ceiling. Match
++            # the ledger tracked amount to the governor's explicit receipt;
++            # never call a rejected charge free or book it twice.
++            tracked = amount if getattr(exc, "cost_accounted", False) else 0.0
+             rejected = dict(event_fields)
+             rejected["status"] = "rejected"
+-            rejected["cost"] = 0.0
+-            rejected["tracked_cost"] = 0.0
++            rejected["cost"] = tracked
++            rejected["tracked_cost"] = tracked
+             rejected["reported_cost"] = amount
+             self.ledger.append("model_result", task_id=req.task_id,
+                                stamp_receipt=True,
+@@ -190,10 +195,29 @@ class ApplyEngineMixin:
+                            stamp_receipt=True,
+                            event_note="apply", **event_fields)
+         self._record_attempt(req, model_id, status, fields)
+-        if self.governor.spent - req.task_start_spent > req.task_max_cost:
++        if enforce_task_limit and self.governor.spent - req.task_start_spent > req.task_max_cost:
+             raise HarnessError(
+                 f"actual task cost would exceed --task-max-cost ${req.task_max_cost:.6f}; refusing")
+ 
++    def _record_route_fault(self, req, model, exc, *, escalation=False):
++        """File a billed/ambiguous route fault without replaying its spend."""
++        if not getattr(exc, "cost_accounted", False):
++            return
++        known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
++        unknown = bool(getattr(exc, "usage_unknown", False))
++        reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
++        # ProviderSpendLimitError may already own a stamped cost receipt.
++        # Preserve only new liability evidence here if that charge is filed.
++        already_filed = bool(getattr(exc, "ledger_recorded", False))
++        if (not known or already_filed) and not unknown:
++            return
++        self._record_billable(req, model, 0.0 if already_filed else known,
++                              "error" if unknown else "rejected",
++                              already_accounted=True, enforce_task_limit=False,
++                              escalation=escalation, error=str(exc),
++                              reported_cost=known,
++                              **({"usage_unknown": True, "reserved_cost": reserved} if unknown else {}))
++
+     # ---------------- spend admission -------------------------------------
+ 
+     @staticmethod
+@@ -641,11 +665,14 @@ class ApplyEngineMixin:
+                 status, resp = chat_routed(self.transport, self.api_key, attempt_model,
+                                     [{"role": "user", "content": prompt}], req.max_tokens,
+                                     req.reasoning, self.reasoning_token_budget, self.governor,
+-                                    bill_to_governor=False)  # lane owns billing (#1086)
+-            except Exception:
+-                if token_allowance is not None:
+-                    req.token_budget.settle(token_allowance,
+-                                            source=USAGE_UNAVAILABLE)
++                                    bill_to_governor=True)  # route atomically reserves and settles
++            except Exception as exc:
++                try:
++                    if token_allowance is not None:
++                        req.token_budget.settle(token_allowance,
++                                                source=USAGE_UNAVAILABLE)
++                finally:
++                    self._record_route_fault(req, attempt_model, exc)
+                 raise
+             if token_allowance is not None:
+                 usage = resp.get("usage") if isinstance(resp, dict) else None
+@@ -689,7 +716,7 @@ class ApplyEngineMixin:
+                                 0.0, float(usage.get("retry_cost") or 0.0))
+                         except (TypeError, ValueError):
+                             _retry_cost = 0.0
+-                    if _retry_cost > 0.0:
++                    if _retry_cost > 0.0 or _reported_cost(resp) > 0.0:
+                         req.token_budget.settle(
+                             token_allowance, source=USAGE_UNAVAILABLE)
+                     else:
+@@ -701,7 +728,7 @@ class ApplyEngineMixin:
+             if status != 200:
+                 err = _http_error(status, resp)
+                 outcome.last_error = err
+-                self._record_billable(req, attempt_model, _reported_cost(resp), "error",
++                self._record_billable(req, attempt_model, _reported_cost(resp), "error", response=resp,
+                                       error=err, http_status=status,
+                                       retryable=status == 429)
+                 state.failed_models.add(attempt_model)
+@@ -746,7 +773,7 @@ class ApplyEngineMixin:
+                 elif not content or content.startswith(REASONING_FALLBACK_PREFIX):
+                     # No usable output: a reasoning-only response must NOT be
+                     # treated as file content (it would corrupt the target).
+-                    self._record_billable(req, attempt_model, cost, "error",
++                    self._record_billable(req, attempt_model, cost, "error", response=resp,
+                                           reason="no usable content")
+                     outcome.last_error = ("model returned a reasoning-only response "
+                                           "(no usable content)")
+@@ -759,7 +786,7 @@ class ApplyEngineMixin:
+                 else:
+                     ready, ready_reason, content = _parse_ready(content)
+                     if ready == "defer":
+-                        self._record_billable(req, attempt_model, cost, "deferred",
++                        self._record_billable(req, attempt_model, cost, "deferred", response=resp,
+                                               readiness="defer",
+                                               reason=ready_reason or "model declared not ready")
+                         self.ledger.append("readiness", task_id=req.task_id,
+@@ -782,7 +809,7 @@ class ApplyEngineMixin:
+                             file_path=req.file_path, ready=ready)
+                         if screen_reason is not None:
+                             self._record_billable(
+-                                req, attempt_model, cost, "error",
++                                req, attempt_model, cost, "error", response=resp,
+                                 readiness=ready,
+                                 reason=f"no usable content ({screen_reason})")
+                             outcome.last_error = (
+@@ -803,7 +830,7 @@ class ApplyEngineMixin:
+                             # at intake without claiming status="ok" or
+                             # healthy model credit until downstream gates pass.
+                             self._record_billable(req, attempt_model, cost,
+-                                                  "unverified", readiness=ready)
++                                                  "unverified", response=resp, readiness=ready)
+                             eprint(f"[apply] {attempt_model} did not emit HARNESS_READY; "
+                                    f"treating as confident (verify + DEFER still guard).")
+                             _events.emit("readiness", task_id=req.task_id,
+@@ -814,7 +841,7 @@ class ApplyEngineMixin:
+                             outcome.ready = ready
+                             break
+                         else:
+-                            self._record_billable(req, attempt_model, cost, "ok",
++                            self._record_billable(req, attempt_model, cost, "ok", response=resp,
+                                                   readiness=ready)
+                             _events.emit("readiness", task_id=req.task_id,
+                                          model=attempt_model, round=state.round_no,
+@@ -1072,13 +1099,17 @@ class ApplyEngineMixin:
+             [(f"escalation attempt {i + 1}/{esc_slots}", esc["model"], req.max_tokens, 0)
+              for i in range(esc_slots)],
+         )
+-        status, resp = chat_routed(self.transport, self.api_key, esc["model"],
+-                            [{"role": "user", "content": prompt}], req.max_tokens,
+-                            "high", self.reasoning_token_budget, self.governor,
+-                            bill_to_governor=False)  # lane owns billing (#1086)
++        try:
++            status, resp = chat_routed(self.transport, self.api_key, esc["model"],
++                                [{"role": "user", "content": prompt}], req.max_tokens,
++                                "high", self.reasoning_token_budget, self.governor,
++                                bill_to_governor=True)  # route atomically reserves and settles
++        except Exception as exc:
++            self._record_route_fault(req, esc["model"], exc, escalation=True)
++            raise
+         if status != 200:
+             err = _http_error(status, resp)
+-            self._record_billable(req, esc["model"], _reported_cost(resp), "error",
++            self._record_billable(req, esc["model"], _reported_cost(resp), "error", response=resp,
+                                   escalation=True, error=err, http_status=status)
+             state.rounds.append(_round_entry("escalation", esc["model"], "api_error",
+                                              cost=_reported_cost(resp), verify_output="",
+@@ -1100,7 +1131,7 @@ class ApplyEngineMixin:
+         else:
+             usable = bool(content and not content.startswith(REASONING_FALLBACK_PREFIX))
+             self._record_billable(req, esc["model"], cost,
+-                                  "ok" if usable else "error", escalation=True)
++                                  "ok" if usable else "error", response=resp, escalation=True)
+             if not usable:
+                 content = None
+         new_content = _extract_file_content(content) if content else state.current_content
+diff --git a/harness/conversation_lifecycle.py b/harness/conversation_lifecycle.py
+index 0e27e5e..a7367ba 100644
+--- a/harness/conversation_lifecycle.py
++++ b/harness/conversation_lifecycle.py
+@@ -7,7 +7,8 @@ from contextlib import contextmanager
+ from typing import Any, Callable, Dict, List, Optional
+ from uuid import uuid4
+ 
+-from .chat import assess_output, chat_routed, extract_content_and_cost, looks_truncated
++from .chat import (assess_output, chat_routed, extract_content_and_cost, looks_truncated,
++                   _reported_cost, record_lane_actual, route_unknown_evidence, route_reservation_slots)
+ from .chat_policy import (
+     DEFAULT_CHAT_SYSTEM_PROMPT,
+     DEFAULT_RUN_WALL_SECONDS,
+@@ -500,6 +501,7 @@ class ConversationLifecycleMixin:
+         # body. The old code pinned one free model, ignored the status, and
+         # rendered a fake apology on a 429; now every failure is recorded,
+         # emitted as a rotation, and an all-rungs failure raises honestly.
++        continuation_unknown = 0.0
+         if lifecycle_state is not None:
+             usage = lifecycle_state["usage"]
+             known_cost = max(0.0, float(usage.get("known_cost") or 0.0))
+@@ -508,10 +510,14 @@ class ConversationLifecycleMixin:
+             if known_cost:
+                 gov.record_actual(
+                     known_cost, "chat-continuation", lane="answer")
++            continuation_unknown = unknown_liability
+             if unknown_liability:
+                 gov.retain_unknown(
+                     unknown_liability, "cancelled-chat-provider-call")
+         answered = None
++        ladder_known = 0.0
++        ladder_unknown = 0.0
++        ladder_usage_unknown = False
+         attempts: List[str] = []
+         # Longest cut-off body seen while every rung was failing: the raw
+         # material for the honest truncation deferral.
+@@ -536,7 +542,7 @@ class ConversationLifecycleMixin:
+             _result_ledger = None
+ 
+         def _record_attempt(model, status, cost, error=None,
+-                            reported_cost=None):
++                            reported_cost=None, **usage_evidence):
+             if _result_ledger is None:
+                 return
+             fields = dict(event_note="chat", model=model,
+@@ -547,6 +553,7 @@ class ConversationLifecycleMixin:
+                 fields["error"] = error
+             if reported_cost is not None:
+                 fields["reported_cost"] = reported_cost
++            fields.update(usage_evidence)
+             try:
+                 _result_ledger.append("model_result", stamp_receipt=True,
+                                       **fields)
+@@ -572,18 +579,29 @@ class ConversationLifecycleMixin:
+             ):
+                 continue
+             if cancel_check and cancel_check():
+-                raise ToolCancelled("Prompt execution was cancelled by user")
++                exc = ToolCancelled("Prompt execution was cancelled by user",
++                                    known_cost=ladder_known + web_review_cost,
++                                    usage_unknown=ladder_usage_unknown)
++                exc.reserved_cost = ladder_unknown
++                exc.cost_accounted = True
++                raise exc
+             note = None
+             content, cost = None, 0.0
+             row_cost, row_reported = None, None
++            attempt_known = 0.0
++            unresolved = {}
++            full_prompt = "\n".join(str(message.get("content") or "") for message in messages)
++            slots = route_reservation_slots(model, lane_effort)
+             allocated_tokens = _resolve_lane_max_tokens(
+-                gov, model, prompt, target_tokens, token_budget=token_budget
++                gov, model, full_prompt, target_tokens, token_budget=token_budget,
++                wire_slots=slots
+             )
+             if allocated_tokens < 1:
+                 attempts.append(f"{model}: insufficient budget for output tokens")
+                 continue
+             try:
+-                gov.preflight(prompt, [("chat", model, allocated_tokens, 0)])
++                gov.preflight(full_prompt, [("chat", model, allocated_tokens, 0)
++                                            for _ in range(slots)])
+                 status, resp = chat_routed(
+                     transport=self.transport,
+                     api_key=api_key,
+@@ -592,10 +610,28 @@ class ConversationLifecycleMixin:
+                     max_tokens=allocated_tokens,
+                     reasoning_effort=lane_effort,
+                     governor=gov,
+-                    bill_to_governor=False,  # lane owns billing (#1086)
++                    bill_to_governor=True,  # route atomically reserves and settles
+                 )
++            except ToolCancelled as e:
++                # The current route's charge is already accounted. Preserve
++                # the earlier rungs in the outer interruption receipt too.
++                if getattr(e, "cost_accounted", False) and not getattr(e, "ledger_recorded", False):
++                    _record_attempt(model, "error", float(e.known_cost or 0.0), error=str(e),
++                                    **({"usage_unknown": True, "reserved_cost": float(getattr(e, "reserved_cost", 0.0) or 0.0)}
++                                       if e.usage_unknown else {}))
++                e.add_known_cost(ladder_known + web_review_cost)
++                e.reserved_cost = max(0.0, float(getattr(e, "reserved_cost", 0.0) or 0.0)) + ladder_unknown
++                e.usage_unknown = bool(e.usage_unknown or ladder_usage_unknown)
++                raise
+             except HarnessError as e:
+                 note = str(e)
++                if getattr(e, "cost_accounted", False):
++                    attempt_known = max(0.0, float(getattr(e, "known_cost", 0.0) or 0.0))
++                    row_cost = 0.0 if getattr(e, "ledger_recorded", False) else attempt_known
++                    row_reported = attempt_known
++                    if getattr(e, "usage_unknown", False):
++                        unresolved = {"usage_unknown": True,
++                                      "reserved_cost": max(0.0, float(getattr(e, "reserved_cost", 0.0) or 0.0))}
+                 from .lifecycle_guards import (
+                     classify_harness_error,
+                     is_availability_failure,
+@@ -618,6 +654,11 @@ class ConversationLifecycleMixin:
+             else:
+                 if status != 200:
+                     note = _http_error(status, resp)
++                    attempt_known = _reported_cost(resp)
++                    if attempt_known:
++                        record_lane_actual(gov, resp, attempt_known, model)
++                    row_cost = attempt_known
++                    unresolved = route_unknown_evidence(resp, gov)
+                 else:
+                     content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
+                     if is_byok:
+@@ -632,7 +673,8 @@ class ConversationLifecycleMixin:
+                         # (the provider charged for it); only usable content
+                         # ends the walk.
+                         if cost:
+-                            gov.record_actual(cost, model)
++                            record_lane_actual(gov, resp, cost, model)
++                        attempt_known = cost
+                         usable, why = assess_output(content, finish_reason)
+                         if usable and looks_truncated(content):
+                             # Providers do not always report finish_reason
+@@ -648,6 +690,10 @@ class ConversationLifecycleMixin:
+                                 best_truncated is None or len(content) > len(best_truncated[1])
+                             ):
+                                 best_truncated = (model, content, cost)
++            ladder_known += attempt_known
++            if unresolved:
++                ladder_usage_unknown = True
++                ladder_unknown += float(unresolved.get("reserved_cost") or 0.0)
+             if note is None:
+                 answered = (model, content or "", cost)
+                 _ledger.record_success(model)
+@@ -655,7 +701,7 @@ class ConversationLifecycleMixin:
+                 break
+             _record_attempt(model, "error",
+                             cost if row_cost is None else row_cost,
+-                            error=note, reported_cost=row_reported)
++                            error=note, reported_cost=row_reported, **unresolved)
+             attempts.append(f"{model}: {note}")
+             emit("rotation", model=model, reason="chat_ladder_advance", note=note)
+         if answered is None and best_truncated is not None:
+@@ -670,13 +716,26 @@ class ConversationLifecycleMixin:
+             marker_defer = False
+             truncation_defer = True
+         elif answered is None:
+-            raise HarnessError("chat failed on every ladder model: " + "; ".join(attempts))
++            exc = HarnessError("chat failed on every ladder model: " + "; ".join(attempts))
++            exc.known_cost = ladder_known + web_review_cost
++            exc.reserved_cost = ladder_unknown
++            exc.usage_unknown = ladder_usage_unknown
++            exc.cost_accounted = True
++            exc.lane_usage_accounted = True
++            raise exc
+         else:
+             model, response_text, cost = answered
+             defer_reason = None
+             marker_defer = CAPABILITY_MARKER in response_text
+             truncation_defer = False
+-        cost += web_review_cost
++        # Report all current-attempt charges, not just the selected answer.
++        # Historical continuation cost stays in the persisted lifecycle; the
++        # wrapper adds only this fresh increment when it finishes the turn.
++        cost = ladder_known + web_review_cost
++        usage_summary = ({"usage_unknown": True,
++                          "unknown_cost_reserve": round(continuation_unknown + ladder_unknown, 8),
++                          "new_unknown_cost_reserve": round(ladder_unknown, 8)}
++                         if ladder_usage_unknown or continuation_unknown else {})
+ 
+         # A marked script proposal is a consent gate, not an answer: capture it
+         # before the refusal/deferral heuristics, so "I cannot scrape this from
+@@ -689,6 +748,7 @@ class ConversationLifecycleMixin:
+                 task_id=session_id or None)
+             response_text = draft["response"]
+             if proposal is not None:
++                proposal.update(usage_summary)
+                 if persist:
+                     save_chat_turn(session_id, proposal, self.history_dir)
+                 emit("chat_response", intent="script",
+@@ -769,7 +829,7 @@ class ConversationLifecycleMixin:
+                 category="capability",
+                 model=model,
+                 reason=defer_reason,
+-                cost=round(cost, 6),
++                cost=0.0, tracked_cost=0.0, summary_cost=round(cost, 6),
+                 **gov.receipt_fields(model, "chat"),
+             )
+             # AUTO-ESCALATION: a capability defer with the paid key armed does
+@@ -832,6 +892,7 @@ class ConversationLifecycleMixin:
+             "response": response_text,
+             "model": model,
+             "cost": round(cost, 6),
++            **usage_summary,
+             **({"truncated": True} if truncation_defer else {}),
+             **(
+                 {
+diff --git a/harness/hourglass_lifecycle.py b/harness/hourglass_lifecycle.py
+index e325c46..5a36e32 100644
+--- a/harness/hourglass_lifecycle.py
++++ b/harness/hourglass_lifecycle.py
+@@ -34,6 +34,7 @@ from .chat import (
+     chat_routed,
+     extract_content_and_cost,
+     looks_truncated,
++    _reported_cost, record_lane_actual, route_unknown_evidence, route_reservation_slots,
+ )
+ from .condenser import CONDENSE_MIN_TOKENS, MicroBrief, distill_context
+ from .config import (
+@@ -562,8 +563,10 @@ class HourglassLifecycleMixin:
+             elif turn.get("response"):
+                 messages.append({"role": "assistant", "content": turn["response"]})
+         messages.append({"role": "user", "content": user})
+-        prompt_text = user
+         attempts = []
++        ladder_known = 0.0
++        ladder_unknown = 0.0
++        ladder_usage_unknown = False
+         # T5 (#1141): the models this attempt actually dispatched to,
+         # shared with the caller through the instance so the answerless
+         # fallback can exclude them -- a rung that just 429'd or
+@@ -589,7 +592,7 @@ class HourglassLifecycleMixin:
+         except Exception:
+             _result_ledger = None
+ 
+-        def _record_attempt(model, status, cost, error=None):
++        def _record_attempt(model, status, cost, error=None, **usage_evidence):
+             if _result_ledger is None:
+                 return
+             fields = dict(event_note="hourglass", model=model,
+@@ -598,6 +601,7 @@ class HourglassLifecycleMixin:
+             fields.update(gov.receipt_fields(model, "hourglass"))
+             if error:
+                 fields["error"] = error
++            fields.update(usage_evidence)
+             try:
+                 _result_ledger.append("model_result", stamp_receipt=True,
+                                       **fields)
+@@ -628,20 +632,37 @@ class HourglassLifecycleMixin:
+             ):
+                 continue
+             if cancel_check and cancel_check():
+-                raise ToolCancelled("Prompt execution was cancelled by user")
++                exc = ToolCancelled("Prompt execution was cancelled by user",
++                                    known_cost=ladder_known, usage_unknown=ladder_usage_unknown)
++                exc.reserved_cost = ladder_unknown
++                exc.cost_accounted = True
++                raise exc
++            full_prompt = "\n".join(str(message.get("content") or "") for message in messages)
++            slots = route_reservation_slots(model, lane_effort)
+             allocated_tokens = _resolve_lane_max_tokens(
+-                gov, model, prompt_text, target_tokens, token_budget=token_budget)
++                gov, model, full_prompt, target_tokens, token_budget=token_budget,
++                wire_slots=slots)
+             if allocated_tokens < 1:
+                 attempts.append(f"{model}: insufficient budget for output tokens")
+                 continue
+             attempted_models.append(model)
+             try:
+-                gov.preflight(prompt_text, [("answer", model, allocated_tokens, 0)])
++                gov.preflight(full_prompt, [("answer", model, allocated_tokens, 0)
++                                            for _ in range(slots)])
+                 status, response = chat_routed(
+                     transport=self.transport, api_key=api_key, model=model,
+                     messages=messages, max_tokens=allocated_tokens,
+                     reasoning_effort=lane_effort, governor=gov,
+-                    bill_to_governor=False)  # lane owns billing (#1086)
++                    bill_to_governor=True)  # route atomically reserves and settles
++            except ToolCancelled as exc:
++                if getattr(exc, "cost_accounted", False) and not getattr(exc, "ledger_recorded", False):
++                    _record_attempt(model, "error", float(exc.known_cost or 0.0), error=str(exc),
++                                    **({"usage_unknown": True, "reserved_cost": float(getattr(exc, "reserved_cost", 0.0) or 0.0)}
++                                       if exc.usage_unknown else {}))
++                exc.add_known_cost(ladder_known)
++                exc.reserved_cost = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0)) + ladder_unknown
++                exc.usage_unknown = bool(exc.usage_unknown or ladder_usage_unknown)
++                raise
+             except ProviderSpendLimitError as exc:
+                 # #538: provider exhaustion is an availability outcome for THIS
+                 # backend. Record it and rotate; stopping here deferred the
+@@ -659,19 +680,38 @@ class HourglassLifecycleMixin:
+                             if _m not in active_ladder:
+                                 active_ladder.append(_m)
+                 attempts.append(f"{model}: {exc}")
+-                _record_attempt(model, "error", 0.0, error=str(exc))
++                known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)) if getattr(exc, "cost_accounted", False) else 0.0
++                ladder_known += known
++                _record_attempt(model, "error", 0.0 if getattr(exc, "ledger_recorded", False) else known, error=str(exc))
+                 emit("rotation", model=model, reason="answer_ladder_advance",
+                      note=str(exc))
+                 continue
+             except HarnessError as exc:
+                 attempts.append(f"{model}: {exc}")
+-                _record_attempt(model, "error", 0.0, error=str(exc))
++                known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)) if getattr(exc, "cost_accounted", False) else 0.0
++                ladder_known += known
++                unresolved = {}
++                if getattr(exc, "cost_accounted", False) and getattr(exc, "usage_unknown", False):
++                    ladder_usage_unknown = True
++                    reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
++                    ladder_unknown += reserved
++                    unresolved = {"usage_unknown": True, "reserved_cost": reserved}
++                _record_attempt(model, "error", 0.0 if getattr(exc, "ledger_recorded", False) else known,
++                                error=str(exc), **unresolved)
+                 if "429" in str(exc) or "rate limit" in str(exc).lower():
+                     self._rate_circuit.note_rate_limited(model)
+                 continue
+             if status != 200:
+                 attempts.append(f"{model}: HTTP {status}")
+-                _record_attempt(model, "error", 0.0, error=f"HTTP {status}")
++                known = _reported_cost(response)
++                if known:
++                    record_lane_actual(gov, response, known, model)
++                ladder_known += known
++                unresolved = route_unknown_evidence(response, gov)
++                if unresolved:
++                    ladder_usage_unknown = True
++                    ladder_unknown += float(unresolved.get("reserved_cost") or 0.0)
++                _record_attempt(model, "error", known, error=f"HTTP {status}", **unresolved)
+                 if status == 429:
+                     self._rate_circuit.note_rate_limited(model)
+                 emit("rotation", model=model, reason="answer_ladder_advance",
+@@ -686,7 +726,8 @@ class HourglassLifecycleMixin:
+                                 error="BYOK route refused")
+                 continue
+             if cost:
+-                gov.record_actual(cost, model)
++                record_lane_actual(gov, response, cost, model)
++            ladder_known += cost
+             usable, why = assess_output(content, finish_reason)
+             if usable and looks_truncated(content):
+                 usable, why = False, "response truncated mid-body"
+@@ -701,16 +742,42 @@ class HourglassLifecycleMixin:
+                      note=why)
+                 continue
+             _record_attempt(model, "ok", cost)
+-            return {"model": model, "answer": content.strip(), "cost": cost, "truncated": False}
++            return {"model": model, "answer": content.strip(), "cost": ladder_known,
++                    "truncated": False,
++                    **({"selected_cost": cost} if ladder_known != cost else {}),
++                    **({"usage_unknown": True, "unknown_liability": ladder_unknown} if ladder_usage_unknown else {})}
+         if best_truncated_content:
+             return {
+                 "model": best_truncated_model,
+                 "answer": best_truncated_content.strip() + TRUNCATION_NOTICE,
+-                "cost": best_truncated_cost,
++                "cost": ladder_known,
+                 "truncated": True,
++                **({"selected_cost": best_truncated_cost} if ladder_known != best_truncated_cost else {}),
++                **({"usage_unknown": True, "unknown_liability": ladder_unknown} if ladder_usage_unknown else {}),
+             }
+-        raise HarnessError("answer failed on every ladder model: "
+-                           + "; ".join(attempts))
++        exc = HarnessError("answer failed on every ladder model: " + "; ".join(attempts))
++        exc.known_cost = ladder_known
++        exc.reserved_cost = ladder_unknown
++        exc.usage_unknown = ladder_usage_unknown
++        exc.cost_accounted = True
++        raise exc
++
++    def _answer_attempt_receipt(self, *args, **kwargs):
++        """A finished-but-exhausted ladder still has billable/unknown usage.
++
++        Record an ordinary completed lifecycle receipt for the bounded ladder
++        walk, even when it yields no usable answer. The caller owns the next
++        fallback; replaying this receipt cannot redispatch or rebill it.
++        """
++        try:
++            return self._hourglass_answer_once(*args, **kwargs)
++        except HarnessError as exc:
++            if not str(exc).startswith("answer failed on every ladder model"):
++                raise
++            return {"exhausted": True, "failure": str(exc), "answer": "", "model": None,
++                    "cost": max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)),
++                    "usage_unknown": bool(getattr(exc, "usage_unknown", False)),
++                    "unknown_liability": max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))}
+     @staticmethod
+     def _jev_answer_envelope(result, structural: Dict[str, Any],
+                              threshold: float) -> Dict[str, Any]:
+@@ -753,6 +820,28 @@ class HourglassLifecycleMixin:
+         except (HarnessError, OSError):
+             emit("chat_checkpoint_clear_failed", session_id=session_id)
+     @staticmethod
++    def _restore_continuation_budget(gov, checkpoint, lifecycle_state):
++        """Rehydrate the canonical provider ledger, preserving display cursor.
++
++        A provider receipt can land before its legacy checkpoint. Charge its
++        known/unknown liability into the *fresh* governor before any new
++        dispatch. Replay later advances the checkpoint's display cursor; it
++        cannot book the already restored amount again.
++        """
++        prior_known = max(0.0, float(checkpoint.get("known_cost") or 0.0))
++        prior_unknown = max(0.0, float(checkpoint.get("unknown_liability") or 0.0))
++        usage = lifecycle_state["usage"]
++        rehydrate_known = max(prior_known, float(usage.get("known_cost") or 0.0))
++        rehydrate_unknown = max(prior_unknown, float(usage.get("unknown_liability") or 0.0))
++        if rehydrate_known:
++            gov.record_actual(rehydrate_known, "chat-continuation", lane="answer")
++        if rehydrate_unknown:
++            gov.retain_unknown(rehydrate_unknown, "cancelled-chat-provider-call")
++            checkpoint["unknown_liability"] = rehydrate_unknown
++            checkpoint["usage_unknown"] = True
++        return prior_known
++
++    @staticmethod
+     def _checkpoint_interruption(checkpoint: ChatResumePayload, exc: Exception,
+                                  known_cost: float) -> None:
+         checkpoint["status"] = "interrupted"
+@@ -1131,14 +1220,7 @@ class HourglassLifecycleMixin:
+                 policy, remembered, recent_text,
+                 site="chat-context", task_id=sid))
+         if resuming:
+-            prior_known = max(0.0, float(checkpoint.get("known_cost") or 0.0))
+-            prior_unknown = max(
+-                0.0, float(checkpoint.get("unknown_liability") or 0.0))
+-            if prior_known:
+-                gov.record_actual(prior_known, "chat-continuation", lane="answer")
+-            if prior_unknown:
+-                gov.retain_unknown(prior_unknown, "cancelled-chat-provider-call")
+-            total_cost = prior_known
++            total_cost = self._restore_continuation_budget(gov, checkpoint, lifecycle_state)
+         else:
+             total_cost = max(0.0, float((request_preflight or {}).get("cost") or 0.0))
+             if total_cost:
+@@ -1583,13 +1665,14 @@ class HourglassLifecycleMixin:
+                     "prior": prior, "known_cost": round(total_cost, 8),
+                 })
+                 self._persist_chat_checkpoint(sid, checkpoint)
++                prior_attempt = attempt
+                 try:
+                     with cancellation_context(_deadline_cancelled):
+                         attempt = self.lifecycle.provider_call(
+                             lifecycle_state,
+                             _chat_receipt_id(lifecycle_state["request_id"],
+                                              generation, "answer", round_no),
+-                            lambda: self._hourglass_answer_once(
++                            lambda: self._answer_attempt_receipt(
+                                 prompt, context, prior=prior,
+                                 model_offset=round_no - 1,
+                                 cancel_check=_deadline_cancelled, governor=gov,
+@@ -1600,6 +1683,7 @@ class HourglassLifecycleMixin:
+                                 reasoning_effort=reasoning_effort,
+                                 token_budget=token_budget),
+                             cost=lambda value: float(value.get("cost") or 0.0),
++                            unknown_cost=lambda value: float(value.get("unknown_liability") or 0.0),
+                             retry_unknown=True)
+                 except (ToolCancelled, ProviderUsageUnknown) as exc:
+                     if (not (cancel_check and cancel_check())
+@@ -1612,6 +1696,8 @@ class HourglassLifecycleMixin:
+                         # call's completion is unknown; its liability is
+                         # recorded exactly as the unknown-completion path
+                         # below records it.
++                        total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
++                        checkpoint["known_cost"] = round(total_cost, 8)
+                         checkpoint["unknown_liability"] = lifecycle_state["usage"][
+                             "unknown_liability"]
+                         checkpoint["usage_unknown"] = bool(
+@@ -1660,10 +1746,23 @@ class HourglassLifecycleMixin:
+                     status = "deferred"
+                     stop_reason = str(exc)
+                     break
+-                answer = attempt["answer"]
+-                model = attempt["model"]
+                 answer_cost = float(attempt.get("cost") or 0.0)
+                 total_cost += answer_cost
++                checkpoint["unknown_liability"] = lifecycle_state["usage"]["unknown_liability"]
++                checkpoint["usage_unknown"] = bool(checkpoint.get("usage_unknown") or attempt.get("usage_unknown")
++                    or checkpoint["unknown_liability"])
++                if attempt.get("exhausted"):
++                    answer_exhausted = True
++                    answer_failure = attempt.get("failure", "answer ladder exhausted")
++                    status = "needs_iteration"
++                    stop_reason = answer_failure
++                    checkpoint["known_cost"] = round(total_cost, 8)
++                    self._persist_chat_checkpoint(sid, checkpoint)
++                    if answer:
++                        attempt = prior_attempt
++                    break
++                answer = attempt["answer"]
++                model = attempt["model"]
+                 checkpoint.update({
+                     "stage": "jev_review", "next_round": round_no,
+                     "answer": answer, "answer_model": model,
+@@ -1895,7 +1994,7 @@ class HourglassLifecycleMixin:
+                             _chat_receipt_id(
+                                 lifecycle_state["request_id"],
+                                 generation, "answer_fallback", 1),
+-                            lambda: self._hourglass_answer_once(
++                            lambda: self._answer_attempt_receipt(
+                                 prompt, context,
+                                 cancel_check=_deadline_cancelled,
+                                 governor=gov, api_key=api_key,
+@@ -1908,12 +2007,16 @@ class HourglassLifecycleMixin:
+                                 exclude_models=_attempted),
+                             cost=lambda value: float(
+                                 value.get("cost") or 0.0),
++                            unknown_cost=lambda value: float(value.get("unknown_liability") or 0.0),
+                             retry_unknown=True)
+                     answer = _fb_attempt["answer"]
+                     model = _fb_attempt["model"]
+                     _fb_cost = float(_fb_attempt.get("cost") or 0.0)
+                     total_cost += _fb_cost
+-                    answer_fallback = True
++                    checkpoint["unknown_liability"] = lifecycle_state["usage"]["unknown_liability"]
++                    checkpoint["usage_unknown"] = bool(checkpoint.get("usage_unknown") or _fb_attempt.get("usage_unknown")
++                        or checkpoint["unknown_liability"])
++                    answer_fallback = not _fb_attempt.get("exhausted", False)
+                     attempt = _fb_attempt
+                     checkpoint.update({
+                         "answer": answer, "answer_model": model,
+@@ -1921,15 +2024,17 @@ class HourglassLifecycleMixin:
+                         "known_cost": round(total_cost, 8),
+                     })
+                     self._persist_chat_checkpoint(sid, checkpoint)
+-                    emit("answerless_fallback", site="hourglass",
+-                         model=model)
+-                except ToolCancelled:
++                    if answer_fallback:
++                        emit("answerless_fallback", site="hourglass", model=model)
++                except ToolCancelled as exc:
+                     if cancel_check and cancel_check():
+                         raise
+                     # The same unknown-usage bookkeeping the adjacent
+                     # handler performs: a deadline-killed fallback call
+                     # may carry an unknown completion liability, and
+                     # the result must say so.
++                    total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
++                    checkpoint["known_cost"] = round(total_cost, 8)
+                     checkpoint["unknown_liability"] = lifecycle_state[
+                         "usage"]["unknown_liability"]
+                     checkpoint["usage_unknown"] = bool(
+@@ -1938,7 +2043,7 @@ class HourglassLifecycleMixin:
+                             for call in lifecycle_state["usage"][
+                                 "provider_calls"].values()))
+                     answer = ""
+-                except Exception:
++                except Exception as exc:
+                     # Any other fallback failure (exhaustion again, the
+                     # deadline landing mid-call, an unknown-completion
+                     # refusal) falls through to the composed statement
+@@ -1946,6 +2051,8 @@ class HourglassLifecycleMixin:
+                     # delivered, honest terminal. A killed call's
+                     # unknown liability is recorded exactly as the
+                     # in-loop abort paths record it.
++                    total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
++                    checkpoint["known_cost"] = round(total_cost, 8)
+                     checkpoint["unknown_liability"] = lifecycle_state[
+                         "usage"]["unknown_liability"]
+                     checkpoint["usage_unknown"] = bool(
+@@ -1962,6 +2069,7 @@ class HourglassLifecycleMixin:
+                 emit("answerless_statement", site="hourglass",
+                      exhausted=answer_exhausted)
+ 
++        total_cost = max(total_cost, float(lifecycle_state["usage"].get("known_cost") or 0.0))
+         is_truncated = bool(attempt.get("truncated"))
+         result = {
+             "status": status,
+diff --git a/harness/chat_lifecycle.py b/harness/chat_lifecycle.py
+index 312eea3..195497f 100644
+--- a/harness/chat_lifecycle.py
++++ b/harness/chat_lifecycle.py
+@@ -90,17 +90,23 @@ class ChatLifecycleMixin(
+             if current is not None:
+                 self.lifecycle.interrupt(current, exc)
+             raise
+-        except Exception:
++        except Exception as exc:
+             current = owned_state()
+             if current is not None and current["status"] in ("running", "interrupted"):
++                if getattr(exc, "lane_usage_accounted", False):
++                    current["usage"]["known_cost"] += max(0.0, float(exc.known_cost or 0.0))
++                    current["usage"]["unknown_liability"] += max(0.0, float(exc.reserved_cost or 0.0))
++                    self.lifecycle.save(current)
+                 self.lifecycle.finish(current, "failed")
+             raise
+ 
+         current = owned_state()
+         if current is not None:
+             cost = max(0.0, float(result.get("cost") or 0.0))
+-            if cost:
++            new_unknown = max(0.0, float(result.get("new_unknown_cost_reserve") or 0.0))
++            if cost or new_unknown:
+                 current["usage"]["known_cost"] += cost
++                current["usage"]["unknown_liability"] += new_unknown
+                 self.lifecycle.save(current)
+             self._finish_chat_request(
+                 session_id,
+diff --git a/harness/lifecycle.py b/harness/lifecycle.py
+index ecda07d..1faec56 100644
+--- a/harness/lifecycle.py
++++ b/harness/lifecycle.py
+@@ -378,7 +378,8 @@ class LifecycleCoordinator:
+ 
+     @_serialized_transition
+     def provider_completed(self, state: LifecycleState, call_id: str,
+-                           result: Any, actual_cost: float = 0.0):
++                           result: Any, actual_cost: float = 0.0,
++                           unknown_liability: float = 0.0):
+         call = state["usage"]["provider_calls"].get(call_id)
+         if call is None or call.get("status") != "dispatched":
+             raise HarnessError("provider completion has no matching dispatch")
+@@ -386,10 +387,15 @@ class LifecycleCoordinator:
+         call.update({"status": "completed", "actual_cost": cost,
+                      "result": result})
+         state["usage"]["known_cost"] += cost
++        unresolved = max(0.0, float(unknown_liability or 0.0))
++        if unresolved:
++            call["unknown_liability"] = unresolved
++            state["usage"]["unknown_liability"] += unresolved
+         self.save(state)
+ 
+     def provider_call(self, state: LifecycleState, call_id: str, invoke,
+                       *, cost=lambda _result: 0.0,
++                      unknown_cost=lambda _result: 0.0,
+                       retry_unknown: bool = False):
+         """Reuse a completion receipt or explicitly retry an unknown call."""
+         calls = state["usage"]["provider_calls"]
+@@ -450,7 +456,8 @@ class LifecycleCoordinator:
+                 call["refused_model"] = getattr(exc, "model", None)
+                 self.save(state)
+             raise
+-        self.provider_completed(state, call_id, result, float(cost(result) or 0.0))
++        self.provider_completed(state, call_id, result, float(cost(result) or 0.0),
++                                unknown_liability=float(unknown_cost(result) or 0.0))
+         return result
+ 
+     @_serialized_transition
+@@ -461,18 +468,20 @@ class LifecycleCoordinator:
+         usage = state["usage"]
+         known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+         reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
++        unknown = bool(getattr(exc, "usage_unknown", False))
++        existing = usage["provider_calls"].get(call_id) if call_id else None
++        if unknown and existing is not None and existing.get("status") == "unknown":
++            # Repeated reporting of one interrupted call cannot rebill its
++            # known partial charge or its unknown reserve.
++            return state
+         usage["known_cost"] += known
+-        if getattr(exc, "usage_unknown", False):
++        if unknown:
+             if call_id:
+-                call = usage["provider_calls"].get(call_id)
+-                if call is None:
+-                    call = {"status": "unknown", "reserved_cost": reserved,
+-                            "actual_cost": known, "result": None}
+-                    usage["provider_calls"][call_id] = call
+-                if call.get("status") != "unknown":
+-                    call["status"] = "unknown"
+-                    usage["unknown_liability"] += max(
+-                        0.0, float(call.get("reserved_cost") or reserved))
++                call = existing if existing is not None else {"result": None}
++                held = max(reserved, max(0.0, float(call.get("reserved_cost") or 0.0)))
++                call.update(status="unknown", reserved_cost=held, actual_cost=known)
++                usage["provider_calls"][call_id] = call
++                usage["unknown_liability"] += held
+             else:
+                 usage["unknown_liability"] += reserved
+         state["status"] = "interrupted"
+diff --git a/harness/lifecycle_types.py b/harness/lifecycle_types.py
+index c47a78d..4e90adf 100644
+--- a/harness/lifecycle_types.py
++++ b/harness/lifecycle_types.py
+@@ -53,13 +53,17 @@ class ReviewState(TypedDict):
+     history: List[ReviewRound]
+ 
+ 
+-class ProviderCall(TypedDict):
+-    status: Literal["dispatched", "completed", "unknown"]
++class _ProviderCallRequired(TypedDict):
++    status: Literal["dispatched", "completed", "unknown", "refused"]
+     reserved_cost: float
+     actual_cost: float
+     result: Any
+ 
+ 
++class ProviderCall(_ProviderCallRequired, total=False):
++    unknown_liability: float
++
++
+ class UsageState(TypedDict):
+     known_cost: float
+     unknown_liability: float
+@@ -316,7 +320,8 @@ def validate_lifecycle_state(value: Any) -> LifecycleState:
+                 or call.get("status") not in {"dispatched", "completed",
+                                               "unknown", "refused"}
+                 or not finite_number(call.get("reserved_cost"))
+-                or not finite_number(call.get("actual_cost"))):
++                or not finite_number(call.get("actual_cost"))
++                or ("unknown_liability" in call and not finite_number(call.get("unknown_liability")))):
+             raise HarnessError("request lifecycle provider call is invalid")
+         if status in ("complete", "deferred", "failed") \
+                 and call["status"] == "dispatched":
+diff --git a/harness/chat.py b/harness/chat.py
+index 450a7a6..75e861a 100644
+--- a/harness/chat.py
++++ b/harness/chat.py
+@@ -431,6 +431,15 @@ def _chat_reservation_slots(model_id, reasoning_effort="auto", max_429_retries=0
+     return reasoning_slots * (max(0, int(max_429_retries)) + 1)
+ 
+ 
++def route_reservation_slots(model, reasoning_effort="auto"):
++    """Match the selected route's complete logical request reservation."""
++    if is_meta_model_id(model) or is_direct_compat_id(model):
++        return 1
++    if is_fireworks_model_path(model) and reasoning_param_rejected(model):
++        return 1
++    return _chat_reservation_slots(model, reasoning_effort)
++
++
+ def _ensure_accounted(governor, model, resp, usage):
+     """Fill a missing usage.cost before any lane can bill the response.
+ 
+diff --git a/harness/token_budget.py b/harness/token_budget.py
+index a6f7eac..0aa8428 100644
+--- a/harness/token_budget.py
++++ b/harness/token_budget.py
+@@ -64,8 +64,9 @@ def resolve_lane_max_tokens(
+     target_tokens: int,
+     *,
+     token_budget: Optional[Any] = None,
++    wire_slots: int = 1,
+ ) -> int:
+-    """Narrow a lane's output allowance to its remaining token and dollar budgets."""
++    """Narrow output allowance to remaining tokens and full logical-call dollars."""
+     allocated = int(target_tokens)
+     if token_budget is not None and callable(getattr(token_budget, "remaining_output", None)):
+         rem_out = token_budget.remaining_output()
+@@ -81,7 +82,8 @@ def resolve_lane_max_tokens(
+                     if isinstance(rem_dollars, (int, float)):
+                         prompt_tok = estimate_prompt_tokens(prompt_text)
+                         pp_val = float(pp) if isinstance(pp, (int, float)) else 0.0
+-                        avail_dollar = max(0.0, float(rem_dollars) - prompt_tok * pp_val)
++                        avail_dollar = max(0.0, float(rem_dollars) / max(1, int(wire_slots))
++                                           - prompt_tok * pp_val)
+                         dollar_tokens = int(avail_dollar / float(cp))
+                         allocated = min(allocated, dollar_tokens)
+         except Exception:
+diff --git a/tests/test_dot_specialized_lanes.py b/tests/test_dot_specialized_lanes.py
+new file mode 100644
+index 0000000..af28dcd
+--- /dev/null
++++ b/tests/test_dot_specialized_lanes.py
+@@ -0,0 +1,162 @@
++"""Actual specialized lane reservation and continuation receipt regressions."""
++import threading
++import unittest
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from unittest.mock import patch
++from harness.agent import AutonomousAgent
++from harness.config import load_settings
++from harness.errors import HarnessError, ToolCancelled
++from harness.ledger import AutonomyLedger
++from harness.spend import SpendGovernor
++from tests._applyfixture import ApplyFixture, CHANGED, scripted_run
++from tests._fake import FakeTransport, comp
++
++M='openai/gpt-4.1'; ALT='openai/gpt-4o-mini'
++def body(cost=.003,text='The answer is clear.'):
++    return {'choices':[{'message':{'content':text},'finish_reason':'stop'}],'usage':{'cost':cost}}
++
++class ActualAnswerLaneTests(unittest.TestCase):
++    def setUp(self):
++        self.temp=TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
++        self.settings=load_settings(overrides={'panel_pool':M,'judge':M,'convergence_model':M,
++            'escalation_pool':M,'ledger_path':str(self.root/'ledger.jsonl'),'use_free':False})
++    def agent(self,fake):
++        a=AutonomousAgent(settings=self.settings,root_dir=str(self.root),history_dir=self.root)
++        a.transport=fake;return a
++    def call(self,agent,gov,mode,sid='fixture'):
++        if mode=='hourglass':
++            return agent._hourglass_answer_once('hi','',governor=gov,api_key='fixture',max_tokens=100,reasoning_effort='auto')
++        return agent._handle_conversation('hello',sid,max_tokens=100,reasoning_effort='auto',
++                                          allow_escalation=False,persist=False)
++    def test_actual_hourglass_and_conversation_concurrent_reservation(self):
++        for mode in ('hourglass','conversation'):
++            with self.subTest(mode=mode):
++                entered,release=threading.Event(),threading.Event()
++                class Block(FakeTransport):
++                    def post(self,*a,**kw):
++                        entered.set()
++                        if not release.wait(3):raise RuntimeError('fixture timeout')
++                        return super().post(*a,**kw)
++                fake=Block(posts=[body(),body()]);gov=SpendGovernor(fake,'fixture',max_cost=.0045)
++                a,b=self.agent(fake),self.agent(fake);results=[];errors=[]
++                def first():
++                    try:results.append(self.call(a,gov,mode,'first'))
++                    except Exception as exc:errors.append(exc)
++                with patch('harness.conversation_lifecycle.governor_for',return_value=('fixture',gov)),patch('harness.availability.failover_models',return_value=[M]):
++                    t=threading.Thread(target=first);t.start()
++                    try:
++                        self.assertTrue(entered.wait(2),(mode,errors));self.assertGreater(gov.outstanding,0)
++                        with self.assertRaises(HarnessError):self.call(b,gov,mode,'second')
++                    finally:release.set();t.join(3)
++                self.assertFalse(t.is_alive());self.assertEqual(errors,[])
++                self.assertEqual(len(fake.chat_posts()),1);self.assertAlmostEqual(gov.spent,.003)
++                self.assertEqual(gov.outstanding,0);self.assertAlmostEqual(results[0]['cost'],.003)
++
++    def test_ladder_cumulative_known_and_unknown_actual_receipts(self):
++        for mode in ('hourglass','conversation'):
++            with self.subTest(mode=mode):
++                fake=FakeTransport(posts=[(502,{'error':{'message':'fixture'},'usage':{'retry_cost':.001}}),body(.002)])
++                gov=SpendGovernor(fake,'fixture',max_cost=1);agent=self.agent(fake)
++                ledger=AutonomyLedger(str(self.root/'ledger.jsonl'))
++                before=len(ledger.entries())
++                with patch('harness.conversation_lifecycle.governor_for',return_value=('fixture',gov)),patch('harness.availability.failover_models',return_value=[M,ALT]):
++                    result=self.call(agent,gov,mode,'aggregate-'+mode)
++                self.assertAlmostEqual(result['cost'],.003);self.assertAlmostEqual(gov.spent,.003)
++                self.assertTrue(result['usage_unknown']);self.assertGreater(gov.outstanding,0)
++                amount=result.get('unknown_liability',result.get('new_unknown_cost_reserve'))
++                self.assertAlmostEqual(amount,gov.outstanding,places=7)
++                self.assertEqual(len(fake.chat_posts()),2)
++                self.assertEqual(result['model'],ALT)
++                rows=[r for r in AutonomyLedger(str(self.root/'ledger.jsonl')).entries()[before:] if r.get('event')=='model_result']
++                self.assertEqual([r['cost'] for r in rows],[.001,.002])
++                self.assertAlmostEqual(sum(r['cost'] for r in rows),gov.spent)
++                self.assertTrue(rows[0]['usage_unknown'])
++                self.assertGreater(rows[0]['reserved_cost'],0)
++
++    def test_lifecycle_completed_receipt_replay_counts_unknown_once(self):
++        fake=FakeTransport(posts=[(502,{'usage':{'retry_cost':.001}}),body(.002)])
++        gov=SpendGovernor(fake,'fixture',max_cost=1);agent=self.agent(fake)
++        lifecycle=agent.lifecycle
++        state=lifecycle.begin('chat','receipt','hello',stage='answer')
++        with patch('harness.availability.failover_models',return_value=[M,ALT]):
++            def invoke():return agent._answer_attempt_receipt('hi','',governor=gov,api_key='fixture',max_tokens=100)
++            outcome=lifecycle.provider_call(state,'round1',invoke,cost=lambda r:r['cost'],unknown_cost=lambda r:r.get('unknown_liability',0))
++            replay=lifecycle.provider_call(state,'round1',lambda:self.fail('duplicate dispatch'),cost=lambda r:r['cost'],unknown_cost=lambda r:r.get('unknown_liability',0))
++        self.assertEqual(outcome,replay);self.assertEqual(len(fake.chat_posts()),2)
++        persisted=lifecycle.load('receipt');self.assertAlmostEqual(persisted['usage']['known_cost'],.003)
++        self.assertAlmostEqual(persisted['usage']['unknown_liability'],gov.outstanding)
++        self.assertAlmostEqual(persisted['usage']['provider_calls']['round1']['unknown_liability'],gov.outstanding)
++
++    def test_stale_checkpoint_rehydrates_canonical_usage_without_replay_charge(self):
++        fake=FakeTransport();agent=self.agent(fake)
++        state=agent.lifecycle.begin('chat','stale','hello',stage='answer')
++        prior=agent.lifecycle.provider_call(state,'round1',lambda:{'answer':'cached','cost':.003,'unknown_liability':.004},
++            cost=lambda r:r['cost'],unknown_cost=lambda r:r['unknown_liability'])
++        stale={'known_cost':.001,'unknown_liability':.002}
++        fresh=SpendGovernor(fake,'fixture',max_cost=.1)
++        cursor=agent._restore_continuation_budget(fresh,stale,state)
++        self.assertAlmostEqual(cursor,.001);self.assertAlmostEqual(fresh.spent,.003)
++        self.assertAlmostEqual(fresh.outstanding,.004)
++        replay=agent.lifecycle.provider_call(state,'round1',lambda:self.fail('replay dispatched'),cost=lambda r:r['cost'],unknown_cost=lambda r:r['unknown_liability'])
++        self.assertEqual(replay,prior);self.assertAlmostEqual(fresh.spent,.003)
++        self.assertAlmostEqual(fresh.outstanding,.004);self.assertAlmostEqual(stale['unknown_liability'],.004)
++        self.assertEqual(fake.chat_posts(),[])
++
++    def test_hourglass_exhausted_ladder_receipt_keeps_known_and_unknown(self):
++        fake=FakeTransport(posts=[(502,{'usage':{'retry_cost':.001}})])
++        gov=SpendGovernor(fake,'fixture',max_cost=1);agent=self.agent(fake)
++        with patch('harness.availability.failover_models',return_value=[M]):
++            result=agent._answer_attempt_receipt('hi','',governor=gov,api_key='fixture',max_tokens=100)
++        self.assertTrue(result['exhausted']);self.assertAlmostEqual(result['cost'],.001)
++        self.assertTrue(result['usage_unknown']);self.assertAlmostEqual(result['unknown_liability'],gov.outstanding)
++
++    def test_interrupted_answer_ladder_preserves_each_known_and_unknown_once(self):
++        class CancelAfterFirst(FakeTransport):
++            def post(self,url,api_key,payload,timeout=45):
++                if len(self.chat_posts())==0:
++                    self.calls.append(('POST',url,payload))
++                    return 502, {'usage':{'retry_cost':.001}}
++                self.calls.append(('POST',url,payload))
++                raise ToolCancelled(known_cost=.002, usage_unknown=True)
++        fake=CancelAfterFirst();gov=SpendGovernor(fake,'fixture',max_cost=1);agent=self.agent(fake)
++        state=agent.lifecycle.begin('chat','interrupted','hello',stage='answer')
++        with patch('harness.availability.failover_models',return_value=[M,ALT]):
++            with self.assertRaises(ToolCancelled) as cm:
++                agent.lifecycle.provider_call(state,'round1',lambda:agent._answer_attempt_receipt('hi','',governor=gov,api_key='fixture',max_tokens=100))
++        self.assertAlmostEqual(cm.exception.known_cost,.003)
++        self.assertAlmostEqual(cm.exception.reserved_cost,gov.outstanding)
++        self.assertAlmostEqual(gov.spent,.003)
++        persisted=agent.lifecycle.load('interrupted');usage=persisted['usage']
++        self.assertAlmostEqual(usage['known_cost'],.003)
++        self.assertAlmostEqual(usage['unknown_liability'],gov.outstanding)
++        self.assertAlmostEqual(usage['provider_calls']['round1']['actual_cost'],.003)
++        self.assertAlmostEqual(usage['provider_calls']['round1']['reserved_cost'],gov.outstanding)
++        agent.lifecycle.interrupt(persisted,cm.exception,call_id='round1')
++        updated=agent.lifecycle.load('interrupted')['usage']
++        self.assertEqual(updated,usage)
++
++    def test_conversation_terminal_usage_is_increment_not_rehydrated_prior(self):
++        fake=FakeTransport(posts=[body(.002)]);gov=SpendGovernor(fake,'fixture',max_cost=1);agent=self.agent(fake)
++        state=agent.lifecycle.begin('chat','continue','hello',stage='answer')
++        state['usage']['known_cost']=.005;state['usage']['unknown_liability']=.004;agent.lifecycle.save(state)
++        with patch('harness.conversation_lifecycle.governor_for',return_value=('fixture',gov)),patch('harness.availability.failover_models',return_value=[M]):
++            result=agent._run_fallback_conversation('hello','continue',lifecycle_state=state,max_tokens=100)
++        self.assertAlmostEqual(result['cost'],.002);self.assertAlmostEqual(gov.spent,.007)
++        self.assertAlmostEqual(gov.outstanding,.004)
++        persisted=agent.lifecycle.load('continue');self.assertAlmostEqual(persisted['usage']['known_cost'],.007)
++        self.assertAlmostEqual(persisted['usage']['unknown_liability'],.004)
++
++class ApplyReceiptTests(ApplyFixture):
++    def test_actual_apply_billed_overrun_keeps_ledger_split(self):
++        path=self.make_file();fake,gov,ledger,engine=self.make_env(posts=[comp(CHANGED,cost=.02)],run=scripted_run([(0,'')]),default_consent=False)
++        gov.max_cost=.01
++        with self.assertRaises(HarnessError):
++            engine.apply_edit(task_id='t1',file_path=path,instruction='add +0',verify_cmd='python -m py_compile math.py',require_consent=False,allow_escalation=False)
++        self.assertEqual(len(fake.chat_posts()),1);self.assertAlmostEqual(gov.spent,.02);self.assertEqual(gov.overruns,1)
++        rows=[r for r in ledger.entries() if r.get('event')=='model_result']
++        self.assertEqual(len(rows),1);self.assertEqual(rows[0]['status'],'rejected')
++        self.assertAlmostEqual(rows[0]['tracked_cost'],.02);self.assertAlmostEqual(rows[0]['reported_cost'],.02)
++        self.assertAlmostEqual(rows[0]['cost'],.02)
++
++if __name__=='__main__':unittest.main()

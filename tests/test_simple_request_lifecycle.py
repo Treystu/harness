@@ -581,6 +581,31 @@ class SimpleLifecycleTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         hourglass.assert_called_once()
 
+    def test_provider_spend_refusal_from_simple_is_terminal_not_hourglass(self):
+        for force_conversation in (False, True):
+            with self.subTest(force_conversation=force_conversation):
+                with (
+                    patch.object(self.agent, "_live_jev_available", return_value=True),
+                    patch.object(
+                        self.agent, "run_simple_request",
+                        return_value={
+                            "status": "deferred",
+                            "error_kind": "provider_spend_limit",
+                            "defer_reason": "Upstream provider spend limit exhausted (HTTP 402).",
+                            "simple_request": {"generation_calls": 0},
+                        }),
+                    patch.object(
+                        self.agent, "run_hourglass_request",
+                        side_effect=AssertionError("hourglass must not repeat a named refusal")) as hourglass,
+                ):
+                    result = self.agent.run_prompt(
+                        "How far is sydney from cairo?",
+                        session_id=f"spend-refusal-{force_conversation}",
+                        force_conversation=force_conversation)
+            self.assertEqual(result["error_kind"], "provider_spend_limit")
+            self.assertIn("HTTP 402", result["defer_reason"])
+            hourglass.assert_not_called()
+
     def test_jev_unavailable_before_and_after_keeps_useful_answer(self):
         result, _, _ = self._run(pre=_pre(native=False),
                                  post=_post(native=False))

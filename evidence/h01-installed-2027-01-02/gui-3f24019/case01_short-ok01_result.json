@@ -1,0 +1,29 @@
+{
+  "id": "41954f100136",
+  "kind": "chat",
+  "task_id": "ui/41954f100136",
+  "status": "ok",
+  "error": null,
+  "error_kind": null,
+  "known_cost_usd": null,
+  "created_at": 1798882364.8306623,
+  "finished_at": 1798882367.35046,
+  "cancelled": false,
+  "result": {
+    "status": "ok",
+    "intent": "conversation",
+    "prompt": "Reply with exactly: GUI-OK-01",
+    "response": "GUI-OK-01",
+    "model": "z-ai/glm-5.3-flash",
+    "cost": 1.7e-05,
+    "web_used": false,
+    "web_sources": [],
+    "context": {
+      "facts": 0,
+      "turns": 0,
+      "expanded": false,
+      "native": false,
+      "reason": "deterministic: the prompt is self-contained"
+    }
+  }
+}

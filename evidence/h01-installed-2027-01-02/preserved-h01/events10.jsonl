@@ -1,0 +1,11 @@
+{"ts": 1798870371.197568, "seq": 1, "type": "chat_turn_start", "prompt": "Reply with exactly: DONE-10", "session_id": "accept-8e852d1e-10"}
+{"ts": 1798870371.1985674, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Reply with exactly: DONE-10"}
+{"ts": 1798870371.1995668, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "58fd2295d7c14dc3808f08c874d40c93", "resumed": false}
+{"ts": 1798870371.511899, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870371.5147314, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": false, "native": false, "reason": "deterministic: the prompt is self-contained"}
+{"ts": 1798870371.5169735, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "2565bd87a4ec4c90aa885b6371c1faa3"}
+{"ts": 1798870371.5169735, "seq": 7, "type": "provider_http_attempt", "request_id": "2565bd87a4ec4c90aa885b6371c1faa3", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798870372.4957023, "seq": 8, "type": "provider_http_attempt", "request_id": "2565bd87a4ec4c90aa885b6371c1faa3", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 0.98}
+{"ts": 1798870372.4967017, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "2565bd87a4ec4c90aa885b6371c1faa3", "outcome": "response", "http_status": 200, "duration_s": 0.98}
+{"ts": 1798870372.502886, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 1.65627e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798870372.507883, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "58fd2295d7c14dc3808f08c874d40c93", "resumed": false}

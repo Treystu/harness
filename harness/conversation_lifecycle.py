@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
-from .chat import assess_output, chat_routed, extract_content_and_cost, looks_truncated
+from .chat import (assess_output, chat_routed, extract_content_and_cost, looks_truncated,
+                   _reported_cost, record_lane_actual, route_unknown_evidence, route_reservation_slots)
 from .chat_policy import (
     DEFAULT_CHAT_SYSTEM_PROMPT,
     DEFAULT_RUN_WALL_SECONDS,
@@ -329,7 +330,7 @@ class ConversationLifecycleMixin:
             if caller_cancel_check and caller_cancel_check():
                 return True
             return time.monotonic() >= deadline
-        api_key, gov = governor_for(self.settings)
+        api_key, gov = governor_for(self.settings, transport=self.transport)
         target_tokens, lane_effort = effective_lane_policy(
             "chat", max_tokens=max_tokens, reasoning_effort=reasoning_effort
         )
@@ -500,6 +501,7 @@ class ConversationLifecycleMixin:
         # body. The old code pinned one free model, ignored the status, and
         # rendered a fake apology on a 429; now every failure is recorded,
         # emitted as a rotation, and an all-rungs failure raises honestly.
+        continuation_unknown = 0.0
         if lifecycle_state is not None:
             usage = lifecycle_state["usage"]
             known_cost = max(0.0, float(usage.get("known_cost") or 0.0))
@@ -508,10 +510,14 @@ class ConversationLifecycleMixin:
             if known_cost:
                 gov.record_actual(
                     known_cost, "chat-continuation", lane="answer")
+            continuation_unknown = unknown_liability
             if unknown_liability:
                 gov.retain_unknown(
                     unknown_liability, "cancelled-chat-provider-call")
         answered = None
+        ladder_known = 0.0
+        ladder_unknown = 0.0
+        ladder_usage_unknown = False
         attempts: List[str] = []
         # Longest cut-off body seen while every rung was failing: the raw
         # material for the honest truncation deferral.
@@ -536,7 +542,7 @@ class ConversationLifecycleMixin:
             _result_ledger = None
 
         def _record_attempt(model, status, cost, error=None,
-                            reported_cost=None):
+                            reported_cost=None, **usage_evidence):
             if _result_ledger is None:
                 return
             fields = dict(event_note="chat", model=model,
@@ -547,6 +553,7 @@ class ConversationLifecycleMixin:
                 fields["error"] = error
             if reported_cost is not None:
                 fields["reported_cost"] = reported_cost
+            fields.update(usage_evidence)
             try:
                 _result_ledger.append("model_result", stamp_receipt=True,
                                       **fields)
@@ -572,18 +579,29 @@ class ConversationLifecycleMixin:
             ):
                 continue
             if cancel_check and cancel_check():
-                raise ToolCancelled("Prompt execution was cancelled by user")
+                exc = ToolCancelled("Prompt execution was cancelled by user",
+                                    known_cost=ladder_known + web_review_cost,
+                                    usage_unknown=ladder_usage_unknown)
+                exc.reserved_cost = ladder_unknown
+                exc.cost_accounted = True
+                raise exc
             note = None
             content, cost = None, 0.0
             row_cost, row_reported = None, None
+            attempt_known = 0.0
+            unresolved = {}
+            full_prompt = "\n".join(str(message.get("content") or "") for message in messages)
+            slots = route_reservation_slots(model, lane_effort)
             allocated_tokens = _resolve_lane_max_tokens(
-                gov, model, prompt, target_tokens, token_budget=token_budget
+                gov, model, full_prompt, target_tokens, token_budget=token_budget,
+                wire_slots=slots
             )
             if allocated_tokens < 1:
                 attempts.append(f"{model}: insufficient budget for output tokens")
                 continue
             try:
-                gov.preflight(prompt, [("chat", model, allocated_tokens, 0)])
+                gov.preflight(full_prompt, [("chat", model, allocated_tokens, 0)
+                                            for _ in range(slots)])
                 status, resp = chat_routed(
                     transport=self.transport,
                     api_key=api_key,
@@ -592,10 +610,28 @@ class ConversationLifecycleMixin:
                     max_tokens=allocated_tokens,
                     reasoning_effort=lane_effort,
                     governor=gov,
-                    bill_to_governor=False,  # lane owns billing (#1086)
+                    bill_to_governor=True,  # route atomically reserves and settles
                 )
+            except ToolCancelled as e:
+                # The current route's charge is already accounted. Preserve
+                # the earlier rungs in the outer interruption receipt too.
+                if getattr(e, "cost_accounted", False) and not getattr(e, "ledger_recorded", False):
+                    _record_attempt(model, "error", float(e.known_cost or 0.0), error=str(e),
+                                    **({"usage_unknown": True, "reserved_cost": float(getattr(e, "reserved_cost", 0.0) or 0.0)}
+                                       if e.usage_unknown else {}))
+                e.add_known_cost(ladder_known + web_review_cost)
+                e.reserved_cost = max(0.0, float(getattr(e, "reserved_cost", 0.0) or 0.0)) + ladder_unknown
+                e.usage_unknown = bool(e.usage_unknown or ladder_usage_unknown)
+                raise
             except HarnessError as e:
                 note = str(e)
+                if getattr(e, "cost_accounted", False):
+                    attempt_known = max(0.0, float(getattr(e, "known_cost", 0.0) or 0.0))
+                    row_cost = 0.0 if getattr(e, "ledger_recorded", False) else attempt_known
+                    row_reported = attempt_known
+                    if getattr(e, "usage_unknown", False):
+                        unresolved = {"usage_unknown": True,
+                                      "reserved_cost": max(0.0, float(getattr(e, "reserved_cost", 0.0) or 0.0))}
                 from .lifecycle_guards import (
                     classify_harness_error,
                     is_availability_failure,
@@ -618,6 +654,11 @@ class ConversationLifecycleMixin:
             else:
                 if status != 200:
                     note = _http_error(status, resp)
+                    attempt_known = _reported_cost(resp)
+                    if attempt_known:
+                        record_lane_actual(gov, resp, attempt_known, model)
+                    row_cost = attempt_known
+                    unresolved = route_unknown_evidence(resp, gov)
                 else:
                     content, finish_reason, cost, is_byok = extract_content_and_cost(resp)
                     if is_byok:
@@ -632,7 +673,8 @@ class ConversationLifecycleMixin:
                         # (the provider charged for it); only usable content
                         # ends the walk.
                         if cost:
-                            gov.record_actual(cost, model)
+                            record_lane_actual(gov, resp, cost, model)
+                        attempt_known = cost
                         usable, why = assess_output(content, finish_reason)
                         if usable and looks_truncated(content):
                             # Providers do not always report finish_reason
@@ -648,6 +690,10 @@ class ConversationLifecycleMixin:
                                 best_truncated is None or len(content) > len(best_truncated[1])
                             ):
                                 best_truncated = (model, content, cost)
+            ladder_known += attempt_known
+            if unresolved:
+                ladder_usage_unknown = True
+                ladder_unknown += float(unresolved.get("reserved_cost") or 0.0)
             if note is None:
                 answered = (model, content or "", cost)
                 _ledger.record_success(model)
@@ -655,7 +701,7 @@ class ConversationLifecycleMixin:
                 break
             _record_attempt(model, "error",
                             cost if row_cost is None else row_cost,
-                            error=note, reported_cost=row_reported)
+                            error=note, reported_cost=row_reported, **unresolved)
             attempts.append(f"{model}: {note}")
             emit("rotation", model=model, reason="chat_ladder_advance", note=note)
         if answered is None and best_truncated is not None:
@@ -670,13 +716,26 @@ class ConversationLifecycleMixin:
             marker_defer = False
             truncation_defer = True
         elif answered is None:
-            raise HarnessError("chat failed on every ladder model: " + "; ".join(attempts))
+            exc = HarnessError("chat failed on every ladder model: " + "; ".join(attempts))
+            exc.known_cost = ladder_known + web_review_cost
+            exc.reserved_cost = ladder_unknown
+            exc.usage_unknown = ladder_usage_unknown
+            exc.cost_accounted = True
+            exc.lane_usage_accounted = True
+            raise exc
         else:
             model, response_text, cost = answered
             defer_reason = None
             marker_defer = CAPABILITY_MARKER in response_text
             truncation_defer = False
-        cost += web_review_cost
+        # Report all current-attempt charges, not just the selected answer.
+        # Historical continuation cost stays in the persisted lifecycle; the
+        # wrapper adds only this fresh increment when it finishes the turn.
+        cost = ladder_known + web_review_cost
+        usage_summary = ({"usage_unknown": True,
+                          "unknown_cost_reserve": round(continuation_unknown + ladder_unknown, 8),
+                          "new_unknown_cost_reserve": round(ladder_unknown, 8)}
+                         if ladder_usage_unknown or continuation_unknown else {})
 
         # A marked script proposal is a consent gate, not an answer: capture it
         # before the refusal/deferral heuristics, so "I cannot scrape this from
@@ -689,6 +748,7 @@ class ConversationLifecycleMixin:
                 task_id=session_id or None)
             response_text = draft["response"]
             if proposal is not None:
+                proposal.update(usage_summary)
                 if persist:
                     save_chat_turn(session_id, proposal, self.history_dir)
                 emit("chat_response", intent="script",
@@ -769,7 +829,7 @@ class ConversationLifecycleMixin:
                 category="capability",
                 model=model,
                 reason=defer_reason,
-                cost=round(cost, 6),
+                cost=0.0, tracked_cost=0.0, summary_cost=round(cost, 6),
                 **gov.receipt_fields(model, "chat"),
             )
             # AUTO-ESCALATION: a capability defer with the paid key armed does
@@ -832,6 +892,7 @@ class ConversationLifecycleMixin:
             "response": response_text,
             "model": model,
             "cost": round(cost, 6),
+            **usage_summary,
             **({"truncated": True} if truncation_defer else {}),
             **(
                 {

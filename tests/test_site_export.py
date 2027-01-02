@@ -46,7 +46,7 @@ def _write_pricing(dirpath):
     path = os.path.join(dirpath, "pricing.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump({
-            "test/free-model:free": {"input_per_mtok": 0.0, "output_per_mtok": 0.0},
+            "google/gemma-4-31b-it:free": {"input_per_mtok": 0.0, "output_per_mtok": 0.0},
             "test/paid-flash": {"input_per_mtok": 0.10, "output_per_mtok": 0.40},
         }, f)
     return path
@@ -164,14 +164,14 @@ def _populate_task_ledger(ledger, *, v2_escalation=False):
     the Jev-directed escalation work is expected to add.
     """
     ledger.ensure_offered_task_id("task/a", source="test_setup")
-    ledger.append("dispatch_start", task_id="task/a", model="test/free-model:free")
-    ledger.append("model_result", task_id="task/a", model="test/free-model:free",
+    ledger.append("dispatch_start", task_id="task/a", model="google/gemma-4-31b-it:free")
+    ledger.append("model_result", task_id="task/a", model="google/gemma-4-31b-it:free",
                   cost=0.0002, status="ok")
     ledger.append("verify_round", task_id="task/a", round=1,
-                  passed=False, model="test/free-model:free", readiness="confident")
+                  passed=False, model="google/gemma-4-31b-it:free", readiness="confident")
     ledger.append("verify_round", task_id="task/a", round=2,
-                  passed=True, model="test/free-model:free", readiness="confident")
-    esc_fields = {"from_model": "test/free-model:free", "to_model": "test/paid-flash"}
+                  passed=True, model="google/gemma-4-31b-it:free", readiness="confident")
+    esc_fields = {"from_model": "google/gemma-4-31b-it:free", "to_model": "test/paid-flash"}
     if v2_escalation:
         esc_fields.update({
             "directed_by": "jev", "jev_confidence": 0.41, "target_rung": 1,

@@ -361,6 +361,21 @@ class ServerScriptTests(FrameCaptureTestCase):
         self.assertIn("goal: print", text)
         self.assertIn("stdout:", text)
 
+    def test_receipt_strings_render_exact_unicode(self):
+        receipt = {"status": "ok", "exit_code": 0, "duration_s": 0.2,
+                   "script_sha256": "abc123", "script_path": "/tmp/x.py",
+                   "goal": "", "stdout": "", "stderr": ""}
+        self.assertEqual(
+            server_mod._script_receipt_text(receipt),
+            "Script ok (exit 0) in 0.2s.\n"
+            "sha256 `abc123` \u00b7 `/tmp/x.py`")
+        refused = {"reason": "sha_missing", "error": "missing consent sha",
+                   "goal": "", "script_sha256": "abc123"}
+        self.assertEqual(
+            server_mod._script_refusal_text(refused),
+            "Script refused (sha_missing): missing consent sha\n"
+            "sha256 `abc123` \u00b7 not run")
+
     def test_dispatch_keeps_structural_refusals(self):
         bad = [
             {"source": self.source, "consent_sha": self.sha, "allow_exec": True},

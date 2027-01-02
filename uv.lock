@@ -2607,6 +2607,7 @@ dev = [
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "ruff" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "twine", version = "6.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "twine", version = "7.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
 ]
@@ -2635,6 +2636,7 @@ requires-dist = [
     { name = "playwright", marker = "extra == 'render'", specifier = ">=1.44" },
     { name = "pywebview", marker = "extra == 'desktop'", specifier = ">=5" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+    { name = "tomli", marker = "python_full_version < '3.11' and extra == 'dev'" },
     { name = "twine", marker = "extra == 'dev'", specifier = ">=5" },
 ]
 provides-extras = ["dev", "local-fit-train", "desktop", "render"]

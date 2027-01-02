@@ -1,0 +1,20 @@
+{"ts": 1798878861.3923516, "seq": 1, "type": "chat_turn_start", "prompt": "How far is sydney from cairo?", "session_id": "default"}
+{"ts": 1798878861.3943632, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "How far is sydney from cairo?"}
+{"ts": 1798878865.411749, "seq": 3, "type": "simple_request_start", "prompt": "How far is sydney from cairo?", "session_id": "default"}
+{"ts": 1798878865.430415, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "334e1d45d25b40df8f4c257bece748f4", "resumed": false}
+{"ts": 1798878871.1191318, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798878872.6432106, "seq": 6, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "d8d90200833f459980749112cf83af71"}
+{"ts": 1798878872.6432106, "seq": 7, "type": "provider_http_attempt", "request_id": "d8d90200833f459980749112cf83af71", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878873.7795024, "seq": 8, "type": "provider_http_attempt", "request_id": "d8d90200833f459980749112cf83af71", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 1.14}
+{"ts": 1798878873.7795024, "seq": 9, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "d8d90200833f459980749112cf83af71", "outcome": "provider_spend_limit", "duration_s": 1.14}
+{"ts": 1798878880.7752745, "seq": 10, "type": "hourglass_request", "intent": "conversation", "confidence_threshold": 0.7, "max_rounds": 3}
+{"ts": 1798878880.7752745, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "route", "status": "running", "request_id": "623e3f403a7443fbbdd910a612e7af5e", "resumed": false}
+{"ts": 1798878886.933096, "seq": 12, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798878892.256413, "seq": 13, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "700a200bf72540d38e2f27f4c8d411ff"}
+{"ts": 1798878892.256413, "seq": 14, "type": "provider_http_attempt", "request_id": "700a200bf72540d38e2f27f4c8d411ff", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878892.6696072, "seq": 15, "type": "provider_http_attempt", "request_id": "700a200bf72540d38e2f27f4c8d411ff", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.41}
+{"ts": 1798878892.6696072, "seq": 16, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "700a200bf72540d38e2f27f4c8d411ff", "outcome": "provider_spend_limit", "duration_s": 0.41}
+{"ts": 1798878892.6774244, "seq": 17, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "4aeb5fd192384fd486a738ace143d7b9"}
+{"ts": 1798878892.6774244, "seq": 18, "type": "provider_http_attempt", "request_id": "4aeb5fd192384fd486a738ace143d7b9", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878893.0814023, "seq": 19, "type": "provider_http_attempt", "request_id": "4aeb5fd192384fd486a738ace143d7b9", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.41}
+{"ts": 1798878893.0814023, "seq": 20, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "4aeb5fd192384fd486a738ace143d7b9", "outcome": "provider_spend_limit", "duration_s": 0.41}

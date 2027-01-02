@@ -151,13 +151,22 @@ class CostAccountingTests(unittest.TestCase):
                 governor = self._gov(fake)
                 with mock.patch.object(
                         wire, "_request_once_cancellable",
-                        side_effect=lambda *_args, **_kwargs: next(bodies)), \
+                        side_effect=lambda *_args, **_kwargs: next(bodies)) as wire_call, \
                         mock.patch.object(wire, "_retry_wait"):
+                    # The first billed 429 must return to the governor before
+                    # another request; explicitly admit the next attempt.
+                    status, _ = chat(wire, "test-key", "test/model",
+                                     [{"role": "user", "content": "hi"}], 64,
+                                     governor=governor)
+                    self.assertEqual(status, 429)
+                    self.assertEqual(wire_call.call_count, 1)
+                    self.assertAlmostEqual(governor.spent, 0.004)
                     with self.assertRaisesRegex(
                             HarnessError, "omitted final usage|omitted usage|no usable usage"):
                         chat(wire, "test-key", "test/model",
                              [{"role": "user", "content": "hi"}], 64,
                              governor=governor)
+                    self.assertEqual(wire_call.call_count, 2)
                 self.assertAlmostEqual(governor.spent, 0.004)
                 self.assertGreater(governor.snapshot()["unknown_liability"], 0.0)
 
@@ -345,15 +354,23 @@ class CostAccountingTests(unittest.TestCase):
         ))
         with mock.patch.object(
                 wire, "_request_once_cancellable",
-                side_effect=lambda *_a, **_k: next(bodies)), \
+                side_effect=lambda *_a, **_k: next(bodies)) as wire_call, \
                 mock.patch.object(wire, "_retry_wait"):
             fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")])
             gov = self._gov(fake)
+            status, _ = chat(
+                wire, "k", "paid/x", [{"role": "user", "content": "hi"}], 64,
+                governor=gov)
+            self.assertEqual(status, 429)
+            self.assertEqual(wire_call.call_count, 1)
+            self.assertAlmostEqual(gov.spent, 0.001)
             status, resp = chat(
                 wire, "k", "paid/x", [{"role": "user", "content": "hi"}], 64,
                 governor=gov)
         self.assertEqual(status, 200)
-        self.assertAlmostEqual(resp["usage"]["cost"], 0.003)
+        self.assertEqual(wire_call.call_count, 2)
+        self.assertAlmostEqual(resp["usage"]["cost"], 0.002)
+        self.assertAlmostEqual(gov.spent, 0.003)
 
     def test_blind_paid_response_fails_closed(self):
         fake = FakeTransport(models=[m("paid/x", "0.000001", "0.000002")],

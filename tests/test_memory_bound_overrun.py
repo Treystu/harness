@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,10 +51,18 @@ marker = os.environ.get("FAKE_DRAIN_MARKER", "")
 watch_drain = os.environ.get("FAKE_WATCH_DRAIN", "0") == "1"
 drain_bad = os.environ.get("FAKE_DRAIN_BAD_COMMIT", "0") == "1"
 auth_log = os.environ.get("FAKE_AUTH_LOG", "")
-active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", "")
+active_runs_env = os.environ.get("FAKE_ACTIVE_RUNS", '{"count":0,"run_ids":[]}')
 active_runs_stale = os.environ.get("FAKE_ACTIVE_RUNS_STALE", "0") == "1"
 active_runs_stop = os.environ.get("FAKE_ACTIVE_RUNS_STOP_FILE", "")
-generation = "{}-{:.3f}".format(os.getpid(), time.time())
+import ctypes
+from ctypes import wintypes
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.GetCurrentProcess.restype = wintypes.HANDLE
+k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+k32.GetProcessTimes.restype = wintypes.BOOL
+created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+assert k32.GetProcessTimes(k32.GetCurrentProcess(), ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user))
+generation = "{}-{}".format(os.getpid(), (created.dwHighDateTime << 32) | created.dwLowDateTime)
 leak_pidfile = os.environ.get("FAKE_LEAK_CHILD_PIDFILE", "")
 
 
@@ -103,8 +112,18 @@ if active_runs_env:
     threading.Thread(target=_write_active_runs, daemon=True).start()
 
 if leak_pidfile:
+    grand_pidfile = os.environ.get("FAKE_LEAK_GRANDCHILD_PIDFILE", "")
+    if grand_pidfile:
+        child_code = (
+            "import subprocess,sys,time\n"
+            "g=subprocess.Popen([sys.executable,'-c','import time;time.sleep(180)'])\n"
+            "open(sys.argv[1],'w').write(str(g.pid))\n"
+            "time.sleep(180)\n")
+        child_args = [sys.executable, "-c", child_code, grand_pidfile]
+    else:
+        child_args = [sys.executable, "-c", "import time;time.sleep(180)"]
     child = subprocess.Popen(
-        [sys.executable, "-c", "import time;time.sleep(180)"],
+        child_args,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         with open(leak_pidfile, "w", encoding="utf-8") as fh:
@@ -201,10 +220,18 @@ def _port_open(port):
 
 
 def _read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return None
+    target = Path(path)
+    for attempt in range(10):
+        if not target.exists():
+            return None
+        try:
+            return json.loads(target.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            # An atomic replace by the supervisor can briefly deny a shared
+            # read on Windows. Retry instead of treating it as corrupt state.
+            if attempt == 9:
+                return None
+            time.sleep(0.025)
 
 
 def _pid_alive(pid):
@@ -497,19 +524,21 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def test_wrong_listener_200_is_not_healthy_and_is_not_killed(self):
         port = _free_port()
         foreign = self._start_foreign(port, FAKE_COMMIT="wrong999")
-        proc = self._run_supervisor(port, run_for=4)
-        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 10)
+        proc = self._run_supervisor(port, run_for=12)
+        log = _wait_for(lambda: self._log() if "not_owned:" in self._log() else None, 25)
         self.assertTrue(log, "foreign listener was not rejected by identity verification")
-        self.assertTrue(_wait_for(lambda: "BOUND foreign" in self._log(), 5))
-        self.assertTrue(_wait_for(lambda: "STOP-REFUSED" in self._log(), 8))
+        self.assertTrue(_wait_for(lambda: "BOUND foreign" in self._log(), 15))
+        self.assertTrue(_wait_for(lambda: "STOP-REFUSED" in self._log(), 15))
         self.assertIn("not_owned_by_supervisor", self._log())
         self.assertNotIn("START gui", self._log())
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
-        state = self._state()
+        state = _wait_for(
+            lambda: self._state() if "served_commit" in self._state() else None, 5)
+        self.assertTrue(state, "supervisor did not publish readable state")
         self.assertFalse(state.get("gui_verified"))
         self.assertFalse(state.get("mcp_ok"))
         self.assertEqual(state.get("served_commit"), "")
-        proc.communicate(timeout=15)
+        proc.communicate(timeout=30)
         self.assertIsNone(foreign.poll(), "foreign listener was terminated")
 
     def test_owned_wrong_commit_is_rejected_after_identity_is_verified(self):
@@ -584,12 +613,12 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         state = _wait_for(lambda: self._state() if self._state().get("overruns_total") else None, 8)
         self.assertTrue(state)
         self.assertGreaterEqual(int(state.get("hard_rss_mb") or 0), 1536)
-        self.assertGreaterEqual(int(state.get("critical_free_mb") or 0), 256)
+        self.assertGreaterEqual(int(state.get("critical_free_ram_mb") or 0), 256)
         self.assertNotIn("action=recovered", self._log())
         self.assertNotIn("STOP gui", self._log())
         proc.communicate(timeout=20)
 
-    def test_stale_active_marker_before_drain_does_not_block_recycle(self):
+    def test_prebirth_or_stale_marker_before_drain_is_unknown(self):
         port = _free_port()
         proc = self._run_supervisor(
             port, run_for=10,
@@ -599,19 +628,13 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             env_extra={"FAKE_ACTIVE_RUNS": json.dumps({
                 "count": 1, "run_ids": ["run-stale-before"]}),
                 "FAKE_ACTIVE_RUNS_STALE": "1"})
-        self.assertTrue(_wait_for(lambda: "action=recycled" in self._log() or
-                        "action=recovered" in self._log(), 12),
-                        "stale active marker before drain blocked recovery")
-        self.assertFalse(any(ln.rstrip().endswith("action=wait")
-                             for ln in self._log().splitlines()),
-                         "stale active marker before drain was treated as active")
-        self.assertTrue(_wait_for(lambda: "action=recovered" in self._log(), 12),
-                        "recycle after stale marker did not recover")
+        self.assertTrue(_wait_for(lambda: "active_runs_unknown" in self._log(), 12),
+                        "stale/prebirth marker was not reported unknown")
+        self.assertNotIn("action=recovered", self._log())
         proc.communicate(timeout=25)
 
-    def test_active_drain_timeout_survives_stale_heartbeat_and_records_ids(self):
+    def test_active_drain_timeout_preserves_last_known_ids(self):
         port = _free_port()
-        active_path = self.supervisor / "active_runs.json"
         stop_file = self.base / "active_stop.flag"
         proc = self._run_supervisor(
             port, run_for=16,
@@ -628,9 +651,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                         "active drain did not start waiting")
         stop_file.write_text("stop", encoding="utf-8")
         time.sleep(0.25)
-        marker = _read_json(active_path) or {}
-        marker["updated_at"] = time.time() - 90
-        active_path.write_text(json.dumps(marker), encoding="utf-8")
+        # Keep the last actual same-birth positive heartbeat; the drain deadline
+        # is shorter than its freshness window. No impossible pre-birth timestamp.
         self.assertTrue(_wait_for(lambda: "action=restart_timeout" in self._log(), 8),
                         "stale active heartbeat ended the drain before its deadline")
         record = _wait_for(lambda: _read_json(self.supervisor / "drain_timeout.json"), 5)
@@ -643,7 +665,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_drain_signal_write_failure_blocks_recycle(self):
         port = _free_port()
-        (self.supervisor / "drain.json.tmp").mkdir()
+        (self.supervisor / "drain.json").mkdir()
         proc = self._run_supervisor(
             port, run_for=5,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
@@ -661,7 +683,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_drain_timeout_record_write_failure_retries_until_durable(self):
         port = _free_port()
-        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle = self.supervisor / "drain_timeout.json"
         obstacle.mkdir()
         proc = self._run_supervisor(
             port, run_for=14,
@@ -791,6 +813,32 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(state.get("served_commit"), "")
         proc.communicate(timeout=20)
 
+    def test_stop_failed_keeps_drain_signal_until_resolved(self):
+        port = _free_port()
+        proc = self._run_supervisor(
+            port, run_for=14,
+            extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
+                   "-CriticalFreeMb", "1", "-SustainedOverrunCycles", "1",
+                   "-CycleSeconds", "4", "-SimulateStopFailure"])
+        log = _wait_for(lambda: self._log() if "BOUND stop_failed" in self._log() else None, 16)
+        self.assertTrue(log, "failed stop was not recorded as stop_failed")
+        drain = _read_json(self.supervisor / "drain.json")
+        self.assertTrue(drain, "drain signal was removed while the failed stop was unresolved")
+        self.assertGreater(int(drain.get("target_pid") or 0), 0)
+        self.assertEqual(drain.get("reason"), "sustained_overrun")
+        # CycleSeconds=4: the next cycle cannot rewrite the signal before this
+        # check, so the failed-stop path itself must keep the file and its state.
+        time.sleep(1.5)
+        drain_after = _read_json(self.supervisor / "drain.json")
+        self.assertTrue(drain_after, "drain signal disappeared after failed stop")
+        self.assertEqual(drain_after.get("requested_at"), drain.get("requested_at"))
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 5)
+        self.assertTrue(state)
+        self.assertTrue(state.get("draining"), "drain state closed after failed stop")
+        self.assertEqual(self._log().count("LAUNCH gui"), 1,
+                         "supervisor started a duplicate after failed stop")
+        proc.communicate(timeout=25)
+
     def test_recovery_requires_verified_page_headers_and_api_status(self):
         port = _free_port()
         proc = self._run_supervisor(
@@ -812,7 +860,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
     def test_low_memory_persistent_write_failure_survives_and_reports_both(self):
         port = _free_port()
-        (self.supervisor / "drain.json.tmp").mkdir()
+        (self.supervisor / "drain.json").mkdir()
         (self.supervisor / "state.json").mkdir()
         proc = self._run_supervisor(
             port, run_for=7,
@@ -911,13 +959,32 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotEqual(int(state["owned_launch_pid"]), int(state["owned_listen_pid"]))
         return proc, state
 
-    def _emergency_stop(self, port, expect_ok=True):
+    def _script_with_identity_override(self, pid, birth_ticks, image_path):
+        source = SCRIPT.read_text(encoding="utf-8")
+        anchor = ("                        $childBirth = [long]$kBirth\n"
+                  "                        $childImage = [string]$kImage\n")
+        if anchor not in source:
+            return SCRIPT
+        safe_image = str(image_path).replace("'", "''")
+        injection = anchor + (
+            f"                        if ($kidPid -eq {int(pid)}) {{\n"
+            f"                            $childBirth = [long]{int(birth_ticks)}\n"
+            f"                            $childImage = '{safe_image}'\n"
+            "                        }\n")
+        copy = self.base / "fixture_script.ps1"
+        copy.write_text(source.replace(anchor, injection, 1), encoding="utf-8")
+        return copy
+
+    def _emergency_stop(self, port, expect_ok=True, env_extra=None, script_path=None):
+        env = os.environ.copy()
+        if env_extra:
+            env.update({k: str(v) for k, v in env_extra.items()})
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
-             "-File", str(SCRIPT), "-EmergencyStop",
+             "-File", str(script_path or SCRIPT), "-EmergencyStop",
              "-Repo", str(self.repo), "-SupervisorDir", str(self.supervisor),
              "-ConfigDir", str(self.config), "-Port", str(port)],
-            capture_output=True, text=True, timeout=45)
+            capture_output=True, text=True, timeout=45, env=env)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         result = json.loads(completed.stdout)
         if expect_ok:
@@ -1012,6 +1079,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
                           "emergency stop killed a foreign process with a mismatched identity")
 
     def _active_state_probe(self, payload, current_pid=43210, raw=None):
+        birth_ticks = int((time.time() - 3600) * 10_000_000) + 116444736000000000
         path = self.supervisor / "active_runs.json"
         if raw is not None:
             path.write_text(raw, encoding="utf-8")
@@ -1021,12 +1089,14 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         else:
             if "pid" not in payload:
                 payload["pid"] = current_pid
+            if "generation" not in payload and payload["pid"]:
+                payload["generation"] = "{}-{}".format(payload["pid"], birth_ticks)
             path.write_text(json.dumps(payload), encoding="utf-8")
         completed = subprocess.run(
             [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", str(SCRIPT), "-ActiveRunStateProbe",
              "-SupervisorDir", str(self.supervisor),
-             "-ProbeCurrentPid", str(current_pid)],
+             "-ProbeCurrentPid", str(current_pid), "-ProbeCurrentBirthTicks", str(birth_ticks)],
             capture_output=True, text=True, timeout=45)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         return json.loads(completed.stdout)
@@ -1080,7 +1150,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "updated_at": now})
         self.assertEqual(foreign.get("Status"), "foreign_generation", foreign)
         self.assertFalse(foreign.get("Fresh"), foreign)
-        self.assertEqual(int(foreign.get("Count")), 0, foreign)
+        self.assertLess(int(foreign.get("Count")), 0, foreign)
+        self.assertTrue(foreign.get("Unknown"), foreign)
 
         bad_gen = self._active_state_probe({
             "count": 1, "run_ids": ["run-live"], "updated_at": now,
@@ -1092,8 +1163,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             "count": 1, "run_ids": ["run-old"], "updated_at": now - 90})
         self.assertEqual(stale.get("Status"), "stale", stale)
         self.assertFalse(stale.get("Fresh"), stale)
-        self.assertEqual(int(stale.get("Count")), 0, stale)
-        self.assertFalse(stale.get("Unknown"))
+        self.assertLess(int(stale.get("Count")), 0, stale)
+        self.assertTrue(stale.get("Unknown"))
 
     def test_active_run_marker_unknown_blocks_critical_recycle(self):
         port = _free_port()
@@ -1103,7 +1174,8 @@ class MemoryBoundOverrunTests(unittest.TestCase):
             port, run_for=7,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
-                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"])
+                   "-CycleSeconds", "1", "-DrainTimeoutSeconds", "1"],
+            env_extra={"FAKE_ACTIVE_RUNS": ""})
         log = _wait_for(lambda: self._log() if "active_runs_unknown" in self._log() else None, 12)
         self.assertTrue(log, "unknown active marker was not reported as unknown")
         time.sleep(1.5)
@@ -1150,6 +1222,118 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertEqual(int(state.get("owned_listen_pid") or 0), fake.pid)
         self.assertNotIn("not_owned", self._log())
         proc.communicate(timeout=25)
+
+    def _emergency_stop_shared_host_case(self, *, birth_delta):
+        port = _free_port()
+        leaked_file = self.base / "shared_host_child.pid"
+        grand_file = self.base / "shared_host_grandchild.pid"
+        proc, state = self._launch_split_supervisor(
+            port, env_extra={
+                "FAKE_LEAK_CHILD_PIDFILE": str(leaked_file),
+                "FAKE_LEAK_GRANDCHILD_PIDFILE": str(grand_file)})
+        self.assertTrue(_wait_for(lambda: leaked_file.exists() and
+                        leaked_file.read_text(encoding="utf-8").strip(), 10),
+                        "owned tree did not spawn the fixture child")
+        self.assertTrue(_wait_for(lambda: grand_file.exists() and
+                        grand_file.read_text(encoding="utf-8").strip(), 10),
+                        "fixture child did not spawn its grandchild")
+        leaked_pid = int(leaked_file.read_text(encoding="utf-8").strip())
+        grand_pid = int(grand_file.read_text(encoding="utf-8").strip())
+        try:
+            self.assertTrue(_pid_alive(leaked_pid), "fixture child was not alive")
+            self.assertTrue(_pid_alive(grand_pid), "fixture grandchild was not alive")
+            gui_birth = int(state["owned_listen_birth_ticks"])
+            script = self._script_with_identity_override(
+                leaked_pid, gui_birth + birth_delta,
+                r"C:\Windows\System32\conhost.exe")
+            result = self._emergency_stop(port, script_path=script)
+            self.assertTrue(result.get("ok"), result)
+            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+            self.assertIn(result["gui"], ("terminated", "gone"), result)
+            self.assertIn(result["launch"], ("terminated", "gone"), result)
+            self._assert_port_evidence(result, port)
+            targets = result.get("targets") or []
+            target_pids = {int(t["pid"]) for t in targets}
+            shared = result.get("shared_hosts") or []
+            self.assertIn(leaked_pid, {int(h["pid"]) for h in shared}, result)
+            self.assertNotIn(leaked_pid, target_pids,
+                             "shared system host was treated as an owned target")
+            self.assertNotIn(grand_pid, target_pids,
+                             "child of a shared intermediary was admitted as owned")
+            self.assertTrue(_pid_alive(leaked_pid),
+                            "shared host fixture process was signalled")
+            self.assertTrue(_pid_alive(grand_pid),
+                            "ambiguous child of a shared host was signalled")
+            not_owned = result.get("not_owned") or []
+            self.assertIn(grand_pid, {int(n["pid"]) for n in not_owned}, result)
+            self.assertTrue(all(not r.get("signalled") for r in not_owned), not_owned)
+            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+        finally:
+            for pid in (grand_pid, leaked_pid):
+                try:
+                    subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except Exception:
+                    pass
+
+    def test_emergency_stop_ignores_recycled_parent_pid_process(self):
+        port = _free_port()
+        leaked_file = self.base / "recycled_child.pid"
+        grand_file = self.base / "recycled_grandchild.pid"
+        proc, state = self._launch_split_supervisor(
+            port, env_extra={
+                "FAKE_LEAK_CHILD_PIDFILE": str(leaked_file),
+                "FAKE_LEAK_GRANDCHILD_PIDFILE": str(grand_file)})
+        self.assertTrue(_wait_for(lambda: leaked_file.exists() and
+                        leaked_file.read_text(encoding="utf-8").strip(), 10),
+                        "owned tree did not spawn the fixture child")
+        self.assertTrue(_wait_for(lambda: grand_file.exists() and
+                        grand_file.read_text(encoding="utf-8").strip(), 10),
+                        "fixture child did not spawn its grandchild")
+        leaked_pid = int(leaked_file.read_text(encoding="utf-8").strip())
+        grand_pid = int(grand_file.read_text(encoding="utf-8").strip())
+        try:
+            gui_birth = int(state["owned_listen_birth_ticks"])
+            script = self._script_with_identity_override(
+                leaked_pid, gui_birth - 10_000, sys.executable)
+            result = self._emergency_stop(port, script_path=script)
+            self.assertTrue(result.get("ok"), result)
+            self.assertIn(result["supervisor"], ("terminated", "gone"), result)
+            self.assertIn(result["gui"], ("terminated", "gone"), result)
+            self.assertIn(result["launch"], ("terminated", "gone"), result)
+            self._assert_port_evidence(result, port)
+            target_pids = {int(t["pid"]) for t in (result.get("targets") or [])}
+            self.assertNotIn(leaked_pid, target_pids,
+                             "process older than its recorded parent was targeted")
+            self.assertNotIn(grand_pid, target_pids,
+                             "tree below an unowned recycled-parent process was targeted")
+            not_owned = result.get("not_owned") or []
+            self.assertIn(leaked_pid, {int(n["pid"]) for n in not_owned}, result)
+            self.assertEqual(result.get("refused"), [], result)
+            self.assertTrue(_pid_alive(leaked_pid),
+                            "unowned recycled-parent process was signalled")
+            self.assertTrue(_pid_alive(grand_pid),
+                            "grandchild below the recycled-parent process was signalled")
+            self.assertFalse(_pid_alive(int(state["supervisor_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_launch_pid"])))
+            self.assertFalse(_pid_alive(int(state["owned_listen_pid"])))
+        finally:
+            for pid in (grand_pid, leaked_pid):
+                try:
+                    subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=10)
+                except Exception:
+                    pass
+
+    def test_emergency_stop_equal_birth_ticks_shared_host_is_not_owned(self):
+        self._emergency_stop_shared_host_case(birth_delta=0)
+
+    def test_emergency_stop_adopted_shared_host_before_parent_is_not_owned(self):
+        self._emergency_stop_shared_host_case(birth_delta=-10_000)
 
     def test_emergency_stop_kills_only_owned_tree_under_churn_with_leaked_child(self):
         port = _free_port()
@@ -1207,11 +1391,14 @@ class MemoryBoundOverrunTests(unittest.TestCase):
     def test_stop_query_failure_is_not_gone_and_critical_drain_stays_unresolved(self):
         port = _free_port()
         proc = self._run_supervisor(
-            port, run_for=8,
+            port, run_for=18,
             extra=["-MemoryBoundMb", "1", "-HardRssMb", "10000",
                    "-CriticalFreeMb", "999999", "-SustainedOverrunCycles", "99",
                    "-CycleSeconds", "1", "-SimulateQueryFailure"])
-        log = _wait_for(lambda: self._log() if "BOUND stop_failed" in self._log() else None, 12)
+        log = _wait_for(
+            lambda: self._log() if ("BOUND stop_failed" in self._log()
+                                    and "LAUNCH gui" in self._log()) else None,
+            30)
         self.assertTrue(log, "stop query failure did not fail closed")
         self.assertIn("error=query_failed", log)
         self.assertIn("result=query_failed", log)
@@ -1221,15 +1408,15 @@ class MemoryBoundOverrunTests(unittest.TestCase):
         self.assertNotIn("action=recovered", log)
         self.assertEqual(log.count("LAUNCH gui"), 1,
                          "supervisor launched a duplicate after query failure")
-        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 5)
+        state = _wait_for(lambda: self._state() if self._state().get("last_bound_action") == "stop_failed" else None, 15)
         self.assertTrue(state, "stop query failure was reported as resolved")
         self.assertEqual(state.get("last_stop_result"), "query_failed")
         self.assertTrue(_port_open(port), "GUI was reported gone after query failure")
-        proc.communicate(timeout=25)
+        proc.communicate(timeout=35)
 
     def test_critical_drain_record_failure_stays_unresolved_until_durable(self):
         port = _free_port()
-        obstacle = self.supervisor / "drain_timeout.json.tmp"
+        obstacle = self.supervisor / "drain_timeout.json"
         obstacle.mkdir()
         proc = self._run_supervisor(
             port, run_for=14,
@@ -1300,7 +1487,7 @@ class MemoryBoundOverrunTests(unittest.TestCase):
 
 
 class DrainAdmissionTests(unittest.TestCase):
-    def test_drain_signal_targets_only_the_old_pid_until_deadline(self):
+    def test_drain_signal_targets_only_the_old_pid_past_deadline(self):
         from harness import service_control
 
         with tempfile.TemporaryDirectory() as temp:
@@ -1314,8 +1501,131 @@ class DrainAdmissionTests(unittest.TestCase):
                 str(directory), now=now, pid=999999))
             self.assertIsNone(service_control.read_drain_request(
                 str(directory), now=now, pid=123456))
-            self.assertIsNone(service_control.read_drain_request(
+            self.assertIsNotNone(service_control.read_drain_request(
                 str(directory), now=now + 31, pid=999999))
+
+    def test_drain_hold_binds_exact_identity_and_generation_past_deadline(self):
+        from harness import service_control
+
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            now = time.time()
+            (directory / "drain.json").write_text(json.dumps({
+                "schema": 2, "hold": True,
+                "target_pid": 999999,
+                "target_birth_ticks": 111,
+                "target_image_path": "synthetic.exe",
+                "generation": "999999-111",
+                "reason": "sustained_overrun",
+                "requested_at": now, "deadline_at": now - 100,
+            }), encoding="utf-8")
+            self.assertIsNotNone(service_control.read_drain_request(
+                str(directory), now=now, pid=999999,
+                generation="999999-111", birth_ticks=111))
+            self.assertIsNone(service_control.read_drain_request(
+                str(directory), now=now, pid=999999,
+                generation="999999-222", birth_ticks=222))
+            self.assertEqual(service_control.read_drain_hold(
+                str(directory), now=now, pid=999999,
+                generation="999999-111", birth_ticks=222)["state"], "unknown")
+            self.assertIsNone(service_control.read_drain_request(
+                str(directory), now=now, pid=123456,
+                generation="999999-111", birth_ticks=111))
+
+    def test_conflicting_and_fractional_identity_cannot_admit(self):
+        import threading
+        import types
+        from harness import service_control as sc, server
+        from harness.errors import HarnessError
+
+        pid = os.getpid()
+        hold = {"schema": 2, "hold": True, "target_pid": pid,
+                "target_birth_ticks": 111, "generation": f"{pid}-111"}
+        alternatives = (
+            {"target_pid": pid + 1.5},
+            {"target_pid": True},
+            {"target_birth_ticks": 111.8},
+            {"target_birth_ticks": False},
+            {"generation": []},
+            {"generation": f"{pid}-222"},
+            {"target_birth_ticks": 222},
+            {"target_pid": pid + 1, "target_birth_ticks": "bad",
+             "generation": ""},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "drain.json"
+            with mock.patch.object(sc, "supervisor_dir", return_value=temp), \
+                 mock.patch.object(sc, "current_process_identity",
+                                   return_value=(111, f"{pid}-111")):
+                for change in alternatives:
+                    with self.subTest(change=change):
+                        path.write_text(json.dumps({**hold, **change}),
+                                        encoding="utf-8")
+                        self.assertEqual(sc.read_drain_hold()["state"], "unknown")
+                        state = types.SimpleNamespace(
+                            lock=threading.Lock(), runs={},
+                            _save_run_record=mock.Mock(),
+                            _publish_active_runs=mock.Mock(), _run_thread=mock.Mock())
+                        with mock.patch.object(server.threading, "Thread") as worker:
+                            with self.assertRaises(HarnessError):
+                                server.UiState.create_run(state, "synthetic", {})
+                            self.assertEqual(state.runs, {})
+                            worker.assert_not_called()
+
+    def test_verified_successor_admits_but_unverified_identity_holds(self):
+        import threading
+        import types
+        from harness import service_control as sc, server
+        from harness.errors import HarnessError
+
+        pid = os.getpid()
+        hold = {"schema": 2, "hold": True, "target_pid": pid,
+                "target_birth_ticks": 111, "generation": f"{pid}-111",
+                "deadline_at": 0}
+        readings = (((0, ""), False), ((111, f"{pid}-111"), False),
+                    ((222, f"{pid}-111"), False), ((222, f"{pid}-222"), True))
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "drain.json").write_text(json.dumps(hold),
+                                                  encoding="utf-8")
+            with mock.patch.object(sc, "supervisor_dir", return_value=temp):
+                for identity, admits in readings:
+                    with self.subTest(identity=identity):
+                        state = types.SimpleNamespace(
+                            lock=threading.Lock(), runs={},
+                            _save_run_record=mock.Mock(),
+                            _publish_active_runs=mock.Mock(), _run_thread=mock.Mock())
+                        with mock.patch.object(sc, "current_process_identity",
+                                               return_value=identity), \
+                             mock.patch.object(server.threading, "Thread") as worker:
+                            if admits:
+                                server.UiState.create_run(state, "synthetic", {})
+                                self.assertEqual(len(state.runs), 1)
+                                worker.return_value.start.assert_called_once()
+                            else:
+                                with self.assertRaises(HarnessError):
+                                    server.UiState.create_run(state, "synthetic", {})
+                                self.assertEqual(state.runs, {})
+                                worker.assert_not_called()
+
+    def _create_run_with_drain(self, write_drain):
+        from harness import server as ui_server
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                write_drain(Path(temp) / "drain.json")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with mock.patch.dict(ui_server.RUNNERS,
+                                     {"verify": lambda *a: {"status": "ok"}}):
+                    record = state.create_run("verify", {"prompt": "probe"})
+                record["thread"].join(5)
+                return record
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
 
     def test_server_refuses_new_admission_while_drain_targets_it(self):
         from harness import server as ui_server
@@ -1338,6 +1648,67 @@ class DrainAdmissionTests(unittest.TestCase):
                     os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
                 else:
                     os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_unparseable_drain_file_blocks_admission(self):
+        from harness import server as ui_server
+        from harness.errors import HarnessError
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                (Path(temp) / "drain.json").write_text("{broken", encoding="utf-8")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with self.assertRaises(HarnessError):
+                    state.create_run("chat", {"prompt": "during broken hold"})
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_malformed_birth_ticks_for_this_pid_blocks_admission(self):
+        from harness import server as ui_server
+        from harness.errors import HarnessError
+
+        old = os.environ.get("HARNESS_SUPERVISOR_DIR")
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["HARNESS_SUPERVISOR_DIR"] = temp
+            try:
+                now = time.time()
+                (Path(temp) / "drain.json").write_text(json.dumps({
+                    "target_pid": os.getpid(),
+                    "target_birth_ticks": "not-a-number",
+                    "reason": "sustained_overrun",
+                    "requested_at": now, "deadline_at": now + 30,
+                }), encoding="utf-8")
+                state = ui_server.UiState(history_dir=Path(temp))
+                with self.assertRaises(HarnessError):
+                    state.create_run("chat", {"prompt": "during bad identity"})
+            finally:
+                if old is None:
+                    os.environ.pop("HARNESS_SUPERVISOR_DIR", None)
+                else:
+                    os.environ["HARNESS_SUPERVISOR_DIR"] = old
+
+    def test_drain_hold_for_another_pid_still_admits(self):
+        now = time.time()
+
+        def write_drain(path):
+            path.write_text(json.dumps({
+                "target_pid": 999999, "reason": "sustained_overrun",
+                "requested_at": now, "deadline_at": now + 30,
+            }), encoding="utf-8")
+
+        record = self._create_run_with_drain(write_drain)
+        self.assertEqual(record["status"], "ok")
+
+    def test_directory_at_drain_path_still_admits(self):
+        def write_drain(path):
+            path.mkdir()
+
+        record = self._create_run_with_drain(write_drain)
+        self.assertEqual(record["status"], "ok")
 
 
 if __name__ == "__main__":

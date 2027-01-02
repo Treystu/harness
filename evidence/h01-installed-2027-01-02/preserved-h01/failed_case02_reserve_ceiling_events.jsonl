@@ -1,0 +1,7 @@
+{"ts": 1798870325.3154616, "seq": 1, "type": "chat_turn_start", "prompt": "What is 17 + 25? Reply with only the number.", "session_id": "accept-8e852d1e-02"}
+{"ts": 1798870325.3154616, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "What is 17 + 25? Reply with only the number."}
+{"ts": 1798870325.3166728, "seq": 3, "type": "simple_request_start", "prompt": "What is 17 + 25? Reply with only the number.", "session_id": "accept-8e852d1e-02"}
+{"ts": 1798870325.3208873, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "3d8960f706484e4aa065a72a24c110c7", "resumed": false}
+{"ts": 1798870326.1138783, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499978369, "reset": "daily", "expect_label": false}
+{"ts": 1798870326.1269479, "seq": 6, "type": "availability_selection", "lane": "simple-answer", "ladder": ["deepseek/deepseek-v4.1-flash"], "backends": [{"model": "deepseek/deepseek-v4.1-flash", "provider": "openrouter", "free": false, "live": true, "reason": "", "cause": ""}]}
+{"ts": 1798870326.1289475, "seq": 7, "type": "rotation", "model": "deepseek/deepseek-v4.1-flash", "reason": "simple_answer_ladder_advance", "note": "worst-case estimate $0.019396 exceeds remaining ceiling $0.010000 (outstanding reservations: $0.000000; phase=attempt). Refusing."}

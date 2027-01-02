@@ -243,6 +243,28 @@ validators in `validation.py` before engine dispatch. Every network call is
 governed, every model response is untrusted, and a gated edit is only successful
 after the real verification command passes.
 
+## Worktree merge external-writer contract
+
+`WorktreeIsolation.merge` is a guarded local merge, not an atomic transaction.
+It serializes merge attempts per repository path inside one process with a
+`threading.Lock`. It computes the merge tree without touching the checkout,
+checks the exact checked-out symbolic ref or detached HEAD and the index and
+worktree before updating the ref, and advances the destination ref with
+`git update-ref` against the captured base commit (compare-and-swap). It
+re-checks the ref, index and worktree afterward and refuses on detected drift.
+When it still owns the ref and tree, it attempts a best-effort rollback.
+
+It does not make a merge universally atomic or overwrite-proof. The ref
+update, index update and worktree update are separate git steps, not one
+transaction. The lock excludes threads in the same process only; it does not
+exclude another process or any external writer that does not take the same
+lock. A writer can change the ref, index or worktree between checks or after
+the final verification, and a crash between steps can leave partial state.
+Detected external changes are left in place, but undetected or later changes
+cannot be prevented. External writers must serialize with Harness or use a
+separate clone or worktree; Harness does not coordinate with uncooperative
+git writers.
+
 ## Data flow and state ownership
 
 ```

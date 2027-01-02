@@ -64,8 +64,9 @@ def resolve_lane_max_tokens(
     target_tokens: int,
     *,
     token_budget: Optional[Any] = None,
+    wire_slots: int = 1,
 ) -> int:
-    """Narrow a lane's output allowance to its remaining token and dollar budgets."""
+    """Narrow output allowance to remaining tokens and full logical-call dollars."""
     allocated = int(target_tokens)
     if token_budget is not None and callable(getattr(token_budget, "remaining_output", None)):
         rem_out = token_budget.remaining_output()
@@ -81,7 +82,8 @@ def resolve_lane_max_tokens(
                     if isinstance(rem_dollars, (int, float)):
                         prompt_tok = estimate_prompt_tokens(prompt_text)
                         pp_val = float(pp) if isinstance(pp, (int, float)) else 0.0
-                        avail_dollar = max(0.0, float(rem_dollars) - prompt_tok * pp_val)
+                        avail_dollar = max(0.0, float(rem_dollars) / max(1, int(wire_slots))
+                                           - prompt_tok * pp_val)
                         dollar_tokens = int(avail_dollar / float(cp))
                         allocated = min(allocated, dollar_tokens)
         except Exception:

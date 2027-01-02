@@ -133,8 +133,8 @@ class DirectPathMeteringTests(unittest.TestCase):
         self.assertAlmostEqual(gov.spent, 0.004)
 
     def test_free_model_stays_zero(self):
-        # GD-1 (#1110): a `:free` id prices 0/0 from the snapshot rule
-        # itself, so the governed path admits it and it stays zero.
+        # GD-1 (#1110): an explicitly catalogued free alias prices 0/0
+        # from its own snapshot entry, not from its suffix.
         fake = FakeTransport(models=[m("google/gemma-4-31b-it:free",
                                        "0", "0")],
                              posts=[_resp(cost=0.0)])
@@ -152,11 +152,12 @@ class VariantPricingIdentityTests(unittest.TestCase):
     PR #1098): a `:free` variant is a distinct catalog entry priced 0/0,
     so reserving against its paid canonical sibling refuses free
     requests outright once the paid budget is gone. Under GD-1 (#1110)
-    the tiers snapshot is the price table of record: a variant suffix on
-    a catalogued canonical prices as the canonical id (the snapshot
-    reader's identity rule), a variant whose canonical the snapshot
-    does not price is refused by name before dispatch, and the ceiling
-    still refuses a genuinely paid request."""
+    the tiers snapshot is the price table of record: an explicitly
+    catalogued `:free` alias uses its own zero entry (never a suffix
+    shortcut), a non-free variant suffix on a catalogued canonical
+    prices as the canonical id (the snapshot reader's identity rule), a
+    variant the snapshot does not price is refused by name before
+    dispatch, and the ceiling still refuses a genuinely paid request."""
 
     CATALOG = None  # built per test: paid sibling + its :free variant
 
@@ -164,25 +165,40 @@ class VariantPricingIdentityTests(unittest.TestCase):
         return [m("paid/x", "0.000001", "0.000002"),
                 m("paid/x:free", "0", "0")]
 
+    def _price_table(self):
+        from harness import routing_table
+        return {**routing_table.SNAPSHOT_PRICE_TABLE,
+                "paid/x:free": {"prompt_per_token": 0.0,
+                                "completion_per_token": 0.0,
+                                "tier": "T0"}}
+
     def test_free_variant_admitted_at_zero_budget(self):
+        from unittest import mock
+        from harness import routing_table
         fake = FakeTransport(models=self._catalog(),
                              posts=[_resp(cost=0.0)])
         gov = SpendGovernor(fake, "sk-test", max_cost=0)
-        status, _body = chat_routed(
-            fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
-            64, governor=gov)
+        with mock.patch.dict(routing_table.SNAPSHOT_PRICE_TABLE,
+                             self._price_table()):
+            status, _body = chat_routed(
+                fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
+                64, governor=gov)
         self.assertEqual(status, 200)
         self.assertEqual(len(fake.chat_posts()), 1)
         self.assertEqual(gov.spent, 0.0)
 
     def test_free_variant_admitted_when_budget_exhausted(self):
+        from unittest import mock
+        from harness import routing_table
         fake = FakeTransport(models=self._catalog(),
                              posts=[_resp(cost=0.0)])
         gov = SpendGovernor(fake, "sk-test", max_cost=1.0)
         gov.record_actual(1.0, "paid/x")  # paid budget fully spent
-        status, _body = chat_routed(
-            fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
-            64, governor=gov)
+        with mock.patch.dict(routing_table.SNAPSHOT_PRICE_TABLE,
+                             self._price_table()):
+            status, _body = chat_routed(
+                fake, "k", "paid/x:free", [{"role": "user", "content": "hi"}],
+                64, governor=gov)
         self.assertEqual(status, 200)
         self.assertEqual(len(fake.chat_posts()), 1)
         self.assertAlmostEqual(gov.spent, 1.0)

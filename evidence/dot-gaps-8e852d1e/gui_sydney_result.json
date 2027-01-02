@@ -1,0 +1,13 @@
+{
+  "id": "af9ba56ab444",
+  "kind": "chat",
+  "task_id": "ui/af9ba56ab444",
+  "status": "error",
+  "error": "Upstream provider spend limit exhausted (HTTP 402). The active Harness operation was stopped; add credits or raise the API key/account spend limit before retrying.  Provider said: a sibling request already exhausted the provider spend limit",
+  "error_kind": "provider_spend_limit",
+  "known_cost_usd": null,
+  "created_at": 1798878944.2860122,
+  "finished_at": 1798879104.3787458,
+  "cancelled": false,
+  "result": null
+}

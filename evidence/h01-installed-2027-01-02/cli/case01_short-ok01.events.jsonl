@@ -1,0 +1,11 @@
+{"ts": 1798881971.5604649, "seq": 1, "type": "chat_turn_start", "prompt": "Reply with exactly: OK-01", "session_id": "installed-cli-8e852d1e-01"}
+{"ts": 1798881971.5604649, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Reply with exactly: OK-01"}
+{"ts": 1798881971.5670052, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "6478c34e180342aca0ad029a6011c1ea", "resumed": false}
+{"ts": 1798881971.887622, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499862758, "reset": "daily", "expect_label": false}
+{"ts": 1798881971.8972156, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": false, "native": false, "reason": "deterministic: the prompt is self-contained"}
+{"ts": 1798881971.9032567, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "30baea84d0914722a887446c28d250da"}
+{"ts": 1798881971.9032567, "seq": 7, "type": "provider_http_attempt", "request_id": "30baea84d0914722a887446c28d250da", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798881972.960438, "seq": 8, "type": "provider_http_attempt", "request_id": "30baea84d0914722a887446c28d250da", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 1.06}
+{"ts": 1798881972.960438, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "30baea84d0914722a887446c28d250da", "outcome": "response", "http_status": 200, "duration_s": 1.06}
+{"ts": 1798881972.9788888, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 1.6434e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798881972.987682, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "6478c34e180342aca0ad029a6011c1ea", "resumed": false}

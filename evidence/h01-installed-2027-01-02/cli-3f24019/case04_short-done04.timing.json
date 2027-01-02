@@ -1,0 +1,15 @@
+{
+  "case": 4,
+  "slug": "short-done04",
+  "prompt": "Reply with exactly: DONE-04",
+  "started_utc": "2027-01-02T09:32:29.561620+00:00",
+  "wall_s": 2.43,
+  "first_stdout_line_s": 2.376,
+  "returncode": 0,
+  "status": "ok",
+  "model": "z-ai/glm-5.3-flash",
+  "cost_usd": 1.6e-05,
+  "answer": "DONE-04",
+  "stderr_bytes": 305,
+  "events_bytes": 2085
+}

@@ -34,6 +34,7 @@ from .chat import (
     chat_routed,
     extract_content_and_cost,
     looks_truncated,
+    _reported_cost, record_lane_actual, route_unknown_evidence, route_reservation_slots,
 )
 from .condenser import CONDENSE_MIN_TOKENS, MicroBrief, distill_context
 from .config import (
@@ -485,7 +486,8 @@ class HourglassLifecycleMixin:
         if cancel_check and cancel_check():
             raise ToolCancelled("Prompt execution was cancelled by user")
         if governor is None:
-            api_key, governor = governor_for(self.settings)
+            api_key, governor = governor_for(self.settings,
+                                            transport=self.transport)
         if api_key is None:
             api_key = resolve_api_key()
         gov = governor
@@ -562,8 +564,10 @@ class HourglassLifecycleMixin:
             elif turn.get("response"):
                 messages.append({"role": "assistant", "content": turn["response"]})
         messages.append({"role": "user", "content": user})
-        prompt_text = user
         attempts = []
+        ladder_known = 0.0
+        ladder_unknown = 0.0
+        ladder_usage_unknown = False
         # T5 (#1141): the models this attempt actually dispatched to,
         # shared with the caller through the instance so the answerless
         # fallback can exclude them -- a rung that just 429'd or
@@ -589,7 +593,7 @@ class HourglassLifecycleMixin:
         except Exception:
             _result_ledger = None
 
-        def _record_attempt(model, status, cost, error=None):
+        def _record_attempt(model, status, cost, error=None, **usage_evidence):
             if _result_ledger is None:
                 return
             fields = dict(event_note="hourglass", model=model,
@@ -598,6 +602,7 @@ class HourglassLifecycleMixin:
             fields.update(gov.receipt_fields(model, "hourglass"))
             if error:
                 fields["error"] = error
+            fields.update(usage_evidence)
             try:
                 _result_ledger.append("model_result", stamp_receipt=True,
                                       **fields)
@@ -628,20 +633,37 @@ class HourglassLifecycleMixin:
             ):
                 continue
             if cancel_check and cancel_check():
-                raise ToolCancelled("Prompt execution was cancelled by user")
+                exc = ToolCancelled("Prompt execution was cancelled by user",
+                                    known_cost=ladder_known, usage_unknown=ladder_usage_unknown)
+                exc.reserved_cost = ladder_unknown
+                exc.cost_accounted = True
+                raise exc
+            full_prompt = "\n".join(str(message.get("content") or "") for message in messages)
+            slots = route_reservation_slots(model, lane_effort)
             allocated_tokens = _resolve_lane_max_tokens(
-                gov, model, prompt_text, target_tokens, token_budget=token_budget)
+                gov, model, full_prompt, target_tokens, token_budget=token_budget,
+                wire_slots=slots)
             if allocated_tokens < 1:
                 attempts.append(f"{model}: insufficient budget for output tokens")
                 continue
             attempted_models.append(model)
             try:
-                gov.preflight(prompt_text, [("answer", model, allocated_tokens, 0)])
+                gov.preflight(full_prompt, [("answer", model, allocated_tokens, 0)
+                                            for _ in range(slots)])
                 status, response = chat_routed(
                     transport=self.transport, api_key=api_key, model=model,
                     messages=messages, max_tokens=allocated_tokens,
                     reasoning_effort=lane_effort, governor=gov,
-                    bill_to_governor=False)  # lane owns billing (#1086)
+                    bill_to_governor=True)  # route atomically reserves and settles
+            except ToolCancelled as exc:
+                if getattr(exc, "cost_accounted", False) and not getattr(exc, "ledger_recorded", False):
+                    _record_attempt(model, "error", float(exc.known_cost or 0.0), error=str(exc),
+                                    **({"usage_unknown": True, "reserved_cost": float(getattr(exc, "reserved_cost", 0.0) or 0.0)}
+                                       if exc.usage_unknown else {}))
+                exc.add_known_cost(ladder_known)
+                exc.reserved_cost = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0)) + ladder_unknown
+                exc.usage_unknown = bool(exc.usage_unknown or ladder_usage_unknown)
+                raise
             except ProviderSpendLimitError as exc:
                 # #538: provider exhaustion is an availability outcome for THIS
                 # backend. Record it and rotate; stopping here deferred the
@@ -659,19 +681,38 @@ class HourglassLifecycleMixin:
                             if _m not in active_ladder:
                                 active_ladder.append(_m)
                 attempts.append(f"{model}: {exc}")
-                _record_attempt(model, "error", 0.0, error=str(exc))
+                known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)) if getattr(exc, "cost_accounted", False) else 0.0
+                ladder_known += known
+                _record_attempt(model, "error", 0.0 if getattr(exc, "ledger_recorded", False) else known, error=str(exc))
                 emit("rotation", model=model, reason="answer_ladder_advance",
                      note=str(exc))
                 continue
             except HarnessError as exc:
                 attempts.append(f"{model}: {exc}")
-                _record_attempt(model, "error", 0.0, error=str(exc))
+                known = max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)) if getattr(exc, "cost_accounted", False) else 0.0
+                ladder_known += known
+                unresolved = {}
+                if getattr(exc, "cost_accounted", False) and getattr(exc, "usage_unknown", False):
+                    ladder_usage_unknown = True
+                    reserved = max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))
+                    ladder_unknown += reserved
+                    unresolved = {"usage_unknown": True, "reserved_cost": reserved}
+                _record_attempt(model, "error", 0.0 if getattr(exc, "ledger_recorded", False) else known,
+                                error=str(exc), **unresolved)
                 if "429" in str(exc) or "rate limit" in str(exc).lower():
                     self._rate_circuit.note_rate_limited(model)
                 continue
             if status != 200:
                 attempts.append(f"{model}: HTTP {status}")
-                _record_attempt(model, "error", 0.0, error=f"HTTP {status}")
+                known = _reported_cost(response)
+                if known:
+                    record_lane_actual(gov, response, known, model)
+                ladder_known += known
+                unresolved = route_unknown_evidence(response, gov)
+                if unresolved:
+                    ladder_usage_unknown = True
+                    ladder_unknown += float(unresolved.get("reserved_cost") or 0.0)
+                _record_attempt(model, "error", known, error=f"HTTP {status}", **unresolved)
                 if status == 429:
                     self._rate_circuit.note_rate_limited(model)
                 emit("rotation", model=model, reason="answer_ladder_advance",
@@ -686,7 +727,8 @@ class HourglassLifecycleMixin:
                                 error="BYOK route refused")
                 continue
             if cost:
-                gov.record_actual(cost, model)
+                record_lane_actual(gov, response, cost, model)
+            ladder_known += cost
             usable, why = assess_output(content, finish_reason)
             if usable and looks_truncated(content):
                 usable, why = False, "response truncated mid-body"
@@ -701,16 +743,42 @@ class HourglassLifecycleMixin:
                      note=why)
                 continue
             _record_attempt(model, "ok", cost)
-            return {"model": model, "answer": content.strip(), "cost": cost, "truncated": False}
+            return {"model": model, "answer": content.strip(), "cost": ladder_known,
+                    "truncated": False,
+                    **({"selected_cost": cost} if ladder_known != cost else {}),
+                    **({"usage_unknown": True, "unknown_liability": ladder_unknown} if ladder_usage_unknown else {})}
         if best_truncated_content:
             return {
                 "model": best_truncated_model,
                 "answer": best_truncated_content.strip() + TRUNCATION_NOTICE,
-                "cost": best_truncated_cost,
+                "cost": ladder_known,
                 "truncated": True,
+                **({"selected_cost": best_truncated_cost} if ladder_known != best_truncated_cost else {}),
+                **({"usage_unknown": True, "unknown_liability": ladder_unknown} if ladder_usage_unknown else {}),
             }
-        raise HarnessError("answer failed on every ladder model: "
-                           + "; ".join(attempts))
+        exc = HarnessError("answer failed on every ladder model: " + "; ".join(attempts))
+        exc.known_cost = ladder_known
+        exc.reserved_cost = ladder_unknown
+        exc.usage_unknown = ladder_usage_unknown
+        exc.cost_accounted = True
+        raise exc
+
+    def _answer_attempt_receipt(self, *args, **kwargs):
+        """A finished-but-exhausted ladder still has billable/unknown usage.
+
+        Record an ordinary completed lifecycle receipt for the bounded ladder
+        walk, even when it yields no usable answer. The caller owns the next
+        fallback; replaying this receipt cannot redispatch or rebill it.
+        """
+        try:
+            return self._hourglass_answer_once(*args, **kwargs)
+        except HarnessError as exc:
+            if not str(exc).startswith("answer failed on every ladder model"):
+                raise
+            return {"exhausted": True, "failure": str(exc), "answer": "", "model": None,
+                    "cost": max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0)),
+                    "usage_unknown": bool(getattr(exc, "usage_unknown", False)),
+                    "unknown_liability": max(0.0, float(getattr(exc, "reserved_cost", 0.0) or 0.0))}
     @staticmethod
     def _jev_answer_envelope(result, structural: Dict[str, Any],
                              threshold: float) -> Dict[str, Any]:
@@ -752,6 +820,28 @@ class HourglassLifecycleMixin:
             clear_chat_checkpoint(session_id, self.history_dir)
         except (HarnessError, OSError):
             emit("chat_checkpoint_clear_failed", session_id=session_id)
+    @staticmethod
+    def _restore_continuation_budget(gov, checkpoint, lifecycle_state):
+        """Rehydrate the canonical provider ledger, preserving display cursor.
+
+        A provider receipt can land before its legacy checkpoint. Charge its
+        known/unknown liability into the *fresh* governor before any new
+        dispatch. Replay later advances the checkpoint's display cursor; it
+        cannot book the already restored amount again.
+        """
+        prior_known = max(0.0, float(checkpoint.get("known_cost") or 0.0))
+        prior_unknown = max(0.0, float(checkpoint.get("unknown_liability") or 0.0))
+        usage = lifecycle_state["usage"]
+        rehydrate_known = max(prior_known, float(usage.get("known_cost") or 0.0))
+        rehydrate_unknown = max(prior_unknown, float(usage.get("unknown_liability") or 0.0))
+        if rehydrate_known:
+            gov.record_actual(rehydrate_known, "chat-continuation", lane="answer")
+        if rehydrate_unknown:
+            gov.retain_unknown(rehydrate_unknown, "cancelled-chat-provider-call")
+            checkpoint["unknown_liability"] = rehydrate_unknown
+            checkpoint["usage_unknown"] = True
+        return prior_known
+
     @staticmethod
     def _checkpoint_interruption(checkpoint: ChatResumePayload, exc: Exception,
                                  known_cost: float) -> None:
@@ -1104,7 +1194,7 @@ class HourglassLifecycleMixin:
             lifecycle_state = self.lifecycle.adopt_chat_payload(sid, checkpoint)
         if lifecycle_state is None or lifecycle_state["lane"] != "chat":
             raise HarnessError("chat request lifecycle could not be restored")
-        api_key, gov = governor_for(self.settings)
+        api_key, gov = governor_for(self.settings, transport=self.transport)
         policy = policy_for(
             self.settings, transport=self.transport, governor=gov,
             ledger=ledger_for(self.settings, caller="agent"))
@@ -1131,14 +1221,7 @@ class HourglassLifecycleMixin:
                 policy, remembered, recent_text,
                 site="chat-context", task_id=sid))
         if resuming:
-            prior_known = max(0.0, float(checkpoint.get("known_cost") or 0.0))
-            prior_unknown = max(
-                0.0, float(checkpoint.get("unknown_liability") or 0.0))
-            if prior_known:
-                gov.record_actual(prior_known, "chat-continuation", lane="answer")
-            if prior_unknown:
-                gov.retain_unknown(prior_unknown, "cancelled-chat-provider-call")
-            total_cost = prior_known
+            total_cost = self._restore_continuation_budget(gov, checkpoint, lifecycle_state)
         else:
             total_cost = max(0.0, float((request_preflight or {}).get("cost") or 0.0))
             if total_cost:
@@ -1500,7 +1583,7 @@ class HourglassLifecycleMixin:
             "native": bool(recall.native),
             "reason": recall.reason,
         }
-        emit("chat_context", facts=context_assembly["facts"],
+        emit("chat_context", phase="end", facts=context_assembly["facts"],
              turns=context_assembly["turns"],
              expanded=bool(recall.needed), native=bool(recall.native),
              reason=recall.reason)
@@ -1583,13 +1666,14 @@ class HourglassLifecycleMixin:
                     "prior": prior, "known_cost": round(total_cost, 8),
                 })
                 self._persist_chat_checkpoint(sid, checkpoint)
+                prior_attempt = attempt
                 try:
                     with cancellation_context(_deadline_cancelled):
                         attempt = self.lifecycle.provider_call(
                             lifecycle_state,
                             _chat_receipt_id(lifecycle_state["request_id"],
                                              generation, "answer", round_no),
-                            lambda: self._hourglass_answer_once(
+                            lambda: self._answer_attempt_receipt(
                                 prompt, context, prior=prior,
                                 model_offset=round_no - 1,
                                 cancel_check=_deadline_cancelled, governor=gov,
@@ -1600,6 +1684,7 @@ class HourglassLifecycleMixin:
                                 reasoning_effort=reasoning_effort,
                                 token_budget=token_budget),
                             cost=lambda value: float(value.get("cost") or 0.0),
+                            unknown_cost=lambda value: float(value.get("unknown_liability") or 0.0),
                             retry_unknown=True)
                 except (ToolCancelled, ProviderUsageUnknown) as exc:
                     if (not (cancel_check and cancel_check())
@@ -1612,6 +1697,8 @@ class HourglassLifecycleMixin:
                         # call's completion is unknown; its liability is
                         # recorded exactly as the unknown-completion path
                         # below records it.
+                        total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+                        checkpoint["known_cost"] = round(total_cost, 8)
                         checkpoint["unknown_liability"] = lifecycle_state["usage"][
                             "unknown_liability"]
                         checkpoint["usage_unknown"] = bool(
@@ -1660,10 +1747,23 @@ class HourglassLifecycleMixin:
                     status = "deferred"
                     stop_reason = str(exc)
                     break
-                answer = attempt["answer"]
-                model = attempt["model"]
                 answer_cost = float(attempt.get("cost") or 0.0)
                 total_cost += answer_cost
+                checkpoint["unknown_liability"] = lifecycle_state["usage"]["unknown_liability"]
+                checkpoint["usage_unknown"] = bool(checkpoint.get("usage_unknown") or attempt.get("usage_unknown")
+                    or checkpoint["unknown_liability"])
+                if attempt.get("exhausted"):
+                    answer_exhausted = True
+                    answer_failure = attempt.get("failure", "answer ladder exhausted")
+                    status = "needs_iteration"
+                    stop_reason = answer_failure
+                    checkpoint["known_cost"] = round(total_cost, 8)
+                    self._persist_chat_checkpoint(sid, checkpoint)
+                    if answer:
+                        attempt = prior_attempt
+                    break
+                answer = attempt["answer"]
+                model = attempt["model"]
                 checkpoint.update({
                     "stage": "jev_review", "next_round": round_no,
                     "answer": answer, "answer_model": model,
@@ -1895,7 +1995,7 @@ class HourglassLifecycleMixin:
                             _chat_receipt_id(
                                 lifecycle_state["request_id"],
                                 generation, "answer_fallback", 1),
-                            lambda: self._hourglass_answer_once(
+                            lambda: self._answer_attempt_receipt(
                                 prompt, context,
                                 cancel_check=_deadline_cancelled,
                                 governor=gov, api_key=api_key,
@@ -1908,12 +2008,16 @@ class HourglassLifecycleMixin:
                                 exclude_models=_attempted),
                             cost=lambda value: float(
                                 value.get("cost") or 0.0),
+                            unknown_cost=lambda value: float(value.get("unknown_liability") or 0.0),
                             retry_unknown=True)
                     answer = _fb_attempt["answer"]
                     model = _fb_attempt["model"]
                     _fb_cost = float(_fb_attempt.get("cost") or 0.0)
                     total_cost += _fb_cost
-                    answer_fallback = True
+                    checkpoint["unknown_liability"] = lifecycle_state["usage"]["unknown_liability"]
+                    checkpoint["usage_unknown"] = bool(checkpoint.get("usage_unknown") or _fb_attempt.get("usage_unknown")
+                        or checkpoint["unknown_liability"])
+                    answer_fallback = not _fb_attempt.get("exhausted", False)
                     attempt = _fb_attempt
                     checkpoint.update({
                         "answer": answer, "answer_model": model,
@@ -1921,15 +2025,17 @@ class HourglassLifecycleMixin:
                         "known_cost": round(total_cost, 8),
                     })
                     self._persist_chat_checkpoint(sid, checkpoint)
-                    emit("answerless_fallback", site="hourglass",
-                         model=model)
-                except ToolCancelled:
+                    if answer_fallback:
+                        emit("answerless_fallback", site="hourglass", model=model)
+                except ToolCancelled as exc:
                     if cancel_check and cancel_check():
                         raise
                     # The same unknown-usage bookkeeping the adjacent
                     # handler performs: a deadline-killed fallback call
                     # may carry an unknown completion liability, and
                     # the result must say so.
+                    total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+                    checkpoint["known_cost"] = round(total_cost, 8)
                     checkpoint["unknown_liability"] = lifecycle_state[
                         "usage"]["unknown_liability"]
                     checkpoint["usage_unknown"] = bool(
@@ -1938,7 +2044,7 @@ class HourglassLifecycleMixin:
                             for call in lifecycle_state["usage"][
                                 "provider_calls"].values()))
                     answer = ""
-                except Exception:
+                except Exception as exc:
                     # Any other fallback failure (exhaustion again, the
                     # deadline landing mid-call, an unknown-completion
                     # refusal) falls through to the composed statement
@@ -1946,6 +2052,8 @@ class HourglassLifecycleMixin:
                     # delivered, honest terminal. A killed call's
                     # unknown liability is recorded exactly as the
                     # in-loop abort paths record it.
+                    total_cost += max(0.0, float(getattr(exc, "known_cost", 0.0) or 0.0))
+                    checkpoint["known_cost"] = round(total_cost, 8)
                     checkpoint["unknown_liability"] = lifecycle_state[
                         "usage"]["unknown_liability"]
                     checkpoint["usage_unknown"] = bool(
@@ -1962,6 +2070,7 @@ class HourglassLifecycleMixin:
                 emit("answerless_statement", site="hourglass",
                      exhausted=answer_exhausted)
 
+        total_cost = max(total_cost, float(lifecycle_state["usage"].get("known_cost") or 0.0))
         is_truncated = bool(attempt.get("truncated"))
         result = {
             "status": status,

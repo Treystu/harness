@@ -1,0 +1,5 @@
+[warn] using OPENROUTER_API_KEY from the process environment; prefer a 0600 key file for interactive use.
+[warn] using OPENROUTER_API_KEY from the process environment; prefer a 0600 key file for interactive use.
+[OK] using key 'sk-or-v1-361...a57', key_limit=$1.5, key_remaining=$1.499800 (resets: daily)
+[spend] key (daily): limit=$1.5, remaining=1.499799777 | session: spent=$0.000000 / ceiling=$0.01 (remaining=$0.010000)
+[spend] jev (2027-01): spent=$0.000000 / credit=$5.00 (remaining=$5.000000, 0.00% used)

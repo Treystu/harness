@@ -1,0 +1,4 @@
+=== harness serve start 2027-01-02T09:31:06Z pid=4664 port=8876 log=C:\Users\SCM\.freebuff\worktrees\45907770\Harness\evidence\h01-installed-2027-01-02\check-python-serve-request.log ===
+2027-01-02T09:31:07Z [ui] "GET /api/status HTTP/1.1" 200 -
+2027-01-02T09:31:07Z [ui] "GET /api/status HTTP/1.1" 500 -
+2027-01-02T09:31:07Z [ui] "GET /api/status HTTP/1.1" 200 -

@@ -1,0 +1,140 @@
+{
+  "events": [
+    {
+      "ts": 1798882098.3540444,
+      "seq": 2,
+      "type": "run_accepted",
+      "task_id": "ui/a2550c1e915e",
+      "kind": "chat",
+      "ui_run": "a2550c1e915e"
+    },
+    {
+      "ts": 1798882098.4092321,
+      "seq": 3,
+      "type": "chat_turn_start",
+      "prompt": "Reply with exactly: GUI-OK-01",
+      "session_id": "sess_yxf8mdue",
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882098.4092321,
+      "seq": 4,
+      "type": "intent_classified",
+      "intent": "conversation",
+      "prompt": "Reply with exactly: GUI-OK-01",
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882098.4147437,
+      "seq": 5,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "answer",
+      "status": "running",
+      "request_id": "e04566d7ff8d45c7988e0699e11e13fd",
+      "resumed": false,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882099.1672902,
+      "seq": 6,
+      "type": "spend_check",
+      "lane": "key",
+      "limit": 1.5,
+      "remaining": 1.499799777,
+      "reset": "daily",
+      "expect_label": false,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882099.1708236,
+      "seq": 7,
+      "type": "chat_context",
+      "facts": 0,
+      "turns": 0,
+      "expanded": false,
+      "native": false,
+      "reason": "deterministic: the prompt is self-contained",
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882099.176373,
+      "seq": 8,
+      "type": "model_request_start",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "90ed36ac0c6d46fb971335b0270e29bc",
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882099.1784134,
+      "seq": 9,
+      "type": "provider_http_attempt",
+      "request_id": "90ed36ac0c6d46fb971335b0270e29bc",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "start",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882100.6421213,
+      "seq": 10,
+      "type": "provider_http_attempt",
+      "request_id": "90ed36ac0c6d46fb971335b0270e29bc",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "response",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "http_status": 200,
+      "duration_s": 1.47,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882100.6431866,
+      "seq": 11,
+      "type": "model_request_end",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "90ed36ac0c6d46fb971335b0270e29bc",
+      "outcome": "response",
+      "http_status": 200,
+      "duration_s": 1.47,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882100.6571622,
+      "seq": 12,
+      "type": "chat_response",
+      "intent": "conversation",
+      "cost": 1.68993e-05,
+      "model": "z-ai/glm-5.3-flash",
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882100.672611,
+      "seq": 13,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "terminal",
+      "status": "complete",
+      "request_id": "e04566d7ff8d45c7988e0699e11e13fd",
+      "resumed": false,
+      "task_id": "ui/a2550c1e915e"
+    },
+    {
+      "ts": 1798882100.672611,
+      "seq": 14,
+      "type": "run_finished",
+      "task_id": "ui/a2550c1e915e",
+      "kind": "chat",
+      "ui_run": "a2550c1e915e",
+      "status": "ok",
+      "error_kind": null,
+      "known_cost_usd": null
+    }
+  ],
+  "last_seq": 14
+}

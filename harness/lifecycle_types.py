@@ -53,11 +53,15 @@ class ReviewState(TypedDict):
     history: List[ReviewRound]
 
 
-class ProviderCall(TypedDict):
-    status: Literal["dispatched", "completed", "unknown"]
+class _ProviderCallRequired(TypedDict):
+    status: Literal["dispatched", "completed", "unknown", "refused"]
     reserved_cost: float
     actual_cost: float
     result: Any
+
+
+class ProviderCall(_ProviderCallRequired, total=False):
+    unknown_liability: float
 
 
 class UsageState(TypedDict):
@@ -316,7 +320,8 @@ def validate_lifecycle_state(value: Any) -> LifecycleState:
                 or call.get("status") not in {"dispatched", "completed",
                                               "unknown", "refused"}
                 or not finite_number(call.get("reserved_cost"))
-                or not finite_number(call.get("actual_cost"))):
+                or not finite_number(call.get("actual_cost"))
+                or ("unknown_liability" in call and not finite_number(call.get("unknown_liability")))):
             raise HarnessError("request lifecycle provider call is invalid")
         if status in ("complete", "deferred", "failed") \
                 and call["status"] == "dispatched":

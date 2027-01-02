@@ -1,0 +1,54 @@
+[OK] harness UI serving at http://127.0.0.1:8876/ (token-protected; Ctrl-C to stop)
+[OK] serving harness 0.6.0 at commit 3f24019
+[OK] user recovery shortcut saved at C:\Users\SCM\.freebuff\worktrees\45907770\Harness\evidence\h01-installed-2027-01-02\scratch-check-python\gui-open.url
+[OK] request log: C:\Users\SCM\.freebuff\worktrees\45907770\Harness\evidence\h01-installed-2027-01-02\check-python-serve-request.log
+[OK] use `harness serve --open` or `harness desktop` to open an authenticated UI
+[warn] using OPENROUTER_API_KEY from the process environment; prefer a 0600 key file for interactive use.
+[warn] using OPENROUTER_API_KEY from the process environment; prefer a 0600 key file for interactive use.
+[warn] catalog refresh failed for kilo: catalog GET https://ai-gateway.kilo.ai/api/v1/models -> HTTP 401: {"error":"invalid_token","success":false}
+[warn] using OPENROUTER_API_KEY from the process environment; prefer a 0600 key file for interactive use.
+[ui] "GET /api/status HTTP/1.1" 200 -
+[ui] "GET /api/status HTTP/1.1" 500 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 52025)
+Traceback (most recent call last):
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 2180, in do_GET
+    return self._api_status()
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 2477, in _api_status
+    self._send_json({
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 1934, in _send_json
+    self.wfile.write(body)
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\socketserver.py", line 826, in write
+    self._sock.sendall(b)
+ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\socketserver.py", line 683, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\socketserver.py", line 360, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\socketserver.py", line 747, in __init__
+    self.handle()
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\http\server.py", line 433, in handle
+    self.handle_one_request()
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\http\server.py", line 421, in handle_one_request
+    method()
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 2278, in do_GET
+    return self._error(500, f"{type(e).__name__}: {e}")
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 1943, in _error
+    self._send_json(payload, code, close=close)
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 1933, in _send_json
+    self.end_headers()
+  File "C:\Users\SCM\Harness-install\checkout-3f24019a\harness\server.py", line 1916, in end_headers
+    super().end_headers()
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\http\server.py", line 535, in end_headers
+    self.flush_headers()
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\http\server.py", line 539, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+  File "C:\Users\SCM\AppData\Roaming\uv\python\cpython-3.9-windows-x86_64-none\lib\socketserver.py", line 826, in write
+    self._sock.sendall(b)
+ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+----------------------------------------
+[ui] "GET /api/status HTTP/1.1" 200 -

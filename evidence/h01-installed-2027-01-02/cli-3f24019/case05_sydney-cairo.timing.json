@@ -1,0 +1,15 @@
+{
+  "case": 5,
+  "slug": "sydney-cairo",
+  "prompt": "How far is sydney from cairo?",
+  "started_utc": "2027-01-02T09:32:31.996267+00:00",
+  "wall_s": 5.29,
+  "first_stdout_line_s": 5.244,
+  "returncode": 0,
+  "status": "ok",
+  "model": "z-ai/glm-5.3-flash",
+  "cost_usd": 1.1e-05,
+  "answer": "Sydney and Cairo are about 14,000 km (roughly 8,700 miles) apart in a straight line. Actual flight distance is usually around 14,500\u201315,000 km depending on the route, typically with a stopover since there are no direct flights.",
+  "stderr_bytes": 305,
+  "events_bytes": 2338
+}

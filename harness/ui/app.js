@@ -1065,6 +1065,22 @@ async function submitPrompt(prompt) {
       }
     }
 
+// A lossy live stream is not a failed run, but cannot be presented as a
+// complete progress transcript. Keep this notice independent of step titles
+// and the final result body so subsequent events cannot erase it.
+function showRunEventLoss(agentMsg, detail) {
+  const notice = agentMsg.eventLossNotice;
+  if (notice) {
+    notice.hidden = false;
+    agentMsg.eventLossReasons = agentMsg.eventLossReasons || [];
+    if (!agentMsg.eventLossReasons.includes(detail) && agentMsg.eventLossReasons.length < 4) {
+      agentMsg.eventLossReasons.push(detail);
+    }
+    notice.textContent = "Live progress incomplete: " + agentMsg.eventLossReasons.join(" ")
+      + " Final result remains separately available.";
+  }
+}
+
 // Poll Execution & Events
 function pollExecution(runId, agentMsg, generation = runGeneration) {
   const pollInterval = 350;
@@ -1082,12 +1098,29 @@ function pollExecution(runId, agentMsg, generation = runGeneration) {
       // 1. Fetch recent events
       const evData = await api(`/api/runs/${runId}/events?after=${eventSeq}`);
       if (!ownsRun()) return;
+      if (evData.gap || evData.recovered) {
+        showRunEventLoss(agentMsg, evData.recovered
+          ? "the old process's progress history is unavailable."
+          : evData.gap.definite === false
+            ? "older task history may have expired from the event buffer."
+            : "older events were evicted from the event buffer.");
+        // A lost completion may leave a stale provider progress indicator.
+        // Rebuild it only from the retained, complete events below.
+        agentMsg.activeRequests = {};
+        agentMsg.activeRequestAt = null;
+      }
       if (evData.events && evData.events.length) {
         for (const ev of evData.events) {
           eventSeq = Math.max(eventSeq, ev.seq);
+          if (ev.event_payload_truncated) {
+            showRunEventLoss(agentMsg, "an oversized or invalid event payload was clipped.");
+            continue;
+          }
           handleLiveEvent(ev, agentMsg);
         }
       }
+      // Gap-only and filtered-empty pages must advance the cursor too.
+      if (Number.isSafeInteger(evData.last_seq)) eventSeq = Math.max(eventSeq, evData.last_seq);
       if (agentMsg.stopRequested) {
         agentMsg.stepperTitleText.textContent = "Stop requested; closing the active request...";
       } else if (Object.keys(agentMsg.activeRequests || {}).length) {
@@ -1097,7 +1130,10 @@ function pollExecution(runId, agentMsg, generation = runGeneration) {
       // 2. Check run status
       const resData = await api(`/api/runs/${runId}/result`);
       if (!ownsRun()) return;
-      if (resData.status !== "running") {
+      // The terminal result may arrive while a bounded event page still has
+      // retained telemetry. Drain the finite remaining tail before ending
+      // the poll, otherwise pagination would silently hide available events.
+      if (resData.status !== "running" && !evData.has_more) {
         stopped = true;
         if (pollTimer !== null) clearTimeout(pollTimer);
         pollTimer = null;
@@ -1162,6 +1198,75 @@ function setPhase(agentMsg, nodeId, glyph, done) {
   phase.row.className = `step-item${done ? " done" : ""}`;
 }
 
+// One outcome vocabulary for final results and terminal live events, so a
+// deferred, refused or cancelled result never renders as a green success.
+function outcomeForStatus(rawStatus) {
+  const status = String(rawStatus || "");
+  const success = ["ok", "completed", "complete", "done", "success"].includes(status);
+  const stopped = ["error", "failed", "cancelled", "refused"].includes(status);
+  const glyph = success ? "✓" : stopped ? "✕" : "⏸";
+  const label = success ? "Done" :
+    status === "deferred" ? "Deferred" :
+      status === "awaiting_consent" ? "Waiting for consent" :
+        status === "cancelled" ? "Cancelled" :
+          status === "refused" ? "Refused" :
+            status === "running" || status === "pending" || status === "queued"
+              ? "Still running" :
+              `Not complete${status ? ` (${status})` : ""}`;
+  const title = success ? "Execution complete" :
+    status === "error" || status === "failed" ? "Execution stopped" :
+      status === "cancelled" ? "Execution cancelled" :
+        status === "refused" ? "Refused" :
+          status === "deferred" ? "Deferred" :
+            status === "awaiting_consent" ? "Waiting for consent" :
+              status === "running" || status === "pending" || status === "queued"
+                ? "Still running" :
+                label;
+  return { status, success, stopped, glyph, label, title };
+}
+
+// One visible row per real request phase. State only changes when the server
+// emits the transition; there is no timer-driven progress or fake completion.
+function setLivePhase(agentMsg, key, label, glyph, state) {
+  if (!agentMsg || !agentMsg.stepperBody) return;
+  const pkey = `live:${key}`;
+  if (!agentMsg.phaseList) {
+    agentMsg.phaseList = document.createElement("div");
+    agentMsg.phaseList.className = "phase-list";
+    agentMsg.stepperBody.insertBefore(agentMsg.phaseList, agentMsg.stepperBody.firstChild || null);
+  }
+  let phase = agentMsg.phaseItems[pkey];
+  if (!phase) {
+    const row = document.createElement("div");
+    row.className = "step-item";
+    row.innerHTML = `<span class="step-icon">·</span> <span class="step-label"></span>`;
+    phase = {
+      row,
+      glyph: row.querySelector(".step-icon"),
+      label: row.querySelector(".step-label"),
+    };
+    agentMsg.phaseList.appendChild(row);
+    agentMsg.phaseItems[pkey] = phase;
+  }
+  phase.glyph.textContent = glyph || "·";
+  phase.label.textContent = String(label || "");
+  phase.row.className = `step-item${state === "done" ? " done" : state === "running" ? " active" : ""}`;
+  scrollToBottom();
+}
+
+function finishRunningPhases(agentMsg, glyph) {
+  if (!agentMsg || !agentMsg.phaseItems) return;
+  Object.keys(agentMsg.phaseItems).forEach((key) => {
+    if (!key.startsWith("live:")) return;
+    const phase = agentMsg.phaseItems[key];
+    if (phase && phase.row && phase.row.className.includes("active")) {
+      const finalGlyph = glyph || "✓";
+      phase.glyph.textContent = finalGlyph;
+      phase.row.className = finalGlyph === "✓" ? "step-item done" : "step-item";
+    }
+  });
+}
+
 function activateModularAspect(agentMsg, aspectId, label, icon) {
   const bar = agentMsg.aspectBar || (agentMsg.card && agentMsg.card.querySelector(".aspect-pipeline-bar"));
   if (!bar) return;
@@ -1213,10 +1318,13 @@ function handleLiveEvent(ev, agentMsg) {
   let label = "";
   let icon = "✓";
   let active = false;
+  let appendRow = true;
 
   if (ev.type === "chat_turn_start") {
     label = "Request accepted; preparing context and routing.";
     agentMsg.stepperTitleText.textContent = "Preparing your request...";
+    setLivePhase(agentMsg, "request", "Request received", "✓", "done");
+    setLivePhase(agentMsg, "route", "Routing request", "•", "running");
   } else if (ev.type === "chat_resume") {
     label = `Resuming the interrupted ${ev.route || "conversation"} request from its saved context.`;
     agentMsg.stepperTitleText.textContent = "Resuming your request...";
@@ -1226,6 +1334,30 @@ function handleLiveEvent(ev, agentMsg) {
   } else if (ev.type === "hourglass_request") {
     label = `Request review started (${ev.intent || "general"}; up to ${ev.max_rounds || 1} answer round(s)).`;
     agentMsg.stepperTitleText.textContent = "Reviewing your request...";
+    setLivePhase(agentMsg, "route", "Routed to request review", "✓", "done");
+    setLivePhase(agentMsg, "context", "Gathering context", "•", "running");
+  } else if (ev.type === "simple_request_start") {
+    label = "Simple answer lane started; preparing the direct answer.";
+    agentMsg.stepperTitleText.textContent = "Preparing the answer...";
+    setLivePhase(agentMsg, "route", "Routed to the direct answer lane", "✓", "done");
+    setLivePhase(agentMsg, "answer", "Preparing answer", "•", "running");
+    appendRow = false;
+  } else if (ev.type === "simple_request_complete") {
+    const outcome = outcomeForStatus(ev.status || "ok");
+    label = `Simple answer ${outcome.success ? "complete" : outcome.label.toLowerCase()}.`;
+    icon = outcome.glyph;
+    setLivePhase(agentMsg, "answer",
+      outcome.success ? "Answer complete" : `Answer ${outcome.label.toLowerCase()}`,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
+  } else if (ev.type === "chat_context") {
+    if (ev.phase === "end") {
+      setLivePhase(agentMsg, "context", ev.reused ? "Reused saved context" : "Context ready", "✓", "done");
+      setLivePhase(agentMsg, "answer", "Generating answer", "•", "running");
+    }
   } else if (ev.type === "model_request_start") {
     if (!agentMsg.activeRequests) agentMsg.activeRequests = {};
     const requestId = String(ev.request_id || `event-${ev.seq || Date.now()}`);
@@ -1237,6 +1369,8 @@ function handleLiveEvent(ev, agentMsg) {
     updateActiveProviderProgress(agentMsg);
     const retry = ev.attempt === "reasoning_retry" ? " (retry without reasoning)" : "";
     label = `Calling ${ev.model || "provider"}${retry}; waiting for the response.`;
+    setLivePhase(agentMsg, `model:${requestId}`, label, "•", "running");
+    appendRow = false;
     if (!agentMsg.stopRequested) {
       updateActiveProviderProgress(agentMsg);
     }
@@ -1257,6 +1391,11 @@ function handleLiveEvent(ev, agentMsg) {
     label = ev.outcome === "response"
       ? `${ev.model || "Provider"} replied HTTP ${ev.http_status} in ${seconds}s.`
       : `${ev.model || "Provider"} request ${ev.outcome || "ended"} after ${seconds}s.`;
+    if (requestId) {
+      setLivePhase(agentMsg, `model:${requestId}`, label,
+        ev.outcome === "response" ? "✓" : "✕", "done");
+    }
+    appendRow = false;
     if (!agentMsg.stopRequested && !remainingRequests) {
       agentMsg.stepperTitleText.textContent = ev.outcome === "response"
         ? "Assessing the response..." : `Provider request ${ev.outcome || "ended"}.`;
@@ -1275,22 +1414,39 @@ function handleLiveEvent(ev, agentMsg) {
     const wire = ev.wire_attempt ? ` attempt ${ev.wire_attempt}/${ev.max_wire_attempts || "?"}` : "";
     if (ev.phase === "start") {
       label = `${model}: sending provider request${wire}.`;
+      icon = "•";
+      active = true;
     } else if (ev.phase === "response") {
       label = `${model}: provider replied HTTP ${ev.http_status}${wire} in ${Number(ev.duration_s || 0).toFixed(1)}s.`;
+      icon = Number(ev.http_status) >= 200 && Number(ev.http_status) < 300 ? "✓" : "▲";
     } else if (ev.phase === "retry_wait") {
       label = `${model}: HTTP ${ev.http_status}; retrying ${ev.retry_reason || "transient failure"} after ${Number(ev.delay_s || 0).toFixed(1)}s${wire}.`;
+      icon = "•";
+      active = true;
       if (!agentMsg.stopRequested) agentMsg.stepperTitleText.textContent = "Waiting before provider retry...";
     } else if (ev.phase === "cancelled") {
       label = `${model}: provider request cancelled${ev.usage_unknown ? "; usage is unknown" : ""}${wire}.`;
+      icon = "✕";
     } else if (ev.phase === "error") {
       label = `${model}: provider request failed (${ev.error_type || "network error"})${wire}${ev.usage_unknown ? "; usage is unknown" : ""}.`;
+      icon = "✕";
     }
   } else if (ev.type === "provider_usage_unknown") {
     const held = Number(ev.reserved_cost || 0);
     label = `${ev.model || "Provider"}: usage is unknown after dispatch; $${held.toFixed(6)} held against this run's budget.`;
+    icon = "⚠";
+  } else if (ev.type === "request_route_selected") {
+    label = ev.native
+      ? `Jev suggested ${ev.selected || "a route"}; using ${ev.effective || "the bounded answer lane"}.`
+      : `Jev routing unavailable; using ${ev.effective || "the bounded answer lane"}.`;
+    agentMsg.stepperTitleText.textContent = "Choosing the smallest useful context...";
+    setLivePhase(agentMsg, "route", label, ev.native ? "✓" : "!", "done");
+    setLivePhase(agentMsg, "context", "Gathering context", "•", "running");
+    appendRow = false;
   } else if (ev.type === "rotation") {
     const detail = String(ev.note || ev.reason || "provider response unusable").slice(0, 140);
     label = `${ev.model || "Model"} failed: ${detail}`;
+    icon = "▲";
     agentMsg.stepperTitleText.textContent = "Trying the next configured model...";
   } else if (ev.type === "answer_judged") {
     const score = Number(ev.confidence);
@@ -1304,19 +1460,27 @@ function handleLiveEvent(ev, agentMsg) {
         ev.status === "needs_iteration" ? "another answer pass requested" :
           "stopped without another answer pass";
     label = `Jev ${disposition} at round ${ev.round || "?"}${scoreText}${thresholdText}.`;
+    const accepted = ev.status === "pass";
+    const revision = ev.status === "needs_iteration";
+    setLivePhase(agentMsg, "answer",
+      accepted ? "Answer ready" :
+        ev.status === "unverified" ? "Answer returned without review" :
+          revision ? "Answer needs revision" :
+            "Answer returned with review status",
+      accepted ? "✓" : "⚠", accepted ? "done" : revision ? "running" : "done");
+    setLivePhase(agentMsg, "review", label,
+      ev.status === "pass" ? "✓" : "⚠", "done");
+    appendRow = false;
     agentMsg.stepperTitleText.textContent = ev.status === "pass"
       ? "Jev accepted the answer." : ev.status === "unverified"
         ? "Returning the answer without Jev review."
-        : ev.status === "needs_iteration"
+        : revision
           ? "Preparing another bounded answer attempt."
           : "Returning the answer with review status.";
-  } else if (ev.type === "request_route_selected") {
-    label = ev.native
-      ? `Jev suggested ${ev.selected || "a route"}; using ${ev.effective || "the bounded answer lane"}.`
-      : `Jev routing unavailable; using ${ev.effective || "the bounded answer lane"}.`;
-    agentMsg.stepperTitleText.textContent = "Choosing the smallest useful context...";
   } else if (ev.type === "chat_escalated") {
+    setLivePhase(agentMsg, "handoff", `Handing off to ${ev.target || "another lane"}`, "•", "running");
     label = `Handing off to ${ev.target || "another lane"}: ${String(ev.reason || "").slice(0, 140)}`;
+    appendRow = false;
     agentMsg.stepperTitleText.textContent = `Switching to ${ev.target || "another lane"}...`;
   } else if (ev.type === "research_unavailable") {
     label = `Web research stopped before model retries: ${String(ev.reason || "no usable source").slice(0, 160)}`;
@@ -1401,6 +1565,25 @@ function handleLiveEvent(ev, agentMsg) {
     label = "Jev is unavailable; the site check will remain inconclusive";
     icon = "⚠";
     activateModularAspect(agentMsg, "simple_action_jev", "Jev Unavailable", "⚠");
+  } else if (ev.type === "hourglass_complete") {
+    const outcome = outcomeForStatus(ev.status || "done");
+    label = outcome.success ? `Request complete (${outcome.status || "done"}).`
+      : `Request ${outcome.label.toLowerCase()} (${outcome.status || "not complete"}).`;
+    icon = outcome.glyph;
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
+  } else if (ev.type === "run_finished") {
+    const outcome = outcomeForStatus(ev.status || "done");
+    label = outcome.success ? `Run finished (${outcome.status || "done"}).` :
+      outcome.status === "deferred" ? "Run deferred." :
+        `${outcome.title} (${outcome.status || "not complete"}).`;
+    icon = outcome.glyph;
+    finishRunningPhases(agentMsg, outcome.glyph);
+    setLivePhase(agentMsg, "done", outcome.success ? "Done" : outcome.label,
+      outcome.glyph, outcome.success ? "done" : "idle");
+    agentMsg.stepperTitleText.textContent = outcome.success ? "Done" : outcome.title;
   } else if (ev.type === "simple_action_complete") {
     label = ev.status === "ok"
       ? `Site check complete${ev.answer ? `: ${ev.answer}` : ""}`
@@ -1528,10 +1711,12 @@ function handleLiveEvent(ev, agentMsg) {
     hideConsentBanner();
   }
 
-  if (label) {
+  if (label && appendRow) {
     const item = document.createElement("div");
-    item.className = active ? "step-item active" : "step-item done";
-    item.innerHTML = `<span class="step-icon">${esc(icon)}</span> <span>${esc(label)}</span>`;
+    const rowGlyph = icon || "✓";
+    const nonSuccess = ["✕", "▲", "⚠", "⏸", "!"].includes(rowGlyph);
+    item.className = active ? "step-item active" : nonSuccess ? "step-item" : "step-item done";
+    item.innerHTML = `<span class="step-icon">${esc(rowGlyph)}</span> <span>${esc(label)}</span>`;
     body.appendChild(item);
     scrollToBottom();
   }
@@ -1583,20 +1768,34 @@ function hideConsentBanner() {
 function renderFinalResult(runRecord, agentMsg) {
   hideConsentBanner();
   agentMsg.spinner.hidden = true;
-  agentMsg.stepperTitleText.textContent = runRecord.status === "error"
-    ? "Execution stopped"
-    : runRecord.status === "refused" ? "Script refused" : "Execution complete";
+  const status = String(runRecord.status || "");
+  const outcome = outcomeForStatus(status);
+  const success = outcome.success;
+  const outcomeGlyph = outcome.glyph;
+  const outcomeLabel = outcome.label;
+  const outcomeTitle = outcome.title;
+  if (agentMsg.check) {
+    agentMsg.check.hidden = false;
+    agentMsg.check.textContent = outcomeGlyph;
+  }
+  if (agentMsg.stepperBody) {
+    finishRunningPhases(agentMsg, outcomeGlyph);
+    setLivePhase(agentMsg, "done", outcomeLabel, outcomeGlyph,
+      success ? "done" : "idle");
+  }
+  agentMsg.stepperTitleText.textContent = outcomeTitle;
 
-  if (runRecord.status === "cancelled") {
+  if (status === "cancelled") {
     const notice = runRecord.error || "Execution cancelled by user.";
     agentMsg.body.innerHTML = `<p style="color:var(--yellow);">${esc(notice)}</p>`;
     return;
   }
 
   const res = runRecord.result || {};
-  const responseText = res.response || runRecord.error || "Completed.";
+  const responseText = res.response || runRecord.error ||
+    (success ? "Completed." : "No successful result was recorded.");
 
-  if (runRecord.status === "error") {
+  if (status === "error" || status === "failed") {
     const kind = String(runRecord.error_kind || "harness_error");
     agentMsg.body.innerHTML = `<p style="color:var(--red);"><strong>${esc(kind)}</strong>: ${esc(responseText)}</p>`;
     if (kind === "provider_spend_limit") {
@@ -1829,6 +2028,7 @@ function createAgentMessageCard() {
         <div class="stepper-header" onclick="this.nextElementSibling.nextElementSibling.hidden = !this.nextElementSibling.nextElementSibling.hidden">
           <div class="stepper-title">
             <span class="spinner"></span>
+            <span class="check" hidden>✓</span>
             <span class="stepper-title-text">Starting request...</span>
           </div>
           <span style="font-size:10px; color:var(--dim);">collapse</span>
@@ -1836,6 +2036,8 @@ function createAgentMessageCard() {
         <div class="aspect-pipeline-bar" hidden></div>
         <div class="stepper-body"></div>
       </div>
+      <div class="event-loss-note" role="status" aria-live="polite" hidden
+        style="color:var(--yellow); padding:8px 12px;"></div>
       <div class="markdown-body"></div>
       <div class="msg-footer" hidden></div>
     </div>
@@ -1846,8 +2048,10 @@ function createAgentMessageCard() {
     stepper: card.querySelector(".stepper"),
     aspectBar: card.querySelector(".aspect-pipeline-bar"),
     spinner: card.querySelector(".spinner"),
+    check: card.querySelector(".check"),
     stepperTitleText: card.querySelector(".stepper-title-text"),
     stepperBody: card.querySelector(".stepper-body"),
+    eventLossNotice: card.querySelector(".event-loss-note"),
     body: card.querySelector(".markdown-body"),
     footer: card.querySelector(".msg-footer"),
     phaseList: null,
@@ -1867,13 +2071,13 @@ function updateActiveProviderProgress(agentMsg) {
   }
   const earliest = Math.min(...active.map((request) => request.startedAt));
   agentMsg.activeRequestAt = earliest;
-  const elapsed = Math.max(0, Math.floor((Date.now() - earliest) / 1000));
   const models = [...new Set(active.map((request) => request.model || "provider"))];
   const summary = active.length === 1
     ? `${models[0]} (${active[0].attempt})`
     : `${active.length} provider requests (${models.slice(0, 3).join(", ")}${models.length > 3 ? ", ..." : ""})`;
   if (!agentMsg.stopRequested) {
-    agentMsg.stepperTitleText.textContent = `Waiting for ${summary} (${elapsed}s)...`;
+    // State, not a clock: no elapsed timer or countdown animation.
+    agentMsg.stepperTitleText.textContent = `Waiting for ${summary}...`;
   }
 }
 
@@ -2259,8 +2463,13 @@ function setupDriverNl() {
   let planId = null;
   let pollTimer = null;
   let lastSeq = 0;
+  let liveEventLoss = false;
 
-  const setStatus = (msg) => { statusEl.textContent = msg; };
+  const setStatus = (msg) => {
+    statusEl.textContent = msg + (liveEventLoss
+      ? " Live progress may be incomplete; the final step receipt is separate."
+      : "");
+  };
 
   function renderPlan(payload) {
     planId = payload.plan_id;
@@ -2314,9 +2523,20 @@ function setupDriverNl() {
     try {
       data = await api(`/api/events?after=${lastSeq}`);
     } catch (_e) { return; }
-    lastSeq = data.last_seq || lastSeq;
+    if (Number.isSafeInteger(data.last_seq)) lastSeq = Math.max(lastSeq, data.last_seq);
+    if (data.gap && !liveEventLoss) {
+      liveEventLoss = true;
+      setStatus("Running…");
+    }
     for (const ev of data.events || []) {
       if (!ev || ev.task_id !== planId) continue;
+      if (ev.event_payload_truncated) {
+        if (!liveEventLoss) {
+          liveEventLoss = true;
+          setStatus("Running…");
+        }
+        continue;
+      }
       if (ev.type === "driver_step_complete") {
         markStep(ev.target, ev.ok, ev.reason || ev.detail);
       }
@@ -2341,6 +2561,7 @@ function setupDriverNl() {
       });
       if (payload.status !== "plan") throw new Error("unexpected plan reply");
       lastSeq = 0;
+      liveEventLoss = false;
       renderPlan(payload);
     } catch (e) {
       setStatus(e.message || "Planning failed.");

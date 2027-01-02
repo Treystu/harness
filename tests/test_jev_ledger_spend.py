@@ -506,7 +506,10 @@ class SpendAdmissionTests(unittest.TestCase):
         engine, _transport, _governor = self._engine(
             models, router, ledger, [comp("def x(): pass\n")])
 
-        cap = jev_cost(JEV_MAX_INPUT_TOKENS)
+        # The primary returned a real billed $0.000001 despite quoted zero.
+        # Admit its verifier under the new atomic request cap; the next
+        # escalation's worst case must still fail after that actual charge.
+        cap = jev_cost(JEV_MAX_INPUT_TOKENS) + 0.000001
         result = engine.apply_edit(file_path=self._target(self.tmp, "esc.py"),
                                    instruction="edit x",
                                    verify_cmd="python -c exit(1)", max_rounds=1,

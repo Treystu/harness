@@ -1,54 +1,45 @@
 {
   "scores": {
     "A": 10.0,
-    "R": 9.29,
+    "R": 10.0,
     "SM": 10.0,
     "SD": 10.0
   },
   "jev_scores": {
-    "A": 9.0,
-    "R": 9.0,
-    "SM": 9.0,
+    "A": 10.0,
+    "R": 10.0,
+    "SM": 10.0,
     "SD": 10.0
   },
-  "jev_gate_pass": false,
+  "jev_gate_pass": true,
   "jev_eval": {
     "dimensions": {
       "A": {
         "name": "Security",
-        "level_index": 2,
-        "level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "score": 9.0,
-        "bar_met": false,
-        "confidence": 0.9,
+        "level_index": 4,
+        "level": "exemplary \u2014 100% defect-free across all checks (10.0)",
+        "score": 10.0,
+        "bar_met": true,
         "evaluated": true,
-        "source": "live",
-        "live_level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "live_level_confidence": 0.89
+        "source": "heuristic"
       },
       "R": {
         "name": "Reliability",
-        "level_index": 2,
-        "level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "score": 9.0,
-        "bar_met": false,
-        "confidence": 0.88,
+        "level_index": 4,
+        "level": "exemplary \u2014 100% defect-free across all checks (10.0)",
+        "score": 10.0,
+        "bar_met": true,
         "evaluated": true,
-        "source": "live",
-        "live_level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "live_level_confidence": 0.87
+        "source": "heuristic"
       },
       "SM": {
         "name": "Structural hygiene & maintainability",
-        "level_index": 2,
-        "level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "score": 9.0,
-        "bar_met": false,
-        "confidence": 0.82,
+        "level_index": 4,
+        "level": "exemplary \u2014 100% defect-free across all checks (10.0)",
+        "score": 10.0,
+        "bar_met": true,
         "evaluated": true,
-        "source": "live",
-        "live_level": "approaching \u2014 minor non-safety gap below threshold (8.5-9.4)",
-        "live_level_confidence": 0.82
+        "source": "heuristic"
       },
       "SD": {
         "name": "Documentation & release integrity",
@@ -56,35 +47,32 @@
         "level": "exemplary \u2014 100% defect-free across all checks (10.0)",
         "score": 10.0,
         "bar_met": true,
-        "confidence": 0.65,
         "evaluated": true,
-        "source": "live",
-        "live_level": "exemplary \u2014 100% defect-free across all checks (10.0)",
-        "live_level_confidence": 0.73
+        "source": "heuristic"
       }
     },
     "scores": {
-      "A": 9.0,
-      "R": 9.0,
-      "SM": 9.0,
+      "A": 10.0,
+      "R": 10.0,
+      "SM": 10.0,
       "SD": 10.0
     },
-    "bar_95_pass": false,
-    "min_score": 9.0,
-    "is_fallback": false,
-    "reasons": [],
-    "model": "jev-1.14.0",
-    "cost": 5.5524e-05,
-    "input_tokens": 1322,
-    "output_tokens": 60
+    "bar_95_pass": true,
+    "min_score": 10.0,
+    "is_fallback": true,
+    "reasons": [
+      "unkeyed"
+    ],
+    "model": "local-heuristic",
+    "cost": 0.0,
+    "input_tokens": 0,
+    "output_tokens": 0
   },
   "skipped_checks": {
     "A": [],
     "R": [],
     "SM": [],
-    "SD": [
-      "D12"
-    ]
+    "SD": []
   },
   "checks": {
     "A": [
@@ -268,9 +256,9 @@
       {
         "id": "R13",
         "label": "full suite green hermetically",
-        "score": 0.0,
-        "status": "FAIL",
-        "evidence": "Traceback (most recent call last):; Traceback (most recent call last):; ResourceWarning: unclosed <socket.socket fd=884, family=2, type=1, proto=0, laddr=('127.0.0.1', 63679)>; ERROR: test_desktop_command_opens_its_own_log (test_serve_log_574.CommandWiringTests.test_desktop_command_opens_its_own_log); Traceback (most recent call last):; FAILED (errors=1, skipped=89) || ns\": 0,\n    \"used_output_tokens\": 0,\n    \"used_reasoning_tokens\": 0,\n    \"used_cached_tokens\": 0,\n    \"token_kinds\": {\n      \"input\": 0,\n      \"output\": 0,\n      \"reasoning\": 0,\n      \"cached\": 0\n    },\n    \"estimation_markers\": {\n      \"has_estimates\": false,\n      \"has_unavailable\": false,\n      \"all_actual\": false\n    },\n    \"reserved_input_tokens\": 0,\n    \"reserved_output_tokens\": 0,\n    \"remaining_input_tokens\": 200000,\n    \"remaining_output_tokens\": 64000,\n    \"calls\": 0,\n    \"cancelled\": 0,\n    \"open_allowances\": 0,\n    \"over_input_tokens\": 0,\n    \"over_output_tokens\": 0,\n    \"usage_sources\": {\n      \"actual\": 0,\n      \"estimated\": 0,\n      \"unavailable\": 0\n    },\n    \"by_label\": {},\n    \"token_kinds_by_label\": {}\n  },\n  \"brief\": {\n    \"schema_version\": 2,\n    \"goal\": \"Refactor concurrency architecture\",\n    \"built_at\": \"2026-11-25T08:56:39Z\",\n    \"grounding\": {\n      \"rules\": \"models may use only the cited windows below; every claim a consumer emits must carry source_ids citing those windows (or the goal); uncited assertions are invalid -- drop them or list them as unknowns; truncated windows cover only the bytes shown\",\n      \"sources\": [],\n      \"claims\": [],\n      \"unknowns\": []\n    },\n    \"windows\": [],\n    \"scope\": {\n      \"included\": [],\n      \"excluded\": [\n        \"harness/sync.py\"\n      ]\n    },\n    \"coverage\": {\n      \"sources_declared\": 0,\n      \"windows_cited\": 0,\n      \"omitted\": 0,\n      \"truncated_windows\": 0,\n      \"gaps\": []\n    },\n    \"omitted\": [],\n    \"conflicts\": [],\n    \"estimated_tokens\": 168\n  }\n}\nblocked: launch failed: action 'launch_app' names executor 'launch_app', which is not registered; registered: ['no_action', 'observe', 'read_value', 'run_probe']. Actions with a side effect are not registered because DRIVER_ALLOW_WRITE is off; nothing in this build can perform them.\nclaimed: no launch requested; claimed for the lane\n[release] CHANGELOG flattened to [0.3.3] 2026-11-24\n[release] version bumped in pyproject.toml: 0.3.2 -> 0.3.3\n[release] version bumped in harness/__init__.py: 0.3.2 -> 0.3.3\n[release] editable install reports 0.3.3 (D5 satisfied)\n{\n  \"status\": \"stale\",\n  \"checked\": 1,\n  \"stale\": [\n    \"TestRepo\"\n  ],\n  \"up_to_date\": 0\n}\n[triage] python    env-broken x\n[triage]             if env-broken: a\n[triage]             if code:      b\n[triage] environment-broken: python\n[triage] python    ok         x\n[triage]             if env-broken: a\n[triage]             if code:      b\n[triage] all checks environment-clean\n"
+        "score": 1.0,
+        "status": "pass",
+        "evidence": "unittest: Ran 10715 tests in 443.968s\n\nOK (env clean; empty home)"
       },
       {
         "id": "R14",
@@ -314,14 +302,14 @@
         "label": "ruff clean",
         "score": 1.0,
         "status": "pass",
-        "evidence": "ruff check harness tests: clean via shared resolver `C:\\Python314\\python.exe -m ruff check harness tests`"
+        "evidence": "ruff check harness tests: clean via shared resolver `/workspace/chats/ffc7f49eb0ce8b8f265e3dd3/venv/bin/python -m ruff check harness tests`"
       },
       {
         "id": "S6",
         "label": "test tree mirrors product tree",
         "score": 1.0,
         "status": "pass",
-        "evidence": "171/171 modules imported by tests"
+        "evidence": "183/183 modules imported by tests"
       },
       {
         "id": "S7",
@@ -365,14 +353,14 @@
         "label": "config table keys real",
         "score": 1.0,
         "status": "pass",
-        "evidence": "24 README config keys all resolve to real settings (59 configurable)"
+        "evidence": "24 README config keys all resolve to real settings (61 configurable)"
       },
       {
         "id": "D5",
         "label": "version single-sourced",
         "score": 1.0,
         "status": "pass",
-        "evidence": "pyproject=0.5.1 __version__=0.5.1 (one source)"
+        "evidence": "pyproject=0.6.0 __version__=0.6.0 (one source)"
       },
       {
         "id": "D6",
@@ -386,14 +374,14 @@
         "label": "docs reference only real modules",
         "score": 1.0,
         "status": "pass",
-        "evidence": "all module references across 38 docs resolve to real files"
+        "evidence": "all module references across 39 docs resolve to real files"
       },
       {
         "id": "D8",
         "label": "shipped model freshness guard (live: opt-in)",
         "score": 1.0,
         "status": "pass",
-        "evidence": "shipped_model_ids + capabilities --check-shipped wired; pricing lookup hard-fatals on stale ids; 4 :free pool ids; live check skipped (HARNESS_AUDIT_LIVE unset)"
+        "evidence": "shipped_model_ids + capabilities --check-shipped wired; pricing lookup hard-fatals on stale ids; 10 :free pool ids; live check skipped (HARNESS_AUDIT_LIVE unset)"
       },
       {
         "id": "D9",
@@ -419,9 +407,9 @@
       {
         "id": "D12",
         "label": "changed lines suite-executed (coverage)",
-        "score": null,
-        "status": "skip",
-        "evidence": "SKIP (fail-open): D12 cannot obtain current-tree coverage (traced battery exited 1: ing: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'HANDOFF/OC_FINDINGS.md', LF will be replaced by CRLF the next time Git touches it); changed-line coverage was not measured [platform gap, not a code verdict]"
+        "score": 1.0,
+        "status": "pass",
+        "evidence": "changed harness lines are suite-executed (changed-line coverage 1299/1362 = 95% (bar 95%) vs merge-base 3f24019ae0 (HARNESS_D12_BASE; traced battery at merge-base 3f24019ae0; Playwright UI coverage at tests/ui/ui-coverage.json); untested: _http.py:65,69,73,551; apply.py:217; apply_policy.py:185,188,189,206,214,673,1110,1111...; attest.py:311,312,319; capability.py:700; chat.py:754,839,876,881,918,1515,1519,1862...; convergence.py:472; conversation_lifecycle.py:619,629,630,631,632,633; escalation.py:255,362; hourglass_lifecycle.py:695,696,697,698,776,1762,2054,2055; panel.py:470; server.py:145,1645,1656,1935; worktree.py:198,243,255,324)"
       },
       {
         "id": "D13",

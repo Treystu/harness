@@ -1,0 +1,11 @@
+{"ts": 1798881979.5638945, "seq": 1, "type": "chat_turn_start", "prompt": "Reply with exactly: DONE-04", "session_id": "installed-cli-8e852d1e-04"}
+{"ts": 1798881979.5656517, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Reply with exactly: DONE-04"}
+{"ts": 1798881979.5682867, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "d9bbf2e373f8423ebb9ff20e75f3bc68", "resumed": false}
+{"ts": 1798881979.8964708, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499862758, "reset": "daily", "expect_label": false}
+{"ts": 1798881979.9080083, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": false, "native": false, "reason": "deterministic: the prompt is self-contained"}
+{"ts": 1798881979.9120936, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "8589389647a94f6c98680b88c9873d48"}
+{"ts": 1798881979.9146059, "seq": 7, "type": "provider_http_attempt", "request_id": "8589389647a94f6c98680b88c9873d48", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798881980.8416362, "seq": 8, "type": "provider_http_attempt", "request_id": "8589389647a94f6c98680b88c9873d48", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 0.92}
+{"ts": 1798881980.8416362, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "8589389647a94f6c98680b88c9873d48", "outcome": "response", "http_status": 200, "duration_s": 0.92}
+{"ts": 1798881980.8539734, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 1.65627e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798881980.8649268, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "d9bbf2e373f8423ebb9ff20e75f3bc68", "resumed": false}

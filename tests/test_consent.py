@@ -66,7 +66,7 @@ class ConsentRotationTests(unittest.TestCase):
         preflight_calls = []
         original = gov.preflight
         def spy(prompt, calls):
-            preflight_calls.extend(calls)
+            preflight_calls.append((len(fake.chat_posts()), list(calls)))
             return original(prompt, calls)
         gov.preflight = spy
         probe_consent(transport=fake, api_key="k", governor=gov, task_id="pf",
@@ -76,8 +76,11 @@ class ConsentRotationTests(unittest.TestCase):
         # is a reasoning parameter -- a mandatory-reasoning route may reject
         # it with the 400 and consume the no-reasoning retry. Two slots per
         # candidate is the exact worst case (_chat_reservation_slots).
-        self.assertEqual([c[1] for c in preflight_calls],
-                         [JUDGE, JUDGE, FALLBACK, FALLBACK])
+        # Aggregate admission happens before all posts; each actual route
+        # then rechecks the exact candidate/slots before atomic reservation.
+        self.assertEqual([(posts, [c[1] for c in calls]) for posts, calls in preflight_calls],
+                         [(0, [JUDGE, JUDGE, FALLBACK, FALLBACK]),
+                          (0, [JUDGE, JUDGE]), (1, [FALLBACK, FALLBACK])])
 
     def test_renew_passes_fallback_pool(self):
         fake = FakeTransport(models=self.models,

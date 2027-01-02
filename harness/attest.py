@@ -236,7 +236,7 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
     self-authorized. If the exclusion empties the ladder, the refusal
     names it and still refuses fail-closed."""
     from .chat import chat_routed, extract_content_and_cost, _extract_json, \
-        _reported_cost, REASONING_FALLBACK_PREFIX
+        _reported_cost, record_lane_actual, REASONING_FALLBACK_PREFIX
 
     try:
         requested = int(max_tokens)
@@ -287,7 +287,7 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                 [{"role": "system", "content": DIFF_AUTH_SYSTEM_PROMPT},
                  {"role": "user", "content": user}],
                 budget, reasoning_effort="none", governor=governor,
-                bill_to_governor=False)  # lane owns billing (#1086)
+                bill_to_governor=True)  # route reserves and settles; lane records evidence
         except ToolCancelled:
             # Cancellation is not a transport failure: it stops the
             # verification immediately. Rotating would spend on more
@@ -304,14 +304,19 @@ def authorize_diff(transport, api_key, governor, ledger, *, task_id, model,
                                    detail=str(exc)[:200])
             continue
         raw = ""
-        reported = None
+        reported = _reported_cost(resp)
         if status == 200:
             content, _, _, is_byok = extract_content_and_cost(resp)
-            reported = _reported_cost(resp)
-            if reported:
-                governor.record_actual(reported, judge)
-            if content and not content.startswith(REASONING_FALLBACK_PREFIX):
-                raw = content
+            if is_byok and not governor.is_free(judge):
+                governor.record_byok(judge)
+                reported = 0.0
+            else:
+                if reported:
+                    record_lane_actual(governor, resp, reported, judge)
+                if content and not content.startswith(REASONING_FALLBACK_PREFIX):
+                    raw = content
+        elif reported:
+            record_lane_actual(governor, resp, reported, judge)
         parsed = _extract_json(raw) if raw else None
         verdict = (parsed or {}).get("verdict") if isinstance(parsed, dict) else None
         reason = str((parsed or {}).get("reason") or "")

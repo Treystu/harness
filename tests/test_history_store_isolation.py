@@ -32,6 +32,48 @@ class ExplicitStoreTests(unittest.TestCase):
             self.assertEqual(load_chat_history("sess_fixture", store)[0]["prompt"],
                              "fixture turn")
 
+    def test_bounded_tail_reads_the_latest_turns_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / ".hist"
+            store.mkdir()
+            for index in range(6):
+                save_chat_turn(f"bounded-{index}", {
+                    "prompt": "p" * 1024,
+                    "response": "r" * 1024,
+                }, store)
+            # Grow one transcript past the tail window without making it big.
+            path = store / "bounded-long.jsonl"
+            lines = []
+            for index in range(300):
+                lines.append(json.dumps({
+                    "prompt": f"turn-{index}",
+                    "response": "x" * 1024,
+                }))
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            full = load_chat_history("bounded-long", store)
+            tail = load_chat_history("bounded-long", store, max_turns=4)
+            self.assertEqual(len(full), 300)
+            self.assertEqual([row["prompt"] for row in tail],
+                             [f"turn-{i}" for i in range(296, 300)])
+
+    def test_bounded_tail_keeps_an_oversized_most_recent_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / ".hist"
+            store.mkdir()
+            path = store / "bounded-oversized.jsonl"
+            prior = {"prompt": "older turn", "response": "small older answer"}
+            oversized = {"prompt": "newest turn", "response": "z" * 300_000}
+            path.write_text(json.dumps(prior) + "\n" + json.dumps(oversized) + "\n",
+                            encoding="utf-8")
+            full = load_chat_history("bounded-oversized", store)
+            tail = load_chat_history("bounded-oversized", store, max_turns=1)
+            self.assertEqual(len(full), 2)
+            self.assertEqual(tail, [full[-1]])
+            self.assertEqual(tail[0]["prompt"], "newest turn")
+            self.assertEqual(len(tail[0]["response"]), 300_000)
+
 
 class HourglassFixturesNameAHistoryDirTests(unittest.TestCase):
     def test_every_hourglass_agent_build_names_a_history_dir(self):

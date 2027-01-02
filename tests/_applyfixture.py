@@ -14,8 +14,8 @@ from tests._fake import FakeTransport, m
 JUDGE = "inclusionai/ling-2.6-flash"
 APPLY = "deepseek/deepseek-chat"
 ESC = "qwen/qwen3-max"
-CODER_A = "cohere/north-mini-code:free"
-CODER_B = "z-ai/glm-5.2:free"
+CODER_A = "google/gemma-4-31b-it:free"
+CODER_B = "nvidia/nemotron-3-ultra-550b-a55b:free"
 MORPH = "morph/morph-v3-fast"
 
 ORIGINAL = "def add(a, b):\n    return a + b\n"

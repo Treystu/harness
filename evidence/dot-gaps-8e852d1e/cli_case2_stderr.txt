@@ -1,0 +1,2 @@
+[OK] using key 'sk-or-v1-361...a57', key_limit=$1.5, key_remaining=$1.499884 (resets: daily)
+[FATAL] [provider_spend_limit] Upstream provider spend limit exhausted (HTTP 402). The active Harness operation was stopped; add credits or raise the API key/account spend limit before retrying.  Provider said: {'error_type': 'billing_error', 'message': 'Your organization has no available TypeSafe API credits. Please add more credits and/or set up auto-reload at https://console.typesafe.ai/settings/billing'}

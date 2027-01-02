@@ -1,0 +1,157 @@
+{
+  "events": [
+    {
+      "ts": 1798882368.4694424,
+      "seq": 15,
+      "type": "run_accepted",
+      "task_id": "ui/9a7a8a8f9eb4",
+      "kind": "chat",
+      "ui_run": "9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882368.5061677,
+      "seq": 16,
+      "type": "chat_turn_start",
+      "prompt": "How far is sydney from cairo?",
+      "session_id": "sess_m9fberps",
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882368.5061677,
+      "seq": 17,
+      "type": "intent_classified",
+      "intent": "conversation",
+      "prompt": "How far is sydney from cairo?",
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882368.510378,
+      "seq": 18,
+      "type": "simple_request_start",
+      "prompt": "How far is sydney from cairo?",
+      "session_id": "sess_m9fberps",
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882368.5166168,
+      "seq": 19,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "strategy",
+      "status": "running",
+      "request_id": "29a8d42e21bc49cb9196e6fd1a1ba002",
+      "resumed": false,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882369.2535067,
+      "seq": 20,
+      "type": "spend_check",
+      "lane": "key",
+      "limit": 1.5,
+      "remaining": 1.499764584,
+      "reset": "daily",
+      "expect_label": false,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882369.3013434,
+      "seq": 21,
+      "type": "availability_selection",
+      "lane": "simple-answer",
+      "ladder": [
+        "z-ai/glm-5.3-flash"
+      ],
+      "backends": [
+        {
+          "model": "z-ai/glm-5.3-flash",
+          "provider": "openrouter",
+          "free": false,
+          "live": true,
+          "reason": "",
+          "cause": ""
+        }
+      ],
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882369.3074098,
+      "seq": 22,
+      "type": "model_request_start",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "a63244abaf9b4fecbdbe97a60412390b",
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882369.3074098,
+      "seq": 23,
+      "type": "provider_http_attempt",
+      "request_id": "a63244abaf9b4fecbdbe97a60412390b",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "start",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882372.753105,
+      "seq": 24,
+      "type": "provider_http_attempt",
+      "request_id": "a63244abaf9b4fecbdbe97a60412390b",
+      "model": "z-ai/glm-5.3-flash",
+      "model_attempt": "primary",
+      "phase": "response",
+      "wire_attempt": 1,
+      "max_wire_attempts": 4,
+      "http_status": 200,
+      "duration_s": 3.45,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882372.7550952,
+      "seq": 25,
+      "type": "model_request_end",
+      "model": "z-ai/glm-5.3-flash",
+      "attempt": "primary",
+      "request_id": "a63244abaf9b4fecbdbe97a60412390b",
+      "outcome": "response",
+      "http_status": 200,
+      "duration_s": 3.45,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882372.8128955,
+      "seq": 26,
+      "type": "lifecycle_progress",
+      "lane": "chat",
+      "stage": "terminal",
+      "status": "complete",
+      "request_id": "29a8d42e21bc49cb9196e6fd1a1ba002",
+      "resumed": false,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882372.8128955,
+      "seq": 27,
+      "type": "simple_request_complete",
+      "status": "ok",
+      "model": "z-ai/glm-5.3-flash",
+      "cost": 1.23255e-05,
+      "task_id": "ui/9a7a8a8f9eb4"
+    },
+    {
+      "ts": 1798882372.8149152,
+      "seq": 28,
+      "type": "run_finished",
+      "task_id": "ui/9a7a8a8f9eb4",
+      "kind": "chat",
+      "ui_run": "9a7a8a8f9eb4",
+      "status": "ok",
+      "error_kind": null,
+      "known_cost_usd": null
+    }
+  ],
+  "last_seq": 28
+}
