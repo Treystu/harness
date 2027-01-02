@@ -173,6 +173,25 @@ class AuthenticatedStatusTests(unittest.TestCase):
                     ui_client.fetch_status(port=self.port, config_dir=self.cfg)
             self.assertNotIn(OWNER_TOKEN, str(raised.exception))
 
+    def test_http_error_close_failure_never_masks_named_error(self):
+        class _CloseRaises(urllib.error.HTTPError):
+            def close(self):
+                raise KeyError("file")
+
+        url = f"http://127.0.0.1:{self.port}/api/status"
+        for error in (
+            _CloseRaises(url, 503, "down", None, None),
+            _CloseRaises(url, 503, "down", None, io.BytesIO(b"bad")),
+        ):
+            with mock.patch.object(ui_client._OPENER, "open",
+                                   side_effect=error):
+                with self.assertRaisesRegex(HarnessError, "HTTP 503") as raised:
+                    ui_client.fetch_status(port=self.port, config_dir=self.cfg)
+            message = str(raised.exception)
+            self.assertIn("HTTP 503", message)
+            self.assertNotIn(OWNER_TOKEN, message)
+            self.assertNotIn("KeyError", message)
+
     def test_connection_error_and_invalid_payload_are_rejected(self):
         with mock.patch.object(ui_client._OPENER, "open",
                                side_effect=OSError("socket failed")):
