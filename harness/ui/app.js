@@ -1338,7 +1338,7 @@ function handleLiveEvent(ev, agentMsg) {
     updateActiveProviderProgress(agentMsg);
     const retry = ev.attempt === "reasoning_retry" ? " (retry without reasoning)" : "";
     label = `Calling ${ev.model || "provider"}${retry}; waiting for the response.`;
-    setLivePhase(agentMsg, "model", label, "•", "running");
+    setLivePhase(agentMsg, `model:${requestId}`, label, "•", "running");
     if (!agentMsg.stopRequested) {
       updateActiveProviderProgress(agentMsg);
     }
@@ -1359,8 +1359,10 @@ function handleLiveEvent(ev, agentMsg) {
     label = ev.outcome === "response"
       ? `${ev.model || "Provider"} replied HTTP ${ev.http_status} in ${seconds}s.`
       : `${ev.model || "Provider"} request ${ev.outcome || "ended"} after ${seconds}s.`;
-    setLivePhase(agentMsg, "model", label,
-      ev.outcome === "response" ? "✓" : "✕", "done");
+    if (requestId) {
+      setLivePhase(agentMsg, `model:${requestId}`, label,
+        ev.outcome === "response" ? "✓" : "✕", "done");
+    }
     if (!agentMsg.stopRequested && !remainingRequests) {
       agentMsg.stepperTitleText.textContent = ev.outcome === "response"
         ? "Assessing the response..." : `Provider request ${ev.outcome || "ended"}.`;
