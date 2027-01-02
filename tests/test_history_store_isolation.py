@@ -57,6 +57,23 @@ class ExplicitStoreTests(unittest.TestCase):
             self.assertEqual([row["prompt"] for row in tail],
                              [f"turn-{i}" for i in range(296, 300)])
 
+    def test_bounded_tail_keeps_an_oversized_most_recent_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / ".hist"
+            store.mkdir()
+            path = store / "bounded-oversized.jsonl"
+            prior = {"prompt": "older turn", "response": "small older answer"}
+            oversized = {"prompt": "newest turn", "response": "z" * 300_000}
+            path.write_text(json.dumps(prior) + "\n" + json.dumps(oversized) + "\n",
+                            encoding="utf-8")
+            full = load_chat_history("bounded-oversized", store)
+            tail = load_chat_history("bounded-oversized", store, max_turns=1)
+            self.assertEqual(len(full), 2)
+            self.assertEqual(tail, [full[-1]])
+            self.assertEqual(tail[0]["prompt"], "newest turn")
+            self.assertEqual(len(tail[0]["response"]), 300_000)
+
 
 class HourglassFixturesNameAHistoryDirTests(unittest.TestCase):
     def test_every_hourglass_agent_build_names_a_history_dir(self):

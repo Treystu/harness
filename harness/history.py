@@ -209,17 +209,19 @@ def load_chat_history(session_id: str, history_dir: Optional[Path] = None,
         except OSError:
             size = 0
         window = 256 * 1024
-        if size > window:
+        start = max(0, size - window)
+        while True:
             with open(file_path, "rb") as f:
-                f.seek(size - window)
+                f.seek(start)
                 raw = f.read()
-            # Drop the partial first line of the tail window.
-            first_nl = raw.find(b"\n")
-            if first_nl >= 0:
-                raw = raw[first_nl + 1:]
-            lines = raw.decode("utf-8", "replace").splitlines()
+            body = raw
+            if start > 0:
+                # Drop the partial first line of this tail window. If there is
+                # no newline the whole window is inside one oversized row.
+                first_nl = raw.find(b"\n")
+                body = raw[first_nl + 1:] if first_nl >= 0 else b""
             history: List[Dict[str, Any]] = []
-            for line in lines[-limit:]:
+            for line in body.decode("utf-8", "replace").splitlines():
                 line = line.strip()
                 if not line:
                     continue
@@ -227,7 +229,12 @@ def load_chat_history(session_id: str, history_dir: Optional[Path] = None,
                     history.append(json.loads(line))
                 except json.JSONDecodeError:
                     continue
-            return history
+            if len(history) >= limit or start == 0:
+                return history[-limit:]
+            # Grow backwards until the newest complete row is included, even
+            # when one row is larger than the initial window.
+            window *= 2
+            start = max(0, size - window)
     history: List[Dict[str, Any]] = []
     with open(file_path, encoding="utf-8") as f:
         for line in f:
