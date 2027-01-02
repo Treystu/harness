@@ -1,8 +1,10 @@
 Re-merge readiness notes for `harness/local_fit` advisory layer
 =================================================================
 
-This is the single source of truth for merging the local-fit advisory layer
-into the live Harness repo. It is developed in an isolated clone only.
+These are scoped technical readiness notes for the local-fit advisory layer,
+not merge authority or a parallel plan. See the [Harness roadmap](../../docs/jev-roadmap.md)
+and governing [#295 filings](https://github.com/Treystu/harness/issues/295) for
+placement, acceptance, and current merge authority.
 
 1. What the layer is
 ---------------------

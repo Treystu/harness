@@ -105,10 +105,10 @@
           <td><a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/282.md">plan receipt</a>; five served-UI journeys plus negative control; persistent owner recovery and one-time pairing; 5,159-test local audit suite; PR-head and main CI 14/14</td>
         </tr>
         <tr>
-          <td><a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/queue.json">Open issues</a></td>
-          <td>open</td>
+          <td><a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/queue.json">October 2026 issue snapshot</a></td>
+          <td>historical</td>
           <td>—</td>
-          <td>56 live open issues: 65 queue rows minus nine complete queue items; 55 are queued and #306 is blocked; #339 and #331 landed outside the queue</td>
+          <td>56 open at that snapshot: 65 queue rows minus nine complete items. This is not the current issue count.</td>
         </tr>
       </tbody>
     </table>
@@ -147,8 +147,8 @@
     <h2>Measured cost case</h2>
     <p>On a previous live task the apply seat produced a one-character fix for <strong>0.23&cent;</strong>. On the same task, the paid judge returned a post-response parse error plus a <strong>0.38&cent;</strong> protocol retry, so the run cost <strong>0.61&cent;</strong>. The number is unflattering, and it is published for that reason: the judge's retry cost more than the apply it reviewed.</p>
 
-    <h2>What remains open</h2>
-    <p>The <a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/closing-report-2026-10-25.md">closing report</a> is the 54-open snapshot before #276; the current 56-issue inventory is on <a href="https://github.com/Sovereign-Communication/harness/issues/295">#295</a>, and the <a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/queue.json">execution queue</a> carries the same state as machine-readable JSON. With #276, #287, #331, #333, #279, and #282 landed, <strong>#277</strong>'s named prerequisites (#276, #331, #327, #330) are complete and #277 remains reserved for the final cross-surface verification round. <strong>#306</strong> is explicitly blocked with evidence in <a href="https://github.com/Sovereign-Communication/harness/issues/306#issuecomment-6410804371">its issue comment</a> and <a href="https://github.com/Sovereign-Communication/harness/blob/main/docs/issue-plans/306.md">the plan receipt</a>: the key resolves, but the one-shot probe returned HTTP 200 with <code>contains_ok=false</code>, so the marker prohibits another call. Its unblocker is an operator decision on a non-repeating remedy or another already-existing valid receipt. The newly filed <a href="https://github.com/Sovereign-Communication/harness/issues/407">#407 visibility-site issue</a> is queued but implementation is stopped until revocation semantics are resolved. No public deployment is claimed. The rest are blocked by named prerequisite issues or are ready and queued.</p>
+    <h2>Historical issue snapshot and current tracker</h2>
+    <p>The <a href="https://github.com/Treystu/harness/blob/main/docs/issue-plans/closing-report-2026-10-25.md">closing report</a> and <a href="https://github.com/Treystu/harness/blob/main/docs/issue-plans/queue.json">October queue</a> are evidence from that campaign, not current dispositions. For current work consult the <a href="https://github.com/Treystu/harness/blob/main/docs/jev-roadmap.md#canonical-burndown-register---2026-11-19-295-sergeant-filing">canonical register</a> and the governing <a href="https://github.com/Treystu/harness/issues/295">#295 filings</a>.</p>
     <p class="small muted">This is a static results surface. Deployment is performed only by <code>.github/workflows/site.yml</code>, and only when the <code>CF_API_TOKEN</code> repository secret is configured. A merged page is not by itself a deployed page; the workflow run is the deployment record.</p>
   </main>
 
