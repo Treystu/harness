@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from harness.errors import HarnessError
 from harness.apply_policy import ApplyEngineMixin
@@ -59,6 +59,33 @@ class LedgerTests(unittest.TestCase):
         entry["hash"] = hashlib.sha256(_canon(entry).encode("utf-8")).hexdigest()
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(_canon(entry) + "\n")
+
+    def test_snapshot_cache_reloads_after_a_concurrent_change(self):
+        self.ledger.append("offer", task_id="t1", model="m1")
+        cached = AutonomyLedger(self.path)
+        self.assertEqual(len(cached.entries()), 1)
+        self._other_writer_append("dispatch_start", task_id="t1")
+        reloaded = AutonomyLedger(self.path)
+        self.assertEqual([e["event"] for e in reloaded.entries()],
+                         ["offer", "dispatch_start"])
+        self.assertIsNone(reloaded.load_error)
+
+    def test_unreadable_ledger_is_not_cached_as_a_valid_empty_snapshot(self):
+        self.ledger.append("offer", task_id="t1", model="m1")
+        real_open = open
+
+        def deny_target(path, *args, **kwargs):
+            if os.path.abspath(str(path)) == os.path.abspath(self.path):
+                raise PermissionError("denied")
+            return real_open(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=deny_target):
+            broken = AutonomyLedger(self.path)
+        self.assertIn("PermissionError", broken.load_error or "")
+        self.assertFalse(broken.verify()[0])
+        fresh = AutonomyLedger(self.path)
+        self.assertIsNone(fresh.load_error)
+        self.assertEqual(len(fresh.entries()), 1)
 
     def test_append_rebases_after_concurrent_write(self):
         """Regression (live): two processes that loaded the ledger together

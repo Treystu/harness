@@ -666,6 +666,8 @@ def campaign_trace(trace_path=None):
         if os.path.isdir(str(trace_path)):
             raise IsADirectoryError(str(trace_path))
         durable = AutonomyLedger(str(trace_path), caller="flush-campaign")
+        if getattr(durable, "load_error", None):
+            return None
     except Exception:  # noqa: BLE001 - the sink is optional for campaign runs
         # The writer is constructed eagerly, so an unreadable ledger (an
         # unreadable file, a directory in its place, invalid UTF-8) would

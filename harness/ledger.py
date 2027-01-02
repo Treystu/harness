@@ -135,6 +135,7 @@ class AutonomyLedger(LedgerAnalytics):
         self.compaction_manifests = set()
         self._path_offsets = {}
         self._verify_cache = None
+        self.load_error = None
         self._load()
         self.citation_pins = {
             (entry.get("target_seq"), str(entry.get("target_hash")))
@@ -423,6 +424,17 @@ class AutonomyLedger(LedgerAnalytics):
         with _SNAPSHOT_LOCK:
             cached = _SNAPSHOT_CACHE.get(os.path.abspath(self.path))
         if cached is not None and cached.get("signature") == sig:
+            for source_path in paths:
+                try:
+                    with open(source_path, "rb"):
+                        pass
+                except OSError as exc:
+                    # The stat signature can match while the file is no longer
+                    # readable. Never serve a cached snapshot across that I/O
+                    # error, and never cache the failed load as valid empty.
+                    self.load_error = f"{type(exc).__name__}: {exc}"
+                    self._verify_cache = (False, None)
+                    return
             self._tail = list(cached["tail"])
             self._seq = cached["seq"]
             self._prev_hash = cached["prev_hash"]
@@ -435,6 +447,8 @@ class AutonomyLedger(LedgerAnalytics):
             return
         self._segmented = len(paths) > 1 or bool(self._rotated_paths())
         self.chain_broken = False
+        self.load_error = None
+        load_failed = False
         expected_prev = None
         broken_at = []
         self._path_offsets = {}
@@ -487,11 +501,18 @@ class AutonomyLedger(LedgerAnalytics):
                         self._seq = entry["seq"]
                         self._prev_hash = entry["hash"]
                         expected_prev = entry["hash"]
-            except OSError:
+            except OSError as exc:
+                self.load_error = f"{type(exc).__name__}: {exc}"
+                load_failed = True
                 continue
             if dev is not None:
                 self._path_offsets[source_path] = (dev, ino, offset)
         self._apply_gap_breaks(broken_at)
+        if load_failed:
+            # Never cache an I/O-failed read as a valid empty snapshot, and
+            # never report verification success for a sink that was unreadable.
+            self._verify_cache = (False, None)
+            return
         if self.chain_broken:
             self._verify_cache = (False, self.first_bad_seq)
         elif (self._tail and not self._segmented
