@@ -663,6 +663,8 @@ def campaign_trace(trace_path=None):
     from .decision_trace import DecisionTrace
     from .ledger import AutonomyLedger
     try:
+        if os.path.isdir(str(trace_path)):
+            raise IsADirectoryError(str(trace_path))
         durable = AutonomyLedger(str(trace_path), caller="flush-campaign")
     except Exception:  # noqa: BLE001 - the sink is optional for campaign runs
         # The writer is constructed eagerly, so an unreadable ledger (an
