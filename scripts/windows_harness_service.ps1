@@ -455,7 +455,17 @@ function Write-ServiceLog([string]$msg) {
         if ((Test-Path -LiteralPath $ServiceLog) -and ((Get-Item -LiteralPath $ServiceLog).Length -gt 5MB)) {
             Move-Item -Force -LiteralPath $ServiceLog -Destination ($ServiceLog + '.1')
         }
-        Add-Content -LiteralPath $ServiceLog -Value $line -Encoding utf8
+        # Readers poll this file while the supervisor writes. Open with
+        # FileShare.ReadWrite so a concurrent read cannot drop a log line
+        # (Add-Content fails on a sharing violation and the old catch hid it).
+        $stream = [System.IO.File]::Open($ServiceLog, [System.IO.FileMode]::Append,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($line + "`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
     } catch { }
 }
 
@@ -465,7 +475,14 @@ function Write-TrayLog([string]$msg) {
         if ((Test-Path -LiteralPath $TrayLog) -and ((Get-Item -LiteralPath $TrayLog).Length -gt 1MB)) {
             Move-Item -Force -LiteralPath $TrayLog -Destination ($TrayLog + '.1')
         }
-        Add-Content -LiteralPath $TrayLog -Value $line -Encoding utf8
+        $stream = [System.IO.File]::Open($TrayLog, [System.IO.FileMode]::Append,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($line + "`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
     } catch { }
 }
 
@@ -682,27 +699,43 @@ function Test-BirthTicksMatch([long]$ActualFileTime, [long]$StoredTicks) {
     return ($ActualFileTime -eq (Normalize-BirthTicks $StoredTicks))
 }
 
+function Test-SharedSystemHost([string]$ImagePath) {
+    # A shared system host such as conhost or OpenConsole is not owned by the
+    # supervisor even when its parent link points into an owned tree. Never
+    # signal it; still walk through it to end the tree it hosts.
+    if (-not $ImagePath) { return $false }
+    $name = $ImagePath
+    try { $name = [System.IO.Path]::GetFileName($ImagePath) } catch { $name = $ImagePath }
+    return ($name -ieq 'conhost.exe' -or $name -ieq 'openconsole.exe')
+}
+
 function Get-CachedProcessIdentityState([int]$ProcessId, $Cached) {
-    # Tri-state identity: match, mismatch, gone, query_failed. A failed OS query
-    # must never read as gone.
-    if ($ProcessId -le 0 -or $null -eq $Cached) { return 'mismatch' }
-    if ([int]$Cached.pid -ne $ProcessId) { return 'mismatch' }
-    if ([long]$Cached.birth_ticks -le 0 -or -not $Cached.image_path) { return 'mismatch' }
-    if (Initialize-HarnessNative) {
-        $birth = 0L
-        $image = ''
-        $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
-        if ($status -eq 0) { return 'gone' }
-        if ($status -lt 0) { return 'query_failed' }
-        if (-not (Test-BirthTicksMatch $birth ([long]$Cached.birth_ticks))) { return 'mismatch' }
-        if (-not [string]::Equals([string]$image, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+    # Invalid cache or failed OS query is uncertainty, not proof of replacement.
+    if ($ProcessId -le 0 -or $null -eq $Cached) { return 'query_failed' }
+    try {
+        $cachedPid = [int]$Cached.pid
+        $cachedBirth = [long]$Cached.birth_ticks
+        $cachedImage = [string]$Cached.image_path
+        if ($cachedPid -le 0 -or $cachedBirth -le 0 -or -not $cachedImage) { return 'query_failed' }
+        if ($cachedPid -ne $ProcessId) { return 'query_failed' }
+        if (Initialize-HarnessNative) {
+            $birth = 0L
+            $image = ''
+            $status = [HarnessNativeStop]::InspectIdentity($ProcessId, [ref]$birth, [ref]$image)
+            if ($status -eq 0) { return 'gone' }
+            if ($status -ne 1 -or $birth -le 0 -or -not $image) { return 'query_failed' }
+            if (-not (Test-BirthTicksMatch $birth $cachedBirth)) { return 'mismatch' }
+            if (-not [string]::Equals([string]$image, $cachedImage, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
+            return 'match'
+        }
+        $now = Get-ProcessIdentity $ProcessId
+        if (-not $now -or [long]$now.birth_ticks -le 0 -or -not $now.image_path -or [int]$now.pid -ne $ProcessId) { return 'query_failed' }
+        if (-not (Test-BirthTicksMatch ([long]$now.birth_ticks) $cachedBirth)) { return 'mismatch' }
+        if (-not [string]::Equals([string]$now.image_path, $cachedImage, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
         return 'match'
+    } catch {
+        return 'query_failed'
     }
-    $now = Get-ProcessIdentity $ProcessId
-    if (-not $now) { return 'query_failed' }
-    if (-not (Test-BirthTicksMatch ([long]$now.birth_ticks) ([long]$Cached.birth_ticks))) { return 'mismatch' }
-    if (-not [string]::Equals([string]$now.image_path, [string]$Cached.image_path, [System.StringComparison]::OrdinalIgnoreCase)) { return 'mismatch' }
-    return 'match'
 }
 
 function Test-CachedProcessIdentity([int]$ProcessId, $Cached) {
@@ -911,19 +944,27 @@ function Write-DrainAudit([string]$Event, [string]$Reason, $Hold = $null, [int]$
 
 function Read-DrainHoldReading {
     # Distinguish confirmed absence from an unreadable or malformed hold.
-    # Clearing a drain hold is only safe when the file is confirmed absent.
+    # Clearing a drain hold is only safe when the path is confirmed absent.
+    # Get-Item classifies the path without Test-Path: Test-Path returns $false
+    # for some unreadable paths, which would misread a present hold as absent.
     $path = Join-Path $SupervisorDir 'drain.json'
+    $item = $null
     try {
-        if (-not (Test-Path -LiteralPath $path)) {
-            return [pscustomobject]@{ state = 'absent'; hold = $null }
-        }
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return [pscustomobject]@{ state = 'absent'; hold = $null }
     } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
+    if ($item -is [System.IO.DirectoryInfo]) {
+        # A directory at drain.json is not a request file and not an
+        # unreadable hold: it must not turn startup into a drain.
+        return [pscustomobject]@{ state = 'not_file'; hold = $null }
+    }
+    if (-not ($item -is [System.IO.FileInfo])) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
     try {
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            return [pscustomobject]@{ state = 'unknown'; hold = $null }
-        }
         $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
@@ -932,6 +973,10 @@ function Read-DrainHoldReading {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
     $target = 0
+    if ($data.target_pid -isnot [int] -and $data.target_pid -isnot [long] -and
+        ($data.target_pid -isnot [string] -or $data.target_pid -cnotmatch '^[0-9]+$')) {
+        return [pscustomobject]@{ state = 'unknown'; hold = $null }
+    }
     try { $target = [int]$data.target_pid } catch {
         return [pscustomobject]@{ state = 'unknown'; hold = $null }
     }
@@ -961,26 +1006,45 @@ function Test-DrainHoldIdentityMalformed($Hold) {
     if ($null -eq $Hold) { return $false }
     $hasBirth = [bool]$Hold.PSObject.Properties['target_birth_ticks']
     $hasImage = [bool]$Hold.PSObject.Properties['target_image_path']
-    if (-not $hasBirth -and -not $hasImage) { return $false }
-    if (-not $hasBirth -or -not $hasImage) { return $true }
     $birth = 0L
-    try { $birth = [long]$Hold.target_birth_ticks } catch { return $true }
-    $image = [string]$Hold.target_image_path
-    return ($birth -le 0 -or -not $image)
+    if ($hasBirth -or $hasImage) {
+        if (-not $hasBirth -or -not $hasImage) { return $true }
+        if ($Hold.target_birth_ticks -isnot [int] -and $Hold.target_birth_ticks -isnot [long] -and
+            ($Hold.target_birth_ticks -isnot [string] -or $Hold.target_birth_ticks -cnotmatch '^[0-9]+$')) { return $true }
+        try { $birth = [long]$Hold.target_birth_ticks } catch { return $true }
+        if ($birth -le 0 -or $Hold.target_image_path -isnot [string] -or -not $Hold.target_image_path) { return $true }
+    }
+    # A generation is the same identity, not an independent conflicting proof.
+    $generation = $Hold.generation
+    if ($null -ne $generation -and $generation -ne '') {
+        if ($generation -isnot [string] -or $generation -cnotmatch '^([0-9]+)-([0-9]+)$') { return $true }
+        try {
+            $genPid = [int]$Matches[1]
+            $genBirth = [long]$Matches[2]
+            if ($genPid -le 0 -or $genBirth -le 0 -or $genPid -ne [int]$Hold.target_pid) { return $true }
+            if ($birth -gt 0 -and $genBirth -ne $birth) { return $true }
+        } catch { return $true }
+    }
+    return $false
 }
 
 function Get-DrainHoldTargetState($Hold) {
     if ($null -eq $Hold) { return 'absent' }
+    # Validate both identity forms before using even a positive mismatch.
+    if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }
     $identity = Get-DrainHoldIdentity $Hold
     if ($null -eq $identity) {
-        # A present but malformed birth identity is never legacy proof: it
-        # must remain uncertain so the hold cannot be released.
-        if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }
         # Legacy holds without an identity remain uncertain while the PID may
         # still exist; a successful query that the PID is gone resolves it.
         try {
-            if ([int]$Hold.target_pid -le 0) { return 'gone' }
-            if ($null -eq (Get-ProcessIdentity ([int]$Hold.target_pid))) { return 'gone' }
+            $targetPid = [int]$Hold.target_pid
+            if ($targetPid -le 0) { return 'uncertain' }
+            if (Initialize-HarnessNative) {
+                $birth = 0L
+                $image = ''
+                $status = [HarnessNativeStop]::InspectIdentity($targetPid, [ref]$birth, [ref]$image)
+                if ($status -eq 0) { return 'gone' }
+            }
         } catch { }
         return 'uncertain'
     }
@@ -1015,7 +1079,7 @@ function Set-DrainHoldRuntime($Hold) {
 
 function Restore-DrainHold([string]$Source = 'startup_restore') {
     $reading = Read-DrainHoldReading
-    if ($reading.state -eq 'absent') { return $false }
+    if ($reading.state -eq 'absent' -or $reading.state -eq 'not_file') { return $false }
     if ($reading.state -ne 'valid') {
         $script:draining = $true
         if ($script:boundDrainSince -eq [DateTime]::MinValue) { $script:boundDrainSince = Get-Date }
@@ -1099,11 +1163,20 @@ function Remove-DrainSignal {
     $path = Join-Path $SupervisorDir 'drain.json'
     try {
         $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
-        if ($item.PSIsContainer) { return $false }
+        if (-not ($item -is [System.IO.FileInfo])) { return $false }
         Remove-Item -LiteralPath $path -Force -ErrorAction Stop
-        return (-not (Test-Path -LiteralPath $path))
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        # A concurrent removal may already have removed the hold. Confirm below.
     } catch {
-        return (-not (Test-Path -LiteralPath $path))
+        return $false
+    }
+    try {
+        $null = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        return $false
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return $true
+    } catch {
+        return $false
     }
 }
 
@@ -1771,6 +1844,8 @@ if ($EmergencyStop) {
         refused = @()
         query_failed = @()
         targets = @()
+        shared_hosts = @()
+        not_owned = @()
         port_checks = @()
         ports_free = $false
         error = ''
@@ -1780,6 +1855,9 @@ if ($EmergencyStop) {
     $refused = New-Object System.Collections.ArrayList
     $queryFailed = New-Object System.Collections.ArrayList
     $targets = New-Object System.Collections.ArrayList
+    $sharedHosts = New-Object System.Collections.ArrayList
+    $notOwned = New-Object System.Collections.ArrayList
+    $nodes = New-Object System.Collections.ArrayList
     try {
         if (-not (Initialize-HarnessNative)) { throw 'native_process_query_unavailable' }
         if (-not (Test-Path -LiteralPath $State -PathType Leaf)) { throw 'ownership_marker_missing' }
@@ -1810,6 +1888,7 @@ if ($EmergencyStop) {
             if ($status -eq 'ok' -and $handle -ne [IntPtr]::Zero) {
                 [void]$openHandles.Add($handle)
                 [void]$roots.Add([pscustomobject]@{ label=$spec.label; pid=$mPid; handle=$handle; birth=$birth; image=$image; kind='root'; kill_status='not_signalled' })
+                [void]$nodes.Add([pscustomobject]@{ pid=$mPid; handle=$handle; birth=[long]$birth; image=$image; kind='root'; floor_birth=[long]$birth })
                 $checks[$spec.label] = 'verified'
             } elseif ($status -eq 'gone') {
                 $checks[$spec.label] = 'gone'
@@ -1846,13 +1925,13 @@ if ($EmergencyStop) {
             while ($queue.Count -gt 0) {
                 $parentPid = $queue.Dequeue()
                 if (-not $childMap.ContainsKey($parentPid)) { continue }
-                $parentTarget = $null
-                foreach ($t in $targets) { if ([int]$t.pid -eq [int]$parentPid) { $parentTarget = $t; break } }
-                if ($null -eq $parentTarget) { continue }
+                $parentNode = $null
+                foreach ($t in $nodes) { if ([int]$t.pid -eq [int]$parentPid) { $parentNode = $t; break } }
+                if ($null -eq $parentNode) { continue }
                 # Same-generation rule: descend only while the held parent handle
                 # is still the live original process. A dead parent PID could be
                 # reused, so its listed children cannot be claimed.
-                if (-not [HarnessNativeStop]::Alive([IntPtr]$parentTarget.handle)) { continue }
+                if (-not [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle)) { continue }
                 foreach ($kid in $childMap[$parentPid]) {
                     $kidPid = [int]$kid
                     if ($kidPid -le 0 -or $kidPid -eq $PID -or $seen.ContainsKey($kidPid)) { continue }
@@ -1862,13 +1941,71 @@ if ($EmergencyStop) {
                     $kImage = ''
                     $kHandle = [HarnessNativeStop]::OpenFresh($kidPid, [ref]$kStatus, [ref]$kBirth, [ref]$kImage)
                     if ($kStatus -eq 'ok' -and $kHandle -ne [IntPtr]::Zero) {
-                        if ($null -eq $parentTarget -or $kBirth -lt [long]$parentTarget.birth) {
+                        $childBirth = [long]$kBirth
+                        $childImage = [string]$kImage
+                        if (Test-SharedSystemHost $childImage) {
+                            # Shared system host: not owned, never signalled, but
+                            # its children are still walked as part of the tree.
+                            # Confirm the live parent edge from a fresh snapshot
+                            # while both held handles still name the originals.
+                            $freshErr = 0
+                            $freshSnap = [HarnessNativeStop]::Snapshot([ref]$freshErr)
+                            $edgeConfirmed = $false
+                            if ($freshErr -eq 0 -and
+                                [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle) -and
+                                [HarnessNativeStop]::Alive($kHandle)) {
+                                $edgeMatches = @($freshSnap | Where-Object { [int]$_.Pid -eq $kidPid })
+                                if ($edgeMatches.Count -eq 1 -and [int]$edgeMatches[0].ParentPid -eq $parentPid) {
+                                    $edgeConfirmed = $true
+                                }
+                            }
+                            if ($edgeConfirmed) {
+                                # A shared host is not owned, so it is never
+                                # signalled and its children are not owned merely
+                                # through that host or a birth timestamp. Record
+                                # the omitted children as not owned instead of
+                                # admitting them as targets.
+                                [HarnessNativeStop]::Close($kHandle)
+                                [void]$sharedHosts.Add([pscustomobject]@{ pid=$kidPid; image_path=$childImage; reason='shared_system_host'; signalled=$false })
+                                if ($childMap.ContainsKey($kidPid)) {
+                                    foreach ($sharedKid in $childMap[$kidPid]) {
+                                        $sharedKidPid = [int]$sharedKid
+                                        if ($sharedKidPid -le 0 -or $sharedKidPid -eq $PID) { continue }
+                                        [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$sharedKidPid; signalled=$false; reason='shared_intermediary_child_unverified'; parent_pid=$kidPid; parent_kind='shared_host'; parent_image=$childImage; parent_birth_ticks=[long]$childBirth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=0L; actual_image=''; effective_birth_ticks=0L; effective_image='' })
+                                    }
+                                }
+                            } else {
+                                [HarnessNativeStop]::Close($kHandle)
+                                [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_edge_not_confirmed'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            }
+                        } elseif ($childBirth -lt [long]$parentNode.floor_birth) {
                             [HarnessNativeStop]::Close($kHandle)
-                            [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='identity_not_after_parent' })
+                            # A non-shared process whose creation predates this live parent cannot be its child: its recorded ParentPid is a recycled PID. It is not owned. Never signal it and never descend through it.
+                            [void]$notOwned.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_pid_reused'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
                         } else {
-                            [void]$openHandles.Add($kHandle)
-                            [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$kBirth; image=$kImage; kind='descendant'; kill_status='not_signalled' })
-                            $queue.Enqueue($kidPid)
+                            # Owned descendant candidate: confirm the live parent edge
+                            # from a fresh snapshot while both held handles still
+                            # name the originals, so a recycled snapshot PID is refused.
+                            $freshErr = 0
+                            $freshSnap = [HarnessNativeStop]::Snapshot([ref]$freshErr)
+                            $edgeConfirmed = $false
+                            if ($freshErr -eq 0 -and
+                                [HarnessNativeStop]::Alive([IntPtr]$parentNode.handle) -and
+                                [HarnessNativeStop]::Alive($kHandle)) {
+                                $edgeMatches = @($freshSnap | Where-Object { [int]$_.Pid -eq $kidPid })
+                                if ($edgeMatches.Count -eq 1 -and [int]$edgeMatches[0].ParentPid -eq $parentPid) {
+                                    $edgeConfirmed = $true
+                                }
+                            }
+                            if ($edgeConfirmed) {
+                                [void]$openHandles.Add($kHandle)
+                                [void]$targets.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='descendant'; kill_status='not_signalled' })
+                                [void]$nodes.Add([pscustomobject]@{ pid=$kidPid; handle=$kHandle; birth=$childBirth; image=$childImage; kind='descendant'; floor_birth=$childBirth })
+                                $queue.Enqueue($kidPid)
+                            } else {
+                                [HarnessNativeStop]::Close($kHandle)
+                                [void]$refused.Add([pscustomobject]@{ label='descendant'; pid=$kidPid; signalled=$false; reason='parent_edge_not_confirmed'; parent_pid=$parentPid; parent_kind=[string]$parentNode.kind; parent_image=[string]$parentNode.image; parent_birth_ticks=[long]$parentNode.birth; parent_floor_birth=[long]$parentNode.floor_birth; actual_birth_ticks=[long]$kBirth; actual_image=[string]$kImage; effective_birth_ticks=$childBirth; effective_image=$childImage })
+                            }
                         }
                     } elseif ($kStatus -eq 'gone') {
                         continue
@@ -1923,6 +2060,8 @@ if ($EmergencyStop) {
     $result.launch = if ($checks.ContainsKey('launch')) { [string]$checks['launch'] } else { 'not_checked' }
     $result.refused = @($refused)
     $result.query_failed = @($queryFailed)
+    $result.shared_hosts = @($sharedHosts)
+    $result.not_owned = @($notOwned)
     $result.targets = @($targets | ForEach-Object { [pscustomobject]@{ label=[string]$_.label; pid=[int]$_.pid; kind=[string]$_.kind; birth_ticks=[long]$_.birth; image_path=[string]$_.image; kill_status=[string]$_.kill_status } })
     if (-not $result.error) {
         if ($refused.Count -gt 0) { $result.error = 'refused_identity' }
@@ -2077,7 +2216,7 @@ if ($startupReading.state -eq 'valid') {
     }
     Write-DrainAudit 'carry' 'startup_restore' $startupHold 0 '' 'restored_last_action_ownership_and_hold'
     Write-ServiceLog ('DRAINHOLD carry reason=startup_restore pid={0} generation={1} target_state={2}' -f [int]$startupHold.target_pid, [string]$script:drainGeneration, (Get-DrainHoldTargetState $startupHold))
-} elseif ($startupReading.state -ne 'absent') {
+} elseif ($startupReading.state -eq 'unknown') {
     # An unreadable or malformed hold file still means a hold exists: keep
     # admissions closed until the file is confirmed absent or valid.
     $script:draining = $true
@@ -2712,11 +2851,13 @@ function Start-ControlEndpoint {
                 $lastError = ('unverified; ownership={0}' -f $owner.State)
             } catch {
                 $lastError = $_.Exception.Message
-                # Stop only this exact launch. Keep its process object and any
-                # proved identity so the next attempt can prove it exited and
-                # never starts a duplicate while the state is unknown.
-                if ($p) {
-                    try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+                # Identity acquisition or another observation can fail after
+                # Start succeeds. Retain the launched handle; never signal an
+                # unverified process or start a duplicate while it may live.
+                if ($p -and -not $script:controlProc) {
+                    try {
+                        if ([int]$p.Id -gt 0) { $script:controlProc = $p }
+                    } catch { }
                 }
             }
         }
@@ -3141,16 +3282,6 @@ function Invoke-SupervisorCycle {
                         }
                     }
                     if ($doRecycle) {
-                        $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
-                        $script:lastOverrunWsMb = $wsMb
-                        $script:lastOverrunBoundMb = $b.Bound
-                        $script:boundBreaches++
-                        $script:lastBoundAction = 'recycle'
-                        if ($script:boundDrainSince -ne [DateTime]::MinValue) {
-                            $script:lastDrainMs = [int](($now - $script:boundDrainSince).TotalSeconds * 1000)
-                        }
-                        Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
-                        $script:overrunStreak = 0
                         $stopReason = ('memory_bound ws={0}MB bound={1}MB reason={2}' -f $wsMb, $b.Bound, $why)
                         $deferRelease = [bool]$script:desiredRunning
                         $stopOk = Stop-HarnessServer $stopReason -DeferDrainRelease:$deferRelease
@@ -3161,22 +3292,37 @@ function Invoke-SupervisorCycle {
                             # closed across the unresolved failure and any restart.
                             Write-ServiceLog ('BOUND stop_failed pid={0} ws={1}MB bound={2}MB action=stop_failed healthy={3} result={4}' -f $guiPid, $wsMb, $b.Bound, $script:guiVerified, $script:lastStopResult)
                             $null = Save-UnifiedState
-                        } elseif ($script:desiredRunning) {
-                            $launched = Start-HarnessServer 'memory_bound'
-                            if ($launched) {
-                                $script:recycle = [pscustomobject]@{
-                                    OldPid = $guiPid
-                                    Watch = [System.Diagnostics.Stopwatch]::StartNew()
-                                    DeadlineMs = ([math]::Max(1, $RecycleDeadlineSeconds) * 1000)
-                                }
-                                $script:lastBoundAction = 'recycle_pending'
-                                Write-ServiceLog ('BOUND recycle pid={0} launched_pid={1} port={2} action=waiting_verified deadline_ms={3}' -f $guiPid, $script:launchPid, $Port, $script:recycle.DeadlineMs)
-                            } else {
-                                $script:lastBoundAction = 'recycle_pending'
-                                Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
-                            }
                         } else {
-                            $script:lastBoundAction = 'recycled'
+                            # A forced stop can be refused (for example when the
+                            # drain hold cannot be written). Record and log the
+                            # recycle only after the stop actually acted.
+                            $script:lastOverrunAt = (Get-Date).ToUniversalTime().ToString('o')
+                            $script:lastOverrunWsMb = $wsMb
+                            $script:lastOverrunBoundMb = $b.Bound
+                            $script:boundBreaches++
+                            $script:lastBoundAction = 'recycle'
+                            if ($script:boundDrainSince -ne [DateTime]::MinValue) {
+                                $script:lastDrainMs = [int](($now - $script:boundDrainSince).TotalSeconds * 1000)
+                            }
+                            Write-ServiceLog ('BOUND hard pid={0} ws={1}MB bound={2}MB hard_rss={3}MB free={4}MB critical_free={5}MB streak={6} reason={7} page_verified={8} action=recycle' -f $guiPid, $wsMb, $b.Bound, $hardRss, $b.Free, $critFree, $script:overrunStreak, $why, $pageOk)
+                            $script:overrunStreak = 0
+                            if ($script:desiredRunning) {
+                                $launched = Start-HarnessServer 'memory_bound'
+                                if ($launched) {
+                                    $script:recycle = [pscustomobject]@{
+                                        OldPid = $guiPid
+                                        Watch = [System.Diagnostics.Stopwatch]::StartNew()
+                                        DeadlineMs = ([math]::Max(1, $RecycleDeadlineSeconds) * 1000)
+                                    }
+                                    $script:lastBoundAction = 'recycle_pending'
+                                    Write-ServiceLog ('BOUND recycle pid={0} launched_pid={1} port={2} action=waiting_verified deadline_ms={3}' -f $guiPid, $script:launchPid, $Port, $script:recycle.DeadlineMs)
+                                } else {
+                                    $script:lastBoundAction = 'recycle_pending'
+                                    Write-ServiceLog ('BOUND recycle pid={0} listen_pid={1} port={2} action=launch_skipped' -f $guiPid, (Get-GuiPid), $Port)
+                                }
+                            } else {
+                                $script:lastBoundAction = 'recycled'
+                            }
                         }
                     }
                 } else {

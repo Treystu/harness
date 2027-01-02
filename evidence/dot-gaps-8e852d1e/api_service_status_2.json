@@ -1,0 +1,25 @@
+{
+  "running": true,
+  "gui": true,
+  "mcp": false,
+  "tools": 0,
+  "cli": true,
+  "supervisor": false,
+  "desired_running": null,
+  "state_fresh": false,
+  "state_marker": "stale",
+  "state_reason": "state marker is older than the freshness limit",
+  "commit": "3f24019",
+  "port": 8765,
+  "address": "127.0.0.1:8765",
+  "control_port": null,
+  "control_url": "",
+  "controls": [
+    "status",
+    "start",
+    "stop",
+    "restart",
+    "open",
+    "exit"
+  ]
+}

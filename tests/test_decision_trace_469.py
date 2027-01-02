@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from harness.decision_trace import (
     CAMPAIGN_EVENT,
@@ -465,6 +466,22 @@ class ProductCampaignWiringTests(unittest.TestCase):
             self.assertEqual(len(result["passes"]), 1)
             self.assertTrue(os.path.exists(
                 os.path.join(directory, "campaign.events.jsonl")))
+
+    def test_an_unreadable_file_trace_sink_is_unavailable_not_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace_path = os.path.join(directory, "trace.jsonl")
+            with open(trace_path, "w", encoding="utf-8"):
+                pass
+            real_open = open
+
+            def deny_target(path, *args, **kwargs):
+                if os.path.abspath(str(path)) == os.path.abspath(trace_path):
+                    raise PermissionError("denied")
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch("builtins.open", side_effect=deny_target):
+                self.assertIsNone(campaign_trace(trace_path=trace_path))
+            self.assertIsNotNone(campaign_trace(trace_path=trace_path))
 
 
 if __name__ == "__main__":

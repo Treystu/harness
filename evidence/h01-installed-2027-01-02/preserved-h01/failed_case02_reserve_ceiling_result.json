@@ -1,0 +1,15 @@
+{
+  "status": "deferred",
+  "intent": "conversation",
+  "workflow_tier": "simple-answer",
+  "prompt": "What is 17 + 25? Reply with only the number.",
+  "response": "I could not complete the bounded answer call. No repository or write action was attempted.",
+  "model": null,
+  "cost": 0.0,
+  "defer_reason": "worst-case estimate $0.019396 exceeds remaining ceiling $0.010000 (outstanding reservations: $0.000000; phase=attempt). Refusing.",
+  "next_step": "retry the ordinary answer when the model service is available",
+  "simple_request": {
+    "generation_calls": 1
+  },
+  "error_kind": "harness_error"
+}

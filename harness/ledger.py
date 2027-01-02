@@ -16,7 +16,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from .errors import HarnessError
 from .ledger_analytics import LedgerAnalytics
 from .output import eprint
@@ -31,6 +31,13 @@ def _canon(entry):
 # row's own chain hash, so like ``hash`` it is assigned after the hash is
 # computed and excluded from it at every recompute site.
 _SELF_REFERENCE_FIELDS = ("hash", "receipt_id")
+
+# Parsed ledger snapshots keyed by absolute path.  A chat request constructs
+# several ledger handles; reloading and hash-verifying every retained segment
+# for each one cost several seconds.  The signature covers every segment's
+# dev/inode/size/mtime, so any external write or tamper forces a full reload.
+_SNAPSHOT_CACHE = {}
+_SNAPSHOT_LOCK = threading.Lock()
 
 
 def require_intact_chain(ledger, surface):
@@ -126,6 +133,9 @@ class AutonomyLedger(LedgerAnalytics):
         self.compaction_error = None
         self.citation_pins = set()
         self.compaction_manifests = set()
+        self._path_offsets = {}
+        self._verify_cache = None
+        self.load_error = None
         self._load()
         self.citation_pins = {
             (entry.get("target_seq"), str(entry.get("target_hash")))
@@ -133,6 +143,36 @@ class AutonomyLedger(LedgerAnalytics):
             if entry.get("event") == "citation"
             and entry.get("target_seq") is not None}
         self._rebuild_offered_task_ids()
+
+    def _files_signature(self, paths=None):
+        signature = []
+        for source_path in (paths if paths is not None else self._ledger_paths()):
+            try:
+                st = os.stat(source_path)
+                signature.append((source_path, st.st_dev, st.st_ino,
+                                  st.st_size, st.st_mtime_ns))
+            except OSError:
+                signature.append((source_path, None))
+        return tuple(signature)
+
+    def _cache_current_snapshot(self):
+        sig = self._files_signature()
+        with _SNAPSHOT_LOCK:
+            _SNAPSHOT_CACHE[os.path.abspath(self.path)] = {
+                "signature": sig,
+                "tail": list(self._tail),
+                "seq": self._seq,
+                "prev_hash": self._prev_hash,
+                "segmented": self._segmented,
+                "quarantined": self.quarantined,
+                "chain_broken": self.chain_broken,
+                "first_bad_seq": self.first_bad_seq,
+                "path_offsets": dict(self._path_offsets),
+                "verify": self._verify_cache,
+            }
+
+    def _invalidate_verify(self):
+        self._verify_cache = None
 
     def _rebuild_offered_task_ids(self):
         """Index task IDs that have an offer event in the retained ledger."""
@@ -252,8 +292,32 @@ class AutonomyLedger(LedgerAnalytics):
             return []
         if size < LEDGER_MAX_BYTES:
             return []
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%f")
-        rotated = f"{self.path}.{stamp}"
+        # Rotation names order the durable segments, so the name must move
+        # forward even when the wall clock repeats or goes backwards. Never
+        # reuse a suffix (os.replace would overwrite a sealed segment) and
+        # never choose a suffix older than one already on disk.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        latest = None
+        prefix = os.path.basename(self.path) + "."
+        for existing in self._rotated_paths():
+            suffix = os.path.basename(existing)[len(prefix):]
+            try:
+                stamp_time = datetime.strptime(suffix, "%Y%m%dT%H%M%S.%f")
+            except ValueError:
+                continue
+            if latest is None or stamp_time > latest:
+                latest = stamp_time
+        if latest is not None and now <= latest:
+            now = latest + timedelta(microseconds=1)
+        rotated = None
+        for bump in range(1_000_000):
+            stamp = (now + timedelta(microseconds=bump)).strftime("%Y%m%dT%H%M%S.%f")
+            candidate = f"{self.path}.{stamp}"
+            if not os.path.exists(candidate):
+                rotated = candidate
+                break
+        if rotated is None:
+            return []
         try:
             os.replace(self.path, rotated)
         except OSError:
@@ -345,6 +409,11 @@ class AutonomyLedger(LedgerAnalytics):
             f.write(line + chr(10))
             f.flush()
             os.fsync(f.fileno())  # torn-line resistance: never lose the tail
+        try:
+            st = os.stat(self.path)
+            self._path_offsets[self.path] = (st.st_dev, st.st_ino, st.st_size)
+        except OSError:
+            pass
 
     def _append_segment_anchor(self, rotated_name):
         """Open the fresh active file with a chained boundary record.
@@ -370,58 +439,115 @@ class AutonomyLedger(LedgerAnalytics):
         self._tail.append(body)
         self._seq = body["seq"]
         self._prev_hash = body["hash"]
+        self._invalidate_verify()
         self._persist(_canon(body))
 
     def _load(self):
         paths = self._ledger_paths()
+        sig = self._files_signature(paths)
+        with _SNAPSHOT_LOCK:
+            cached = _SNAPSHOT_CACHE.get(os.path.abspath(self.path))
+        if cached is not None and cached.get("signature") == sig:
+            for source_path in paths:
+                try:
+                    with open(source_path, "rb"):
+                        pass
+                except OSError as exc:
+                    # The stat signature can match while the file is no longer
+                    # readable. Never serve a cached snapshot across that I/O
+                    # error, and never cache the failed load as valid empty.
+                    self.load_error = f"{type(exc).__name__}: {exc}"
+                    self._verify_cache = (False, None)
+                    return
+            self._tail = list(cached["tail"])
+            self._seq = cached["seq"]
+            self._prev_hash = cached["prev_hash"]
+            self._segmented = cached["segmented"]
+            self.quarantined = cached["quarantined"]
+            self.chain_broken = cached["chain_broken"]
+            self.first_bad_seq = cached["first_bad_seq"]
+            self._path_offsets = dict(cached["path_offsets"])
+            self._verify_cache = cached.get("verify")
+            return
         self._segmented = len(paths) > 1 or bool(self._rotated_paths())
         self.chain_broken = False
+        self.load_error = None
+        load_failed = False
         expected_prev = None
         broken_at = []
+        self._path_offsets = {}
         for source_path in paths:
-            with open(source_path, encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                        if (not isinstance(entry, dict) or "seq" not in entry
-                                or "hash" not in entry):
-                            raise ValueError("entry missing seq/hash")
-                        if not isinstance(entry["seq"], int) or entry["seq"] < 0:
-                            raise ValueError("seq must be a non-negative int")
-                        body = {k: v for k, v in entry.items()
-                                if k not in _SELF_REFERENCE_FIELDS}
-                        recomputed = hashlib.sha256(
-                            _canon(body).encode("utf-8")).hexdigest()
-                        if recomputed != entry["hash"]:
-                            raise ValueError("hash mismatch")
-                        if (expected_prev is not None
-                                and entry.get("prev_hash") != expected_prev
-                                and entry.get("event") != "segment"):
-                            # #336: a compaction checkpoint covers an omitted
-                            # run, and it sits at the live tip -- so the break
-                            # is judged after the whole ledger is read.
-                            broken_at.append(len(self._tail))
-                    except (ValueError, TypeError):
-                        # Quarantine the damage, keep the intact prefix, and
-                        # flag the break so verify never silently passes.
-                        self.quarantined = getattr(self, "quarantined", 0) + 1
-                        self.chain_broken = True
-                        if self.first_bad_seq is None:
-                            try:
-                                self.first_bad_seq = entry.get("seq")
-                            except Exception:
-                                self.first_bad_seq = -1
-                        eprint(f"[ledger] corrupt line quarantined in {source_path}; "
-                               "run `harness ledger verify` for status.")
-                        continue
-                    self._tail.append(entry)
-                    self._seq = entry["seq"]
-                    self._prev_hash = entry["hash"]
-                    expected_prev = entry["hash"]
+            offset = 0
+            dev = ino = None
+            try:
+                with open(source_path, "rb") as f:
+                    st = os.fstat(f.fileno())
+                    dev, ino = st.st_dev, st.st_ino
+                    for raw_line in f:
+                        offset += len(raw_line)
+                        line = raw_line.decode("utf-8", "replace").strip()
+                        if not line:
+                            continue
+                        try:
+                            entry = json.loads(line)
+                            if (not isinstance(entry, dict) or "seq" not in entry
+                                    or "hash" not in entry):
+                                raise ValueError("entry missing seq/hash")
+                            if not isinstance(entry["seq"], int) or entry["seq"] < 0:
+                                raise ValueError("seq must be a non-negative int")
+                            if self._tail and entry["seq"] <= self._tail[-1]["seq"]:
+                                raise ValueError("seq out of order")
+                            body = {k: v for k, v in entry.items()
+                                    if k not in _SELF_REFERENCE_FIELDS}
+                            recomputed = hashlib.sha256(
+                                _canon(body).encode("utf-8")).hexdigest()
+                            if recomputed != entry["hash"]:
+                                raise ValueError("hash mismatch")
+                            if (expected_prev is not None
+                                    and entry.get("prev_hash") != expected_prev):
+                                # #336: a compaction checkpoint covers an omitted
+                                # run, and it sits at the live tip -- so the break
+                                # is judged after the whole ledger is read. A
+                                # segment anchor must still chain to the loaded
+                                # tip: an out-of-order segment is a break.
+                                broken_at.append(len(self._tail))
+                        except (ValueError, TypeError):
+                            # Quarantine the damage, keep the intact prefix, and
+                            # flag the break so verify never silently passes.
+                            self.quarantined = getattr(self, "quarantined", 0) + 1
+                            self.chain_broken = True
+                            if self.first_bad_seq is None:
+                                try:
+                                    self.first_bad_seq = entry.get("seq")
+                                except Exception:
+                                    self.first_bad_seq = -1
+                            eprint(f"[ledger] corrupt line quarantined in {source_path}; "
+                                   "run `harness ledger verify` for status.")
+                            continue
+                        self._tail.append(entry)
+                        self._seq = entry["seq"]
+                        self._prev_hash = entry["hash"]
+                        expected_prev = entry["hash"]
+            except OSError as exc:
+                self.load_error = f"{type(exc).__name__}: {exc}"
+                load_failed = True
+                continue
+            if dev is not None:
+                self._path_offsets[source_path] = (dev, ino, offset)
         self._apply_gap_breaks(broken_at)
+        if load_failed:
+            # Never cache an I/O-failed read as a valid empty snapshot, and
+            # never report verification success for a sink that was unreadable.
+            self._verify_cache = (False, None)
+            return
+        if self.chain_broken:
+            self._verify_cache = (False, self.first_bad_seq)
+        elif (self._tail and not self._segmented
+              and self._tail[0].get("prev_hash") is not None):
+            self._verify_cache = (False, self._tail[0].get("seq"))
+        else:
+            self._verify_cache = (True, None)
+        self._cache_current_snapshot()
 
     def _checkpoint_entries(self):
         return [entry for entry in self._tail
@@ -549,53 +675,86 @@ class AutonomyLedger(LedgerAnalytics):
         return run_canaries(self, **kwargs)
 
     def _rebase_under_lock(self):
-        """Re-read the file under the append lock and advance this instance
-        past any events other processes wrote since our load.
+        """Advance this instance past events other processes appended.
 
         The append lock serializes *writes*, not *chain state*: without this
         rebase, two harness processes that loaded the ledger together both
         append from the same prev_hash and fork the chain at the second
         line (observed live as duplicate seq 812-814 from a parallel bench
-        run). Cost: one small file read per append; appends are already
-        fsync-bound.
+        run).  Byte offsets skip the already-read prefix, so an append reads
+        only new bytes instead of re-parsing the whole retained archive.
         """
         last_seq = self._tail[-1]["seq"] if self._tail else 0
         last_hash = self._tail[-1]["hash"] if self._tail else None
-        # Read every retained segment under the append lock. This is required
-        # after rotation: the active file alone is only the newest segment.
+        changed = False
         for source_path in self._ledger_paths():
             try:
-                with open(source_path, encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            entry = json.loads(line)
-                            if (not isinstance(entry, dict) or "seq" not in entry
-                                    or "hash" not in entry):
-                                raise ValueError("entry missing seq/hash")
-                        except (ValueError, TypeError):
-                            continue  # torn line: quarantine policy applies at next load
-                        if entry["seq"] > last_seq:
-                            self._tail.append(entry)
-                            if (entry.get("event") == "offer"
-                                    and isinstance(entry.get("task_id"), str)):
-                                self._offered_task_ids.add(entry["task_id"])
-                            if (entry.get("event") == "citation"
-                                    and entry.get("target_seq") is not None):
-                                # Another instance's citation must pin here too,
-                                # or this instance's next sweep deletes a row
-                                # the ledger has already relied on.
-                                self.citation_pins.add((
-                                    entry["target_seq"],
-                                    str(entry.get("target_hash"))))
-                            last_seq = entry["seq"]
-                            last_hash = entry["hash"]
+                st = os.stat(source_path)
             except OSError:
                 continue
-        self._seq = last_seq
-        self._prev_hash = last_hash
+            dev, ino, size = st.st_dev, st.st_ino, st.st_size
+            known = self._path_offsets.get(source_path)
+            if known is not None and known[0] == dev and known[1] == ino:
+                offset = min(known[2], size)
+            else:
+                # A rotated segment may be the same inode under a new name.
+                offset = None
+                for other, pos in self._path_offsets.items():
+                    if other != source_path and pos[0] == dev and pos[1] == ino:
+                        offset = min(pos[2], size)
+                        break
+                if offset is None:
+                    offset = 0
+            if offset >= size:
+                self._path_offsets[source_path] = (dev, ino, size)
+                continue
+            try:
+                with open(source_path, "rb") as f:
+                    f.seek(offset)
+                    data = f.read()
+            except OSError:
+                continue
+            pos = offset
+            for raw_line in data.splitlines(keepends=True):
+                if not raw_line.endswith(b"\n"):
+                    # A partially written line is not evidence yet; read it
+                    # again once the writer finishes the append.
+                    break
+                pos += len(raw_line)
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                    if (not isinstance(entry, dict) or "seq" not in entry
+                            or "hash" not in entry):
+                        raise ValueError("entry missing seq/hash")
+                except (ValueError, TypeError):
+                    continue  # torn line: quarantine policy applies at next load
+                if entry["seq"] > last_seq:
+                    self._tail.append(entry)
+                    changed = True
+                    if (entry.get("event") == "offer"
+                            and isinstance(entry.get("task_id"), str)):
+                        self._offered_task_ids.add(entry["task_id"])
+                    if (entry.get("event") == "citation"
+                            and entry.get("target_seq") is not None):
+                        # Another instance's citation must pin here too,
+                        # or this instance's next sweep deletes a row
+                        # the ledger has already relied on.
+                        self.citation_pins.add((
+                            entry["target_seq"],
+                            str(entry.get("target_hash"))))
+                    last_seq = entry["seq"]
+                    last_hash = entry["hash"]
+            self._path_offsets[source_path] = (dev, ino, pos)
+        if changed:
+            self._seq = last_seq
+            self._prev_hash = last_hash
+            self._invalidate_verify()
+        else:
+            self._seq = last_seq
+            self._prev_hash = last_hash
 
     def require_intact_chain(self, surface):
         """Refuse work whose evidence this ledger can no longer prove."""
@@ -645,16 +804,21 @@ class AutonomyLedger(LedgerAnalytics):
                     # (see _SELF_REFERENCE_FIELDS), so verification of the
                     # row still recomputes exactly the stamped value.
                     body["receipt_id"] = body["hash"]
+                was_verified_ok = self._verify_cache == (True, None)
                 self._tail.append(body)
                 if event == "offer" and isinstance(task_id, str):
                     self._offered_task_ids.add(task_id)
                 self._seq = body["seq"]
                 self._prev_hash = body["hash"]
+                self._invalidate_verify()
                 # Persist first. Rotating before this write would move the
                 # old file away and leave the new active segment containing a
                 # line whose predecessor is not loaded by a fresh instance.
                 self._persist(_canon(body))
                 old_segments = self._rotate_if_needed()
+                if was_verified_ok and not self.chain_broken:
+                    self._verify_cache = (True, None)
+                self._cache_current_snapshot()
         if old_segments and not self._compacting:
             self._compacting = True
             try:
@@ -675,7 +839,10 @@ class AutonomyLedger(LedgerAnalytics):
         what 'valid' means."""
         runs = self._gap_runs()
         prev = None
+        last_seq = None
         for i, e in enumerate(self._tail):
+            if last_seq is not None and e.get("seq") <= last_seq:
+                return i
             body = {k: v for k, v in e.items()
                     if k not in _SELF_REFERENCE_FIELDS}
             # If old segments were pruned, the first retained entry has an
@@ -693,6 +860,7 @@ class AutonomyLedger(LedgerAnalytics):
             if calc != e["hash"]:
                 return i
             prev = e["hash"]
+            last_seq = e["seq"]
         return len(self._tail)
 
     def verify(self):
@@ -700,13 +868,19 @@ class AutonomyLedger(LedgerAnalytics):
 
         A load that quarantined torn/tampered lines fails closed: the memory
         prefix may be intact, but the on-disk evidence does not check out.
+        The result is memoized until this instance's chain state changes.
         """
+        if self._verify_cache is not None:
+            return self._verify_cache
         n = self._valid_prefix_len()
         if n != len(self._tail):
-            return False, self._tail[n]["seq"]
-        if getattr(self, "chain_broken", False):
-            return False, getattr(self, "first_bad_seq", None)
-        return True, None
+            result = (False, self._tail[n]["seq"])
+        elif getattr(self, "chain_broken", False):
+            result = (False, getattr(self, "first_bad_seq", None))
+        else:
+            result = (True, None)
+        self._verify_cache = result
+        return result
 
     def _segment_bounds(self):
         """Per-file evidence inventory, oldest segment first.
@@ -891,6 +1065,8 @@ class AutonomyLedger(LedgerAnalytics):
                     self.chain_broken = False
                     self.quarantined = 0
                     self.first_bad_seq = None
+                    self._verify_cache = (True, None)
+                    self._cache_current_snapshot()
                     return len(kept), quarantined
                 # Segmented: keep the existing per-file cut mapping so older
                 # segment files stay byte-identical. Fall through even when
@@ -911,6 +1087,9 @@ class AutonomyLedger(LedgerAnalytics):
                     self._segmented = False
                     self.chain_broken = False
                     self.quarantined = 0
+                    self.first_bad_seq = None
+                    self._verify_cache = (True, None)
+                    self._cache_current_snapshot()
                     return 0, dropped or quarantined
                 # Map the kept prefix back onto segment files, oldest
                 # first. Files before the cut are byte-identical (never
@@ -977,5 +1156,7 @@ class AutonomyLedger(LedgerAnalytics):
                 self.chain_broken = False
                 self.quarantined = 0
                 self.first_bad_seq = None
+                self._verify_cache = None
+                self._cache_current_snapshot()
         return len(kept), dropped or quarantined
 

@@ -1,0 +1,16 @@
+{
+  "status": "deferred",
+  "intent": "conversation",
+  "workflow_tier": "simple-answer",
+  "prompt": "What is 17 + 25? Reply with only the number.",
+  "response": "The bounded answer deadline expired. No repository or write action was attempted.",
+  "model": null,
+  "cost": 0.0,
+  "defer_reason": "simple request deadline exhausted during provider call",
+  "next_step": "retry the ordinary answer",
+  "simple_request": {
+    "generation_calls": 1
+  },
+  "usage_unknown": true,
+  "unknown_cost_reserve": 0.0
+}

@@ -95,62 +95,140 @@ def _current_process_birth_ticks():
     return 0
 
 
+def current_process_identity():
+    """Return (birth_ticks, generation) for this process.
+
+    This is the single seam for local process identity. Both
+    current_process_generation and read_drain_request read this helper, so a
+    test patches it to set the birth ticks and the generation together on
+    every platform. On Windows birth_ticks is a non-zero FILETIME; on other
+    platforms it is 0 and the generation is empty.
+    """
+    birth = _current_process_birth_ticks()
+    pid = os.getpid()
+    return birth, ("{}-{}".format(pid, birth) if birth > 0 else "")
+
+
 def current_process_generation():
     """Exact active-run generation string for this process."""
-    birth = _current_process_birth_ticks()
-    return "{}-{}".format(os.getpid(), birth) if birth > 0 else ""
+    return current_process_identity()[1]
+
+
+DRAIN_STATE_ABSENT = "absent"
+DRAIN_STATE_VALID = "valid"
+DRAIN_STATE_UNKNOWN = "unknown"
+
+
+def _drain_reading(state, hold=None):
+    return {"state": state, "hold": hold}
+
+
+def _positive_marker_int(value):
+    """Parse an identity integer without bool/float coercion or truncation."""
+    if type(value) is int:
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        parsed = int(value)
+    else:
+        raise ValueError("identity is not an integer")
+    if parsed <= 0:
+        raise ValueError("identity must be positive")
+    return parsed
+
+
+def _marker_birth(pid, birth, generation):
+    """Return a coherent birth identity, or None when identity is unavailable.
+
+    A generation encodes the same PID and birth ticks. If both forms are
+    supplied, neither may contradict the other.
+    """
+    stamp = None
+    if birth is not None and birth != "" and not (
+            type(birth) is int and birth == 0):
+        stamp = _positive_marker_int(birth)
+    if generation is not None and generation != "":
+        if not isinstance(generation, str):
+            raise ValueError("generation is not a string")
+        match = re.fullmatch(r"([0-9]+)-([0-9]+)", generation)
+        if not match:
+            raise ValueError("generation is malformed")
+        gen_pid, gen_birth = map(_positive_marker_int, match.groups())
+        if gen_pid != pid or (stamp is not None and stamp != gen_birth):
+            raise ValueError("generation contradicts identity")
+        stamp = gen_birth
+    return stamp
+
+
+def read_drain_hold(directory=None, *, now=None, pid=None, generation=None,
+                    birth_ticks=None):
+    """Read drain.json as a tri-state hold for this server process.
+
+    Absent means no request file, a directory at the path, a coherent hold
+    for a different PID or a verified different generation of this PID.
+    Valid means the hold names this process and remains closed even after
+    its recovery deadline. Unknown means the marker or identity cannot be
+    parsed or is internally contradictory; admission remains closed.
+    """
+    path = os.path.join(directory or globals()["supervisor_dir"](),
+                        DRAIN_FILENAME)
+    if os.path.isdir(path):
+        return _drain_reading(DRAIN_STATE_ABSENT)
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return _drain_reading(DRAIN_STATE_ABSENT)
+    except (OSError, ValueError):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    if not isinstance(data, dict):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    try:
+        target = _positive_marker_int(data.get("target_pid"))
+        target_birth = _marker_birth(target, data.get("target_birth_ticks"),
+                                     data.get("generation"))
+    except (TypeError, ValueError):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    try:
+        current = os.getpid() if pid is None else _positive_marker_int(pid)
+    except (TypeError, ValueError):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    if target != current:
+        return _drain_reading(DRAIN_STATE_ABSENT)
+    local_birth = 0
+    local_generation = ""
+    if current == os.getpid():
+        local_birth, local_generation = current_process_identity()
+    try:
+        current_birth = _marker_birth(
+            current, birth_ticks if birth_ticks is not None else local_birth,
+            generation if generation is not None else local_generation)
+    except (TypeError, ValueError):
+        return _drain_reading(DRAIN_STATE_UNKNOWN)
+    if target_birth is not None and current_birth is not None:
+        if target_birth != current_birth:
+            return _drain_reading(DRAIN_STATE_ABSENT)
+    # Missing identity is not proof of replacement; keep the hold closed.
+    # The finite deadline governs recovery action only, never admission.
+    return _drain_reading(DRAIN_STATE_VALID, data)
 
 
 def read_drain_request(directory=None, *, now=None, pid=None, generation=None,
                        birth_ticks=None):
-    """Return the active drain hold for this server process, or None.
+    """Return the hold for this process, or None when no hold applies.
 
-    The supervisor persists drain.json atomically and binds it to the targeted
-    old process identity and active-run generation. Admission stays closed for
-    that exact generation even after the finite recovery deadline has elapsed.
-    A replacement generation, a different PID, or a mismatched identity is not
-    blocked by the old hold, so an old hold cannot create a permanent lockout.
+    An unknown (unresolved) reading returns a blocked marker dict, never None,
+    so a caller that checks ``is not None`` cannot turn an unreadable hold
+    into open admission. Callers that need to tell valid from unknown use
+    read_drain_hold() directly.
     """
-    path = os.path.join(directory or globals()["supervisor_dir"](),
-                        DRAIN_FILENAME)
-    try:
-        with open(path, encoding="utf-8-sig") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    try:
-        target = int(data.get("target_pid") or 0)
-    except (TypeError, ValueError):
-        return None
-    if target <= 0:
-        return None
-    current = os.getpid() if pid is None else int(pid)
-    if target != current:
-        return None
-    target_generation = data.get("generation")
-    current_generation = generation
-    if (current_generation is None and isinstance(target_generation, str)
-            and target_generation and current == os.getpid()):
-        current_generation = current_process_generation()
-    if (isinstance(target_generation, str) and target_generation
-            and current_generation and target_generation != current_generation):
-        return None
-    target_birth = data.get("target_birth_ticks")
-    if target_birth not in (None, "", 0):
-        try:
-            target_birth = int(target_birth)
-            current_birth = (birth_ticks if birth_ticks is not None
-                             else (_current_process_birth_ticks()
-                                   if current == os.getpid() else 0))
-            if current_birth and target_birth != int(current_birth):
-                return None
-        except (TypeError, ValueError):
-            return None
-    # The finite deadline governs recovery action only. It never reopens
-    # admission while this exact target generation remains unresolved.
-    return data
+    reading = read_drain_hold(directory, now=now, pid=pid, generation=generation,
+                              birth_ticks=birth_ticks)
+    if reading["state"] == DRAIN_STATE_VALID:
+        return reading["hold"]
+    if reading["state"] == DRAIN_STATE_UNKNOWN:
+        return {"state": DRAIN_STATE_UNKNOWN, "hold": True,
+                "unresolved": True}
+    return None
 
 
 def _config_dir(config_dir=None):
@@ -292,7 +370,7 @@ def cli_present():
 
 
 def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
-             now=None, cli=None):
+             now=None, cli=None, drain_directory=None):
     """Status rows at parity with the tray snapshot.
 
     ``probe`` is ``callable(port, host) -> bool``; defaults to a TCP connect.
@@ -305,6 +383,7 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
     port = int(port)
     marker = read_supervisor_marker(state_file, now=now)
     state = marker["state"]
+    drain = read_drain_hold(drain_directory, now=now)
     gui = bool((probe or probe_port)(port, host))
     fresh = bool(marker["fresh"] and state_is_fresh(state, now=now))
     mcp = bool(gui and fresh and state.get("mcp_ok") is True)
@@ -328,6 +407,8 @@ def snapshot(host="127.0.0.1", port=None, *, state_file=None, probe=None,
         "state_fresh": fresh,
         "state_marker": marker["marker"],
         "state_reason": marker["reason"],
+        "drain_hold": drain["state"],
+        "drain_unresolved": drain["state"] == DRAIN_STATE_UNKNOWN,
         "commit": str(state.get("served_commit") or "") if (gui and state) else "",
         "port": port,
         "address": f"{host}:{port}",

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -837,6 +838,14 @@ def r_continuation_contract():
 _SUITE_SUMMARY = re.compile(r"Ran (\d+) tests?[^\n]*\n\n(OK|FAILED)")
 _SUITE_LEAK_SIGNATURES = ("ResourceWarning", "unclosed file")
 
+# Full hermetic suite runtime measured on the native Windows host on
+# 2027-01-01: run 1 1309.099s, run 2 1319.729s, run 3 1265.569s
+# (10,738 tests, 99 skipped, 0 failures/errors).  900s was below the measured
+# floor and produced a false TimeoutExpired.  Use 2x the slowest measurement
+# (2 * 1319.729s = 2639.5s) rounded up to 2700s; the suite is still the whole
+# hermetic suite with ResourceWarnings as errors, never a subset.
+R13_SUITE_TIMEOUT_SECONDS = 2700
+
 
 def _classify_suite_output(text):
     """Pure classification of captured suite output (drives R13 and
@@ -897,6 +906,15 @@ def hermetic_suite_env():
     home = tempfile.mkdtemp(prefix="harness-hermetic-home-")
     for name in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
         env[name] = home
+    # Redirecting APPDATA hides the user site-packages directory from the
+    # child interpreter. Dependencies installed there (for example Pillow on
+    # the native Windows host) must stay importable: expose only that package
+    # directory on PYTHONPATH, never the operator's home for config lookup.
+    user_site = site.getusersitepackages()
+    if isinstance(user_site, str) and os.path.isdir(user_site):
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (user_site + (os.pathsep + existing)
+                             if existing else user_site)
     return env, dropped
 
 
@@ -920,7 +938,7 @@ def r_suite_green():
                 [sys.executable, "-W", "error::ResourceWarning", "-m", "unittest",
                  "discover", "-s", "tests", "-q"],
                 cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT,
-                text=True, timeout=900, env=env)
+                text=True, timeout=R13_SUITE_TIMEOUT_SECONDS, env=env)
         with open(log_path, encoding="utf-8", errors="replace") as log:
             captured = log.read()
         stdout, stderr = captured, ""

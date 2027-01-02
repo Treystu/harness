@@ -1,0 +1,15 @@
+{
+  "case": 1,
+  "slug": "short-ok01",
+  "prompt": "Reply with exactly: OK-01",
+  "started_utc": "2027-01-02T09:26:10.806934+00:00",
+  "wall_s": 2.235,
+  "first_stdout_line_s": 2.186,
+  "returncode": 0,
+  "status": "ok",
+  "model": "z-ai/glm-5.3-flash",
+  "cost_usd": 1.6e-05,
+  "answer": "OK-01",
+  "stderr_bytes": 305,
+  "events_bytes": 2070
+}

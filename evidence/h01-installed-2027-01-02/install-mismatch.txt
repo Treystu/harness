@@ -1,0 +1,47 @@
+Installed-copy entry-point mismatch (measured 2027-01-02)
+
+Declared installed copy
+  directory : C:\Users\SCM\Harness-install\checkout-3f24019a
+  checkout  : 3f24019ae0b339fc4027812d1ba4ea5f8fe95b57 (git HEAD)
+  version   : harness 0.6.0
+
+Console entry point (what a person runs)
+  path   : C:\Users\SCM\Harness-install\checkout-3f24019a\.venv\Scripts\harness.exe
+  sha256 : 0bbd42718faa1331... (first 16 hex)
+  The PE launcher embeds:
+    C:\Users\SCM\Harness-install\checkout-abd04bac\.venv\Scripts\python.exe
+    #!C:\Users\SCM\Harness-install\checkout-abd04bac\.venv\Scripts\python.exe
+  It is byte-identical (same sha256 prefix) to
+    C:\Users\SCM\Harness-install\checkout-abd04bac\.venv\Scripts\harness.exe
+  Running it therefore loads harness code from
+    C:\Users\SCM\Harness-install\checkout-abd04bac\harness\server.py
+  Proof:
+    - GET /api/status from `harness.exe serve --port 8875` returned
+      version 0.6.0, commit "abd04bac" (see gui/api_status_at_start.json;
+      copy in install-mismatch/exe-serve-api-status.json).
+    - gui/serve-8875.log traceback names
+      C:\Users\SCM\Harness-install\checkout-abd04bac\harness\server.py.
+    - It printed: serving harness 0.6.0 at commit abd04bac.
+  All results under cli/, gui/, website/ were produced through this entry
+  point and are therefore commit abd04bac code inside the 3f24019a install.
+
+Installed copy's own interpreter
+  path : C:\Users\SCM\Harness-install\checkout-3f24019a\.venv\Scripts\python.exe
+  Running `python.exe -m harness serve --port 8877` returned
+    version 0.6.0, commit "3f24019"
+  and printed: serving harness 0.6.0 at commit 3f24019
+  (see gui-3f24019/api_status_at_start.json;
+   copy in install-mismatch/venv-python-serve-api-status.json,
+   log in install-mismatch/check-python-serve.log).
+  All results under cli-3f24019/, gui-3f24019/, website-3f24019/ were
+  produced through this invocation and are commit 3f24019 code.
+
+Live service (left untouched)
+  http://127.0.0.1:8765/api/status reports commit 3f24019, version 0.6.0,
+  task Harness-Gui-Supervisor (unified supervisor + tray), pid 17116/24808,
+  GUI GREEN, MCP RED (0 tools), CLI GREEN (see live-service-status.txt).
+
+Conclusion
+  The installed 3f24019a copy's console entry point is stale/copied and runs
+  the older checkout-abd04bac code. Results for both are saved separately.
+  Do not change the live install in this turn; needs Lucas.

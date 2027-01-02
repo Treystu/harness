@@ -30,7 +30,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$
 if ($errors.Count) { throw ($errors | Out-String) }
 foreach ($name in @('Read-DrainHoldReading','Read-DrainHold','Get-DrainHoldIdentity',
                     'Test-DrainHoldIdentityMalformed','Get-DrainHoldTargetState',
-                    'Complete-DrainHold','Resolve-DrainHold')) {
+                    'Complete-DrainHold','Resolve-DrainHold','Restore-DrainHold')) {
     $fn = $ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
     if ($fn.Count -ne 1) { throw "missing function $name" }
     Invoke-Expression $fn[0].Extent.Text
@@ -71,6 +71,11 @@ $script:draining = $true
 Check (-not (Complete-DrainHold 'test')) 'malformed birth identity cannot release the hold'
 Check ($script:draining) 'malformed birth identity keeps admissions closed'
 
+# A fractional PID cannot be silently rounded to a valid target.
+[IO.File]::WriteAllText($path, '{"target_pid":4242.5}')
+$r = Read-DrainHoldReading
+Check ($r.state -eq 'unknown') 'fractional PID is unknown'
+
 # Confirm absence: only now may the in-memory state clear.
 Remove-Item -LiteralPath $path -Force
 $r = Read-DrainHoldReading
@@ -78,13 +83,38 @@ Check ($r.state -eq 'absent') 'missing drain.json is confirmed absent'
 Resolve-DrainHold -Healthy $false
 Check (-not $script:draining) 'confirmed absence clears the drain state'
 
-# Legacy hold with no identity fields still uses the PID query path.
+# A directory at drain.json is not a request file and must not become a hold
+# that changes the stop path.
+New-Item -ItemType Directory -Path $path | Out-Null
+$script:draining = $false
+$r = Read-DrainHoldReading
+Check ($r.state -eq 'not_file') 'directory at drain.json path is not a hold'
+Check ($null -eq (Read-DrainHold)) 'directory yields no drain hold'
+Check (-not (Restore-DrainHold 'startup_restore')) 'restore ignores a directory at drain.json'
+Check (-not $script:draining) 'directory does not set the drain state'
+Remove-Item -LiteralPath $path -Force
+
+# A repeated Test-Path fixture that always returns $false must not read a
+# present hold as absent or clear the drain state.
+function Test-Path { return $false }
+$script:draining = $true
+[IO.File]::WriteAllText($path, '{broken')
+for ($i = 0; $i -lt 3; $i++) {
+    $r = Read-DrainHoldReading
+    Resolve-DrainHold -Healthy $false
+    Check ($r.state -eq 'unknown') "repeated false Test-Path keeps malformed file unknown ($i)"
+    Check ($script:draining) "repeated false Test-Path keeps draining ($i)"
+}
+Remove-Item -LiteralPath $path -Force
+
+# Legacy hold with no identity fields needs conclusive native absence.
 $script:draining = $true
 [IO.File]::WriteAllText($path, '{"target_pid":4242}')
+function Initialize-HarnessNative { return $false }
 function Get-ProcessIdentity([int]$ProcessId) { return $null }
 $r = Read-DrainHoldReading
 Check ($r.state -eq 'valid') 'legacy hold is readable'
-Check ((Get-DrainHoldTargetState $r.hold) -eq 'gone') 'legacy hold with gone PID is gone'
+Check ((Get-DrainHoldTargetState $r.hold) -eq 'uncertain') 'legacy hold with unavailable identity is uncertain'
 '''
 
 
@@ -97,6 +127,13 @@ class DrainHoldScriptContractTests(unittest.TestCase):
         self.assertIn("function Read-DrainHoldReading", script)
         self.assertIn("state = 'absent'", script)
         self.assertIn("state = 'unknown'", script)
+        self.assertIn("state = 'not_file'", script)
+        self.assertIn("$reading.state -eq 'not_file'", script)
+        start = script.index("function Read-DrainHoldReading")
+        end = script.find("\nfunction ", start + 1)
+        reader = script[start:end if end > 0 else len(script)]
+        self.assertIn("Get-Item -LiteralPath $path -Force", reader)
+        self.assertNotIn("(Test-Path", reader)
         self.assertIn("function Test-DrainHoldIdentityMalformed", script)
         self.assertIn("if (Test-DrainHoldIdentityMalformed $Hold) { return 'uncertain' }",
                       script)

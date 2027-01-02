@@ -1,0 +1,64 @@
+{
+  "status": "ok",
+  "intent": "conversation",
+  "workflow_tier": "simple-answer",
+  "prompt": "Which planet is known as the Red Planet? Reply with one word.",
+  "response": "Mars",
+  "model": "z-ai/glm-5.3-flash",
+  "cost": 5e-06,
+  "simple_request": {
+    "pre": {
+      "verdict": "fail",
+      "confidence": 0.0,
+      "supported": 0.0,
+      "cost": 0.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "is_fallback": true,
+      "fallback_reason": "missing_key",
+      "model": "local-heuristic",
+      "site": "simple-strategy",
+      "discarded": false,
+      "strategy": "direct_answer",
+      "probabilities": null,
+      "concentration": null,
+      "pack_version": "simple-answer-strategy-v2",
+      "native": false
+    },
+    "post": {
+      "verdict": "fail",
+      "confidence": 0.0,
+      "supported": 0.0,
+      "cost": 0.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "is_fallback": true,
+      "fallback_reason": "missing_key",
+      "model": "jev-latest",
+      "site": "simple-answer-post",
+      "discarded": false,
+      "capability": "answer",
+      "pack_version": "answer-sufficiency-v1",
+      "native": false,
+      "answer_sufficient": null,
+      "iteration_required": true,
+      "plan_required": null
+    },
+    "post_skipped": null,
+    "post_review_available": false,
+    "post_review_passed": false,
+    "generation_calls": 1,
+    "backends": [
+      {
+        "model": "z-ai/glm-5.3-flash",
+        "provider": "openrouter",
+        "free": false,
+        "live": true,
+        "reason": "",
+        "cause": ""
+      }
+    ],
+    "history_turns": 0,
+    "deadline_seconds": 60.0
+  }
+}

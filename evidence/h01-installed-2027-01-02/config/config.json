@@ -1,0 +1,1 @@
+{"max_cost": 0.01, "task_max_cost": 0.01, "use_free": false, "apply_model": "deepseek/deepseek-v4.1-flash", "judge": "z-ai/glm-5.3-flash", "allow_escalation": false, "panel_pool": ["z-ai/glm-5.3-flash"], "apply_pool": ["z-ai/glm-5.3-flash"], "use_local_pool": false, "max_tokens": 512, "apply_max_tokens": 512}

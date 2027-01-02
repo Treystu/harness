@@ -1,0 +1,15 @@
+{
+  "case": 3,
+  "slug": "short-capital",
+  "prompt": "What is the capital of France? Reply with one word.",
+  "started_utc": "2027-01-02T09:26:16.007540+00:00",
+  "wall_s": 2.786,
+  "first_stdout_line_s": 2.741,
+  "returncode": 0,
+  "status": "ok",
+  "model": "z-ai/glm-5.3-flash",
+  "cost_usd": 6e-06,
+  "answer": "Paris",
+  "stderr_bytes": 305,
+  "events_bytes": 2385
+}

@@ -151,7 +151,8 @@ class SnapshotTests(unittest.TestCase):
 
     def _snap(self, *, probe=True, cli=True):
         return sc.snapshot("127.0.0.1", 8767, state_file=self.state,
-                           probe=lambda port, host: probe, cli=cli)
+                           probe=lambda port, host: probe, cli=cli,
+                           drain_directory=self.temp.name)
 
     def test_status_rows_match_the_tray_snapshot(self):
         _write_json(self.state, _fresh_state())
@@ -253,10 +254,27 @@ class SnapshotTests(unittest.TestCase):
         drain_file = os.path.join(self.temp.name, sc.DRAIN_FILENAME)
         with open(drain_file, "w", encoding="utf-8") as handle:
             handle.write("[1]")
-        self.assertIsNone(sc.read_drain_request(self.temp.name, now=now))
+        reading = sc.read_drain_hold(self.temp.name, now=now)
+        self.assertEqual(reading["state"], "unknown")
+        self.assertIsNone(reading["hold"])
+        self.assertIsNotNone(sc.read_drain_request(self.temp.name, now=now))
         with open(drain_file, "w", encoding="utf-8") as handle:
             handle.write('{"deadline_at": "bad", "target_pid": "x"}')
-        self.assertIsNone(sc.read_drain_request(self.temp.name, now=now))
+        reading = sc.read_drain_hold(self.temp.name, now=now)
+        self.assertEqual(reading["state"], "unknown")
+        self.assertIsNotNone(sc.read_drain_request(self.temp.name, now=now))
+
+    def test_unresolved_drain_hold_is_reported_in_status(self):
+        with open(os.path.join(self.temp.name, sc.DRAIN_FILENAME), "w",
+                  encoding="utf-8") as handle:
+            handle.write("{broken")
+        snap = self._snap(probe=False)
+        self.assertEqual(snap["drain_hold"], "unknown")
+        self.assertTrue(snap["drain_unresolved"])
+        os.remove(os.path.join(self.temp.name, sc.DRAIN_FILENAME))
+        clear = self._snap(probe=False)
+        self.assertEqual(clear["drain_hold"], "absent")
+        self.assertFalse(clear["drain_unresolved"])
 
     def test_powershell_bom_state_file_is_read(self):
         _write_json(self.state, _fresh_state(), bom=True)
@@ -1572,18 +1590,26 @@ class ServiceIdentitySeamTests(unittest.TestCase):
             "generation": f"{os.getpid()}-777",
             "deadline_at": now - 3600,
         })
-        with mock.patch.object(sc, "current_process_generation",
-                               return_value=f"{os.getpid()}-777"):
+        with mock.patch.object(sc, "current_process_identity",
+                               return_value=(777, f"{os.getpid()}-777")):
             hold = sc.read_drain_request(self.temp.name, now=now)
         self.assertIsNotNone(hold)
         self.assertEqual(hold["target_pid"], os.getpid())
 
-    def test_malformed_birth_identity_is_rejected(self):
+    def test_directory_at_drain_path_is_not_a_hold(self):
+        os.mkdir(self.drain)
+        self.assertEqual(sc.read_drain_hold(self.temp.name, now=1.0)["state"],
+                         "absent")
+        self.assertIsNone(sc.read_drain_request(self.temp.name, now=1.0))
+
+    def test_malformed_birth_identity_for_this_pid_is_unresolved(self):
         _write_json(self.drain, {
             "target_pid": os.getpid(),
             "target_birth_ticks": "not-a-number",
         })
-        self.assertIsNone(sc.read_drain_request(self.temp.name, now=1.0))
+        reading = sc.read_drain_hold(self.temp.name, now=1.0)
+        self.assertEqual(reading["state"], "unknown")
+        self.assertIsNotNone(sc.read_drain_request(self.temp.name, now=1.0))
 
     def test_missing_live_marker_is_distinct_from_explicit_idle(self):
         state = os.path.join(self.temp.name, sc.STATE_FILENAME)

@@ -1,0 +1,11 @@
+{"ts": 1798881593.2939825, "seq": 1, "type": "chat_turn_start", "prompt": "Reply with exactly: OK-01", "session_id": "installed-cli-8e852d1e-01"}
+{"ts": 1798881593.2939825, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "Reply with exactly: OK-01"}
+{"ts": 1798881593.2939825, "seq": 3, "type": "lifecycle_progress", "lane": "chat", "stage": "answer", "status": "running", "request_id": "b9636f4d9d244e4eaf1992813ee3dbec", "resumed": false}
+{"ts": 1798881593.6419566, "seq": 4, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798881593.6541307, "seq": 5, "type": "chat_context", "facts": 0, "turns": 0, "expanded": false, "native": false, "reason": "deterministic: the prompt is self-contained"}
+{"ts": 1798881593.6663685, "seq": 6, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "a4df70c4b3ee461eae7cdf2d93b3b102"}
+{"ts": 1798881593.6663685, "seq": 7, "type": "provider_http_attempt", "request_id": "a4df70c4b3ee461eae7cdf2d93b3b102", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798881594.8128011, "seq": 8, "type": "provider_http_attempt", "request_id": "a4df70c4b3ee461eae7cdf2d93b3b102", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 1.14}
+{"ts": 1798881594.8128011, "seq": 9, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "a4df70c4b3ee461eae7cdf2d93b3b102", "outcome": "response", "http_status": 200, "duration_s": 1.14}
+{"ts": 1798881594.8273776, "seq": 10, "type": "chat_response", "intent": "conversation", "cost": 2.16315e-05, "model": "z-ai/glm-5.3-flash"}
+{"ts": 1798881594.8427145, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "b9636f4d9d244e4eaf1992813ee3dbec", "resumed": false}

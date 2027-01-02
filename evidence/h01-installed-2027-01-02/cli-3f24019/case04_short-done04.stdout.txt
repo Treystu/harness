@@ -1,0 +1,17 @@
+{
+  "status": "ok",
+  "intent": "conversation",
+  "prompt": "Reply with exactly: DONE-04",
+  "response": "DONE-04",
+  "model": "z-ai/glm-5.3-flash",
+  "cost": 1.6e-05,
+  "web_used": false,
+  "web_sources": [],
+  "context": {
+    "facts": 0,
+    "turns": 0,
+    "expanded": false,
+    "native": false,
+    "reason": "deterministic: the prompt is self-contained"
+  }
+}

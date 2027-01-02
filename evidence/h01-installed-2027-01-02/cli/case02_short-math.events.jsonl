@@ -1,0 +1,12 @@
+{"ts": 1798881973.8055098, "seq": 1, "type": "chat_turn_start", "prompt": "What is 17 + 25? Reply with only the number.", "session_id": "installed-cli-8e852d1e-02"}
+{"ts": 1798881973.8075223, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "What is 17 + 25? Reply with only the number."}
+{"ts": 1798881973.8095345, "seq": 3, "type": "simple_request_start", "prompt": "What is 17 + 25? Reply with only the number.", "session_id": "installed-cli-8e852d1e-02"}
+{"ts": 1798881973.8135827, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "ed4a372cdb0c4615b97856f0973a7c85", "resumed": false}
+{"ts": 1798881974.550349, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499862758, "reset": "daily", "expect_label": false}
+{"ts": 1798881974.58962, "seq": 6, "type": "availability_selection", "lane": "simple-answer", "ladder": ["z-ai/glm-5.3-flash"], "backends": [{"model": "z-ai/glm-5.3-flash", "provider": "openrouter", "free": false, "live": true, "reason": "", "cause": ""}]}
+{"ts": 1798881974.595658, "seq": 7, "type": "model_request_start", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "e60b66bf8d7d41b394d05e83be8da79f"}
+{"ts": 1798881974.595658, "seq": 8, "type": "provider_http_attempt", "request_id": "e60b66bf8d7d41b394d05e83be8da79f", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798881975.8959353, "seq": 9, "type": "provider_http_attempt", "request_id": "e60b66bf8d7d41b394d05e83be8da79f", "model": "z-ai/glm-5.3-flash", "model_attempt": "primary", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 200, "duration_s": 1.3}
+{"ts": 1798881975.8959353, "seq": 10, "type": "model_request_end", "model": "z-ai/glm-5.3-flash", "attempt": "primary", "request_id": "e60b66bf8d7d41b394d05e83be8da79f", "outcome": "response", "http_status": 200, "duration_s": 1.3}
+{"ts": 1798881975.9451432, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "terminal", "status": "complete", "request_id": "ed4a372cdb0c4615b97856f0973a7c85", "resumed": false}
+{"ts": 1798881975.9451432, "seq": 12, "type": "simple_request_complete", "status": "ok", "model": "z-ai/glm-5.3-flash", "cost": 5.8509e-06}

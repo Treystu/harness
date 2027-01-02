@@ -1795,7 +1795,7 @@ class UiState:
 
     # -- runs --------------------------------------------------------------
     def create_run(self, kind, args):
-        from .service_control import read_drain_request
+        from .service_control import read_drain_hold
 
         run_id = uuid.uuid4().hex[:12]
         task_id = f"ui/{run_id}"
@@ -1809,8 +1809,11 @@ class UiState:
         with self.lock:
             # Admission and marker snapshots share the mutex. A fresh marker
             # after the drain signal cannot omit a previously admitted run.
-            drain = read_drain_request(pid=os.getpid())
-            if drain is not None:
+            drain = read_drain_hold(pid=os.getpid())
+            if drain["state"] == "unknown":
+                raise HarnessError(
+                    "Harness drain hold is unresolved; new work is paused.")
+            if drain["state"] != "absent":
                 raise HarnessError(
                     "Harness is draining for a restart; new work is paused.")
             self.runs[run_id] = record
@@ -1833,6 +1836,14 @@ class UiState:
                                 cancel_flag.is_set)
             record["result"] = result
             record["status"] = str(result.get("status") or "done")
+            if (record["status"] == "deferred"
+                    and result.get("error_kind") == "provider_spend_limit"):
+                # A named provider refusal is an error outcome in the UI, not
+                # a completed answer; keep the saved turn and error_kind.
+                record["status"] = "error"
+                record["error_kind"] = "provider_spend_limit"
+                record["error"] = str(result.get("defer_reason")
+                                    or "provider spend limit")
             if record["status"] == "cancelled":
                 # The lane caught ToolCancelled to build an honest spend
                 # envelope; the run-level wording must still say who did it.
@@ -1963,14 +1974,16 @@ class UiState:
             if self._active_runs_worker_live:
                 return
             self._active_runs_worker_live = True
+            interval = self.ACTIVE_RUNS_HEARTBEAT_SECONDS
             thread = threading.Thread(target=self._active_heartbeat_loop,
+                                      args=(interval,),
                                       name="harness-active-runs-heartbeat",
                                       daemon=True)
             self._active_runs_heartbeat = thread
             thread.start()
 
-    def _active_heartbeat_loop(self):
-        while not self._active_runs_closed.wait(self.ACTIVE_RUNS_HEARTBEAT_SECONDS):
+    def _active_heartbeat_loop(self, interval):
+        while not self._active_runs_closed.wait(interval):
             with self.lock:
                 running = [rid for rid, rec in self.runs.items()
                            if rec.get("status") == "running"]

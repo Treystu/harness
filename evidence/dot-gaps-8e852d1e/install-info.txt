@@ -1,0 +1,3 @@
+C:/Users/SCM/Harness-install/checkout-3f24019a/.venv/Scripts/harness.exe
+3f24019ae0b339fc4027812d1ba4ea5f8fe95b57
+harness 0.6.0

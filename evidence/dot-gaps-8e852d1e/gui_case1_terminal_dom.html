@@ -1,0 +1,568 @@
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness</title>
+<link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/panes.css">
+</head>
+<body>
+
+<!-- Left Sidebar -->
+<nav id="sidebar">
+  <div id="sidebar-top">
+    <div class="sidebar-brand">
+      <span class="logo">⌘</span> harness
+    </div>
+
+    <!-- New Chat -->
+    <button type="button" id="btn-new-chat" class="btn-new-chat" title="Start a fresh chat session">
+      <span>＋</span> New Chat
+    </button>
+
+    <!-- Working Directory -->
+    <div class="workdir-section">
+      <label class="workdir-label" for="workdir-input">Workspace folder (optional)</label>
+      <input type="text" id="workdir-input" class="workdir-input" placeholder="No workspace selected — chat only" title="Select a folder to allow file reads and edits inside that folder" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div class="sidebar-divider"></div>
+    <div class="sidebar-section-label">Conversations</div>
+  </div>
+
+  <!-- Session List -->
+  <div id="session-list" class="session-list"><div class="session-item">
+        <span class="session-preview" title="How far is sydney from cairo? · 1/1/2027, 1:37:23 PM">How far is sydney from cairo?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what is todays date? · 12/28/2026, 1:55:27 PM">what is todays date?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/28/2026, 11:29:34 AM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/28/2026, 11:27:21 AM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/28/2026, 12:40:40 AM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/27/2026, 4:46:56 PM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/27/2026, 4:18:39 PM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you list the unproven megatheorems? · 12/10/2026, 8:53:35 PM">can you list the unproven megatheorems?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="audit this repo - consider all files - what is needed for ex · 12/10/2026, 1:06:30 PM">audit this repo - consider all files - what is needed for ex</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you audit a file? what do you need to be able to audit c · 12/4/2026, 5:41:23 PM">can you audit a file? what do you need to be able to audit c</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check this site: &quot;https://github.com/Treystu/solarclock&quot;
+
+An · 11/26/2026, 2:44:41 PM">check this site: "https://github.com/Treystu/solarclock"
+
+An</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check this repo: &quot;https://github.com/Treystu/solarclock&quot;
+
+An · 11/26/2026, 2:43:26 PM">check this repo: "https://github.com/Treystu/solarclock"
+
+An</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Summarize https://en.wikipedia.org/wiki/HTTP_ETag in two sen · 11/26/2026, 2:12:01 AM">Summarize https://en.wikipedia.org/wiki/HTTP_ETag in two sen</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Summarize https://en.wikipedia.org/wiki/HTTP_ETag in two sen · 11/25/2026, 11:03:53 PM">Summarize https://en.wikipedia.org/wiki/HTTP_ETag in two sen</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/23/2026, 6:14:31 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/13/2026, 2:04:38 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/13/2026, 12:01:17 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/11/2026, 4:35:16 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/10/2026, 9:44:16 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many sand grains are on earth (approximately)? · 11/10/2026, 7:33:08 PM">How many sand grains are on earth (approximately)?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check the folder - audit the code and determine what it does · 11/3/2026, 5:52:14 PM">check the folder - audit the code and determine what it does</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="This is a fresh clone of our repo - please audit in full for · 11/3/2026, 5:24:05 PM">This is a fresh clone of our repo - please audit in full for</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Imagine an NCM training pipeline built for CPU training smal · 10/27/2026, 11:07:40 PM">Imagine an NCM training pipeline built for CPU training smal</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="analyze all the recent AI breakthroughs in science. math/phy · 10/27/2026, 6:28:56 PM">analyze all the recent AI breakthroughs in science. math/phy</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="how many miles is the big island coastline/shoreline? (whate · 10/27/2026, 1:36:34 PM">how many miles is the big island coastline/shoreline? (whate</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="analyze all the recent AI breakthroughs in science. math/phy · 10/27/2026, 11:45:52 AM">analyze all the recent AI breakthroughs in science. math/phy</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what's the difference between github and entire? · 10/27/2026, 11:13:43 AM">what's the difference between github and entire?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you audit this site and tell me how user friendly it is  · 10/23/2026, 5:22:21 PM">can you audit this site and tell me how user friendly it is </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="/script greet the operator
+```python
+print(&quot;hello from the c · 10/23/2026, 2:42:14 PM">/script greet the operator
+```python
+print("hello from the c</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="/script print the number 42
+```python
+print(&quot;script from the · 10/23/2026, 10:40:04 AM">/script print the number 42
+```python
+print("script from the</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="audit www.freeoffgridcalculator.com for user friendliness an · 10/23/2026, 4:45:43 AM">audit www.freeoffgridcalculator.com for user friendliness an</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="audit www.freeoffgridcalculator.com for user friendliness an · 10/22/2026, 6:39:51 PM">audit www.freeoffgridcalculator.com for user friendliness an</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="continue · 10/22/2026, 6:38:38 PM">continue</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="audit www.freeoffgridcalculator.com for user friendliness an · 10/21/2026, 8:07:03 PM">audit www.freeoffgridcalculator.com for user friendliness an</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what are the stages of capatalism? · 10/21/2026, 8:03:29 PM">what are the stages of capatalism?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="continue · 10/19/2026, 2:59:40 PM">continue</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what year did babe ruth retire? · 10/19/2026, 2:55:37 PM">what year did babe ruth retire?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what year did babe ruth retire? · 10/19/2026, 2:55:14 PM">what year did babe ruth retire?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you tell me what files you have in the folder you're wor · 10/18/2026, 4:18:13 PM">can you tell me what files you have in the folder you're wor</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="how much would (literally) could a woodchuck chuck, assuming · 10/18/2026, 4:11:48 PM">how much would (literally) could a woodchuck chuck, assuming</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="how many attempts at Guinness world records have there been  · 10/16/2026, 7:44:54 PM">how many attempts at Guinness world records have there been </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what's todays date? · 10/16/2026, 7:38:38 PM">what's todays date?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what food can I make with avocado that's unique? · 10/16/2026, 7:34:44 PM">what food can I make with avocado that's unique?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Write the complete Lean 4 mathlib-formalized proof infrastru · 10/16/2026, 5:01:22 PM">Write the complete Lean 4 mathlib-formalized proof infrastru</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="how old was lincoln when he was assassinated? · 10/16/2026, 4:39:46 PM">how old was lincoln when he was assassinated?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for the weather near 96778 and see if there's any upc · 10/15/2026, 5:46:01 AM">search for the weather near 96778 and see if there's any upc</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what's the longest continuous road in the world? · 10/14/2026, 6:41:34 PM">what's the longest continuous road in the world?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How do I make a peanut butter and jelly sandwich? · 10/13/2026, 11:20:36 PM">How do I make a peanut butter and jelly sandwich?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for the weather near 96778 and see if there's any upc · 10/10/2026, 12:40:54 PM">search for the weather near 96778 and see if there's any upc</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="test - say hello and stop · 10/9/2026, 12:46:10 AM">test - say hello and stop</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="how many countries are there in the world? · 10/9/2026, 12:27:31 AM">how many countries are there in the world?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check if google.com is up? · 10/8/2026, 11:40:49 PM">check if google.com is up?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check if freeoffgridcalculator.com is up - respond yes/no · 10/8/2026, 3:51:44 PM">check if freeoffgridcalculator.com is up - respond yes/no</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you see if freeoffgridcalculator.com is up or down? · 10/8/2026, 10:35:39 AM">can you see if freeoffgridcalculator.com is up or down?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="check freeoffgridcalculator.com and just verify if it's live · 10/8/2026, 1:53:42 AM">check freeoffgridcalculator.com and just verify if it's live</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you check freeoffgridcalculator.com and see if it's up r · 10/7/2026, 10:35:50 AM">can you check freeoffgridcalculator.com and see if it's up r</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for freeoffgridcalculator.com and see if you can find · 10/7/2026, 3:23:31 AM">search for freeoffgridcalculator.com and see if you can find</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for freeoffgridcalculator.com and see if you can find · 10/7/2026, 3:22:37 AM">search for freeoffgridcalculator.com and see if you can find</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for freeoffgridcalculator.com and see if you can find · 10/7/2026, 1:15:04 AM">search for freeoffgridcalculator.com and see if you can find</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what is 2+2 · 10/3/2026, 4:26:39 PM">what is 2+2</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="1. Initialize
+- Load the precise statement of UCSC and its k · 10/2/2026, 6:55:32 PM">1. Initialize
+- Load the precise statement of UCSC and its k</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you find news about the work Claude models did on the ri · 10/2/2026, 2:43:17 AM">can you find news about the work Claude models did on the ri</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you find news about the work Claude models did on the ri · 10/1/2026, 6:45:48 PM">can you find news about the work Claude models did on the ri</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you find news about the work Claude models did on the ri · 10/1/2026, 6:23:18 PM">can you find news about the work Claude models did on the ri</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you find news about the work Claude models did on the ri · 10/1/2026, 6:14:04 PM">can you find news about the work Claude models did on the ri</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="explore this hypothesis and flush it out fully testing it to · 10/1/2026, 2:25:02 PM">explore this hypothesis and flush it out fully testing it to</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="push the zero bound of the Riemann hypothesis meaningfully.  · 10/1/2026, 12:31:09 PM">push the zero bound of the Riemann hypothesis meaningfully. </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="try again · 9/30/2026, 5:52:22 PM">try again</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="push the zero bound of the Riemann hypothesis meaningfully.  · 9/30/2026, 12:57:05 PM">push the zero bound of the Riemann hypothesis meaningfully. </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="find the &quot;étale cohomology for ζ(s)&quot; · 9/30/2026, 12:51:34 PM">find the "étale cohomology for ζ(s)"</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="This image (https://thumb.wikimedia.org/wikipedia/commons/th · 9/29/2026, 2:17:08 AM">This image (https://thumb.wikimedia.org/wikipedia/commons/th</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what math theorem is easiest yet still unproven? let's attem · 9/22/2026, 1:20:19 AM">what math theorem is easiest yet still unproven? let's attem</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="which files are in your current directory? (which files do y · 9/21/2026, 8:10:08 PM">which files are in your current directory? (which files do y</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="1. Initialize
+- Load the precise statement of UCSC and its k · 9/21/2026, 7:43:24 PM">1. Initialize
+- Load the precise statement of UCSC and its k</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="1. Initialize
+- Load the precise statement of UCSC and its k · 9/19/2026, 4:31:16 PM">1. Initialize
+- Load the precise statement of UCSC and its k</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Let $G$ be a simple, connected, planar graph with $V \geq 3$ · 9/19/2026, 4:02:45 PM">Let $G$ be a simple, connected, planar graph with $V \geq 3$</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what's a really hard but doable math problem that's just on  · 9/19/2026, 3:49:31 PM">what's a really hard but doable math problem that's just on </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Prompt:
+
+Prove that every simple planar graph with minimum d · 9/19/2026, 3:47:25 PM">Prompt:
+
+Prove that every simple planar graph with minimum d</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Write the complete Lean 4 mathlib-formalized proof infrastru · 9/19/2026, 11:38:23 AM">Write the complete Lean 4 mathlib-formalized proof infrastru</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="refactor every module in this repository and push its test c · 9/17/2026, 11:41:37 PM">refactor every module in this repository and push its test c</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="find the &quot;étale cohomology for ζ(s)&quot; · 9/17/2026, 9:01:45 PM">find the "étale cohomology for ζ(s)"</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="https://www.anthropic.com/research/riemann-zeta - use web to · 9/17/2026, 8:56:49 PM">https://www.anthropic.com/research/riemann-zeta - use web to</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="prove the Riemann hypothesis formally and push the zero boun · 9/17/2026, 8:40:17 PM">prove the Riemann hypothesis formally and push the zero boun</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="prove the Riemann hypothesis formally and push the zero boun · 9/17/2026, 8:33:57 PM">prove the Riemann hypothesis formally and push the zero boun</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="https://www.anthropic.com/research/riemann-zeta - check the  · 9/17/2026, 7:47:59 PM">https://www.anthropic.com/research/riemann-zeta - check the </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="search for freeoffgridcalculator.com and see if you can find · 9/17/2026, 7:46:16 PM">search for freeoffgridcalculator.com and see if you can find</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you access google.com? · 9/17/2026, 7:42:12 PM">can you access google.com?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="can you access google.com? · 9/17/2026, 7:27:15 PM">can you access google.com?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="Did you hear about the riemann hypothesis and Claude moving  · 9/17/2026, 7:11:13 PM">Did you hear about the riemann hypothesis and Claude moving </span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="How many states are in the USA? · 9/16/2026, 11:30:06 PM">How many states are in the USA?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="1+1=? · 9/16/2026, 11:22:38 PM">1+1=?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what is the answer to: infinity - 1 = ? · 9/16/2026, 11:01:25 PM">what is the answer to: infinity - 1 = ?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what is today? · 9/16/2026, 10:50:10 PM">what is today?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div><div class="session-item">
+        <span class="session-preview" title="what are some of the hardest unsolved math problems today? · 9/16/2026, 10:42:49 PM">what are some of the hardest unsolved math problems today?</span>
+        <button type="button" class="session-delete" title="Delete conversation">✕</button>
+      </div></div>
+</nav>
+
+<!-- Main Panel -->
+<div id="main-panel">
+
+  <!-- Header -->
+  <header>
+    <div class="header-controls">
+      <div class="spend-badge clickable" id="spend-meter" title="Current session spend / run ceiling — click to adjust the cap">
+        <span class="dot"></span>
+        <span id="spend-val" title="">$0.0000</span>
+        <span class="dim" id="spend-limit">/ $0.5000</span>
+      </div>
+      <div class="spend-badge" id="jev-spend-meter" title="TypeSafe Jev: $0.0000 spent of $5.00 monthly credit (0 tokens, 0.0% used, $5.0000 remaining)">
+        <span class="dot" style="background: #8b5cf6;"></span>
+        <span id="jev-spend-val" title="">Jev: $0.0000</span>
+        <span class="dim" id="jev-spend-limit">/ $5.00</span>
+      </div>
+      <div class="cap-popover" id="cap-popover" hidden="">
+        <div class="cap-title">Run cost ceiling</div>
+        <div class="cap-row">
+          <input type="range" id="cap-slider" min="0.01" max="1.00" step="0.01" value="0.05" aria-label="Run cost ceiling slider">
+          <span class="cap-slider-val" id="cap-slider-val">$0.05</span>
+        </div>
+        <div class="cap-row">
+          <label class="cap-label" for="cap-text">Exact ($, up to <span id="cap-hard-max">$1.00</span>):</label>
+        </div>
+        <div class="cap-row">
+          <input type="text" id="cap-text" inputmode="decimal" placeholder="0.05" aria-label="Run cost ceiling exact value">
+          <button type="button" id="cap-save" class="cap-save">Set</button>
+        </div>
+        <div class="cap-error" id="cap-error" hidden=""></div>
+        <div class="cap-hint">Applies to new runs; per-task ceiling unchanged.</div>
+      </div>
+      <div class="cap-popover" id="web-popover" hidden="">
+        <div class="cap-title">Web fetch allowlist</div>
+        <div class="cap-row">
+          <label class="cap-label" for="web-allowlist-enabled">
+            <input type="checkbox" id="web-allowlist-enabled">
+            Restrict fetch to allowlist
+          </label>
+        </div>
+        <div class="cap-row">
+          <label class="cap-label" for="web-allowlist-hosts">Allowed hosts (comma-separated; blank = built-in defaults):</label>
+        </div>
+        <div class="cap-row">
+          <input type="text" id="web-allowlist-hosts" placeholder="en.wikipedia.org, example.com" aria-label="Fetch allowlist hosts" style="width: 100%;">
+        </div>
+        <div class="cap-row">
+          <button type="button" id="web-allowlist-save" class="cap-save">Save</button>
+        </div>
+        <div class="cap-error" id="web-allowlist-error" hidden=""></div>
+        <div class="cap-hint">When unchecked, any public https site may be fetched (still SSRF-guarded: the host must resolve to a public address).</div>
+      </div>
+      <button type="button" class="mode-badge route-badge" id="route-badge" title="Paid primary route. Click to switch to free primary; Shift+click to arm/disarm paid escalation.">
+        <span id="route-icon">💳</span> <span id="route-text">Primary: paid</span>
+      </button>
+      <button type="button" id="btn-mode-toggle" class="mode-badge review-mode" title="Review-first mode: inspect diff before applying">
+        <span id="mode-icon">🛡️</span> <span id="mode-text">Review</span>
+      </button>
+      <button type="button" id="btn-web-toggle" class="mode-badge web-badge" title="Web tools ON: chat may search and fetch allowlisted pages for this run">
+        <span id="web-icon">🌐</span> <span id="web-text">Web on</span>
+      </button>
+      <button type="button" id="btn-auth-toggle" class="mode-badge auth-badge" title="Create a one-time code to connect another browser.">
+        <span id="auth-icon">🔒</span> <span id="auth-text">Connected</span>
+      </button>
+      <button type="button" id="btn-service-toggle" class="mode-badge service-badge" title="Start, stop, or restart the Harness service (same controls as the status tray)">
+        <span id="service-text">Service</span>
+      </button>
+      <div class="cap-popover" id="service-popover" hidden="">
+        <div class="cap-title">Harness service</div>
+        <div id="service-status">
+          <div class="service-row"><span>Harness:</span> <span id="service-state">unknown</span></div>
+          <div class="service-row"><span>Address:</span> <span id="service-address">-</span></div>
+          <div class="service-row"><span>GUI:</span> <span id="service-gui">unknown</span></div>
+          <div class="service-row"><span>MCP:</span> <span id="service-mcp">unknown</span></div>
+          <div class="service-row"><span>CLI:</span> <span id="service-cli">unknown</span></div>
+          <div class="service-row"><span>Supervisor:</span> <span id="service-supervisor">unknown</span></div>
+          <div class="service-row"><span>Commit:</span> <span id="service-commit">-</span></div>
+        </div>
+        <div class="cap-row service-actions">
+          <button type="button" id="service-start" class="cap-save">Start Harness</button>
+          <button type="button" id="service-stop" class="cap-save">Stop Harness</button>
+          <button type="button" id="service-restart" class="cap-save">Restart Harness</button>
+          <button type="button" id="service-open" class="cap-save">Open Harness GUI</button>
+          <button type="button" id="service-exit" class="cap-save">Exit Harness</button>
+        </div>
+        <div class="cap-error" id="service-error" hidden=""></div>
+        <div class="cap-hint">Controls the same local service as the status tray: Start, Stop, Restart, Open Harness GUI, Exit Harness and the status rows above.</div>
+      </div>
+      <span id="server-identity" class="server-identity" title="Serving harness v0.6.0 at commit 3f24019">v0.6.0 · 3f24019</span>
+    </div>
+  </header><div class="pane-tabs" role="tablist"><button class="pane-tab active" type="button" role="tab" data-pane="chat">💬 Chat (Autonomous)</button><button class="pane-tab" type="button" role="tab" data-pane="studio">🛠️ Studio Inspector ▾</button></div>
+
+  <!-- Browser pairing and recovery -->
+  <div id="auth-modal" class="auth-modal" hidden="">
+    <div class="auth-card">
+      <div class="auth-title" id="auth-title">Connect this browser to Harness</div>
+      <p class="auth-desc" id="auth-desc">Use a one-time pairing code from a signed-in Harness window. The server token stays private.</p>
+      <div class="auth-help" id="auth-connect-help">
+        <p>In a signed-in Harness window, click the lock and choose <strong>Create pairing code</strong>. Enter that code below. It expires after five minutes and works once.</p>
+        <p>If no signed-in window is open, open the private <code>gui-open.url</code> shortcut in your Harness config folder. If Harness is stopped, run <code>harness serve --open</code>; it reuses your saved owner access. You never need to paste or share the token.</p>
+      </div>
+      <div id="auth-connect-panel">
+        <label class="auth-label" for="auth-pair-input">One-time pairing code</label>
+        <input type="text" id="auth-pair-input" class="pane-input" placeholder="Enter the code shown in Harness" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false">
+        <div class="auth-actions">
+          <button type="button" id="btn-connect-pair" class="pane-fetch">Connect browser</button>
+        </div>
+      </div>
+      <div id="auth-pair-panel" hidden="">
+        <p class="auth-desc">Enter this code in the other browser. It can be used once and expires in five minutes.</p>
+        <output id="auth-pair-code" class="auth-pair-code" aria-label="One-time pairing code"></output>
+        <p class="auth-help">For recovery, keep the private <code>gui-open.url</code> shortcut in your Harness config folder. If the server is stopped, run <code>harness serve --open</code>.</p>
+        <div class="auth-actions">
+          <button type="button" id="btn-create-pair" class="pane-fetch">Create pairing code</button>
+          <button type="button" id="btn-copy-pair" class="btn-cancel" hidden="">Copy code</button>
+        </div>
+      </div>
+      <p id="auth-feedback" class="auth-feedback" role="status" aria-live="polite" hidden=""></p>
+      <div class="auth-actions">
+        <button type="button" id="btn-cancel-token" class="btn-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="consent-banner" class="consent-banner" hidden="">
+    <span class="consent-msg" id="consent-msg">Free tier limits reached. Proceed with cheapest capable paid model?</span>
+    <div class="consent-btns">
+      <button type="button" id="btn-consent-approve" class="btn-consent approve">Proceed (Paid Fallback)</button>
+      <button type="button" id="btn-consent-deny" class="btn-consent deny">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Driver NL intake (#273): one-prompt plan, confirm, execute -->
+  <section id="driver-nl" class="driver-nl" aria-label="Driver one-prompt intake">
+    <div class="driver-nl-row">
+      <input type="text" id="driver-nl-input" class="pane-input" placeholder="Tell the driver what to do, e.g. open notepad and type hello" aria-label="Driver instruction" autocomplete="off" spellcheck="false">
+      <button type="button" id="btn-driver-nl-plan" class="pane-fetch">Plan</button>
+    </div>
+    <div id="driver-nl-card" class="driver-nl-card" hidden="">
+      <ol id="driver-nl-steps" class="driver-nl-steps"></ol>
+      <div class="driver-nl-actions">
+        <button type="button" id="btn-driver-nl-run" class="btn-consent approve">Run Plan</button>
+        <button type="button" id="btn-driver-nl-cancel" class="btn-consent deny">Cancel</button>
+      </div>
+      <p id="driver-nl-status" class="driver-nl-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <!-- Chat Area -->
+  <main id="chat-container">
+    <!-- Welcome Hero (shown when no messages exist) -->
+    <div id="welcome-hero" class="hero" hidden="">
+      <div class="hero-icon">⌘</div>
+      <h1>What would you like to build or solve?</h1>
+      <p class="hero-sub">Describe a task, fix, or inquiry. Sovereign Harness automatically plans, condenses context, routes model tiers, and verifies all changes.</p>
+      <div class="starters">
+        <button class="starter-chip" data-prompt="Explain the architecture of the sliding-scale model router">
+          <span class="starter-title">Explain router architecture</span>
+          <span class="starter-desc">Analyze sliding_scale.py and tier routing</span>
+        </button>
+        <button class="starter-chip" data-prompt="Check cryptographic ledger integrity and audit status">
+          <span class="starter-title">Verify ledger chain</span>
+          <span class="starter-desc">Cryptographic audit of all records</span>
+        </button>
+        <button class="starter-chip" data-prompt="Review harness/executor.py and add docstrings to helper functions">
+          <span class="starter-title">Document executor helpers</span>
+          <span class="starter-desc">Edit, verify with tests, and commit</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Conversational Feed -->
+    <div id="chat-feed" class="feed"><div class="message user"><div class="bubble">Reply with exactly: OK-01</div></div><div class="message agent">
+    <div class="card">
+      <div class="stepper">
+        <div class="stepper-header" onclick="this.nextElementSibling.nextElementSibling.hidden = !this.nextElementSibling.nextElementSibling.hidden">
+          <div class="stepper-title">
+            <span class="spinner" hidden=""></span>
+            <span class="stepper-title-text">Execution stopped</span>
+          </div>
+          <span style="font-size:10px; color:var(--dim);">collapse</span>
+        </div>
+        <div class="aspect-pipeline-bar"><span class="aspect-chip active" data-aspect="intent">🧠 Intent: conversation</span></div>
+        <div class="stepper-body"><div class="step-item done"><span class="step-icon">✓</span> <span>Request accepted; preparing context and routing.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>Classified intent: conversation</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>Request review started (conversation; up to 3 answer round(s)).</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>Calling jev-latest; waiting for the response.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>jev-latest: sending provider request attempt 1/4.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>jev-latest: provider replied HTTP 402 attempt 1/4 in 0.9s.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>jev-latest request provider_spend_limit after 0.9s.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>Calling jev-latest; waiting for the response.</span></div><div class="step-item done"><span class="step-icon">✓</span> <span>jev-latest request provider_spend_limit after 0.0s.</span></div></div>
+      </div>
+      <div class="markdown-body"><p style="color:var(--red);"><strong>provider_spend_limit</strong>: Upstream provider spend limit exhausted (HTTP 402). The active Harness operation was stopped; add credits or raise the API key/account spend limit before retrying.  Provider said: a sibling request already exhausted the provider spend limit</p><div class="deferred-note"><p style="color:var(--yellow); margin:8px 0 0;">
+        <strong>Stopped: provider spend limit</strong>
+      </p></div></div>
+      <div class="msg-footer" hidden=""></div>
+    </div>
+  </div></div>
+
+    <!-- Hidden elements for backward contract compatibility -->
+    <div id="view-dashboard" hidden=""></div>
+    <div id="view-dispatch" hidden=""></div>
+  </main>
+
+  <!-- Fixed Input Bar -->
+  <footer id="input-footer">
+    <form id="chat-form" class="input-form">
+      <div class="input-wrapper">
+        <textarea id="prompt-input" rows="1" placeholder="Ask a question or describe a task… (Enter to send, Shift+Enter for newline)" autofocus="" style="height: auto;"></textarea>
+        <div class="input-actions">
+          <button type="submit" id="btn-send" class="btn-action send" title="Send prompt">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
+              <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z"></path>
+            </svg>
+          </button>
+          <button type="button" id="btn-stop" class="btn-action stop" title="Stop execution" hidden="">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+              <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </form>
+  </footer>
+
+<div id="pane-host" hidden="true"><div class="subtool-nav" role="tablist"><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="intake">Intake</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="plan">Plan</button><button class="pane-tab subtool-btn active" type="button" role="tab" data-pane="proof">Proof</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="insights">Insights</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="driver">Driver</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="apply">Apply</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="verify">Verify</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="continue">Continue</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="dogfood">Dogfood</button><button class="pane-tab subtool-btn" type="button" role="tab" data-pane="legacy">Legacy API</button></div><div id="subtool-body"></div></div></div><!-- /main-panel -->
+
+<script src="/app.js"></script>
+<script type="module" src="/panes.js"></script>
+
+
+</body><div style="position: fixed; z-index: 2147483647; pointer-events: none; background: rgb(115, 92, 255); color: white; padding: 4px 8px; border-radius: 10px; font: 12px system-ui; box-shadow: rgba(0, 0, 0, 0.267) 0px 2px 8px; left: 12px; top: 12px;">Freebuff</div></html>

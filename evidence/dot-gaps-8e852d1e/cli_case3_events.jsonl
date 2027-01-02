@@ -1,0 +1,20 @@
+{"ts": 1798878001.311836, "seq": 1, "type": "chat_turn_start", "prompt": "What is the capital of France? Reply with one word.", "session_id": "default"}
+{"ts": 1798878001.3138473, "seq": 2, "type": "intent_classified", "intent": "conversation", "prompt": "What is the capital of France? Reply with one word."}
+{"ts": 1798878006.391017, "seq": 3, "type": "simple_request_start", "prompt": "What is the capital of France? Reply with one word.", "session_id": "default"}
+{"ts": 1798878006.4028268, "seq": 4, "type": "lifecycle_progress", "lane": "chat", "stage": "strategy", "status": "running", "request_id": "d92c0f12f6ed4999bb37c7e611cc94e4", "resumed": false}
+{"ts": 1798878012.800233, "seq": 5, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798878014.4290354, "seq": 6, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "7f8930be56a14e0bb4aeef7aff36fcab"}
+{"ts": 1798878014.4290354, "seq": 7, "type": "provider_http_attempt", "request_id": "7f8930be56a14e0bb4aeef7aff36fcab", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878015.2546906, "seq": 8, "type": "provider_http_attempt", "request_id": "7f8930be56a14e0bb4aeef7aff36fcab", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.83}
+{"ts": 1798878015.2546906, "seq": 9, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "7f8930be56a14e0bb4aeef7aff36fcab", "outcome": "provider_spend_limit", "duration_s": 0.83}
+{"ts": 1798878022.9819674, "seq": 10, "type": "hourglass_request", "intent": "conversation", "confidence_threshold": 0.7, "max_rounds": 3}
+{"ts": 1798878022.9954863, "seq": 11, "type": "lifecycle_progress", "lane": "chat", "stage": "route", "status": "running", "request_id": "e2352966bed74b23ae8f630c30ee7bbb", "resumed": false}
+{"ts": 1798878029.9828815, "seq": 12, "type": "spend_check", "lane": "key", "limit": 1.5, "remaining": 1.499884389, "reset": "daily", "expect_label": false}
+{"ts": 1798878035.9640765, "seq": 13, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "bc60a189982548509fd5434231374c25"}
+{"ts": 1798878035.9640765, "seq": 14, "type": "provider_http_attempt", "request_id": "bc60a189982548509fd5434231374c25", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878036.3249652, "seq": 15, "type": "provider_http_attempt", "request_id": "bc60a189982548509fd5434231374c25", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.38}
+{"ts": 1798878036.3249652, "seq": 16, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "bc60a189982548509fd5434231374c25", "outcome": "provider_spend_limit", "duration_s": 0.38}
+{"ts": 1798878036.3308003, "seq": 17, "type": "model_request_start", "model": "jev-latest", "attempt": "jev", "request_id": "6b3193490407468e93e6508a74eb673a"}
+{"ts": 1798878036.3308003, "seq": 18, "type": "provider_http_attempt", "request_id": "6b3193490407468e93e6508a74eb673a", "model": "jev-latest", "model_attempt": "jev", "phase": "start", "wire_attempt": 1, "max_wire_attempts": 4}
+{"ts": 1798878036.712858, "seq": 19, "type": "provider_http_attempt", "request_id": "6b3193490407468e93e6508a74eb673a", "model": "jev-latest", "model_attempt": "jev", "phase": "response", "wire_attempt": 1, "max_wire_attempts": 4, "http_status": 402, "duration_s": 0.38}
+{"ts": 1798878036.714348, "seq": 20, "type": "model_request_end", "model": "jev-latest", "attempt": "jev", "request_id": "6b3193490407468e93e6508a74eb673a", "outcome": "provider_spend_limit", "duration_s": 0.38}
