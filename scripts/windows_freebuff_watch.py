@@ -1027,6 +1027,33 @@ def _hidden_subprocess_kwargs():
     return {}
 
 
+def interlock_body(error):
+    """What a human owes a parked lane, written into the interlock record.
+
+    All six writers of ``interlock-{item}.json`` recorded
+    ``{"dispatch", "thread", "state"}`` and nothing else, where ``state`` is
+    ``str(UncertainDriverExit)`` -- the enclosing frame, not the condition a
+    human has to clear. The result is an interlock nobody can act on without
+    reading the driver's log by hand.
+
+    The release gate reads *names* (``interlock-released-<item>.json``) and
+    never this field, so the body cannot flip RELEASED in either direction.
+    """
+    detail = str(error).strip() or "no detail was recorded by the driver"
+    return (f"{detail} -- the lane is parked, not stopped: no input was sent "
+            f"and no draft was changed. Nothing here is released by editing "
+            f"this record; write interlock-released-<item>.json once the "
+            f"desktop condition is gone.")
+
+
+def interlock_record(dispatch, state, *, thread=None):
+    """One interlock checkpoint: the observed fields plus the action body."""
+    record = {"dispatch": dispatch, "state": state, "body": interlock_body(state)}
+    if thread is not None:
+        record["thread"] = thread
+    return record
+
+
 def local_control_state():
     path = control_path()
     if not path.is_file():
@@ -3945,7 +3972,7 @@ def _claim_launch(parsed, known, state_dir):
         out.mkdir(parents=True, exist_ok=True)
         state = "parked" if execute(out, item, mission, parsed["digest"], ()) else "verified running"
     except UncertainDriverExit as error:
-        checkpoint(f"interlock-{item}.json", {"dispatch": cid, "state": str(error)})
+        checkpoint(f"interlock-{item}.json", interlock_record(cid, str(error)))
         issue_comment(f"Vision watch desktop interlock #{cid} / launch `{project}`. {error}")
         state = "parked with desktop interlock"
     except (OSError, RuntimeError) as error:
@@ -4454,7 +4481,8 @@ def poll_standing_burndown_restarts(known, cancelled=(), control=None, *, now=No
                 status = outcome.get("state") or ("parked" if made else "verified running")
                 deferred = status.startswith("deferred")
         except UncertainDriverExit as error:
-            checkpoint(f"interlock-{item}.json", {"dispatch": "standing-7183684276", "thread": lane, "state": str(error)})
+            checkpoint(f"interlock-{item}.json",
+                       interlock_record("standing-7183684276", str(error), thread=lane))
             issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
@@ -4581,7 +4609,7 @@ def poll_lane_liveness_restarts(known, cancelled=(), control=None, *, now=None,
                 status = outcome.get("state") or ("parked" if made else "verified running")
         except UncertainDriverExit as error:
             checkpoint(f"interlock-{item}.json",
-                       {"dispatch": "standing-liveness", "thread": lane, "state": str(error)})
+                       interlock_record("standing-liveness", str(error), thread=lane))
             issue_comment(f"Vision standing restart interlock `{lane}`: {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
@@ -5117,7 +5145,8 @@ def _poll_dynamic_dispatches(known, *, now=None, unclaimed=None, cancelled=(), r
                     known.discard(claim)
                 (state_dir / claim).unlink(missing_ok=True)
         except UncertainDriverExit as error:
-            checkpoint(f"interlock-{item}.json", {"dispatch": cid, "thread": thread, "state": str(error)})
+            checkpoint(f"interlock-{item}.json",
+                       interlock_record(cid, str(error), thread=thread))
             issue_comment(f"Vision watch desktop interlock #{cid} / `{thread}`. {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
@@ -5407,7 +5436,8 @@ def run_burn(receipts, known, cancelled=(), retired=()):
                 return
             status = "parked" if execute(out, item, mission, claim_digest, ()) else "verified running"
         except UncertainDriverExit as error:
-            checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
+            checkpoint(f"interlock-{item}.json",
+                       interlock_record(dispatch_id, str(error), thread=thread))
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
             status = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
@@ -5741,7 +5771,8 @@ def run_restoration(receipts, known):
                 mission["phase_timeout"] = 1500 if item.endswith("-inventory-first-cure") else 600
             state = "parked" if execute(output, item, mission, digest, (),) else "verified running"
         except UncertainDriverExit as error:
-            checkpoint(f"interlock-{item}.json", {"dispatch": dispatch_id, "thread": thread, "state": str(error)})
+            checkpoint(f"interlock-{item}.json",
+                       interlock_record(dispatch_id, str(error), thread=thread))
             issue_comment(f"Vision watch desktop interlock #{dispatch_id} / `{thread}`. {error}")
             state = "parked with desktop interlock"
         except (OSError, RuntimeError) as error:
