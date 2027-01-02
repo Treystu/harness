@@ -750,8 +750,9 @@ class SimpleAnswerLifecycleMixin:
                 float(checkpoint.get("unknown_liability") or 0.0))
             self._persist_chat_checkpoint(sid, checkpoint)
             total_cost = round(known_cost_total + known_cost, 6)
-            refused_before_dispatch = bool(getattr(
-                exc, "refused_before_dispatch", False))
+            refused_before_dispatch = bool(
+                getattr(exc, "refused_before_dispatch", False)
+                or (generation_attempts == 0 and not usage_unknown))
             if usage_unknown:
                 cost_status = "unknown"
                 cost_label = (

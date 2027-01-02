@@ -222,6 +222,43 @@ class OfflineAccountingFallbackTests(unittest.TestCase):
         self.gov.record_actual.assert_not_called()
         self.gov.record_overrun.assert_not_called()
 
+    def test_zero_token_budget_refusal_is_zero_labelled_before_dispatch(self):
+        policy = MagicMock()
+        policy.evaluate_simple_strategy.return_value = _pre()
+        with (
+            patch("harness.simple_answer_lifecycle.governor_for",
+                  return_value=("key", self.gov)),
+            patch("harness.simple_answer_lifecycle.policy_for",
+                  return_value=policy),
+            patch("harness.simple_answer_lifecycle.ledger_for",
+                  return_value=self.ledger),
+            patch("harness.simple_answer_lifecycle._resolve_lane_max_tokens",
+                  return_value=0),
+            patch("harness.simple_answer_lifecycle.load_chat_history",
+                  return_value=[]),
+            patch.object(self.agent.transport, "_request_once_cancellable") as post,
+        ):
+            result = self.agent.run_simple_request(
+                "Explain why ice floats in a few sentences.",
+                session_id="zero-budget")
+        post.assert_not_called()
+        self.assertEqual(result["status"], "deferred")
+        self.assertEqual(result["cost"], 0.0)
+        self.assertEqual(result["cost_status"], "zero")
+        self.assertIn("harness refused before dispatch", result["cost_label"])
+        self.assertTrue(result["refused_before_dispatch"])
+        self.assertFalse(result.get("usage_unknown", False))
+        self.assertIn("no answer tokens", result["defer_reason"])
+        _, kwargs = self.ledger.append.call_args
+        self.assertEqual(kwargs["status"], "deferred")
+        self.assertEqual(kwargs["cost_status"], "zero")
+        state = self.agent.lifecycle.load("zero-budget")
+        self.assertEqual(state["status"], "deferred")
+        answer_calls = [call for key, call in
+                        state["usage"]["provider_calls"].items()
+                        if ":simple-answer:rung" in key]
+        self.assertFalse(answer_calls)
+
     def _run_ladder(self, ladder, effects, session_id):
         self.agent.settings.panel_pool = list(ladder)
         policy = MagicMock()
@@ -427,6 +464,8 @@ class ProviderTruthTests(unittest.TestCase):
             "$tray.Icon = New-Icon $snapshot.gui $snapshot.mcp "
             "$snapshot.cli $snapshot.provider_ok", text)
         self.assertIn("provider={8} degraded={9}", text)
+        self.assertIn("$trayText.Length -gt 63", text)
+        self.assertIn("Prov {5}", text)
 
 
 if __name__ == "__main__":

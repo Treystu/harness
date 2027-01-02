@@ -2678,13 +2678,16 @@ $script:paint = {
     $itemRestart.Enabled = (-not $script:busy) -and [bool]$snapshot.running
     $itemOpen.Enabled = -not $script:busy
     $itemExit.Enabled = -not $script:busy
-    $tray.Text = ('Harness {0} | 127.0.0.1:{1} | GUI {2} MCP {3} CLI {4} Provider {5}' -f `
+    $provText = if ($snapshot.provider_state -eq 'ok') { 'on' } elseif ($snapshot.provider_state -eq 'unreachable') { 'off' } else { '?' }
+    $trayText = ('Harness {0} | :{1} | GUI {2} MCP {3} CLI {4} Prov {5}' -f `
         $stateText,
         $Port,
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.gui),
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.mcp),
         (& { param($ok) if ($ok) { 'on' } else { 'off' } } $snapshot.cli),
-        $snapshot.provider_state)
+        $provText)
+    if ($trayText.Length -gt 63) { $trayText = $trayText.Substring(0, 63) }
+    $tray.Text = $trayText
     $tray.Icon = New-Icon $snapshot.gui $snapshot.mcp $snapshot.cli $snapshot.provider_ok
     Write-TrayLog ('STATE running={0} gui={1} mcp={2} cli={3} tools={4} supervisor={5} commit={6} fresh={7} provider={8} degraded={9}' -f `
         $snapshot.running, $snapshot.gui, $snapshot.mcp, $snapshot.cli,

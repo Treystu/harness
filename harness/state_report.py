@@ -174,12 +174,14 @@ class BackendMonitor:
                  clock: Callable[[], float] = time.time,
                  ttl_seconds: float = 30.0,
                  endpoint: str = BACKEND_ENDPOINT,
-                 secrets: Iterable[str] = ()):
+                 secrets: Iterable[str] = (),
+                 next_action: str = BACKEND_NEXT_ACTION):
         self._probe = probe
         self._clock = clock
         self._ttl = float(ttl_seconds)
         self._endpoint = endpoint
         self._secrets = tuple(s for s in secrets if s)
+        self._next_action = next_action
         self._lock = threading.Lock()
         self._last: Optional[Dict[str, Any]] = None
         self._checked_at = 0.0
@@ -232,7 +234,7 @@ class BackendMonitor:
             "error": _short(_scrub(check.get("detail") or "backend unreachable",
                                    self._secrets)),
             "detail": "",
-            "next_action": _short(check.get("next") or BACKEND_NEXT_ACTION),
+            "next_action": _short(check.get("next") or self._next_action),
         }
 
     def _failure(self, now: float, message: str) -> Dict[str, Any]:
@@ -243,7 +245,7 @@ class BackendMonitor:
             "last_ok_at": _iso(self._last_ok_at),
             "error": _short(_scrub(message, self._secrets)),
             "detail": "",
-            "next_action": BACKEND_NEXT_ACTION,
+            "next_action": self._next_action,
         }
 
 

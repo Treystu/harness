@@ -55,8 +55,9 @@ from .ledger_canary import maybe_run_canaries
 from .ledger_sweep import LedgerSweeper
 from .workspace import require_workspace, resolve_workspace_path
 from .ui_auth import load_or_create_ui_token, write_ui_handoff
-from .state_report import (BackendMonitor, probe_provider_endpoint,
-                           provider_endpoint, provider_probe_enabled)
+from .state_report import (BackendMonitor, PROVIDER_NEXT_ACTION,
+                           probe_provider_endpoint, provider_endpoint,
+                           provider_probe_enabled)
 
 # Single-owner delegation with patch-propagation: tests patch server.get_default_history_dir,
 # so wrappers temporarily install that patched function into harness.history before delegating.
@@ -3112,7 +3113,8 @@ def make_server(host="127.0.0.1", port=None,
         probe=provider_probe or _default_provider_probe,
         ttl_seconds=provider_probe_ttl,
         endpoint=provider_endpoint(),
-        secrets=(ui.auth_token, ui.owner_token))
+        secrets=(ui.auth_token, ui.owner_token),
+        next_action=PROVIDER_NEXT_ACTION)
     httpd = UiServer((host, port), UiRequestHandler)
     from driver_core.watch_readiness import new_instance
 
