@@ -868,8 +868,11 @@ def _cmd_ledger(opts, settings):
     ledger = _ledger(settings)
     if opts.ledger_cmd == "tail":
         entries = ledger.tail(opts.n)
+        from .ledger import clock_reversals as _clock_reversals
         _emit({"entries": entries, "tail_count": len(entries),
                "ledger_total_entries": len(ledger.entries()),
+               "order_by": "seq",
+               "clock_reversals": _clock_reversals(entries),
                "chain": ledger.chain_status()}, opts.out)
     elif opts.ledger_cmd == "verify":
         ok, bad = ledger.verify()

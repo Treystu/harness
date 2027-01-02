@@ -556,7 +556,10 @@ class LedgerAnalytics:
             seq = entry.get("seq")
             if not isinstance(seq, int) or seq not in seen:
                 entries.append(entry)
-        return entries
+        # Sequence is the ledger's only ordering promise; clock reversals must
+        # not reorder analytics reads either.
+        from .ledger import ordered_entries
+        return ordered_entries(entries)
 
     def cost_report(self, window=None, by_tier=False, by_model=False, savings=False,
                     by_lane=False, price_table=None, now=None):

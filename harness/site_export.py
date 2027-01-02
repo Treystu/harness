@@ -195,7 +195,10 @@ def verify_chain(path):
 
 
 def _allow(entries):
-    return [e for e in entries if e.get("event") in _ALLOWED_EVENTS]
+    from .ledger import ordered_entries
+    return [e for e in ordered_entries(
+        [e for e in entries if isinstance(e, dict)
+         and e.get("event") in _ALLOWED_EVENTS])]
 
 
 def _model_tier(model):
@@ -211,6 +214,14 @@ def _run_lane(task_id):
     return "bench" if str(task_id or "").startswith("bench/") else "task"
 
 
+def _seq(entry):
+    """Sequence key for ordering; entries missing a seq sort before real rows."""
+    seq = entry.get("seq") if isinstance(entry, dict) else None
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        return seq
+    return -1
+
+
 def build_runs(entries):
     """Rebuild per-task run records from allowlisted events.
 
@@ -221,6 +232,8 @@ def build_runs(entries):
     with ``directed_by: "verify_lane"`` and null confidence -- the site shows
     the same cascade, one column lighter).
     """
+    from .ledger import ordered_entries
+    entries = ordered_entries(entries)
     by_task = {}
     order = []
     for e in entries:
@@ -280,15 +293,17 @@ def build_runs(entries):
             # repeats: neither is a fresh confidence observation.
             if (isinstance(conf, (int, float)) and not e.get("cache_hit")
                     and not e.get("flush")):
-                bucket["jev"].append({"ts": e.get("ts"), "confidence": float(conf)})
+                bucket["jev"].append({"seq": e.get("seq"), "ts": e.get("ts"),
+                                       "confidence": float(conf)})
         elif ev == "verify_round":
             bucket["verify"].append({
-                "ts": e.get("ts"), "passed": bool(e.get("passed")),
+                "seq": e.get("seq"), "ts": e.get("ts"),
+                "passed": bool(e.get("passed")),
                 "model": e.get("model"),
             })
         elif ev == "escalate":
             bucket["escalates"].append({
-                "ts": e.get("ts"),
+                "seq": e.get("seq"), "ts": e.get("ts"),
                 "from_model": str(e.get("from_model") or ""),
                 "to_model": str(e.get("to_model") or ""),
                 "directed_by": str(e.get("directed_by") or "") or "verify_lane",
@@ -299,9 +314,11 @@ def build_runs(entries):
                 if isinstance(e.get("condensed_context_chars"), int) else None,
             })
         elif ev == "complete":
-            # Keep the LAST complete (a retried task's final state wins).
-            if bucket["complete"] is None or str(e.get("ts") or "") >= \
-                    str(bucket["complete"].get("ts") or ""):
+            # Keep the LAST complete in sequence order (a retried task's final
+            # state wins). Never compare wall-clock strings: a later row with
+            # an earlier timestamp must still win because it really happened
+            # later in the append sequence.
+            if bucket["complete"] is None or _seq(e) >= _seq(bucket["complete"]):
                 bucket["complete"] = e
         elif ev == "abort":
             bucket["abort"] = True
@@ -362,9 +379,9 @@ def build_runs(entries):
             first, last = b["escalates"][0], b["escalates"][-1]
             lower_fail_rounds = sum(1 for v in b["verify"] if not v["passed"])
             conf_at_handoff = None
-            handoff_ts = first["ts"]
+            handoff_seq = _seq(first)
             for j in b["jev"]:
-                if handoff_ts is None or (j["ts"] or "") <= str(handoff_ts or ""):
+                if _seq(j) <= handoff_seq:
                     conf_at_handoff = j["confidence"]
             run["escalation"] = {
                 "from_model": first["from_model"] or None,

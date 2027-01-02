@@ -642,6 +642,7 @@ class SimpleAnswerLifecycleMixin:
                     **({"plot_consistency": plot_review}
                        if plot_review else {}),
                 },
+                **({"stop_reason": post_skipped} if post_skipped else {}),
                 **({"defer_reason": refusal,
                     "next_step": "review the refusal or clarify the request"}
                    if refusal else {}),
@@ -667,7 +668,9 @@ class SimpleAnswerLifecycleMixin:
             else:
                 self._finish_chat_request(sid, result, candidate=answer)
             emit("simple_request_complete", status=status, model=model,
-                 cost=total_cost)
+                 cost=total_cost,
+                 stop_reason=(post_skipped or refusal or None),
+                 refused_before_dispatch=False)
             return result
         except ToolCancelled as exc:
             self._checkpoint_interruption(checkpoint, exc, known_cost_total)
@@ -696,6 +699,7 @@ class SimpleAnswerLifecycleMixin:
                     "workflow_tier": "simple-answer", "prompt": prompt,
                     "response": answer, "model": model,
                     "cost": round(total_cost, 6),
+                    "stop_reason": reason,
                     "simple_request": {
                         "generation_calls": generation_attempts,
                         "post": None, "post_review_available": False,
@@ -710,6 +714,9 @@ class SimpleAnswerLifecycleMixin:
                     self._persist_chat_checkpoint(sid, checkpoint)
                 else:
                     self._finish_chat_request(sid, result, candidate=answer)
+                emit("simple_request_complete", status="ok", model=model,
+                     cost=total_cost, stop_reason=reason,
+                     refused_before_dispatch=False)
                 return result
             total_cost = known_cost_total + known_cost
             receipt("deferred", reason=reason,
@@ -804,4 +811,7 @@ class SimpleAnswerLifecycleMixin:
                 result["next_step"] = "restate the request as a new task"
             save_chat_turn(sid, result, self.history_dir)
             self._finish_chat_request(sid, result)
+            emit("simple_request_complete", status="deferred", model=None,
+                 cost=total_cost, stop_reason=reason,
+                 refused_before_dispatch=refused_before_dispatch)
             return result

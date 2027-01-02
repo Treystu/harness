@@ -26,6 +26,73 @@ def _canon(entry):
     return json.dumps(entry, sort_keys=True, separators=(",", ":"))
 
 
+def ordered_entries(entries):
+    """Return entries in stable sequence order, never wall-clock order.
+
+    ``seq`` is assigned under the append lock and is the only ordering the
+    ledger promises. A system clock that steps backwards can stamp a later
+    row with an earlier ``ts``; readers that sort or index by timestamp then
+    reorder real events. Entries without an integer ``seq`` keep their input
+    order after sequenced rows so a damaged row is still readable.
+    """
+    indexed = list(enumerate(entries or []))
+
+    def _key(pair):
+        index, entry = pair
+        seq = entry.get("seq") if isinstance(entry, dict) else None
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            return (0, seq, index)
+        return (1, 0, index)
+
+    return [entry for _index, entry in sorted(indexed, key=_key)]
+
+
+def clock_reversals(entries):
+    """Rows whose timestamp is earlier than the previous row in seq order.
+
+    The rows are still returned in ``seq`` order; this report tells a reader
+    where the wall clock disagreed with the sequence so evidence is not
+    silently re-sorted into a false timeline.
+    """
+    def _stamp(value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if not isinstance(value, str) or not value.strip():
+            return None
+        text = value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except (TypeError, ValueError):
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+
+    reversals = []
+    previous = None
+    previous_stamp = None
+    for entry in ordered_entries(entries):
+        if not isinstance(entry, dict):
+            continue
+        stamp = _stamp(entry.get("ts"))
+        if stamp is None:
+            continue
+        if previous_stamp is not None and stamp < previous_stamp:
+            reversals.append({
+                "seq": entry.get("seq"),
+                "previous_seq": previous.get("seq") if previous else None,
+                "ts": entry.get("ts"),
+                "previous_ts": previous.get("ts") if previous else None,
+            })
+        previous = entry
+        previous_stamp = stamp
+    return reversals
+
+
 # Fields the ledger assigns about the row itself. ``hash`` is the chain
 # hash; ``receipt_id`` (#1108) is the receipt stamp -- by definition the
 # row's own chain hash, so like ``hash`` it is assigned after the hash is
@@ -235,8 +302,36 @@ class AutonomyLedger(LedgerAnalytics):
         """
         return self._ledger_paths()
 
+    @staticmethod
+    def _segment_first_seq(path):
+        """First integer seq in one segment, or None if unreadable."""
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    seq = entry.get("seq") if isinstance(entry, dict) else None
+                    if isinstance(seq, int) and not isinstance(seq, bool):
+                        return seq
+        except OSError:
+            pass
+        return None
+
     def _ledger_paths(self):
-        return self._rotated_paths() + ([self.path] if os.path.exists(self.path) else [])
+        # Rotation names carry a wall-clock suffix. If the clock steps back,
+        # filename order is not sequence order; order segments by their first
+        # seq so chain reading and verification follow real append order.
+        rotated = self._rotated_paths()
+        rotated.sort(key=lambda path: (
+            self._segment_first_seq(path) is None,
+            self._segment_first_seq(path) or 0,
+            os.path.basename(path)))
+        return rotated + ([self.path] if os.path.exists(self.path) else [])
 
     def _rotate_if_needed(self):
         """Rotate the JSONL when it outgrows LEDGER_MAX_BYTES.
@@ -664,10 +759,13 @@ class AutonomyLedger(LedgerAnalytics):
         return body
 
     def entries(self):
-        return list(self._tail)
+        return ordered_entries(self._tail)
 
     def tail(self, n=20):
-        return self._tail[-n:]
+        return ordered_entries(self._tail)[-n:]
+
+    def clock_reversals(self, entries=None):
+        return clock_reversals(self._tail if entries is None else entries)
 
     def _valid_prefix_len(self):
         """Length of the longest valid hash-chain prefix. ONE walk, consumed

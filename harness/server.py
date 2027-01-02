@@ -115,6 +115,30 @@ MAX_EVENT_BUFFER = 4000
 ACTIVE_RUNS_FILENAME = "active_runs.json"
 UI_RUN_RECORD_MAX_BYTES = 256_000
 
+# Run-level terminal statuses that really mean the lane completed successfully.
+# Everything else (deferred, refused, max_steps_reached, needs_iteration, ...)
+# is truthful non-completion and must say why it stopped.
+_RUN_COMPLETE_STATUSES = {"ok", "done", "applied", "verified", "completed",
+                         "accepted", "pass"}
+_RUN_STOP_REASON_KEYS = ("stop_reason", "defer_reason", "summary", "reason",
+                         "error")
+
+
+def _run_stop_reason(result):
+    """Plain reason a run stopped or did not complete, from its own result."""
+    if not isinstance(result, dict):
+        return ""
+    for key in _RUN_STOP_REASON_KEYS:
+        value = result.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    simple = result.get("simple_request")
+    if isinstance(simple, dict):
+        skipped = simple.get("post_skipped")
+        if isinstance(skipped, str) and skipped.strip():
+            return skipped.strip()
+    return ""
+
 
 def _default_backend_probe():
     """The doctor's MCP stdio check validates *local* MCP startup only.
@@ -1192,12 +1216,21 @@ def run_driver_task(task_id, args, cancel_check, *, lifecycle=None,
             assert lifecycle_state is not None
             lifecycle_state["execution"]["completed_steps"][str(step_num)] = step_record
             lifecycle.save(lifecycle_state)
+        step_ok = bool(env.get("ok", False))
+        step_stopped_at = str(
+            env.get("stopped_at")
+            or ("complete" if step_ok else env.get("reason") or "failed")
+        )
         _events.emit(
             "driver_step_complete",
             task_id=task_id,
             step=step_num,
-            ok=env.get("ok", False),
+            ok=step_ok,
+            status="ok" if step_ok else "stopped",
+            stopped_at=step_stopped_at,
             reason=env.get("reason"),
+            detail=env.get("detail"),
+            cost_usd=float(env.get("cost_usd") or 0.0),
         )
 
         if verify_cmd:
@@ -1467,9 +1500,34 @@ class UiState:
             with _events.task_context(task_id, cancel_flag.is_set):
                 result = runner(task_id, record["args"],
                                 cancel_flag.is_set)
+            if not isinstance(result, dict):
+                result = {"status": "error",
+                          "error": f"runner returned {type(result).__name__}, expected an object"}
             record["result"] = result
-            record["status"] = str(result.get("status") or "done")
-            if record["status"] == "cancelled":
+            raw_status = result.get("status")
+            if not isinstance(raw_status, str) or not raw_status.strip():
+                # A finished lane with no declared status must never inherit
+                # "done"; the run did not prove completion.
+                status = "error"
+                result["status"] = status
+                record["error"] = "runner returned no terminal status"
+            else:
+                status = raw_status.strip()
+            refused_before_dispatch = bool(
+                result.get("refused_before_dispatch") or status == "refused")
+            if refused_before_dispatch:
+                if status in _RUN_COMPLETE_STATUSES or status == "running":
+                    status = "refused"
+                    result["status"] = status
+                record["refused_before_dispatch"] = True
+            if status == "running":
+                # The thread ended while the lane still claimed to be running;
+                # polling it as running forever would also be a lie.
+                status = "interrupted"
+                result["status"] = status
+                record["error"] = (record.get("error") or
+                                   "runner returned before the turn finished; no final result")
+            if status == "cancelled":
                 # The lane caught ToolCancelled to build an honest spend
                 # envelope; the run-level wording must still say who did it.
                 usage_unknown = bool(result.get("usage_unknown"))
@@ -1477,13 +1535,34 @@ class UiState:
                     "Cancelled locally; provider usage is unknown and remote "
                     "work or billing may continue."
                     if usage_unknown else "cancelled by user")
+                record["stop_reason"] = record["error"]
+            record["status"] = status
+            if refused_before_dispatch:
+                reason = _run_stop_reason(result) or record.get("error") or (
+                    "refused before dispatch; nothing was sent to a provider")
+                record["stop_reason"] = reason
+                if not record.get("error"):
+                    record["error"] = reason
+            elif status not in _RUN_COMPLETE_STATUSES and status != "cancelled":
+                reason = (_run_stop_reason(result) or record.get("error")
+                          or f"run ended with status {status} and recorded no reason")
+                record["stop_reason"] = reason
+            elif status in _RUN_COMPLETE_STATUSES:
+                reason = _run_stop_reason(result)
+                if reason:
+                    record["stop_reason"] = reason
         except HarnessError as e:
             record["error"] = str(e)
             record["error_kind"] = getattr(e, "kind", "harness_error")
             known_cost = max(0.0, float(getattr(e, "known_cost", 0.0) or 0.0))
             if known_cost:
                 record["known_cost_usd"] = known_cost
-            record["status"] = "error"
+            if getattr(e, "refused_before_dispatch", False):
+                record["status"] = "refused"
+                record["refused_before_dispatch"] = True
+            else:
+                record["status"] = "error"
+            record["stop_reason"] = str(e)
         except ToolCancelled as exc:
             # The user cancelled the run; that is not a failure of the work.
             record["error"] = (
@@ -1497,6 +1576,8 @@ class UiState:
         record["finished_at"] = time.time()
         _events.emit("run_finished", task_id=task_id, kind=record["kind"],
                      ui_run=record["id"], status=record["status"],
+                     stop_reason=record.get("stop_reason"),
+                     refused_before_dispatch=record.get("refused_before_dispatch"),
                      error_kind=record.get("error_kind"),
                      known_cost_usd=record.get("known_cost_usd"))
         self._save_run_record(record)
@@ -1617,7 +1698,11 @@ class UiState:
                 "lane": str(payload.get("kind") or "run"),
                 "task_id": str(payload.get("task_id")
                                or ("recovered/" + run_id)),
-                "state": "interrupted", "checkpoint_status": "running",
+                "state": "interrupted", "status": "interrupted",
+                "stop_reason": ("no live owner: the process that started it is "
+                                "gone (interrupted, for example by a supervisor "
+                                "restart)"),
+                "checkpoint_status": "running",
                 "stage": "",
                 "prompt": str(payload.get("prompt") or ""),
                 "resumable": False,
@@ -1637,7 +1722,8 @@ class UiState:
     def run_public(self, record, with_result=False):
         out = {k: record.get(k) for k in
                ("id", "kind", "task_id", "status", "error", "error_kind",
-                "known_cost_usd", "created_at", "finished_at")}
+                "known_cost_usd", "created_at", "finished_at",
+                "stop_reason", "refused_before_dispatch")}
         out["cancelled"] = bool(record["_cancel"].is_set())
         if with_result:
             out["result"] = record.get("result")
@@ -2563,7 +2649,10 @@ class UiRequestHandler(BaseHTTPRequestHandler):
             if recovered is None:
                 return self._error(404, f"no such run: {run_id}")
             if sub == "result":
-                return self._send_json(recovered)
+                result = dict(recovered)
+                result.setdefault("status", "interrupted")
+                result.setdefault("stop_reason", result.get("reason") or "")
+                return self._send_json(result)
             if sub == "events":
                 return self._send_json({"events": [], "last_seq": 0,
                                         "recovered": True})
@@ -2644,9 +2733,15 @@ class UiRequestHandler(BaseHTTPRequestHandler):
         if not 1 <= n <= 500:
             raise HarnessError("n must be 1..500")
         ledger = ledger_for(load_settings())
-        return self._send_json({"entries": ledger.tail(n),
-                                "count": len(ledger.entries()),
-                                "chain": ledger.chain_status()})
+        entries = ledger.tail(n)
+        from .ledger import clock_reversals as _clock_reversals
+        return self._send_json({
+            "entries": entries,
+            "count": len(ledger.entries()),
+            "order_by": "seq",
+            "clock_reversals": _clock_reversals(entries),
+            "chain": ledger.chain_status(),
+        })
 
     def _api_ledger_verify(self):
         def build():

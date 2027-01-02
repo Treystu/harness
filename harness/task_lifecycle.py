@@ -262,21 +262,32 @@ class TaskLaneLifecycleMixin:
                 f"\n\n---\n**Cryptographic Audit:** Verified clean (0 quarantined entries, "
                 f"status `{'ok' if audit.get('ok') else 'unverified'}`)."
             )
+        raw_status = res.get("status")
+        if not isinstance(raw_status, str) or not raw_status.strip():
+            raw_status = "error"
         result = {
-            "status": res.get("status", "done"),
+            "status": raw_status,
             "intent": "driver",
             "prompt": prompt,
             "response": body_text,
+            "summary": summary,
             "total_steps": total_steps,
             "steps": steps,
             "cost": res.get("total_cost_usd", 0.0),
         }
-        if result["status"] == "cancelled":
+        if raw_status not in {"ok", "done", "applied", "verified"}:
+            result["stop_reason"] = summary or (
+                f"driver stopped with status {raw_status}")
+        if raw_status == "cancelled":
             self.lifecycle.interrupt(
                 state, ToolCancelled("Driver request was cancelled"))
-        elif result["status"] == "needs_reconciliation":
+        elif raw_status not in {"ok", "done", "applied", "verified"}:
+            # A run that stopped early (cost cap, max steps, verify failed,
+            # needs reconciliation) is not lifecycle-complete; it settles
+            # deferred with the summary as its stated reason.
             self.lifecycle.finish(state, "deferred", candidate=body_text,
-                                  result=result)
+                                  result=result,
+                                  resumable=raw_status == "needs_reconciliation")
         else:
             self.lifecycle.finish(state, "complete", result=result,
                                   candidate=body_text)

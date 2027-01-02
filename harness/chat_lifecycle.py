@@ -130,13 +130,24 @@ class ChatLifecycleMixin(
         if state["status"] in ("complete", "deferred", "failed"):
             return state
         result_status = result.get("status")
-        terminal = (
-            "complete"
-            if result_status in {"ok", "needs_iteration", "plan_required"}
-            else "deferred"
-            if result_status == "deferred"
-            else "failed"
-        )
+        refused_before_dispatch = bool(
+            result.get("refused_before_dispatch")
+            or result_status == "refused")
+        # Only a genuinely successful lane is lifecycle-complete. Early stops
+        # (needs_iteration, plan_required, refusal before dispatch, deferred)
+        # are not complete; they settle as deferred so a reader never sees
+        # "complete" for a turn that did not finish its work.
+        if refused_before_dispatch:
+            terminal = "deferred"
+        elif result_status in {"ok", "done", "applied", "verified"}:
+            terminal = "complete"
+        elif result_status in {"deferred", "needs_iteration", "plan_required",
+                              "max_steps_reached", "cost_capped",
+                              "verify_failed", "needs_reconciliation",
+                              "audit_failed", "timeout", "interrupted"}:
+            terminal = "deferred"
+        else:
+            terminal = "failed"
         return self.lifecycle.finish(
             state,
             terminal,

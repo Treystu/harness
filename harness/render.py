@@ -171,15 +171,28 @@ def _render_ledger_report(result):
 
 
 def _render_ledger_tail(result):
-    shown = result.get("tail_count", len(result.get("entries") or []))
+    from .ledger import ordered_entries, clock_reversals
+
+    raw_entries = result.get("entries") or []
+    entries = ordered_entries(raw_entries)
+    shown = result.get("tail_count", len(entries))
     total = result.get("ledger_total_entries", result.get("count", "?"))
-    _emit(_c(_BOLD, f"== ledger tail ({shown} shown of {total} total entries) =="))
-    for entry in result.get("entries", []):
+    _emit(_c(_BOLD, f"== ledger tail ({shown} shown of {total} total entries; order: seq) =="))
+    for entry in entries:
         seq = entry.get("seq", "?")
         ts = str(entry.get("ts", ""))[:19]
         event = entry.get("event", entry.get("type", "?"))
         who = entry.get("model") or entry.get("caller") or ""
         _emit(f"  {seq:>4}  {ts:<19} {str(event):<16} {who}")
+    reversals = result.get("clock_reversals")
+    if reversals is None:
+        reversals = clock_reversals(entries)
+    for item in reversals or []:
+        _emit(_c(_YELLOW,
+                 f"  ! clock reversal at seq {item.get('seq')}: "
+                 f"{item.get('ts')} is earlier than seq "
+                 f"{item.get('previous_seq')} ({item.get('previous_ts')}); "
+                 "rows stay in seq order"))
 
 
 def _render_bench(result):

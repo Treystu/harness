@@ -1406,11 +1406,20 @@ function handleLiveEvent(ev, agentMsg) {
     icon = "⚠";
     activateModularAspect(agentMsg, "simple_action_jev", "Jev Unavailable", "⚠");
   } else if (ev.type === "simple_action_complete") {
-    label = ev.status === "ok"
-      ? `Site check complete${ev.answer ? `: ${ev.answer}` : ""}`
-      : "Site check inconclusive";
-    icon = ev.status === "ok" ? "✓" : "⚠";
-    agentMsg.stepperTitleText.textContent = "Execution complete";
+    const refused = ev.reason_code === "preflight_refused" || ev.status === "refused";
+    if (ev.status === "ok") {
+      label = `Site check complete${ev.answer ? `: ${ev.answer}` : ""}`;
+      icon = "✓";
+      agentMsg.stepperTitleText.textContent = "Finalizing the site-check run...";
+    } else if (refused) {
+      label = `Site check refused before dispatch${ev.reason_code ? ` (${ev.reason_code})` : ""}`;
+      icon = "⛔";
+      agentMsg.stepperTitleText.textContent = "Refused before dispatch";
+    } else {
+      label = `Site check ${ev.status || "stopped"} — not completed${ev.reason_code ? ` (${ev.reason_code})` : ""}`;
+      icon = "⚠";
+      agentMsg.stepperTitleText.textContent = "Site check deferred — not completed";
+    }
     activateModularAspect(agentMsg, "simple_action", label, icon);
   } else if (ev.type === "web_search") {
     label = ev.phase === "start" ? `Web search: ${ev.query || ""}` : `Web search completed (${ev.results || 0} results)`;
@@ -1445,7 +1454,12 @@ function handleLiveEvent(ev, agentMsg) {
       ? `Script refused (${ev.reason || "refused"}) — nothing ran`
       : `Script ${ev.status} (exit ${ev.exit_code}) in ${secs}s${aligned}`;
     icon = ev.status === "ok" ? "✓" : ev.status === "cancelled" ? "⏹" : "▲";
-    agentMsg.stepperTitleText.textContent = refused ? "Script refused" : "Script finished";
+    agentMsg.stepperTitleText.textContent = refused ? "Script refused"
+      : ev.status === "ok" ? "Script finished"
+      : ev.status === "cancelled" ? "Script cancelled"
+      : ev.status === "timeout" ? "Script timed out"
+      : ev.status === "failed" ? "Script failed"
+      : `Script ${ev.status || "stopped"}`;
     activateModularAspect(agentMsg, "script", `Script ${ev.status}`, icon);
   } else if (ev.type === "intent_classified") {
     label = `Classified intent: ${ev.intent || "general"}`;
@@ -1497,9 +1511,12 @@ function handleLiveEvent(ev, agentMsg) {
     icon = "👁";
     activateModularAspect(agentMsg, `driver_${ev.step}`, `Step ${ev.step}: ${ev.schema || "probe"}`, "👁");
   } else if (ev.type === "driver_step_complete") {
-    label = `Jev Driver step #${ev.step} complete (${ev.stopped_at || "verified"})`;
+    const stoppedAt = ev.stopped_at || ev.reason || (ev.ok ? "verified" : "failed");
+    label = ev.ok
+      ? `Jev Driver step #${ev.step} complete (${stoppedAt})`
+      : `Jev Driver step #${ev.step} stopped (${stoppedAt})${ev.reason ? `: ${ev.reason}` : ""}`;
     icon = ev.ok ? "✓" : "▲";
-    activateModularAspect(agentMsg, `driver_${ev.step}`, `Step ${ev.step} ${ev.ok ? "Done" : "Refused"}`, ev.ok ? "✓" : "▲");
+    activateModularAspect(agentMsg, `driver_${ev.step}`, `Step ${ev.step} ${ev.ok ? "Done" : "Stopped"}`, ev.ok ? "✓" : "▲");
   } else if (ev.type === "panel_call") {
     label = `Panel seat query sent to ${ev.model || "panel"}`;
     icon = "👥";
@@ -1522,6 +1539,33 @@ function handleLiveEvent(ev, agentMsg) {
   } else if (ev.type === "orchestration_note") {
     label = ev.note || "";
     icon = "ℹ";
+  } else if (ev.type === "simple_request_complete") {
+    const refused = Boolean(ev.refused_before_dispatch || ev.status === "refused");
+    if (ev.status === "ok") {
+      label = `Request answered${ev.stop_reason ? ` (stopped early: ${ev.stop_reason})` : ""}; finalizing the run...`;
+      icon = "✓";
+      agentMsg.stepperTitleText.textContent = "Finalizing the run...";
+    } else if (refused) {
+      label = `Request refused before dispatch${ev.stop_reason ? `: ${ev.stop_reason}` : ""}`;
+      icon = "⛔";
+      agentMsg.stepperTitleText.textContent = "Refused before dispatch";
+    } else {
+      label = `Request ${ev.status || "stopped"}${ev.stop_reason ? `: ${ev.stop_reason}` : ""}`;
+      icon = "⚠";
+      agentMsg.stepperTitleText.textContent = "Deferred — not completed";
+    }
+  } else if (ev.type === "lifecycle_progress") {
+    if (ev.status === "running") {
+      label = `Request lifecycle: ${ev.stage || "working"}`;
+      icon = "⌛";
+      active = true;
+    } else {
+      label = `Request lifecycle recorded ${ev.status || "ended"}; run is still closing.`;
+      icon = ev.status === "complete" ? "✓" : "▲";
+    }
+  } else if (ev.type === "run_finished") {
+    label = `Run reported ${ev.status || "unknown"}${ev.stop_reason ? `: ${ev.stop_reason}` : ""}; waiting for the final result.`;
+    icon = ["ok", "done"].includes(ev.status) ? "✓" : "▲";
   } else if (ev.type === "paid_consent_required") {
     label = ev.message || "Free tier limits reached. Waiting for paid fallback approval...";
     icon = "⚠️";
@@ -1586,21 +1630,51 @@ function hideConsentBanner() {
 // Render Final Response
 function renderFinalResult(runRecord, agentMsg) {
   hideConsentBanner();
-  agentMsg.spinner.hidden = true;
-  agentMsg.stepperTitleText.textContent = runRecord.status === "error"
-    ? "Execution stopped"
-    : runRecord.status === "refused" ? "Script refused" : "Execution complete";
+  const res = runRecord.result || {};
+  const statusValue = String(runRecord.status || "").toLowerCase();
+  const completeStatuses = new Set(["ok", "done", "applied", "verified", "completed", "accepted", "pass"]);
+  const refused = Boolean(runRecord.refused_before_dispatch || res.refused_before_dispatch || statusValue === "refused");
+  const isComplete = completeStatuses.has(statusValue) && !refused;
+  const stopReason = String(
+    runRecord.stop_reason || res.stop_reason || res.defer_reason
+    || res.summary || runRecord.reason || runRecord.error || ""
+  ).trim();
 
-  if (runRecord.status === "cancelled") {
+  if (statusValue === "running") {
+    agentMsg.spinner.hidden = false;
+    agentMsg.stepperTitleText.textContent = "Still running";
+    agentMsg.body.innerHTML = `<p style="color:var(--yellow);">This turn is still running; no final result yet.</p>`;
+    return;
+  }
+  if (!statusValue) {
+    agentMsg.spinner.hidden = true;
+    agentMsg.stepperTitleText.textContent = "Run status unknown";
+    agentMsg.body.innerHTML = `<p style="color:var(--yellow);"><strong>Run status unknown</strong>: no terminal status was reported for this run.</p>`;
+    return;
+  }
+
+  let title = "Execution complete";
+  if (refused) title = res.kind === "script" ? "Script refused" : "Refused before dispatch";
+  else if (statusValue === "error" || statusValue === "failed") title = "Execution stopped";
+  else if (statusValue === "cancelled") title = "Execution cancelled";
+  else if (statusValue === "deferred") title = "Deferred — not completed";
+  else if (statusValue === "interrupted") title = "Interrupted — no live owner";
+  else if (statusValue === "stale") title = "Interrupted (stale)";
+  else if (statusValue === "awaiting_consent") title = "Waiting for approval";
+  else if (!completeStatuses.has(statusValue)) title = "Stopped early";
+  agentMsg.spinner.hidden = true;
+  agentMsg.stepperTitleText.textContent = title;
+
+  if (statusValue === "cancelled") {
     const notice = runRecord.error || "Execution cancelled by user.";
     agentMsg.body.innerHTML = `<p style="color:var(--yellow);">${esc(notice)}</p>`;
     return;
   }
 
-  const res = runRecord.result || {};
-  const responseText = res.response || runRecord.error || "Completed.";
+  const responseText = res.response || runRecord.error || stopReason
+    || (isComplete ? "Completed." : `The run ended with status ${statusValue} and returned no result text.`);
 
-  if (runRecord.status === "error") {
+  if (statusValue === "error" || statusValue === "failed") {
     const kind = String(runRecord.error_kind || "harness_error");
     agentMsg.body.innerHTML = `<p style="color:var(--red);"><strong>${esc(kind)}</strong>: ${esc(responseText)}</p>`;
     if (kind === "provider_spend_limit") {
@@ -1641,17 +1715,34 @@ function renderFinalResult(runRecord, agentMsg) {
 
   // Render Markdown Body
   agentMsg.body.innerHTML = renderSimpleMarkdown(responseText);
+  const addStatusNote = (html) => {
+    const note = document.createElement("div");
+    note.className = "deferred-note";
+    note.innerHTML = `<p style="color:var(--yellow); margin:8px 0 0;">${html}</p>`;
+    agentMsg.body.appendChild(note);
+  };
+  // A refusal before dispatch is never a completed answer; name it plainly.
+  if (refused && res.kind !== "script") {
+    const costLabel = res.cost_label || runRecord.cost_label || "";
+    addStatusNote(`<strong>Refused before dispatch</strong>${stopReason ? ` — ${esc(stopReason)}` : ""}`
+      + `<br><span style="color:var(--fg); opacity:0.8;">Nothing was sent to a provider.${costLabel ? ` Cost: ${esc(costLabel)}` : ""}</span>`);
+  }
   // An honest deferral is an outcome, not an error: show the reason and the
   // resume path the lane owes the operator.
-  if (res.status === "deferred") {
-    const deferNote = document.createElement("div");
-    deferNote.className = "deferred-note";
-    deferNote.innerHTML = `
-      <p style="color:var(--yellow); margin:8px 0 0;">
-        <strong>Deferred</strong>${res.defer_reason ? ` — ${esc(res.defer_reason)}` : ""}<br>
-        <span style="color:var(--fg); opacity:0.8;">${esc(res.next_step || "resume via the plan lane")}</span>
-      </p>`;
-    agentMsg.body.appendChild(deferNote);
+  const effectiveStatus = res.status || statusValue;
+  if (effectiveStatus === "deferred" && !refused) {
+    addStatusNote(`<strong>Deferred — not completed</strong>${res.defer_reason ? ` — ${esc(res.defer_reason)}` : ""}<br>`
+      + `<span style="color:var(--fg); opacity:0.8;">${esc(res.next_step || "resume via the plan lane")}</span>`);
+  }
+  if (statusValue === "interrupted" || statusValue === "stale") {
+    addStatusNote(`<strong>Interrupted — no live owner</strong>${stopReason ? ` — ${esc(stopReason)}` : ""}<br>`
+      + `<span style="color:var(--fg); opacity:0.8;">${esc(res.next_step || runRecord.next_step || "start a fresh request; nothing was replayed")}</span>`);
+  }
+  if (!isComplete && !refused && !["error", "failed", "cancelled", "deferred", "interrupted", "stale", "awaiting_consent"].includes(statusValue)) {
+    addStatusNote(`<strong>Stopped early</strong> (status: ${esc(statusValue)})${stopReason ? ` — ${esc(stopReason)}` : " — no reason was recorded"}`);
+  }
+  if (isComplete && stopReason) {
+    addStatusNote(`<strong>Stopped early before final review</strong> — ${esc(stopReason)}`);
   }
 
   // Render Diff if present
@@ -1685,7 +1776,8 @@ function renderFinalResult(runRecord, agentMsg) {
   // Aspect pipeline completion
   const aspectBar = agentMsg.aspectBar || (agentMsg.card && agentMsg.card.querySelector(".aspect-pipeline-bar"));
   if (aspectBar && !aspectBar.hidden) {
-    activateModularAspect(agentMsg, "verdict", res.status === "deferred" ? "Deferred" : "Response", res.status === "deferred" ? "⏸" : "🏁");
+    const aspectLabel = isComplete ? "Response" : (refused ? "Refused" : "Not completed");
+    activateModularAspect(agentMsg, "verdict", aspectLabel, isComplete ? "🏁" : (refused ? "⛔" : "⏸"));
     const chips = aspectBar.querySelectorAll(".aspect-chip");
     chips.forEach(c => {
       c.classList.remove("active");

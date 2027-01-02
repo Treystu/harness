@@ -173,6 +173,11 @@ def discover_requests(history_dir=None, *, now: Optional[float] = None
         session_id = str((payload or {}).get("session_id") or "")
         request_id = str((payload or {}).get("request_id") or path.stem)
         prompt = _prompt_of(payload or {})
+        state = str(verdict["state"])
+        reported_status = {
+            "completed": "completed", "failed": "failed",
+            "interrupted": "interrupted", "stale": "stale",
+        }.get(state, "unknown")
         records.append({
             "id": "rec" + re.sub(r"[^A-Za-z0-9]", "", request_id)[:12],
             "request_id": request_id,
@@ -180,7 +185,9 @@ def discover_requests(history_dir=None, *, now: Optional[float] = None
             "kind": "recovered",
             "task_id": "recovered/" + re.sub(
                 r"[^A-Za-z0-9]", "", request_id)[:12],
-            "state": verdict["state"],
+            "state": state,
+            "status": reported_status,
+            "stop_reason": str(verdict.get("reason") or ""),
             "checkpoint_status": str((payload or {}).get("status") or ""),
             "stage": str((payload or {}).get("stage") or ""),
             "lane": str((payload or {}).get("lane") or ""),
