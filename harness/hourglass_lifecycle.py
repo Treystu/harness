@@ -1582,7 +1582,7 @@ class HourglassLifecycleMixin:
             "native": bool(recall.native),
             "reason": recall.reason,
         }
-        emit("chat_context", facts=context_assembly["facts"],
+        emit("chat_context", phase="end", facts=context_assembly["facts"],
              turns=context_assembly["turns"],
              expanded=bool(recall.needed), native=bool(recall.native),
              reason=recall.reason)

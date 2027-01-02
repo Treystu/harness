@@ -1227,6 +1227,18 @@ function setLivePhase(agentMsg, key, label, glyph, state) {
   scrollToBottom();
 }
 
+function finishRunningPhases(agentMsg, glyph) {
+  if (!agentMsg || !agentMsg.phaseItems) return;
+  Object.keys(agentMsg.phaseItems).forEach((key) => {
+    if (!key.startsWith("live:")) return;
+    const phase = agentMsg.phaseItems[key];
+    if (phase && phase.row && phase.row.className.includes("active")) {
+      phase.glyph.textContent = glyph || "✓";
+      phase.row.className = "step-item done";
+    }
+  });
+}
+
 function activateModularAspect(agentMsg, aspectId, label, icon) {
   const bar = agentMsg.aspectBar || (agentMsg.card && agentMsg.card.querySelector(".aspect-pipeline-bar"));
   if (!bar) return;
@@ -1305,6 +1317,7 @@ function handleLiveEvent(ev, agentMsg) {
     setLivePhase(agentMsg, "answer",
       ev.status === "ok" ? "Answer complete" : "Answer deferred",
       ev.status === "ok" ? "✓" : "⏸", "done");
+    finishRunningPhases(agentMsg, ev.status === "ok" ? "✓" : "⏸");
     setLivePhase(agentMsg, "done",
       ev.status === "ok" ? "Done" : "Done (deferred)",
       ev.status === "ok" ? "✓" : "⏸", "done");
@@ -1402,6 +1415,7 @@ function handleLiveEvent(ev, agentMsg) {
         ev.status === "needs_iteration" ? "another answer pass requested" :
           "stopped without another answer pass";
     label = `Jev ${disposition} at round ${ev.round || "?"}${scoreText}${thresholdText}.`;
+    setLivePhase(agentMsg, "answer", "Answer ready", "✓", "done");
     setLivePhase(agentMsg, "review", label,
       ev.status === "pass" ? "✓" : "⚠", "done");
     agentMsg.stepperTitleText.textContent = ev.status === "pass"
@@ -1499,11 +1513,13 @@ function handleLiveEvent(ev, agentMsg) {
     activateModularAspect(agentMsg, "simple_action_jev", "Jev Unavailable", "⚠");
   } else if (ev.type === "hourglass_complete") {
     label = `Request complete (${ev.status || "done"}).`;
+    finishRunningPhases(agentMsg, ev.status === "ok" ? "✓" : "⏸");
     setLivePhase(agentMsg, "done", "Done", ev.status === "ok" ? "✓" : "⏸", "done");
     agentMsg.stepperTitleText.textContent = "Done";
   } else if (ev.type === "run_finished") {
     const failed = ev.status === "error" || ev.status === "cancelled";
     label = failed ? `Stopped (${ev.status}).` : `Run finished (${ev.status || "done"}).`;
+    finishRunningPhases(agentMsg, failed ? "✕" : "✓");
     setLivePhase(agentMsg, "done", failed ? "Stopped" : "Done",
       failed ? "✕" : "✓", "done");
     agentMsg.stepperTitleText.textContent = failed ? "Execution stopped" : "Done";
@@ -1695,6 +1711,8 @@ function renderFinalResult(runRecord, agentMsg) {
     agentMsg.check.textContent = failed ? "✕" : "✓";
   }
   if (agentMsg.stepperBody) {
+    finishRunningPhases(agentMsg,
+      failed ? "✕" : runRecord.status === "deferred" ? "⏸" : "✓");
     setLivePhase(agentMsg, "done",
       failed ? "Stopped" : runRecord.status === "deferred" ? "Done (deferred)" : "Done",
       failed ? "✕" : runRecord.status === "deferred" ? "⏸" : "✓", "done");

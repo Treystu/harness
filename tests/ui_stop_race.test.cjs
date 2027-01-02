@@ -315,16 +315,27 @@ test("live phases show real running and done states without a timer", () => {
   };
   window.__test.handleLiveEvent({ type: "chat_turn_start" }, agentMsg);
   window.__test.handleLiveEvent({ type: "hourglass_request", intent: "edit", max_rounds: 1 }, agentMsg);
+  window.__test.handleLiveEvent({ type: "chat_context", phase: "end", reused: false }, agentMsg);
+  assert.equal(agentMsg.phaseItems["live:context"].row.className, "step-item done");
+  assert.equal(agentMsg.phaseItems["live:context"].glyph.textContent, "✓");
+  assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item active");
   window.__test.handleLiveEvent({ type: "model_request_start", model: "test-model", request_id: "r1" }, agentMsg);
   window.__test.updateActiveProviderProgress(agentMsg);
   assert.match(agentMsg.stepperTitleText.textContent, /Waiting for test-model/);
   assert.doesNotMatch(agentMsg.stepperTitleText.textContent, /\d+s/);
   const modelPhase = agentMsg.phaseItems["live:model"];
   assert.equal(modelPhase.row.className, "step-item active");
+  window.__test.handleLiveEvent({ type: "answer_judged", round: 1, status: "pass", confidence: 0.95, confidence_threshold: 0.7 }, agentMsg);
+  assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item done");
+  assert.equal(agentMsg.phaseItems["live:answer"].label.textContent, "Answer ready");
   window.__test.handleLiveEvent({ type: "hourglass_complete", status: "ok" }, agentMsg);
   const donePhase = agentMsg.phaseItems["live:done"];
   assert.equal(donePhase.row.className, "step-item done");
   assert.equal(donePhase.glyph.textContent, "✓");
   assert.equal(donePhase.label.textContent, "Done");
   assert.equal(agentMsg.stepperTitleText.textContent, "Done");
+  const stillActive = Object.keys(agentMsg.phaseItems)
+    .filter((key) => key.startsWith("live:"))
+    .filter((key) => agentMsg.phaseItems[key].row.className.includes("active"));
+  assert.deepEqual(stillActive, []);
 });
