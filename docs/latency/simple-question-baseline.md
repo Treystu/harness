@@ -92,10 +92,10 @@ Each simple question made 4 serial HTTP calls, each 0.20–0.39 s.
   environment, and the child reads newline-delimited requests. Cancel still
   kills and reaps the child (usage unknown), and a later call starts a fresh
   worker. Pooled workers are reused across calls and across UI questions.
-* `harness/server.py`: the long-lived UI server owns one shared transport for
-  real `AutonomousAgent` runs, so the first question pays the single cold
-  start and later questions reuse the warm worker. Injected test agents still
-  own and close their own transport.
+* `harness/server.py`: each chat question owns a fresh transport and its
+  worker pool, and closes it in `finally`, so no worker child survives a
+  finished or cancelled question. Calls within one question still reuse the
+  same warm worker.
 * `harness/session.py`, `simple_answer_lifecycle.py`,
   `conversation_lifecycle.py`, `hourglass_lifecycle.py`: `governor_for` takes
   the run's transport, so key verification and model calls use the same warm
@@ -114,27 +114,28 @@ Each simple question made 4 serial HTTP calls, each 0.20–0.39 s.
 
 | # | Question | Before (s) | After (s) | After: read | model | tools | reply | Retry wait | Result |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1 | How far is sydney from cairo? | 7.697 | **0.289** | 0.006 | 0.275 | 0.0 | 0.007 | 0.000 | ok, rotated to second rung |
-| 2 | What is 17 * 23? | 1.050 | **0.074** | 0.003 | 0.066 | 0.0 | 0.005 | 0.000 | ok |
-| 3 | Why is the sky blue? | 1.404 | **0.068** | 0.003 | 0.061 | 0.0 | 0.005 | 0.000 | ok |
-| C | Compare the philosophies of Plato and Aristotle in detail. | 0.915 | **0.080** | 0.003 | 0.071 | 0.0 | 0.005 | 0.000 | ok |
+| 1 | How far is sydney from cairo? | 7.697 | **0.632** | 0.008 | 0.613 | 0.0 | 0.011 | 0.000 | ok, rotated to second rung |
+| 2 | What is 17 * 23? | 1.050 | **0.718** | 0.009 | 0.685 | 0.0 | 0.024 | 0.000 | ok |
+| 3 | Why is the sky blue? | 1.404 | **0.838** | 0.021 | 0.790 | 0.0 | 0.027 | 0.000 | ok |
+| C | Compare the philosophies of Plato and Aristotle in detail. | 0.915 | **0.655** | 0.010 | 0.606 | 0.0 | 0.039 | 0.000 | ok |
 
-Question 1 after: one cold start for key verification (0.210 s), then warm
-calls: Jev 0.016 s, chat 429 0.014 s, chat 200 0.014 s, Jev 0.014 s — no
-retry waits. Questions 2–3 reuse the warm worker: every provider call is
-0.013–0.017 s.
+Each question now starts one worker child, reuses it for all four calls,
+and reaps it before the question returns. The first call therefore pays one
+cold start for key verification (0.435–0.571 s under the current Linux VM
+load), then warm calls: Jev ~0.06 s, chat 429 ~0.01 s, chat 200 ~0.06 s, Jev
+~0.06 s — no retry waits.
 
 ### Healthy profile (all HTTP 200)
 
 | # | Question | Before (s) | After (s) | After: read | model | tools | reply | Result |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| 1 | How far is sydney from cairo? | 1.169 | **0.249** | 0.005 | 0.240 | 0.0 | 0.005 | ok |
-| 2 | What is 17 * 23? | 1.012 | **0.071** | 0.003 | 0.064 | 0.0 | 0.004 | ok |
-| 3 | Why is the sky blue? | 0.868 | **0.077** | 0.003 | 0.070 | 0.0 | 0.004 | ok |
-| C | Compare the philosophies of Plato and Aristotle in detail. | 0.628 | **0.080** | 0.003 | 0.072 | 0.0 | 0.005 | ok |
+| 1 | How far is sydney from cairo? | 1.169 | **0.818** | 0.006 | 0.584 | 0.0 | 0.228 | ok |
+| 2 | What is 17 * 23? | 1.012 | **0.656** | 0.004 | 0.642 | 0.0 | 0.011 | ok |
+| 3 | Why is the sky blue? | 0.868 | **0.851** | 0.005 | 0.833 | 0.0 | 0.012 | ok |
+| C | Compare the philosophies of Plato and Aristotle in detail. | 0.628 | **0.443** | 0.004 | 0.432 | 0.0 | 0.007 | ok |
 
-The first question after a server start pays one worker cold start
-(0.19–0.21 s here); every later call is warm (~0.015 s).
+Each question pays one worker cold start inside its own process and reaps the
+child before returning; no child is shared between questions.
 
 ## Complex question phases
 
@@ -180,3 +181,8 @@ returned HTTP 200 for every call, so no Jev 402 occurred in these runs.
   `"How far is sydney from cairo?"` in the desktop Harness session and confirm
   it answers under 5 seconds (and never over 15 seconds), and ask one complex
   question to confirm its phase stepper is visible while it runs.
+* Worker-child lifecycle guard: `tests/test_worker_child_reaping.py` fails if a
+  finished or cancelled question leaves any worker child it started alive.
+* Heartbeat guard: `tests/test_server_1199.py` repeated 10 times passes 10/10;
+  the heartbeat loop now writes a final truthful marker on close and clears
+  its live flag on every exit path.

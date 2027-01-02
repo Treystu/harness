@@ -682,23 +682,6 @@ def run_bench_task(task_id, args, cancel_check):
 
 
 
-# One warm HTTP worker pool for the long-lived UI server: questions reuse the
-# already-started cancellable child instead of paying a process cold start per
-# provider request.  Tests that inject an Agent transport still own and close
-# their own transport.
-_SERVER_CHAT_TRANSPORT = None
-_SERVER_CHAT_TRANSPORT_LOCK = threading.Lock()
-
-
-def _shared_chat_transport():
-    global _SERVER_CHAT_TRANSPORT
-    with _SERVER_CHAT_TRANSPORT_LOCK:
-        if _SERVER_CHAT_TRANSPORT is None:
-            from ._http import HttpTransport
-            _SERVER_CHAT_TRANSPORT = HttpTransport()
-        return _SERVER_CHAT_TRANSPORT
-
-
 def run_chat_task(task_id, args, cancel_check):
     # Keep ordinary chat in the conversation lane, but let the existing
     # classifier hand explicit mutation requests to the governed edit lane.
@@ -742,14 +725,15 @@ def run_chat_task(task_id, args, cancel_check):
             _save_chat_turn(args["session_id"], turn)
         return proposal
     from ._http import HttpTransport
-    shared_transport = _shared_chat_transport()
+    # Each question owns its own warm worker pool and reaps it before return.
+    # Reusing a process-wide pool would leave a finished or cancelled
+    # question with a live worker child that it started.
     agent = AutonomousAgent(settings=settings, root_dir=root_dir,
-                            transport=shared_transport)
+                            transport=HttpTransport())
     # A model reply may propose a script only when the operator has enabled
     # scripting and selected a workspace: the proposal card needs both, and
     # other callers (MCP, non-GUI) keep the default of no proposals.
     agent.script_proposals = bool(script_policy.enabled and root_dir is not None)
-    owns_transport = agent.transport is not shared_transport
     # Bind cancellation at the network boundary as well as the orchestration
     # checkpoints, so Stop can interrupt an in-flight provider request.
     if isinstance(agent.transport, HttpTransport):
@@ -767,10 +751,9 @@ def run_chat_task(task_id, args, cancel_check):
             reasoning_effort=args.get("reasoning_effort"),
         )
     finally:
-        if owns_transport:
-            close = getattr(agent.transport, "close", None)
-            if callable(close):
-                close()
+        close = getattr(agent.transport, "close", None)
+        if callable(close):
+            close()
 
 
 def _script_refusal_text(receipt):
@@ -1965,6 +1948,13 @@ class UiState:
         thread = getattr(self, "_active_runs_heartbeat", None)
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1)
+        # Close always leaves a truthful final marker, even if the worker was
+        # between intervals or never started after the close signal raced in.
+        with self.lock:
+            running = [rid for rid, rec in self.runs.items()
+                       if rec.get("status") == "running"]
+            self._write_active_runs(running)
+            self._active_runs_worker_live = False
 
     def _ensure_active_heartbeat(self):
         with self.lock:
@@ -1980,19 +1970,30 @@ class UiState:
                                       name="harness-active-runs-heartbeat",
                                       daemon=True)
             self._active_runs_heartbeat = thread
-            thread.start()
+            try:
+                thread.start()
+            except BaseException:
+                self._active_runs_worker_live = False
+                raise
 
     def _active_heartbeat_loop(self, interval):
-        while not self._active_runs_closed.wait(interval):
+        try:
+            while True:
+                closing = self._active_runs_closed.wait(interval)
+                with self.lock:
+                    running = [rid for rid, rec in self.runs.items()
+                               if rec.get("status") == "running"]
+                    self._write_active_runs(running)
+                    if closing or (not running
+                                   and not self._active_runs_continuous):
+                        # Clear under the same lock as admission: a new run
+                        # cannot mistake this exiting worker for a live owner.
+                        self._active_runs_worker_live = False
+                        return
+        except BaseException:
             with self.lock:
-                running = [rid for rid, rec in self.runs.items()
-                           if rec.get("status") == "running"]
-                self._write_active_runs(running)
-                if not running and not self._active_runs_continuous:
-                    # Clear under the same lock as admission: a new run cannot
-                    # mistake this exiting worker for a live heartbeat owner.
-                    self._active_runs_worker_live = False
-                    return
+                self._active_runs_worker_live = False
+            raise
 
     def recovered_ui_runs(self):
         """Prior-process UI runs that were still running when it died (#1199)."""

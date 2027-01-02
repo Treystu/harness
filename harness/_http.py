@@ -345,43 +345,62 @@ class _PersistentWorker:
 
 
 class _WorkerPool:
-    """Reuse warm worker children for sequential calls on one transport."""
+    """Reuse warm worker children for sequential calls on one transport.
+
+    Every spawned child is tracked from creation until reaped.  Closing the
+    pool reaps idle and in-flight workers alike, so a finished or cancelled
+    question can never leave a worker child alive behind it.
+    """
 
     def __init__(self):
         self._lock = threading.Lock()
         self._idle = []
+        self._workers = set()
         self._closed = False
+
+    def _discard(self, worker):
+        with self._lock:
+            self._workers.discard(worker)
+            if worker in self._idle:
+                self._idle.remove(worker)
+        worker.close()
 
     def request(self, request, cancel_check):
         worker = None
         with self._lock:
-            if not self._closed and self._idle:
+            if self._closed:
+                raise OSError("HTTP worker pool is closed")
+            if self._idle:
                 worker = self._idle.pop()
         if worker is None:
+            worker = _PersistentWorker(resolve_http_worker_path())
             with self._lock:
                 closed = self._closed
+                if not closed:
+                    self._workers.add(worker)
             if closed:
+                worker.close()
                 raise OSError("HTTP worker pool is closed")
-            worker = _PersistentWorker(resolve_http_worker_path())
         try:
             result = worker.request(request, cancel_check)
         except BaseException:
-            worker.close()
+            self._discard(worker)
             raise
         with self._lock:
             closed = self._closed
             if not closed:
                 self._idle.append(worker)
         if closed:
-            worker.close()
+            self._discard(worker)
         return result
 
     def close(self):
         with self._lock:
             self._closed = True
-            idle = list(self._idle)
+            workers = list(self._workers)
+            self._workers.clear()
             self._idle.clear()
-        for worker in idle:
+        for worker in workers:
             worker.close()
 
 
