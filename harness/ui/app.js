@@ -1415,7 +1415,13 @@ function handleLiveEvent(ev, agentMsg) {
         ev.status === "needs_iteration" ? "another answer pass requested" :
           "stopped without another answer pass";
     label = `Jev ${disposition} at round ${ev.round || "?"}${scoreText}${thresholdText}.`;
-    setLivePhase(agentMsg, "answer", "Answer ready", "✓", "done");
+    const accepted = ev.status === "pass";
+    setLivePhase(agentMsg, "answer",
+      accepted ? "Answer ready" :
+        ev.status === "unverified" ? "Answer returned without review" :
+          ev.status === "needs_iteration" ? "Answer needs revision" :
+            "Answer returned with review status",
+      accepted ? "✓" : "⚠", "done");
     setLivePhase(agentMsg, "review", label,
       ev.status === "pass" ? "✓" : "⚠", "done");
     agentMsg.stepperTitleText.textContent = ev.status === "pass"
@@ -1705,32 +1711,50 @@ function hideConsentBanner() {
 function renderFinalResult(runRecord, agentMsg) {
   hideConsentBanner();
   agentMsg.spinner.hidden = true;
-  const failed = runRecord.status === "error" || runRecord.status === "cancelled";
+  const status = String(runRecord.status || "");
+  const success = status === "ok" || status === "completed" || status === "complete";
+  const stopped = status === "error" || status === "failed" ||
+    status === "cancelled" || status === "refused";
+  const outcomeGlyph = success ? "✓" : stopped ? "✕" : "⏸";
+  const outcomeLabel = success ? "Done" :
+    status === "deferred" ? "Done (deferred)" :
+      status === "awaiting_consent" ? "Waiting for consent" :
+        status === "cancelled" ? "Cancelled" :
+          status === "refused" ? "Refused" :
+            status === "running" || status === "pending" || status === "queued"
+              ? "Still running" :
+              `Not complete${status ? ` (${status})` : ""}`;
+  const outcomeTitle = success ? "Execution complete" :
+    status === "error" || status === "failed" ? "Execution stopped" :
+      status === "cancelled" ? "Execution cancelled" :
+        status === "refused" ? "Refused" :
+          status === "deferred" ? "Deferred" :
+            status === "awaiting_consent" ? "Waiting for consent" :
+              status === "running" || status === "pending" || status === "queued"
+                ? "Still running" :
+                `Not complete${status ? ` (${status})` : ""}`;
   if (agentMsg.check) {
     agentMsg.check.hidden = false;
-    agentMsg.check.textContent = failed ? "✕" : "✓";
+    agentMsg.check.textContent = outcomeGlyph;
   }
   if (agentMsg.stepperBody) {
-    finishRunningPhases(agentMsg,
-      failed ? "✕" : runRecord.status === "deferred" ? "⏸" : "✓");
-    setLivePhase(agentMsg, "done",
-      failed ? "Stopped" : runRecord.status === "deferred" ? "Done (deferred)" : "Done",
-      failed ? "✕" : runRecord.status === "deferred" ? "⏸" : "✓", "done");
+    finishRunningPhases(agentMsg, outcomeGlyph);
+    setLivePhase(agentMsg, "done", outcomeLabel, outcomeGlyph,
+      success ? "done" : "idle");
   }
-  agentMsg.stepperTitleText.textContent = runRecord.status === "error"
-    ? "Execution stopped"
-    : runRecord.status === "refused" ? "Script refused" : "Execution complete";
+  agentMsg.stepperTitleText.textContent = outcomeTitle;
 
-  if (runRecord.status === "cancelled") {
+  if (status === "cancelled") {
     const notice = runRecord.error || "Execution cancelled by user.";
     agentMsg.body.innerHTML = `<p style="color:var(--yellow);">${esc(notice)}</p>`;
     return;
   }
 
   const res = runRecord.result || {};
-  const responseText = res.response || runRecord.error || "Completed.";
+  const responseText = res.response || runRecord.error ||
+    (success ? "Completed." : "No successful result was recorded.");
 
-  if (runRecord.status === "error") {
+  if (status === "error" || status === "failed") {
     const kind = String(runRecord.error_kind || "harness_error");
     agentMsg.body.innerHTML = `<p style="color:var(--red);"><strong>${esc(kind)}</strong>: ${esc(responseText)}</p>`;
     if (kind === "provider_spend_limit") {

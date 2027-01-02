@@ -325,7 +325,9 @@ test("live phases show real running and done states without a timer", () => {
   assert.doesNotMatch(agentMsg.stepperTitleText.textContent, /\d+s/);
   const modelPhase = agentMsg.phaseItems["live:model"];
   assert.equal(modelPhase.row.className, "step-item active");
-  window.__test.handleLiveEvent({ type: "answer_judged", round: 1, status: "pass", confidence: 0.95, confidence_threshold: 0.7 }, agentMsg);
+  window.__test.handleLiveEvent({ type: "answer_judged", round: 1, status: "needs_iteration", confidence: 0.2, confidence_threshold: 0.7 }, agentMsg);
+  assert.equal(agentMsg.phaseItems["live:answer"].label.textContent, "Answer needs revision");
+  window.__test.handleLiveEvent({ type: "answer_judged", round: 2, status: "pass", confidence: 0.95, confidence_threshold: 0.7 }, agentMsg);
   assert.equal(agentMsg.phaseItems["live:answer"].row.className, "step-item done");
   assert.equal(agentMsg.phaseItems["live:answer"].label.textContent, "Answer ready");
   window.__test.handleLiveEvent({ type: "hourglass_complete", status: "ok" }, agentMsg);
@@ -338,4 +340,46 @@ test("live phases show real running and done states without a timer", () => {
     .filter((key) => key.startsWith("live:"))
     .filter((key) => agentMsg.phaseItems[key].row.className.includes("active"));
   assert.deepEqual(stillActive, []);
+});
+
+test("renderFinalResult never shows non-success outcomes as success", () => {
+  const document = {
+    querySelector() { return { hidden: false, textContent: "", style: {}, innerHTML: "", appendChild() {} }; },
+    querySelectorAll() { return []; },
+    getElementById(id) { return this.querySelector(`#${id}`); },
+    createElement() { return { style: {}, className: "", innerHTML: "", appendChild() {} }; },
+  };
+  const window = { addEventListener() {} };
+  const localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+  const context = vm.createContext({
+    window, document, localStorage,
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    console, setInterval() {}, clearInterval() {},
+  });
+  const app = fs.readFileSync(path.join(__dirname, "..", "harness", "ui", "app.js"), "utf8");
+  vm.runInContext(app + `window.__test = { renderFinalResult };`, context);
+  const cases = [
+    ["completed", "✓", "Execution complete"],
+    ["ok", "✓", "Execution complete"],
+    ["deferred", "⏸", "Deferred"],
+    ["refused", "✕", "Refused"],
+    ["cancelled", "✕", "Execution cancelled"],
+    ["awaiting_consent", "⏸", "Waiting for consent"],
+    ["running", "⏸", "Still running"],
+    ["error", "✕", "Execution stopped"],
+    ["failed", "✕", "Execution stopped"],
+  ];
+  for (const [status, glyph, title] of cases) {
+    const agentMsg = {
+      spinner: { hidden: false },
+      check: { hidden: true, textContent: "" },
+      stepperTitleText: { textContent: "" },
+      body: { innerHTML: "", appendChild() {} },
+      footer: { innerHTML: "", hidden: true },
+      card: { querySelector() { return null; }, appendChild() {} },
+    };
+    window.__test.renderFinalResult({ status, result: { status }, error: "detail" }, agentMsg);
+    assert.equal(agentMsg.check.textContent, glyph, `${status} glyph`);
+    assert.equal(agentMsg.stepperTitleText.textContent, title, `${status} title`);
+  }
 });
