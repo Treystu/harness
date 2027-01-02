@@ -154,8 +154,22 @@ class FreePresetTests(_IsolatedHome):
         self.assertEqual(free_ladder(""), FREE_OPTIMIZED_POOL)
         ladder = free_ladder("t-key")
         self.assertEqual(ladder[:4], FREE_OPTIMIZED_POOL[:4])
-        self.assertEqual(ladder[4:6], FREE_TIER2_TOKENROUTER_POOL)
-        self.assertEqual(ladder[6:], FREE_OPTIMIZED_POOL[4:])
+        self.assertEqual(ladder[4:8], FREE_TIER2_TOKENROUTER_POOL)
+        self.assertEqual(ladder[8:], FREE_OPTIMIZED_POOL[4:])
+
+    def test_tokenrouter_2026_12_15_expansion_rungs(self):
+        # The two -free ids TokenRouter's 2026-12-15 free-tier
+        # announcement added ($0 for every account, $0/M in and out)
+        # qualify at a committed $0 and join the ladder only when a
+        # TokenRouter key is present, in the 1017 -free shape.
+        for model in (
+                "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+                "tokenrouter/z-ai/glm-5.3-flash-free"):
+            self.assertTrue(free_qualifies(model), model)
+            self.assertIn(model, FREE_LADDER_RATIONALE)
+            self.assertIn(model, FREE_TIER2_TOKENROUTER_POOL)
+            self.assertNotIn(model, free_ladder(""))
+            self.assertIn(model, free_ladder("t-key"))
 
     def test_load_settings_with_a_tokenrouter_key_arms_tier2c(self):
         settings = load_settings(overrides={
